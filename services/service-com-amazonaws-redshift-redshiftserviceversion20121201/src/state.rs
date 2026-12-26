@@ -97,7 +97,8 @@ pub mod identity_center;
 
 /// The store's own operations, on the state struct this module declares.
 mod store;
-/// WHO waits out the span a resource this service is still bringing up takes.
+/// The span a resource this service is still bringing up takes, which the
+/// client's own poll loop waits out.
 mod provisioning;
 /// The clock the due instants this store records, and the transitions it
 /// materialises, are measured against.
