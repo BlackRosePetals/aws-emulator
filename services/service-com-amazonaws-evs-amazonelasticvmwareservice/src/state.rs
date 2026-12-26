@@ -2127,8 +2127,21 @@ impl StoredEnvironment {
     /// already made due visible. The environment and every VLAN of it are dated at that
     /// due instant through [`note_modified_at`], the one guard every write of the field
     /// goes through, so the stamp is never pulled backwards by it either.
+    ///
+    /// Every change the clock owes is applied in the order the clock made the changes
+    /// DUE, never in the order of the records: a resource of this environment whose own
+    /// change was owed at or before the instant the environment's transition came due
+    /// rides that change of its own first ([`Self::materialise_dependent_transitions`]
+    /// as of the environment's due instant), and only what is still unfinished after it
+    /// is settled by the environment going away ([`Self::finish_dependent_deletions`]).
+    /// So one sequence of writes settles each record at one instant however late, and
+    /// however often, anybody reads.
     pub fn materialise_due_transition(&mut self, now: Instant) {
         if let Some(pending) = self.pending.clone().filter(|pending| now >= pending.due_at) {
+            // What the clock owed a resource of this environment BEFORE the
+            // environment's own transition came due happened before it, whether or not
+            // a call landed in between.
+            self.materialise_dependent_transitions(pending.due_at);
             self.state = pending.environment_state.to_string();
             note_modified_at(&mut self.modified_at_ms, pending.due_at_ms);
             for vlan in &mut self.vlans {
@@ -2144,12 +2157,22 @@ impl StoredEnvironment {
                 self.finish_dependent_deletions(pending.due_at_ms);
             }
         }
-        // Each entitlement, connector and host runs on its own clock: one created after
-        // the environment settled has no environment transition left to ride on.
+        self.materialise_dependent_transitions(now);
+    }
+
+    /// Apply the owed change of every entitlement, connector and host of this
+    /// environment that `now` has reached the due instant of.
+    ///
+    /// Each entitlement, connector and host runs on its own clock: one created after the
+    /// environment settled has no environment transition left to ride on, and one whose
+    /// own change was owed earlier than the environment's rides that change at its own
+    /// due instant. Asked at the environment's due instant and again at the reading
+    /// instant ([`Self::materialise_due_transition`]), so the changes land in the order
+    /// the clock made them due.
+    fn materialise_dependent_transitions(&mut self, now: Instant) {
         for entitlement in self.entitlements.values_mut() {
             entitlement.materialise_due_transition(now);
         }
-        // A connector and a host each run on their own clock for the same reason.
         for connector in self.connectors.values_mut() {
             connector.materialise_due_transition(now);
         }
@@ -2250,6 +2273,13 @@ impl StoredEnvironment {
     /// rule hold for a record that reached the environment while its deletion was
     /// already in flight. The stamp written is the instant the deletion was owed at and
     /// never the instant of the read, so two reads report one `modifiedAt`.
+    ///
+    /// Only a record the clock does not already owe an EARLIER change of its own reaches
+    /// the move below: whatever was owed before this instant has already been applied,
+    /// at the instant it was owed, by the caller
+    /// ([`Self::materialise_due_transition`]). The stamp goes through
+    /// [`note_modified_at`], so settling what is left cannot pull a record's stamp back
+    /// past a change it already carries either.
     pub fn finish_dependent_deletions(&mut self, settled_at_ms: i64) {
         for connector in self.connectors.values_mut() {
             // The one predicate that states which connector records this service is
@@ -2259,7 +2289,7 @@ impl StoredEnvironment {
                 continue;
             }
             connector.state = CONNECTOR_DELETED.to_string();
-            connector.modified_at_ms = settled_at_ms;
+            note_modified_at(&mut connector.modified_at_ms, settled_at_ms);
             connector.pending = None;
         }
         for entitlement in self.entitlements.values_mut() {
