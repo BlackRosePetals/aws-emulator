@@ -638,9 +638,41 @@ impl Appliance {
         FORCE_DELETABLE_STATUSES.contains(&self.management_status.as_str())
     }
 
+    /// Whether this appliance holds a node that could still CONFIRM its deletion.
+    ///
+    /// A deletion waits for the appliance to confirm it — that wait is what
+    /// `DeleteApplianceInput$Force` is the way around ("delete the appliance without waiting
+    /// for the appliance to confirm the deletion") — and it is the deployed nodes that
+    /// confirm: an appliance that holds none, because no node ever came up on it or because
+    /// every node it held is already gone, has nothing to wait for. A node standing in
+    /// [`NODE_STATUS_DELETED`] is itself gone, so it confirms nothing either.
+    #[must_use]
+    pub fn awaits_deletion_confirmation(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.management_status != NODE_STATUS_DELETED)
+    }
+
+    /// Delete this appliance as a plain (unforced) `DeleteAppliance` asks for it: the wait
+    /// for a confirmation is entered only while there is a node to confirm it
+    /// ([`Appliance::awaits_deletion_confirmation`]), and otherwise the deletion is complete
+    /// as of this call.
+    ///
+    /// The record carries the status either way, so the delete's own answer and every later
+    /// read agree about where the appliance stands.
+    pub fn request_deletion(&mut self, now: Instant, now_at: SystemTime) {
+        if self.awaits_deletion_confirmation() {
+            self.begin_deletion(now, now_at);
+        } else {
+            self.delete_without_waiting(now_at);
+        }
+    }
+
     /// Start the deletion of this appliance: it enters `DELETING`, and the clock owes it
     /// `DELETED` a span later — which is the wait for the appliance to confirm the
-    /// deletion that `DeleteApplianceInput$Force` is the way around.
+    /// deletion that `DeleteApplianceInput$Force` is the way around, entered only while a
+    /// node of this appliance can still confirm it
+    /// ([`Appliance::awaits_deletion_confirmation`]).
     pub fn begin_deletion(&mut self, now: Instant, now_at: SystemTime) {
         self.management_status = STATUS_DELETING.to_string();
         self.pending = Some(PendingTransition::due_after_span(
@@ -650,8 +682,9 @@ impl Appliance {
         ));
     }
 
-    /// Delete this appliance "without waiting for the appliance to confirm the deletion",
-    /// which is what `Force` asks for: it is `DELETED` as of this call, with nothing owed.
+    /// Delete this appliance "without waiting for the appliance to confirm the deletion":
+    /// it is `DELETED` as of this call, with nothing owed. That is what `Force` asks for,
+    /// and also where a plain delete of an appliance with nothing to confirm it lands.
     pub fn delete_without_waiting(&mut self, now_at: SystemTime) {
         self.management_status = STATUS_DELETED.to_string();
         self.pending = None;
