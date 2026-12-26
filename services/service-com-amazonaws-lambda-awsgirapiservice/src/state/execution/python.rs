@@ -29,11 +29,12 @@
 //! * a THREAD a handler starts runs on the invocation's own thread, inside a slice of the
 //!   invocation's own budget ([`super::guest_thread`]), so no thread of this process runs
 //!   guest code outside the bounds below;
-//! * `socket` is one of those: no socket EXTENSION is registered — `_socket` and `_ssl` stay
-//!   off the allow-list above, so the standard library's own `socket` has nothing to be built
-//!   on and no guest code holds a host socket or a host descriptor. What this runtime supplies
+//! * `socket` is one of those: no socket EXTENSION is registered — `_socket` and the engine
+//!   pool's own `_ssl` stay off the allow-list above, so no guest code holds a host socket or
+//!   a host descriptor. What this runtime supplies
 //!   on the import path instead ([`super::guest_http`], with the sockets of
-//!   [`super::xray_daemon`] and the connections of [`super::guest_socket`]) reaches THIS
+//!   [`super::xray_daemon`], the connections of [`super::guest_socket`] and the TLS layer and
+//!   its own extension module of [`super::guest_tls`]) reaches THIS
 //!   emulator and nothing else: a datagram's one destination is the in-process X-Ray daemon,
 //!   whose datagrams travel over the SAME bounded AWS SDK seam below, and a stream socket's
 //!   one destination is an address this emulator itself opened a resource's data-plane
@@ -495,7 +496,12 @@ impl MountedFiles {
 /// (`_bz2`, `_lzma`) are supplied that same way ([`super::guest_compression`]): compressing
 /// bytes reaches nothing outside this process, so the engines are this crate's own libraries
 /// and the modules `bz2` and `lzma` import are supplied on the import path rather than
-/// registered as extensions of the engine's pool. The FOREIGN-FUNCTION interface is supplied
+/// registered as extensions of the engine's pool. The extension the TLS layer is written over
+/// (`_ssl`) is supplied the same way again ([`super::guest_tls`]): a session this runtime
+/// negotiates is negotiated by the TLS library this process is built with, so a program that
+/// imports that name — which is how it asks whether the interpreter under it speaks TLS at all
+/// — imports the layer's own objects, and no extension holding a host socket or a host
+/// certificate store is registered either way. The FOREIGN-FUNCTION interface is supplied
 /// the same way again ([`super::guest_c_library`]): `ctypes` is a binding onto the C library of
 /// the execution environment, and this environment's own C library is served in this process
 /// over an address space held there — so the module imports and calls, and no host library is
