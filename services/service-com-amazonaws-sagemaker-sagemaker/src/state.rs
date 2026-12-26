@@ -888,12 +888,16 @@ pub const MIN_SELECTED_STEPS: usize = 1;
 pub const MAX_SELECTED_STEPS: usize = 50;
 
 /// How long after `StartPipelineExecution` the clock owes the execution's terminal
-/// status.
+/// status, for a run that still has work to account for.
 ///
 /// Same contract as [`PROCESSING_JOB_ENDS_AFTER`]: a caller that describes the execution
 /// straight after starting it still observes `Executing`, one that waits observes the
 /// terminal status. The span is the emulator's own, compressed and never zero, and the
 /// due instant is stored rather than slept on.
+///
+/// It is the span of the WORK a run has left — a step no runtime here performs stands in for
+/// the work SageMaker would be doing — so a run that has none of it left waits for nothing
+/// ([`pipeline_execution_ends_at`], which is what decides a started run's due instant).
 pub const PIPELINE_EXECUTION_ENDS_AFTER: Duration = Duration::from_millis(400);
 
 /// Why a run that performed none of its steps ends
@@ -2073,7 +2077,10 @@ impl Pipeline {
 /// here are keyed by the ARN their create mints.
 ///
 /// `ends_at` is the instant the clock owes the execution's terminal status; it is
-/// stored, never slept on, and materialised by [`PipelineExecution::settle_status`].
+/// stored, never slept on, and materialised by [`PipelineExecution::settle_status`]. A run
+/// with nothing left to account for — no step awaiting a worker's answer and no step a
+/// runtime would have had to perform — is owed it at the instant the start answered
+/// ([`pipeline_execution_ends_at`]).
 #[derive(Debug, Clone)]
 pub struct PipelineExecution {
     pub arn: String,
