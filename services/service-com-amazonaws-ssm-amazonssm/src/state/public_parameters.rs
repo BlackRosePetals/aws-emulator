@@ -15,7 +15,8 @@
 //! about it, each read from the service that publishes it rather than restated here: every
 //! public Systems Manager parameter name of this endpoint, and the value it resolves to
 //! (`ComAmazonawsEc2Amazonec2State::public_ssm_parameter_values` for the images AWS
-//! publishes, `published_layer_parameters` for the layer versions AWS Lambda publishes) —
+//! publishes, `published_layer_parameters` for the layer versions AWS publishes as Lambda
+//! layers) —
 //! the ONE place this emulator records what such a parameter resolves to, so Parameter Store
 //! and the service that publishes it cannot disagree about it and the identifier a read
 //! reports names a resource that service really serves: an AMI the account can launch,
@@ -249,8 +250,8 @@ pub fn invalid_namespace_message(path: &str) -> String {
 /// Three catalogues, read as one: the Global Infrastructure reference data AWS publishes in
 /// every Region ([`super::global_infrastructure`]), which is the same at every endpoint and
 /// is held here, the names the services that publish an image publish about it, which are
-/// projected from that service's own image state, and the names AWS Lambda publishes the ARN
-/// of a layer version of its own under, projected from that service's own published-layer
+/// projected from that service's own image state, and the names AWS publishes the ARN of a
+/// layer version of its own under, projected from the Lambda service's own published-layer
 /// catalog.
 pub fn published_records<Eng: Send + Sync + 'static>(
     engine: &Eng,
@@ -287,10 +288,10 @@ pub fn published_records<Eng: Send + Sync + 'static>(
                 }),
         );
     }
-    // The layer versions AWS Lambda publishes into every Region, each advertised under the
-    // public name a client resolves its ARN by: the value is read from that service's own
-    // catalog, so the ARN this read reports is the one that service's own reads answer for
-    // and a function's `Layers` accepts.
+    // The layer versions AWS publishes into every Region as Lambda layers, each advertised
+    // under the public name a client resolves its ARN by: the value is read from that
+    // service's own catalog, so the ARN this read reports is the one that service's own reads
+    // answer for and a function's `Layers` accepts.
     records.extend(lambda::published_layer_parameters(region).into_iter().map(
         |(name, value)| published_record(region, &name, &value, lambda::PUBLISHED_AT),
     ));
@@ -403,7 +404,8 @@ fn published_record(
 /// A data type is a fact of the published RECORD, declared by whoever wrote the version: the
 /// publishers whose records declare none — the operating-system AMI aliases AWS publishes its
 /// own families under, the recommended-image hierarchies its container and cluster services
-/// publish, the Global Infrastructure reference data and the layer versions AWS Lambda publishes
+/// publish, the Global Infrastructure reference data and the layer versions AWS publishes as
+/// Lambda layers
 /// — report [`DEFAULT_DATA_TYPE`], and a publisher whose records DO declare one reports that.
 /// The Ubuntu Server hierarchy Canonical publishes the id of each supported release's current
 /// build through ([`ec2::UBUNTU_ALIAS_NAMESPACE`]) is the one such publisher of this catalog: it
