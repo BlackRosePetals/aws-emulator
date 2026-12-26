@@ -38,3 +38,48 @@ Actual: 'Error: Check timed out after 60.0s' — the check was killed inside its
 3. PutRule(Name=<rule>, EventPattern={"source":["aws.codecommit"],"detail-type":["CodeCommit Repository State Change"],"resources":[<repo ARN>]}, State='ENABLED') and PutTargets with the queue ARN (FailedEntryCount is 0).
 4. PutFile(repositoryName=<repo>, branchName='main', filePath='seed.txt', fileContent=b'seed\n', commitMessage='seed') — the commit succeeds and GetBranch shows the new tip.
 5. ReceiveMessage on the queue (long poll, repeatedly) — no 'CodeCommit Repository State Change' message ever arrives; the wait runs until the harness kills the check.
+
+## Resolution
+
+Cause 1 is DECLINED: the publication the cause says is missing is MADE, and every observable
+the check reads is served by this checkout. The difference the replay reports is the WALL
+CLOCK the check's own long polls consume against the harness's 60 s cap, not a value, a
+status, a message or a delivery.
+
+What was measured, by driving the recorded wiring by hand against the binary a client STARTS
+(request authentication on, signed calls, the rule pattern on `source`/`detail-type`/the
+repository ARN, the queue grant for `events.amazonaws.com` conditioned `ArnLike` on
+`arn:*:events:<region>:<account>:rule/*`, and the recorded consumer's own receive —
+`MaxNumberOfMessages` 10 with a five second wait, looped until a receive hands over nothing):
+
+- `PutTargets` reported `FailedEntryCount` 0 and the whole wiring was in place 569 ms in;
+- the branch-creating `PutFile`'s envelope was handed over by the FIRST receive after the
+  call, 18 ms later, carrying `referenceCreated`, the bare `referenceName` and the fully
+  qualified `referenceFullName` as distinct members, `referenceType` `branch`, the
+  repository's ARN as the single `resources` entry and the commit id the write's own answer
+  reported;
+- the fast-forward write's envelope arrived the same way, 10 ms later, with
+  `referenceUpdated` and the previous tip as `oldCommitId`;
+- the write naming the parent the branch had moved past answered HTTP 400
+  `ParentCommitIdOutdatedException` with AWS's fixed sentence group, and the queue handed
+  over nothing at all for it;
+- the same content committed against the current tip was accepted and its envelope was the
+  only one that followed.
+
+The four legs together took 20.7 s, of which 20.0 s was the four receives that END each
+drain: a receive on an EMPTY queue honours the wait its caller asked for — "the duration (in
+seconds) for which the call waits for a message to arrive in the queue before returning. If
+a message is available, the call returns sooner than `WaitTimeSeconds`"
+(`ReceiveMessageRequest$WaitTimeSeconds`) — so each of the check's drains costs five seconds
+whatever is delivered, here and on AWS alike. Returning early from an empty queue would be a
+fidelity regression, not a fix: a wait a caller asked for keeps its value. The `60.0s` cutoff
+is the replay harness's cap, not an answer this emulator gave.
+
+What this change adds is the coverage the owning crate did not have: the repository
+state-change envelope was pinned only from the router's own test target, so
+`services/service-com-amazonaws-codecommit-codecommit-20150413/tests/all/repository_state_change_events.rs`
+now pins it in the crate that publishes it, over a table of every write FACE that moves a
+reference (`PutFile` creating and moving a branch, `CreateBranch`, `CreateCommit`,
+`DeleteFile`, `MergeBranchesByFastForward`, `DeleteBranch`) and of the writes that publish
+nothing (two refusal classes, and an accepted write on a repository the rule is not scoped
+to).
