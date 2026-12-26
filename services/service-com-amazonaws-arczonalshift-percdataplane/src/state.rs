@@ -85,6 +85,12 @@ pub use practice_run_outcomes::{
 mod shift_ids;
 pub use shift_ids::new_zonal_shift_id;
 
+/// Which of a resource's Availability Zones a shift has taken out of rotation, as the
+/// service that OWNS the resource reads it.
+mod shifted_zones;
+
+pub use shifted_zones::{record_shifted_zones, shifted_zones_of};
+
 /// The refusals every zonal-shift mutation answers, each worded once for the class it
 /// refuses.
 mod shift_refusals;
@@ -746,13 +752,29 @@ impl ComAmazonawsArczonalshiftPercdataplaneState {
     pub fn applied_shift(&self, resource_identifier: &str) -> Option<&ZonalShift> {
         self.active_shifts_for_resource(resource_identifier)
             .into_iter()
-            .min_by(|a, b| {
-                a.shift_type
-                    .precedence()
-                    .cmp(&b.shift_type.precedence())
-                    .then(a.start_time.cmp(&b.start_time))
-                    .then(a.zonal_shift_id.cmp(&b.zonal_shift_id))
-            })
+            .min_by(|a, b| applied_before(a, b))
+    }
+
+    /// The shift in effect for a resource AT `now`: [`Self::applied_shift`] read against the
+    /// clock, so a shift whose expiry `now` has passed — one "the expiry time was exceeded" for
+    /// ([`ZonalShiftStatus`]) whether or not anybody has called — holds nothing, and the shift in
+    /// effect is the next one by precedence that has not expired.
+    ///
+    /// It is the reading for a caller that may not WRITE the expiry the clock has made due: the
+    /// operations of this service materialise it first ([`Self::expire_due_shifts`]) and then take
+    /// [`Self::applied_shift`], while a reading made for another service answers out of the store
+    /// as it stands and changes nothing in it ([`shifted_zones`]).
+    ///
+    /// [`shifted_zones`]: crate::state::shifted_zones_of
+    pub fn applied_shift_at(
+        &self,
+        resource_identifier: &str,
+        now: SystemTime,
+    ) -> Option<&ZonalShift> {
+        self.active_shifts_for_resource(resource_identifier)
+            .into_iter()
+            .filter(|shift| shift.expiry_time > now)
+            .min_by(|a, b| applied_before(a, b))
     }
 
     /// `appliedWeights` for a resource deployed in `availability_zones`: 0 for the
@@ -819,6 +841,20 @@ impl ComAmazonawsArczonalshiftPercdataplaneState {
             })
             .collect()
     }
+}
+
+/// Which of two shifts in progress for one resource is the one IN EFFECT: the one whose
+/// [`ShiftType::precedence`] rank is lower, ties broken by the earlier start and then by id, so
+/// the answer is stable.
+///
+/// Stated once, so the shift a read reports as `APPLIED`, the weights it moves and the zone it
+/// takes out of rotation for the owning service cannot be decided differently.
+fn applied_before(a: &ZonalShift, b: &ZonalShift) -> std::cmp::Ordering {
+    a.shift_type
+        .precedence()
+        .cmp(&b.shift_type.precedence())
+        .then(a.start_time.cmp(&b.start_time))
+        .then(a.zonal_shift_id.cmp(&b.zonal_shift_id))
 }
 
 /// The ZONE GROUP of the Availability Zones of the Region the resource

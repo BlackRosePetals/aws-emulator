@@ -333,6 +333,12 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// generated [`ServiceDefinition`], which constructs each operation from it; the
     /// operation's behaviour lives in that operation's own `impl Operation`.
     pub fn new(engine: Arc<::engine::InMemoryEngine>) -> Self {
+        // A zonal shift takes an Availability Zone out of rotation for a resource this service
+        // does not own, and only the owning service can stop routing traffic there — so which
+        // zones a shift has taken out is recorded on the shared engine as the service is mounted
+        // ([`crate::state::record_shifted_zones`]), to be read off this store at the instant that
+        // service answers for the resource.
+        crate::state::record_shifted_zones(&*engine);
         Self {
             entry: crate::ServiceDefinition::new(engine),
             protocol: ZonalShiftRestJson::new(),

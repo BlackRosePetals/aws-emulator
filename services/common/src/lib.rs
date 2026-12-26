@@ -147,7 +147,11 @@
 //!   Controller for zonal shift — written by the service that OWNS the resource, because
 //!   ARC models no operation that registers one, and read by ARC, which reports a managed
 //!   resource, its zones and the shifts in progress for it and cannot see the store that
-//!   resource lives in.
+//!   resource lives in;
+//! * [`arc_zonal_shifts`], the other direction of that same hand-off: which Availability
+//!   Zones traffic is shifted away from for a resource — recorded by ARC, which holds the
+//!   zonal shifts, and read by the service that OWNS the resource, the only one that can
+//!   stop routing traffic to a zone and one that cannot see ARC's store.
 //!
 //! # Why a shared rule
 //!
@@ -373,6 +377,10 @@ pub mod anonymous_route_claim;
 /// no operation that registers one — and read by ARC, which reports a managed resource it
 /// cannot otherwise see.
 pub mod arc_managed_resources;
+/// Which Availability Zones traffic is currently shifted away from for a resource, recorded by
+/// Amazon Application Recovery Controller — which holds the zonal shifts — and read by the
+/// service that OWNS the resource, the only one that can stop routing traffic to a zone.
+pub mod arc_zonal_shifts;
 pub mod arn;
 /// The ONE reading of whether an Apache Avro object CONTAINER a caller supplied can be read
 /// under a bound — its blocks stored as they stand and its entries naming no collection — for
