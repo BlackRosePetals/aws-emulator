@@ -155,15 +155,18 @@ impl ComAmazonawsContextContextState {
     }
 }
 
-/// The modelled 404 for a change set this agent context does not hold.
+/// The modelled 404 for a change set this account does not hold under the agent
+/// context the request named.
 ///
 /// `ResourceType` carries no value for a change set, so the member every refusal of
 /// this service fills with the kind it addressed is absent here; a change set carries
 /// no ARN in this model either ("The change set's opaque instance ID. Requests take
-/// it as `changeSetId`"), so the sentence names it by the id the request sent.
+/// it as `changeSetId`"), so the sentence names it by the id the request sent, and
+/// spells the kind the way the service's own refusal does — one word, as the shape
+/// `ChangeSetId` and the member `changeSetId` write it.
 pub fn change_set_not_found(change_set_id: &str) -> ResourceNotFoundException {
     ResourceNotFoundException {
-        message: format!("Change set not found: {change_set_id}"),
+        message: format!("ChangeSet not found: {change_set_id}"),
         resource_id: Some(change_set_id.to_string()),
         resource_type: None,
     }
