@@ -20,7 +20,9 @@
 //! The location rule itself is untouched for a name the namespace does NOT hold: a create of a
 //! FREE name whose constraint the endpoint cannot place a bucket for keeps
 //! `IllegalLocationConstraintException` ([`a_free_name_still_answers_the_endpoints_own_refusal`]),
-//! and a refused create still writes nothing.
+//! and a refused create still writes nothing — so the bucket a refused reuse did not re-mint
+//! still reports the Region of the create that placed it, read through the very endpoint the
+//! reuse was refused at ([`the_refused_reuse_leaves_the_location_the_first_create_placed`]).
 //!
 //! Every constraint below is a value of `BucketLocationConstraint`
 //! (`smithy_query(query="shape",shape="BucketLocationConstraint")`), where `us-east-1` is
@@ -30,6 +32,7 @@
 use smithy_server_runtime::MultiServiceRouter;
 
 use super::bucket_lifecycle::{create_bucket, head_bucket, router, send_in_region, Answer};
+use super::bucket_location::root_element;
 
 /// The sentence S3 answers a create of a name the caller already owns with, fixed text with
 /// nothing of the request in it (Amazon S3 "Error responses", list of error codes; the same
@@ -69,6 +72,29 @@ async fn create_through(
         &format!("/{bucket}"),
         &[],
         &body,
+    )
+    .await
+}
+
+/// `GET /<bucket>?location` — `GetBucketLocation` — sent to `endpoint_region`'s own endpoint,
+/// which is the read a client takes right after its create was refused, through the very
+/// endpoint that refused it.
+///
+/// The crate's own location reader ([`super::bucket_location::get_bucket_location`]) always
+/// addresses the default Region's endpoint; this suite is about a client working through
+/// ANOTHER Region's endpoint, so it spells the endpoint out.
+async fn location_through(
+    router: &MultiServiceRouter,
+    endpoint_region: &str,
+    bucket: &str,
+) -> Answer {
+    send_in_region(
+        router,
+        endpoint_region,
+        "GET",
+        &format!("/{bucket}?location"),
+        &[],
+        "",
     )
     .await
 }
@@ -284,6 +310,117 @@ async fn a_free_name_still_answers_the_endpoints_own_refusal() {
              with body {:?}",
             served.status,
             String::from_utf8_lossy(&served.body)
+        );
+    }
+}
+
+/// One row of the location table: the case, the constraint the bucket was FIRST created with,
+/// the Region whose endpoint the refused reuse (and the location read after it) is sent to, the
+/// constraint that reuse carries, and the text the location document must report — the Region
+/// of the FIRST create, and no text at all when that Region is `us-east-1`.
+type LocationAfterReuseRow<'a> = (&'a str, Option<&'a str>, &'a str, Option<&'a str>, &'a str);
+
+#[tokio::test]
+async fn the_refused_reuse_leaves_the_location_the_first_create_placed() {
+    // The refusal is the whole of what the reuse does: it writes nothing, so the bucket's
+    // Region is still the one the FIRST create placed it in, and that is what the location
+    // document reports — read through the SAME endpoint the reuse was refused at, which is the
+    // endpoint the client that calls the idempotent create is already talking to.
+    //
+    // "Buckets in Region us-east-1 have a LocationConstraint of null"
+    // (`GetBucketLocationOutput$LocationConstraint`), so a bucket first created there reports
+    // no text at all, whichever Region's endpoint the reuse named.
+    let router = router();
+
+    // The rows differ along what the rule generalises over: the Region the bucket lives in
+    // (including `us-east-1`, whose document is the null one, and the legacy `EU` alias), the
+    // Region whose endpoint the reuse reaches, and what that reuse names as its location — the
+    // endpoint's own Region (the pairing a regional client sends), no location at all, and a
+    // third Region that is neither.
+    let rows: [LocationAfterReuseRow<'_>; 5] = [
+        (
+            "a us-east-1 bucket, reused at another Region's endpoint naming that Region",
+            None,
+            "us-west-2",
+            Some("us-west-2"),
+            "",
+        ),
+        (
+            "a bucket outside us-east-1, reused at us-east-1's endpoint",
+            Some("us-west-2"),
+            "us-east-1",
+            None,
+            "us-west-2",
+        ),
+        (
+            "neither Region is us-east-1, and the reuse names the endpoint's own",
+            Some("ap-northeast-3"),
+            "eu-central-1",
+            Some("eu-central-1"),
+            "ap-northeast-3",
+        ),
+        (
+            "the legacy EU alias bucket, reused at an endpoint in another partition",
+            Some("EU"),
+            "us-gov-east-1",
+            Some("us-gov-east-1"),
+            "eu-west-1",
+        ),
+        (
+            "a reuse naming neither the bucket's Region nor the endpoint's",
+            Some("sa-east-1"),
+            "us-west-1",
+            Some("ap-south-1"),
+            "sa-east-1",
+        ),
+    ];
+
+    for (index, (case, first_constraint, endpoint_region, second_constraint, expected)) in
+        rows.iter().enumerate()
+    {
+        let bucket = format!("ownership-location-{index}");
+
+        let first = create_bucket(&router, &bucket, *first_constraint, None).await;
+        assert_eq!(
+            first.status, 200,
+            "case {case:?}: the first create of {bucket:?} must succeed, got {} with body {:?}",
+            first.status,
+            String::from_utf8_lossy(&first.body)
+        );
+
+        let second = create_through(&router, endpoint_region, &bucket, *second_constraint).await;
+        assert_eq!(
+            (
+                second.status,
+                second.error_code(),
+                second.error_message().as_str()
+            ),
+            (409, "BucketAlreadyOwnedByYou".to_string(), ALREADY_OWNED_MESSAGE),
+            "case {case:?}: expected the ownership condition, got {:?} with body {:?}",
+            (second.status, second.error_code(), second.error_message()),
+            String::from_utf8_lossy(&second.body)
+        );
+
+        let location = location_through(&router, endpoint_region, &bucket).await;
+        assert_eq!(
+            location.status, 200,
+            "case {case:?}: expected HTTP 200 from GetBucketLocation after the refused reuse, \
+             got {} with body {:?}",
+            location.status,
+            String::from_utf8_lossy(&location.body)
+        );
+        let (root, reported) = root_element(&location);
+        assert_eq!(
+            root, "LocationConstraint",
+            "case {case:?}: the location document's root must be LocationConstraint, got \
+             {root:?} in body {:?}",
+            String::from_utf8_lossy(&location.body)
+        );
+        assert_eq!(
+            reported, *expected,
+            "case {case:?}: expected the location document to still report {expected:?}, got \
+             {reported:?} in body {:?}",
+            String::from_utf8_lossy(&location.body)
         );
     }
 }
