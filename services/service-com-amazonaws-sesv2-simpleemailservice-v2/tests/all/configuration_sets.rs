@@ -32,14 +32,21 @@ use smithy_server_runtime::MultiServiceRouter;
 /// write of it configured.
 ///
 /// Shared with the sibling suites of this test target, so every case that reads a set's
-/// delivery configuration expects it the same way. EVERY set is read back with the structure:
-/// a set whose delivery nothing configured follows the account's delivery behaviour, which the
-/// read states as the shared-pool delivery mode alone. Inside the structure, that mode is
-/// always stated: `SharedPoolDeliveryMode` documents that "if you don't specify a value, the
-/// configuration set uses the shared pool delivery mode of your account" — which is exactly
-/// what its `ACCOUNT` value names — so a configuration that states no mode reads back under
-/// that value. The members the model gives no such value for (`TlsPolicy`, `SendingPoolName`,
-/// `MaxDeliverySeconds`) are reported only where a write stated them.
+/// delivery configuration expects it the same way. A set's delivery options are a SUB-RESOURCE
+/// it either carries or does not, and a read reports the structure exactly while it carries
+/// one — which every set recorded on THIS surface does, its create carrying the member, so a
+/// set whose delivery nothing configured follows the account's delivery behaviour, which the
+/// read states as the shared-pool delivery mode alone. (A set whose delivery options a write
+/// REMOVED — the classic surface's put states the whole structure as an optional member, so a
+/// put that states none leaves the set with no delivery options — carries none afterwards and
+/// is read back with no member at all, which is what
+/// [`super::configuration_sets_shared_across_surfaces`] holds the two surfaces to.) Inside the
+/// structure, that mode is always stated: `SharedPoolDeliveryMode` documents that "if you
+/// don't specify a value, the configuration set uses the shared pool delivery mode of your
+/// account" — which is exactly what its `ACCOUNT` value names — so a configuration that states
+/// no mode reads back under that value. The members the model gives no such value for
+/// (`TlsPolicy`, `SendingPoolName`, `MaxDeliverySeconds`) are reported only where a write
+/// stated them.
 pub(crate) fn reported_delivery_options(stated: Value) -> Value {
     let mut reported = stated;
     let members = reported
