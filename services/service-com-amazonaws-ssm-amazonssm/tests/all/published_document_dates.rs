@@ -266,6 +266,8 @@ pub(crate) const RECORDED_PUBLICATION_DATES_MILLIS: &[(&str, i64)] = &[
     ("AWS-ASGExitStandby", 1_518_661_798_115),
     ("AWS-AddOpsItemDedupStringToEventBridgeRule", 1_620_236_550_997),
     ("AWS-ApplyAnsiblePlaybooks", 1_758_834_443_390),
+    ("AWS-ApplyChefRecipes", 1_583_276_574_685),
+    ("AWS-ApplyDSCMofs", 1_540_919_130_126),
     ("AWS-ConfigureAWSPackage", 1_706_038_480_989),
     ("AWS-ConfigureCloudWatch", 1_525_720_957_739),
     ("AWS-CreateImage", 1_533_661_478_787),
