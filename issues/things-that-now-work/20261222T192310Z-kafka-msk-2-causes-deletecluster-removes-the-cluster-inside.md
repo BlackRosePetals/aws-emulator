@@ -11,6 +11,30 @@ Issue-Commit: d353f30706f37090a47c760f2e3a5df6e7e6730e
 
 # MSK: 2 causes — DeleteCluster removes the cluster inside the call (no DELETING window; DescribeClusterV2 answers 404), and the TLS bootstrap brokers are advertised on an ephemeral port instead of 9094
 
+## Resolution
+
+Cause 1 (the missing `DELETING` window) is FIXED: an accepted `DeleteCluster` now moves the
+cluster to `DELETING` and keeps it resolvable — `DescribeCluster`, `DescribeClusterV2`,
+`ListClusters` and `ListClustersV2` all report that state — until the clock owes its removal,
+and only then do the readers answer `NotFoundException`. Its key
+(`kafka|DescribeClusterV2|NotFoundException`) replays as fixed, and the whole check
+`kafka.topic-reassignment-refused-on-single-broker-type-cluster` passes end to end.
+
+Cause 2 (the TLS bootstrap port) is NOT fixed and its key
+(`kafka.create-cluster-omitted-transit-encryption-defaults-tls-in-cluster|run#37|AssertionError|...`)
+still fails. It is blocked on the core, not on this service: the control plane must report the
+host and port the core's listener was bound at (`vendor/engine/src/lib.rs`, "the service never
+binds a socket, chooses a port, or configures TLS itself — the core owns the socket, TLS and bind
+interface and returns the host and port to report in the control plane's endpoint fields"), and
+`vendor/server/src/listeners.rs` has no bind that takes an address or a port, so no listener of
+this emulator can accept a connection on 9094 and a bootstrap string carrying it would announce an
+address nothing answers at. The documented access-method ports ARE served where they can be: every
+broker node answers its own `b-<id>.<cluster>` name on 9092/9094/9096/9098, asserted by
+`services/service-com-amazonaws-kafka-kafka/tests/all/broker_answers_the_access_method_port.rs`.
+What the core would need: a bind taking a caller-named loopback address and port (e.g.
+`Listeners::tcp_plaintext_on(addr, handler)`), so each cluster's access method can be opened on
+that method's documented port at an address of its own and published there.
+
 > _Note: this issue was identified against the code base at commit `d353f30706f37090a47c760f2e3a5df6e7e6730e`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation

@@ -53,7 +53,7 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use super::kafka_harness::{
-    pct, poll_until_active, ClusterRequest, Emulator, Reply, ACCOUNT, REGION,
+    pct, poll_until_active, poll_until_deleted, ClusterRequest, Emulator, Reply, ACCOUNT, REGION,
 };
 
 /// A Secrets Manager secret ARN of the form `SecretArnList` carries, so a batch
@@ -286,6 +286,9 @@ async fn a_cluster_the_endpoint_does_not_hold_is_answered_before_any_body_member
         "expected DeleteCluster to answer 200, got {} {}",
         deleted.status, deleted.body
     );
+    // The delete is asynchronous, so the cluster is waited out of the registry
+    // before the rows ask what an unresolvable cluster reference answers.
+    poll_until_deleted(&emulator, &doomed, "body-order-deleted").await;
 
     let never_created = ghost_cluster("body-order-ghost");
     let unresolvable: [(&str, &str); 3] = [

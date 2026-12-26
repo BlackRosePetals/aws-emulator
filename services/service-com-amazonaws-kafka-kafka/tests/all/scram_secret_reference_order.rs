@@ -42,8 +42,8 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use crate::kafka_harness::{
-    hold_until, pct, poll_until_active, ClusterRequest, Emulator, Owed, Reply, ACCOUNT,
-    HELD_WINDOW, REGION,
+    hold_until, pct, poll_until_active, poll_until_deleted, ClusterRequest, Emulator, Owed, Reply,
+    ACCOUNT, HELD_WINDOW, REGION,
 };
 
 /// The wire name of the member the batch carries its secret references in.
@@ -205,6 +205,9 @@ async fn the_addressed_cluster_is_resolved_before_the_batchs_entries_are_read() 
         "expected DeleteCluster to be accepted, got {} {}",
         deleted.status, deleted.body
     );
+    // The delete is asynchronous, so the cluster is waited out of the registry
+    // before the rows ask what an unresolvable cluster reference answers.
+    poll_until_deleted(&emulator, &doomed, "scram-order-deleted").await;
 
     let never = never_created("scram-order-ghost");
     let unresolvable: [(&str, &str); 3] = [

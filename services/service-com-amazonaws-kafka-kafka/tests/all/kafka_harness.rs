@@ -1704,6 +1704,38 @@ pub async fn poll_until_active(emulator: &Emulator, arn: &str, case: &str) -> St
     }
 }
 
+/// Poll `DescribeClusterV2` until the cluster `arn` has LEFT this endpoint: the
+/// read answers 404, which is what every cluster reader says once the removal an
+/// accepted `DeleteCluster` left owed has fallen due.
+///
+/// The V2 reader, because it serves a cluster of EITHER kind — a serverless one is
+/// refused by `DescribeCluster` on its kind, which says nothing about whether the
+/// cluster is still held.
+///
+/// A `DeleteCluster` is asynchronous: it answers `DELETING` and the cluster stays
+/// resolvable in that state until the clock owes its removal, so a suite that
+/// needs a cluster this endpoint no longer holds waits for the CONDITION here
+/// rather than for a span — the same deadline and cadence
+/// ([`CLUSTER_ACTIVE_DEADLINE`], [`CLUSTER_POLL_INTERVAL`]) [`poll_until_active`]
+/// waits on, far above every span this service owes, so it says nothing about how
+/// fast the host runs.
+pub async fn poll_until_deleted(emulator: &Emulator, arn: &str, case: &str) {
+    let deadline = Instant::now() + CLUSTER_ACTIVE_DEADLINE;
+    loop {
+        let described = emulator.describe_v2(arn).await;
+        if described.status == 404 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "case {case}: the deleted cluster never left the registry, last read {} {}",
+            described.status,
+            described.body
+        );
+        std::thread::sleep(CLUSTER_POLL_INTERVAL);
+    }
+}
+
 /// Poll `GET uri` until the answer satisfies `holds`, and hand that answer back.
 ///
 /// The GENERAL form of the polls above, for a suite whose rule is about what a

@@ -49,7 +49,8 @@ use serde_json::{json, Value};
 use service_com_amazonaws_kafka_kafka::state::RESOURCE_NOT_FOUND_MESSAGE;
 
 use crate::kafka_harness::{
-    pct, poll_until_active, ClusterRequest, ConnectionRequest, Emulator, Reply, ACCOUNT, REGION,
+    pct, poll_until_active, poll_until_deleted, ClusterRequest, ConnectionRequest, Emulator, Reply,
+    ACCOUNT, REGION,
 };
 
 /// The status and wire error code (the JSON envelope's `__type`) this service
@@ -299,6 +300,10 @@ async fn an_absent_cluster_is_answered_before_every_other_gate() {
         "expected DeleteCluster to be accepted, got {} {}",
         deleted.status, deleted.body
     );
+    // The delete is asynchronous: the cluster is `DELETING` and still resolvable
+    // until the clock owes its removal, so this waits for the read to answer the
+    // absence the rows below are about.
+    poll_until_deleted(&emulator, &doomed, "preempt-deleted").await;
 
     let never = never_created("preempt-ghost");
     let unresolvable: [(&str, &str); 3] = [
