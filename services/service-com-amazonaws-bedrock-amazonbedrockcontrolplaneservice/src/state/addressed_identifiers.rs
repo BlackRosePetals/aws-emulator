@@ -299,8 +299,7 @@ pub fn policy_arn_names_another_endpoint(policy_arn: &str, region: &str) -> bool
 }
 
 /// The ARN resource types whose PARTITION this service reads itself, refusing an ARN of a
-/// partition this endpoint does not serve before anything is resolved.
-///
+/// partition this endpoint does not serve before anything is resolved.///
 /// A CATALOG, read off the corpus, for the reason
 /// [`SELF_VALIDATED_RESOURCE_TYPES`] is one: nothing in the model marks the difference, and
 /// the corpus records the answer per resource. `simparity-wire-aws-v1` records the export of a

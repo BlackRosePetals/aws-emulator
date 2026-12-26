@@ -21,17 +21,9 @@
 //! The REGION field is read where the ARN form puts it, so it places what the value names
 //! whatever the rest of the value spells: an ARN of another Region is refused as one this
 //! endpoint will not serve however the member's expression then rules on the service
-//! namespace, the account field, the policy id or the version behind it.
-//!
-//! Which fields PLACE a resource is the model's own expression for the member
-//! (`smithy_query(query="shape",shape="AutomatedReasoningPolicyArn")`:
-//! `^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:automated-reasoning-policy/[a-z0-9]{12}(:([1-9][0-9]{0,11}))?$`,
-//! `@length(min: 1, max: 2048)`) — the partition family, the region field's shape, the
-//! twelve-digit account, the resource type, and the extent of the resource field behind it
-//! (a twelve-character id and the `:`-separated version of up to twelve digits). What an id
-//! or a version of that extent SPELLS is the member's own clause rather than part of the ARN's
-//! structure, so an ARN of another Region whose id or version that clause refuses is still an
-//! ARN placed elsewhere.
+//! namespace, the account field, the policy id or the version behind it. That is what the
+//! corpus records — a value whose service namespace is not this service's and whose Region is
+//! not this endpoint's draws the region sentence.
 //!
 //! Both sentences are RECORDED behaviour (`simparity-wire-aws-v1`), not modelled rules: the
 //! model states only that `ValidationException` is `@httpError 400`, and nothing in it marks
@@ -40,7 +32,8 @@
 //! # What the table below generalises over
 //!
 //! One row per independent input along the axes the rule spans: the SPELLING of the value (an
-//! ARN, a bare id, a filler string), the REGION it names (this endpoint's, three others, a
+//! ARN, a bare id, a filler string), the SERVICE NAMESPACE it carries (this service's and one
+//! that is not), the REGION it names (this endpoint's, three others, a
 //! field no region could be), the PARTITION (the one this endpoint serves and two others), the
 //! ACCOUNT field (twelve digits and a field that is not), the RESOURCE field (a minted id, ids
 //! one character narrower and wider than a policy's, an id filling the extent the model spells
@@ -180,6 +173,15 @@ fn cases() -> Vec<(&'static str, String, Expect)> {
         (
             "a partition no vendor publishes",
             arn("aws-zzz", REGION, ACCOUNT, "abcdef123456"),
+            Expect::Sentence(NOT_SERVED),
+        ),
+        (
+            // RECORDED: the service namespace is not this service's and the Region is not this
+            // endpoint's, and the refusal is the Region's — so the namespace is not read here.
+            "another Region, a service namespace that is not this service's (recorded)",
+            format!(
+                "arn:aws:bedrock-x:eu-west-1:{ACCOUNT}:automated-reasoning-policy/abcdef123456"
+            ),
             Expect::Sentence(NOT_SERVED),
         ),
         (

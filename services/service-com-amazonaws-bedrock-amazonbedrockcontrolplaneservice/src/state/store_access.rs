@@ -144,7 +144,8 @@ impl ComAmazonawsBedrockAmazonbedrockcontrolplaneserviceState {
     ///
     /// The VERSION suffix the ARN may carry is not part of the id, so it is split off first:
     /// a version addresses a revision of the policy the id names, which is the same policy
-    /// whoever holds it.
+    /// whoever holds it. The reading itself is the one every family whose ARN this service
+    /// mints shares ([`Self::issued_resource_id`], `crate::state::issued_resource_ids`).
     #[must_use]
     pub fn issued_automated_reasoning_policy_id(&self, policy_arn: &str) -> bool {
         let (base_arn, _) = automated_reasoning_policy_arn_parts(policy_arn);
@@ -152,8 +153,7 @@ impl ComAmazonawsBedrockAmazonbedrockcontrolplaneserviceState {
             base_arn,
             AUTOMATED_REASONING_POLICY_RESOURCE_TYPE,
         )
-        .and_then(minted_id_ordinal)
-        .is_some_and(|ordinal| ordinal <= self.minted_automated_reasoning_policies)
+        .is_some_and(|id| self.issued_resource_id(AUTOMATED_REASONING_POLICY_RESOURCE_TYPE, id))
     }
 
     /// The `ResourceNotFoundException` message an `AutomatedReasoningPolicyArn` that

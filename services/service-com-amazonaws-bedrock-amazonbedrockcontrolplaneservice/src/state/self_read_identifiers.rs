@@ -84,6 +84,12 @@ pub const AUTOMATED_REASONING_POLICY_ARN_PATTERN: &str = "^arn:aws(-[^:]+)?:bedr
 pub const MODEL_INVOCATION_JOB_IDENTIFIER_PATTERN: &str =
     "^((arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:model-invocation-job/)?[a-z0-9]{12})$";
 
+/// `CustomModelDeploymentIdentifier`'s `@pattern`, as the model declares it
+/// (`smithy_query(query="shape",shape="CustomModelDeploymentIdentifier")`): the
+/// `customModelDeploymentIdentifier` of a custom model deployment's read, delete and update.
+/// Admits the deployment's ARN and the bare `ModelDeploymentName` beside it.
+pub const CUSTOM_MODEL_DEPLOYMENT_IDENTIFIER_PATTERN: &str = "^(arn:aws(|-us-gov|-cn|-iso|-iso-b):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:custom-model-deployment/[a-z0-9]{12})|^([0-9a-zA-Z][_-]?){1,63}$";
+
 /// `TrustedAccessProgramIdentifier`'s `@pattern`, as the model declares it
 /// (`smithy_query(query="shape",shape="TrustedAccessProgramIdentifier")`): the
 /// `programIdentifier` of every trusted access program operation. Admits the program's own
@@ -329,6 +335,29 @@ pub const SELF_READ_IDENTIFIER_SHAPES: &[SelfReadIdentifier] = &[
         operations: &[],
         refused: RefusedValues::OutsideTheMembersForm,
     },
+    // `CustomModelDeploymentIdentifier`. The corpus records the READ and the DELETE of a
+    // custom model deployment answering the sentence their own handlers answer for an
+    // identifier they could not use ([`super::CUSTOM_MODEL_DEPLOYMENT_IDENTIFIER_INVALID`])
+    // for a `customModelDeploymentIdentifier` outside the member's own `@length` — so the
+    // layer that refuses such a value, the modelled walk ahead of the handler or the handler
+    // itself, does not change the words. The member admits the deployment's ARN beside the
+    // bare name, so what it covers is a value this service does not read as that ARN: a value
+    // spelled as the deployment's ARN whose id the member's form refused keeps the clause the
+    // model's own constraint words.
+    //
+    // Except for the REGION: the corpus records the read answering the region sentence for a
+    // value of ARN form naming a region this endpoint does not serve, whatever the member's
+    // form then made of the deployment id — the same two sentences the policy family's export
+    // answers, read the same way ([`super::arn_region_field_names_another_region`]).
+    SelfReadIdentifier {
+        pattern: CUSTOM_MODEL_DEPLOYMENT_IDENTIFIER_PATTERN,
+        resource_type: CUSTOM_MODEL_DEPLOYMENT_RESOURCE_TYPE,
+        sentence: CUSTOM_MODEL_DEPLOYMENT_IDENTIFIER_INVALID,
+        not_served: Some(ARN_INVALID_FOR_SERVICE_REGION),
+        reads_another_endpoint: Some(arn_region_field_names_another_region),
+        operations: &["GetCustomModelDeployment", "DeleteCustomModelDeployment"],
+        refused: RefusedValues::OutsideTheMembersForm,
+    },
     // `TrustedAccessProgramIdentifier`.
     SelfReadIdentifier {
         pattern: TRUSTED_ACCESS_PROGRAM_IDENTIFIER_PATTERN,
@@ -520,7 +549,7 @@ mod tests {
                 Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
-                "the export, for an ARN whose resource field is far past that extent",
+                "the export, for an ARN of another region whose resource field is far past it",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", &"a".repeat(2000)),
                 false,
@@ -541,6 +570,9 @@ mod tests {
                 Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
+                // The resource field's own spelling is not what the region is read off: this
+                // value places a resource in another region whether or not the type behind
+                // it carries an id.
                 "the export, for an ARN of another region naming the type with no policy id",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", ""),
