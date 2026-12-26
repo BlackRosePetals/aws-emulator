@@ -155,3 +155,46 @@ Code location for the fixer: the per-family catalog both parameter reads project
 5. For each: compare DescribeCacheParametersResult.Parameters[*].ParameterName / ParameterValue / Description / DataType / AllowedValues / IsModifiable / MinimumEngineVersion index by index against AWS's published catalog for that family. Today the index runs named per cause in the Evidence diverge.
 6. Note that the resolved issue 20261219T143700Z explicitly declined the node-type families and the per-row Parameters content that are still diverging; a fix must now close them rather than decline them again, including for the families (Causes 1-6) whose recorded value tables name only node types CreateCacheClusterMessage$CacheNodeType already documents.
 7. A fix must close all ten: re-replay every step listed in 3 (they are carried as this issue's issue_trace/issue_step and trace_ids) before submitting.
+
+## Resolution
+
+Three faults in the one per-family catalog both parameter reads project
+(`src/state/parameters.rs`) are fixed here, each of them visible in the recorded elements this
+issue quotes:
+
+- The per-node-type value table was NARROWED by the family's engine line: a node type family the
+  node-type catalogue gates on an engine release ("available only for Redis OSS engine version
+  5.0.6 onward and for Memcached engine version 1.5.16 onward" — M6g, R6g, T4g) was published by
+  no line below that release. The recorded element of cause 1 — `MinimumEngineVersion` 1.4.5, the
+  Memcached 1.4 line — carries `cache.m6g.16xlarge`, so that gate does not belong here: a
+  node-type-scoped value is the NODE's own published capacity, which no engine release changes,
+  and the gate governs which node types a cluster of an engine version may be CREATED on. Every
+  published family now reports one value per node type a new cluster can be created on, the same
+  list for every line.
+- Two published capacities were read off the ladder around them instead of the published figure:
+  the 12xlarge general-purpose size (reported 162424 mebibytes where the published Memcached
+  table and the recording carry 160900) and the Graviton 16xlarge size (215299 against 214577).
+  Both carry the published figure now, in every family and in each parameter that is a share of
+  it.
+- The `redis7` family selected its rows by "every minor of major 7" and so published two settings
+  the engine introduced in 7.2, a release that family's line never has: this service offers Redis
+  OSS 7.0 and 7.1 and every release from 7.2 on under Valkey. A family's line now ends at the
+  highest release the engine-version catalog offers for it, so the Redis OSS 7 family publishes
+  62 plain rows — the count the recording carries — and the Valkey families keep the 7.2
+  settings.
+
+Declined residuals, so they are not lost. Both are catalog CONTENT the replay withholds and no
+rule in the model or in this service produces, so closing them would mean writing one recording's
+literal strings into the table to fit it:
+
+- The recorded value tables carry node types this service publishes none of — `cache.c7gn.*`,
+  `cache.caspianr1g.*`, `cache.c8gn.*` and `cache.i8ge.*` (causes 7, 9 and 10). `CacheNodeType`'s
+  own catalogue in this service's model (`CreateCacheClusterMessage$CacheNodeType`) names M7g,
+  M6g, M5, M4, T4g, T3, T2, T1, M1, M3, C1, R7g, R6g, R5, R4, M2 and R3 and no others, and
+  states no capacity for any of them, so a row for one of those names would be an invented node
+  type family with an invented capacity per size.
+- The per-row columns of the plain `Parameters` list beyond the rows named above: the published
+  description, value set and default of the rows this crate has not transcribed yet, the one row
+  the Memcached list is still short of (29 rows against the recorded 30), and the published
+  command set of the command-rename row. The replay reports which INDEX differs and withholds
+  what it should say.
