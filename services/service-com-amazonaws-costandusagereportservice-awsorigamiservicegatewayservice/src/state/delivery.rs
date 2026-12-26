@@ -31,6 +31,13 @@
 //! and a delivery the clock had already made due is performed whether the client's next call
 //! reads the definition, replaces it or deletes it.
 //!
+//! NOR CAN A CLIENT THAT NEVER CALLS THIS SERVICE AGAIN DECIDE IT. The consumer of a report
+//! reads the DESTINATION BUCKET, so accepting a definition also records how this store hands
+//! over what its schedule owes, in the register the object store's own reads consult
+//! ([`super::owed_object_deliveries`]): a delivery the clock has made due is performed by the
+//! read that would otherwise answer without it, and the manifest's presence in the bucket is
+//! the clock's answer rather than a consequence of some call having been made here.
+//!
 //! WHAT A DELIVERY WRITES is the report's MANIFEST ([`manifest`]), into the destination
 //! bucket of the Amazon S3 service mounted on this same engine — an object that service's
 //! own `GetObject` then serves, so the delivery this service reports as having succeeded is
@@ -52,8 +59,8 @@ use ::std::time::{Duration, Instant, SystemTime};
 use crate::ops::types::ReportDefinition;
 
 use super::{
-    delivery_destination, report_timestamp, service_state, DeliveryDestination, ReportDelivery,
-    StoredReport,
+    delivery_destination, record_owed_deliveries, report_timestamp, service_state,
+    DeliveryDestination, ReportDelivery, StoredReport,
 };
 
 /// How long after the call that accepts a definition the next delivery of its report falls
@@ -109,12 +116,20 @@ fn next_due_after(now: Instant) -> Instant {
     now.checked_add(DELIVERY_INTERVAL).unwrap_or(now)
 }
 
-/// When the next delivery of a report whose definition is accepted NOW falls due.
+/// When the next delivery of a report whose definition is accepted NOW falls due — and the
+/// record, in the register the destination bucket's own reads consult, of how this store hands
+/// that delivery over ([`record_owed_deliveries`]).
 ///
 /// Read off the emulator's clock rather than the process clock, so a caller can hold the
 /// span open or cross it deliberately.
-pub fn delivery_falls_due<Eng: Send + Sync + 'static>(engine: &Eng) -> Instant {
-    next_due_after(::service_common::clock::now(engine))
+///
+/// This is the ONE place every door that accepts a definition goes through, and accepting a
+/// definition is the only thing that leaves this store owing a delivery, so the hand-over the
+/// consumer's read reaches it through is recorded here rather than once per door: the register
+/// cannot be left without a record by whichever door a client happens to call.
+pub fn delivery_falls_due<Eng: Send + Sync + 'static>(engine: &::std::sync::Arc<Eng>) -> Instant {
+    record_owed_deliveries(engine);
+    next_due_after(::service_common::clock::now(&**engine))
 }
 
 impl StoredReport {
