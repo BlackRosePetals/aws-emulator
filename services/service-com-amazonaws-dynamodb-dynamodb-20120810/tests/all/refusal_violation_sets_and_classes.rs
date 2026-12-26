@@ -35,7 +35,6 @@
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
-use crate::coral_value_rendering::attribute_value;
 use crate::emulator::{
     call, describe_when_active, emulator, error_code, error_type, message, ok, ACCOUNT, REGION,
 };
@@ -324,15 +323,15 @@ async fn a_cursor_that_states_a_mismatched_key_element_is_told_which_rule_turned
 /// gives a value of `WriteRequests`, itself `@length{min:1,max:25}`).
 const MAX_WRITE_REQUESTS: usize = 25;
 
-/// RULE 2: a per-table list outside that bound is refused by quoting the map at the member the
-/// bound belongs to.
+/// RULE 2: a per-table list PAST that bound is refused against that entry's own list, naming
+/// the path down to it and echoing nothing.
 #[tokio::test]
-async fn a_batch_write_list_past_its_bound_states_the_map_member_and_quotes_the_map() {
+async fn a_batch_write_list_past_its_bound_states_the_entry_and_echoes_nothing() {
     let router = seeded().await;
 
     // Each row: how many write requests the list carries, whether they are puts or deletes, and
-    // the key form the map holds the entry under — the clause quotes the map whichever form the
-    // key took and whatever the list holds.
+    // the key form the map holds the entry under — the clause names that entry whichever form
+    // the key took and whatever the list holds.
     let rows: [(&str, usize, bool); 4] = [
         ("one request past the bound, deletes", MAX_WRITE_REQUESTS + 1, false),
         ("one request past the bound, puts", MAX_WRITE_REQUESTS + 1, true),
@@ -356,34 +355,9 @@ async fn a_batch_write_list_past_its_bound_states_the_map_member_and_quotes_the_
             json!({"RequestItems": {PAIR: requests}}),
         )
         .await;
-        // The map as the clause quotes it: the one entry, its requests in the order the
-        // request listed them, each attribute value over the whole frame of the service's own
-        // attribute value object ([`crate::coral_value_rendering`]).
-        let rendered: Vec<String> = (0..count)
-            .map(|at| {
-                let key = format!(
-                    "{{pk={}, sk={}}}",
-                    attribute_value(&json!({"S": format!("k{at}")})),
-                    attribute_value(&json!({"N": at.to_string()}))
-                );
-                match puts {
-                    true => format!(
-                        "WriteRequest(putRequest=PutRequest(item={key}, \
-                         workloadProfileName=null), deleteRequest=null)"
-                    ),
-                    false => format!(
-                        "WriteRequest(putRequest=null, \
-                         deleteRequest=DeleteRequest(key={key}, workloadProfileName=null))"
-                    ),
-                }
-            })
-            .collect();
         let expected = format!(
-            "{ONE_CLAUSE}Value '{{{PAIR}=[{}]}}' at 'requestItems' failed to satisfy \
-             constraint: Map value must satisfy constraint: [Member must have length less \
-             than or equal to {MAX_WRITE_REQUESTS}, Member must have length greater than or \
-             equal to 1]",
-            rendered.join(", ")
+            "{ONE_CLAUSE}Value at 'RequestItems.{PAIR}.member' failed to satisfy constraint: \
+             Member must have length less than or equal to {MAX_WRITE_REQUESTS}"
         );
         assert_eq!(
             stated, expected,

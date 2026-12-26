@@ -20,11 +20,14 @@
 //!    `TableArn` named — while a fault only the criteria's own languages can find leaves a
 //!    missing table to be reported as the miss that operation models;
 //! 5. a constraint violation on the batched write's `RequestItems` map is refused in AWS's
-//!    constraint template — the counting envelope, `Value '`, the submitted map in the object
-//!    rendering of its write requests, `' at '`, the lowerCamel member path the request
-//!    validator builds for that member, `' failed to satisfy constraint: ` and the constraint
-//!    sentence — so a caller reads both the offending value and the member path out of the
-//!    message (`smithy_query(query="shape",
+//!    constraint template — the counting envelope, `Value `, the submitted map in the object
+//!    rendering of its write requests where the clause echoes a value at all, `at '`, the member
+//!    path the request validator builds, `' failed to satisfy constraint: ` and the constraint
+//!    sentence — so a caller reads the member path, and the offending value where there is one,
+//!    out of the message. WHICH path and whether a value is echoed follow the constraint: the
+//!    form the map's KEYS must take and the FLOOR on its values are stated at the map member
+//!    with the map quoted, while a value past the CEILING is stated at the path down to that
+//!    entry's own list and echoes nothing (`smithy_query(query="shape",
 //!    shape="com.amazonaws.dynamodb#BatchWriteItemRequestMap")` gives a key of `TableArn` and a
 //!    value of `WriteRequests`, `@length{min:1,max:25}`).
 //!
@@ -35,8 +38,9 @@
 //! carries it; for rule 2 the spelling refused and the write that carried it; for rule 3 the
 //! paged read and the two values; for rule 4 which half of which substitution table ran past the
 //! bound, and the defect classes on the other side of the line; for rule 5 which constraint of
-//! the map was broken (the form its keys must take, and either end of the bound on its values),
-//! how many requests each entry carries and whether a put or a delete carried the item.
+//! the map was broken (the form its keys must take, and either end of the bound on its values —
+//! which are stated at two different paths), how many requests each entry carries and whether a
+//! put or a delete carried the item.
 //!
 //! Every call goes over the wire through the same `MultiServiceRouter` the emulator's front doors
 //! use, and the table is waited for by POLLING the reader for the status the clock owes it.
@@ -480,45 +484,58 @@ async fn an_over_long_substitution_entry_is_refused_for_either_table() {
 /// names the shape).
 const MOST_WRITE_REQUESTS: usize = 25;
 
-/// The member path the request validator builds for the batched write's map, which every clause
-/// about that member names.
+/// The member path the request validator builds for the batched write's map, which the clauses
+/// about that member itself name.
 const REQUEST_ITEMS_PATH: &str = "requestItems";
+
+/// The member path the request validator builds down to the list ONE ENTRY of that map was
+/// given: the map as the model spells it on the wire, the key the caller wrote, and the segment
+/// that path names what a collection holds with.
+fn entry_member_path(table: &str) -> String {
+    format!("RequestItems.{table}.member")
+}
 
 #[tokio::test]
 async fn a_refused_request_items_map_is_quoted_at_its_member_path() {
     let router = seeded().await;
 
-    // Each row: the case, the map the request sends, and which constraint of the member it
-    // broke — the form its KEYS must take, or either end of the bound its VALUES declare. The
+    // Each row: the case, the map the request sends, and whether the clause the constraint it
+    // broke is stated in QUOTES the map — the form its KEYS must take and the FLOOR on its
+    // values do, a value past the CEILING is stated at that entry's own list instead. The
     // constraint sentence follows the constraint; the template around it does not.
     let put = |at: usize| json!({"PutRequest": {"Item": {"pk": {"S": format!("k{at}")}}}});
     let delete = |at: usize| json!({"DeleteRequest": {"Key": {"pk": {"S": format!("k{at}")}}}});
-    let rows: Vec<(&str, Value)> = vec![
+    let rows: Vec<(&str, Value, bool)> = vec![
         (
             "one entry one put past the maximum",
             json!({TABLE: (0..=MOST_WRITE_REQUESTS).map(put).collect::<Vec<Value>>()}),
+            false,
         ),
         (
             "one entry one delete past the maximum",
             json!({TABLE: (0..=MOST_WRITE_REQUESTS).map(delete).collect::<Vec<Value>>()}),
+            false,
         ),
         (
             "one entry past the maximum mixing puts and deletes",
             json!({TABLE: (0..=MOST_WRITE_REQUESTS)
                 .map(|at| if at % 2 == 0 { put(at) } else { delete(at) })
                 .collect::<Vec<Value>>()}),
+            false,
         ),
         (
             "one entry carrying no write at all",
             json!({TABLE: Vec::<Value>::new()}),
+            true,
         ),
         (
             "a key that names no table",
             json!({"ab": [put(0), delete(1)]}),
+            true,
         ),
     ];
 
-    for (case, request_items) in rows {
+    for (case, request_items, quotes_the_map) in rows {
         let (status, body) = call(
             &router,
             "BatchWriteItem",
@@ -531,6 +548,20 @@ async fn a_refused_request_items_map_is_quoted_at_its_member_path() {
             (400, "ValidationException"),
             "case {case:?}: expected the constraint refusal, got {status} with {body}"
         );
+        if !quotes_the_map {
+            // A value past the CEILING: the counting envelope, the path down to that entry's
+            // own list, the constraint sentence — and no value echoed at all.
+            let expected = format!(
+                "1 validation error detected: Value at '{}' failed to satisfy constraint: \
+                 Member must have length less than or equal to {MOST_WRITE_REQUESTS}",
+                entry_member_path(TABLE)
+            );
+            assert_eq!(
+                stated, expected,
+                "case {case:?}: expected {expected:?}, got {stated:?}"
+            );
+            continue;
+        }
         // The template: the counting envelope, the quoted value, the member path and the
         // constraint sentence, in that order.
         assert!(

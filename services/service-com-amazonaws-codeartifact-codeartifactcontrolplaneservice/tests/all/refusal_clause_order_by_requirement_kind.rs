@@ -8,17 +8,15 @@
 //! an input's clauses is decided by the KIND of requirement each clause states, never by the
 //! order the validating walk happened to evaluate the requirements in:
 //!
-//! 1. the requirement that says what the value IS — the one this service judges a package
-//!    group's identifier against, which the model cannot express — OPENS that input's clauses;
-//! 2. then the `@length` bound, whichever bound the value broke, because a bound MEASURES the
-//!    value;
-//! 3. then the `@pattern` expression, which is read over the value the bound measured;
-//! 4. and last this service's own restatement of a bound, which is behind the bound it
-//!    restates.
+//! 1. the `@length` bound OPENS that input's clauses, whichever bound the value broke, because
+//!    a bound MEASURES the value;
+//! 2. then the `@pattern` expression, which is read over the value the bound measured;
+//! 3. and last the requirements this service enforces itself — the ones it judges a package
+//!    group's identifier against, which the model cannot express, and its own restatement of a
+//!    bound — each behind the modelled clauses of that same input.
 //!
-//! So two inputs of one request can carry their clauses in opposite orders — a bound ahead of
-//! an expression at one and a service requirement ahead of a bound at the other — and neither
-//! order is the walk's.
+//! So the clause that follows an input's opening one is an expression at one input and a
+//! requirement of this service's at another, and neither order is the walk's.
 //!
 //! Every row drives a real `restJson1` request through the `MultiServiceRouter` the production
 //! emulator serves with, so what is pinned is the status, the error code and the `message` a
@@ -137,7 +135,7 @@ async fn run(router: &MultiServiceRouter, cases: &[Case]) {
     }
 }
 
-/// RULE 2 then 3: where one input breaks a `@length` bound and its `@pattern`, the BOUND clause
+/// RULE 1 then 2: where one input breaks a `@length` bound and its `@pattern`, the BOUND clause
 /// opens that input's clauses and the expression follows it.
 ///
 /// Rows differ along the operation and its method (GET, DELETE, POST), where the offending
@@ -238,17 +236,17 @@ async fn a_modelled_bound_opens_an_inputs_clauses_and_its_expression_follows() {
     run(&router, &cases).await;
 }
 
-/// RULE 1: the requirement this service judges a package group's identifier against says what
-/// the value IS, so it OPENS that input's clauses — ahead of the modelled bound that measures
-/// the value and ahead of the modelled expression read over it.
+/// RULE 3: the requirements this service judges a package group's identifier against are not
+/// modelled, so they are stated BEHIND the modelled clauses of that input — behind the bound
+/// that measures the value and behind the expression read over it.
 ///
 /// Rows differ along the operation and its method (GET, PUT), which requirement the value
 /// breaks (the leading separator and the format the path under it has to name), and which
 /// modelled requirements it breaks beside it (a `@length` floor, a `@pattern`, and both at
-/// once) — so the clause behind the opening one is a bound in one row and an expression in
+/// once) — so the clause ahead of this service's own is a bound in one row and an expression in
 /// another.
 #[tokio::test]
-async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
+async fn a_service_requirement_about_the_value_follows_an_inputs_modelled_clauses() {
     let router = emulator();
 
     // A value carrying a space: inside `PackageGroupPattern`'s length bounds, outside its
@@ -269,8 +267,8 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
             ),
             body: None,
             clauses: vec![
-                clause("/", "packageGroup", NAMES_NO_FORMAT),
                 clause("/", "packageGroup", &at_least(PACKAGE_GROUP_MIN)),
+                clause("/", "packageGroup", NAMES_NO_FORMAT),
             ],
         },
         Case {
@@ -280,8 +278,8 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
                 .to_string(),
             body: Some(json!({})),
             clauses: vec![
-                clause("x", "packageGroup", NOT_A_PATH),
                 clause("x", "packageGroup", &at_least(PACKAGE_GROUP_MIN)),
+                clause("x", "packageGroup", NOT_A_PATH),
             ],
         },
         Case {
@@ -295,12 +293,12 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
             ),
             body: Some(json!({})),
             clauses: vec![
-                clause(spaced_group, "packageGroup", NOT_A_PATH),
                 clause(
                     spaced_group,
                     "packageGroup",
                     &pattern_requirement(PACKAGE_GROUP_PATTERN),
                 ),
+                clause(spaced_group, "packageGroup", NOT_A_PATH),
             ],
         },
         Case {
@@ -315,7 +313,6 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
             ),
             body: None,
             clauses: vec![
-                clause(&control_group, "packageGroup", NOT_A_PATH),
                 clause(
                     &control_group,
                     "packageGroup",
@@ -326,6 +323,7 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
                     "packageGroup",
                     &pattern_requirement(PACKAGE_GROUP_PATTERN),
                 ),
+                clause(&control_group, "packageGroup", NOT_A_PATH),
             ],
         },
     ];
@@ -333,10 +331,11 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
     run(&router, &cases).await;
 }
 
-/// Both orders in ONE envelope: a request breaking a requirement of each kind at TWO inputs
-/// carries each input's clauses in that input's own order — the service requirement ahead of
-/// the bound at the package group, the bound ahead of the expression at the tag key — so
-/// neither order can be the order the validating walk reported the violations in.
+/// Both halves of the rule in ONE envelope: a request breaking a requirement of each kind at
+/// TWO inputs carries each input's clauses in that input's own order — the modelled bound ahead
+/// of this service's own requirement at the package group, and the bound ahead of the
+/// expression at the tag key — so neither order can be the order the validating walk reported
+/// the violations in.
 ///
 /// Asserted by the POSITION of each clause rather than on the whole message, because the order
 /// BETWEEN inputs is the walk's and is no part of this rule.
@@ -369,9 +368,10 @@ async fn each_input_keeps_its_own_clause_order_in_one_envelope() {
     // (the case, the clause that must come first, the clause that must follow it)
     let ordered: Vec<(&str, String, String)> = vec![
         (
-            "the package group states what the value is before the bound that measures it",
-            clause("/", "packageGroup", NAMES_NO_FORMAT),
+            "the package group states the bound that measures the value before the requirement \
+             this service enforces itself",
             clause("/", "packageGroup", &at_least(PACKAGE_GROUP_MIN)),
+            clause("/", "packageGroup", NAMES_NO_FORMAT),
         ),
         (
             "the tag key states the bound that measures it before the expression read over it",

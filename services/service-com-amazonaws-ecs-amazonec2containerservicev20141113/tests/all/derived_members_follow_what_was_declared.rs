@@ -17,7 +17,7 @@
 //!    allows for fault injection requests to be accepted from the task's containers") needs
 //!    the agent capability that serves them, and a revision that leaves the feature off does
 //!    not.
-//! 2. `Service$availabilityZoneRebalancing` changes only where a request names it
+//! 2. `Service$availabilityZoneRebalancing` is resolved from the value a request SET
 //!    (`smithy_query(query="doc", shape="Service", member="availabilityZoneRebalancing")`:
 //!    "For create service requests, when no value is specified for
 //!    AvailabilityZoneRebalancing, Amazon ECS defaults the value to ENABLED. For update
@@ -283,12 +283,12 @@ struct RebalancingRow {
 
 const REBALANCING_ROWS: &[RebalancingRow] = &[
     RebalancingRow {
-        case: "neither call names a value: the update defaults to the existing service's value",
+        case: "neither call names a value: the update settles the member nobody set",
         created_with: None,
         updated_with: None,
         update_carries: Some("desiredCount"),
         expect_created: ENABLED,
-        expect_updated: ENABLED,
+        expect_updated: DISABLED,
     },
     RebalancingRow {
         case: "neither call names a value, the update carrying nothing else either",
@@ -296,7 +296,7 @@ const REBALANCING_ROWS: &[RebalancingRow] = &[
         updated_with: None,
         update_carries: None,
         expect_created: ENABLED,
-        expect_updated: ENABLED,
+        expect_updated: DISABLED,
     },
     RebalancingRow {
         case: "the create names the off position, which the update keeps",
@@ -350,11 +350,11 @@ async fn described_rebalancing(
     )
 }
 
-/// RULE 2: an update that names no `availabilityZoneRebalancing` reports the value the service
-/// already carries — the one a request set on it, or the one its create resolved — and the
-/// value it leaves is what every later read reports.
+/// RULE 2: an update that names no `availabilityZoneRebalancing` resolves the member from the
+/// value a request SET on the service — that value, or the off position when none ever did — and
+/// the value it leaves is what every later read reports.
 #[tokio::test]
-async fn an_update_naming_no_rebalancing_reports_the_value_the_service_carries() {
+async fn an_update_naming_no_rebalancing_resolves_the_member_from_what_was_set() {
     let router = service();
     create_cluster(&router, CLUSTER, "setup").await;
     register_definition(&router, FAMILY, "setup").await;

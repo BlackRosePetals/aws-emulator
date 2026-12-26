@@ -1073,8 +1073,10 @@ struct DeliveryRow {
     /// The write that configures its delivery options after the create, or `None` for a row
     /// that writes none.
     written: Option<DeliveryWrite>,
-    /// Whether the set carries the delivery-options sub-resource once that setup is done,
-    /// which is what every read of it must report the member for.
+    /// Whether the set CONFIGURES delivery options of its own once that setup is done, which
+    /// is what every read of it must report the member for: a set that configures none —
+    /// whichever surface recorded it, and whether it carries the sub-resource or not —
+    /// overrides no delivery behaviour and is read back with no member at all.
     carries_before: bool,
     /// The TLS policy both reads must report inside it, each in its own API's spelling, or
     /// `None` for a set whose delivery options pin none.
@@ -1130,7 +1132,7 @@ fn delivery_rows() -> Vec<DeliveryRow> {
             created_on: Surface::V2,
             created_with: None,
             written: None,
-            carries_before: true,
+            carries_before: false,
             pinned: None,
         },
         DeliveryRow {
@@ -1139,7 +1141,7 @@ fn delivery_rows() -> Vec<DeliveryRow> {
             created_on: Surface::V2,
             created_with: Some(json!({})),
             written: None,
-            carries_before: true,
+            carries_before: false,
             pinned: None,
         },
         DeliveryRow {
@@ -1236,9 +1238,10 @@ async fn read_delivery_options(
     (got.get("DeliveryOptions").cloned(), described.text)
 }
 
-/// A configuration set's delivery options are a SUB-RESOURCE the set either carries or does
-/// not, and a read of the set reports the `DeliveryOptions` member exactly while it carries
-/// one.
+/// A configuration set's delivery options are a SUB-RESOURCE the set either CONFIGURES or does
+/// not, and a read of the set reports the `DeliveryOptions` member exactly while it configures
+/// one — a set that carries the structure while configuring nothing in it overrides no delivery
+/// behaviour, so neither read reports the member for it.
 ///
 /// `PutConfigurationSetDeliveryOptions` on the classic API takes the whole `DeliveryOptions`
 /// structure as an OPTIONAL member, so a put that states none states that the set has no
@@ -1279,7 +1282,7 @@ async fn a_classic_put_stating_no_delivery_options_removes_the_block_from_both_s
             None => {}
         }
 
-        // Before the clearing put: the member is reported exactly while the set carries the
+        // Before the clearing put: the member is reported exactly while the set configures the
         // sub-resource, and the policy inside it — where the row pinned one — is reported by
         // each API in its own spelling.
         let (reported, described) = read_delivery_options(&router, case, row.set).await;
