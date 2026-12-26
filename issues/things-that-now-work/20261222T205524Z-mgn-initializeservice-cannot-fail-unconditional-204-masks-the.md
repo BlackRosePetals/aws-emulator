@@ -67,3 +67,38 @@ Fixed vs variable parts of the message: "Failed to create SLR or instance profil
 3. Observe step task#1: POST /InitializeService against the mgn endpoint.
 4. The emulator answers HTTP 204, empty body, with neither x-amzn-errortype nor content-length. The recorded AWS response for the same step is HTTP 400 with x-amzn-errortype: ValidationException, a Content-Length for the error body, and a com.amazon.mgn#ValidationException body with reason OTHER and message "Failed to create SLR or instance profiles".
 5. After the fix, re-replay mgn-account-bootstrap#task#1 and confirm the 400 / ValidationException path (status, errortype header, Content-Length and body shape) is produced.
+
+## Resolution (Cause 1 of 1 declined for the replayed instance; what an attempt counts as established is tightened again)
+
+The handler defect this report describes is not in the tree. `InitializeService` ATTEMPTS the creation
+of the IAM resources an initialized account holds — this service's service-linked role and the two
+server instance profiles — in the IAM service that OWNS them, concludes from IAM's own read of its
+records, records the account only once IAM reports every one of them, and answers an attempt that
+could not establish them with the modelled `ValidationException`: HTTP 400, header
+`x-amzn-errortype: ValidationException`, a body carrying the `__type` discriminator and the modelled
+`reason`, and the sentence whose variable part names WHICH kind could not be created, framed with
+that body's own `content-length`. That framing is pinned end to end on a served socket by
+`tests/all/initialization_refusal_on_the_wire.rs`.
+
+Cause 1 is DECLINED for the REPLAYED instance. The recorded 400 is a fact about the recorded
+account's IAM state — that account and identity could not create those resources — while the replayed
+call presents the account's own published credential against an IAM store holding no obstruction, so
+IAM reports the service-linked role and both server profiles afterwards and the model's own success
+code for an initialization that completed is 204. The operation models no input member at all, so
+answering it with an unconditional refusal would fit this one recording rather than any rule.
+
+What this change tightens is what the attempt counts as ESTABLISHED. A role is a trust relationship
+plus the permissions it grants, and the read concluded "established" from a profile holding an
+assumable role of its own name whatever that role granted — so an account whose server role carried
+no permissions policy at all was answered 204 for servers that could call nothing. The role a server
+instance profile holds must now carry the AWS-managed policy AWS publishes for that server kind
+(`AWSApplicationMigration{Replication,Conversion}ServerPolicy`, resolved through IAM's own catalog),
+attaching it is one of the writes the initialization makes FOR the caller — so a caller whose
+policies do not allow `iam:AttachRolePolicy` establishes nothing — and the conclusion is IAM's own
+`ListAttachedRolePolicies` read.
+
+Tests: a new table in `src/state/account_initialization.rs` over the role names the published grant is
+resolved for, a new suite `tests/all/initialization_establishes_each_server_roles_grant.rs` reading the
+grant back through IAM over what the account already held (nothing, the profile without a grant, the
+profile under a policy of the account's own), and a new row in
+`tests/all/initialization_caller_permissions.rs` for a caller allowed every IAM write but that attach.
