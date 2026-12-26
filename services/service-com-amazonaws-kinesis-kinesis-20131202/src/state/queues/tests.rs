@@ -247,28 +247,48 @@ fn the_in_flight_span_a_receive_observes_is_the_shorter_of_the_two() {
     }
 }
 
-/// RULE: a visibility change is refused for the ENTRY when the span it asks for would take the
-/// record's total time in flight, counted from the delivery it is in flight for, past the longest
-/// one delivery may hold it; a record no delivery is outstanding for has its whole budget.
+/// RULE: the limit bounds the WHOLE invisibility of one flight rather than one request's
+/// extension, so a visibility change is refused for the ENTRY when the span it asks for, added to
+/// what the record's current flight has already spent of that budget, is past the limit — and what
+/// it has spent is the span from the instant the flight began to the later of now and the instant
+/// the record is due to become visible, so a receive that took the record for a long span has that
+/// span spent from the moment it was granted. A record no delivery is outstanding for has its
+/// whole budget.
 ///
-/// The rows differ along how long the record has been in flight and how much the entry asks for,
-/// at each side of the limit.
+/// The rows differ along what the rule generalises over: the span the delivery granted, how long
+/// ago it began, and how much the entry asks for, at each side of the limit.
 #[test]
 fn a_visibility_change_past_the_total_time_in_flight_is_refused_for_the_entry() {
     let delivered_at = anchor();
     let limit = u64::try_from(MAX_VISIBILITY_TIMEOUT_SECONDS).expect("the limit");
-    // (case, how long ago the delivery began, the span the entry asks for, whether it is beyond)
-    let rows: [(&str, u64, u64, bool); 6] = [
-        ("the whole limit at the delivery", 0, limit, false),
-        ("the whole limit a second later", 1, limit, true),
-        ("a second under the limit, a second later", 1, limit - 1, false),
-        ("a second under the limit, two seconds later", 2, limit - 1, true),
-        ("nothing asked for, long in flight", limit, 0, false),
-        ("one second asked for, at the limit", limit, 1, true),
+    // (case, the span the delivery granted, how long ago the delivery began, the span the entry
+    // asks for, whether it is beyond the limit)
+    let rows: [(&str, u64, u64, u64, bool); 12] = [
+        ("the whole limit at the delivery", 0, 0, limit, false),
+        ("the whole limit a second later", 1, 1, limit, true),
+        ("a second under the limit, a second later", 1, 1, limit - 1, false),
+        ("a second under the limit, two seconds later", 2, 2, limit - 1, true),
+        ("nothing asked for, long in flight", limit, limit, 0, false),
+        ("one second asked for, at the limit", limit, limit, 1, true),
+        // The span a receive granted is spent against the budget before it elapses: a record
+        // taken for a long span cannot then be hidden for the whole limit on top of it.
+        ("the whole limit under a granted span", 900, 0, limit, true),
+        ("what is left of a granted span", 900, 0, limit - 900, false),
+        (
+            "a second past what is left of a granted span",
+            900,
+            0,
+            limit - 899,
+            true,
+        ),
+        ("nothing asked for under a granted span", limit, 0, 0, false),
+        ("the whole limit under the shortest grant", 1, 0, limit, true),
+        // A grant that has run out counts the time it actually held the record.
+        ("a grant that ran out long ago", 1, limit, 1, true),
     ];
-    for (case, ago, asked, expected) in rows {
+    for (case, granted, ago, asked, expected) in rows {
         let now = delivered_at + Duration::from_secs(ago);
-        let mut tracked = delivery(1, now);
+        let mut tracked = delivery(1, delivered_at + Duration::from_secs(granted));
         tracked.delivered_at = Some(delivered_at);
         let actual = tracked.in_flight_total_beyond_the_limit(now, Duration::from_secs(asked));
         assert_eq!(
