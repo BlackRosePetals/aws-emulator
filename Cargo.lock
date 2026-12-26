@@ -16020,7 +16020,6 @@ dependencies = [
  "service-com-amazonaws-kms-trentservice",
  "service-com-amazonaws-secretsmanager-secretsmanager",
  "service-common",
- "sha2 0.10.9",
  "tokio",
  "tracing",
 ]
