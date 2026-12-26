@@ -42,8 +42,10 @@ pub(crate) const REGION: &str = "us-west-2";
 /// The one account id a generated emulator presents (`engine::EMULATOR_ACCOUNT_ID`).
 pub(crate) const ACCOUNT: &str = "000000000000";
 
-/// Longer than the job's settle span, so a read after this sleep observes the
-/// completion the clock has already made due.
+/// Longer than the half-second spans this service settles a vault's creation and a copy job
+/// after, so a read after this sleep observes the transition the clock has already made due.
+/// A BACKUP job's own span is wider than this, so a case that waits for one looks again until
+/// it is reported instead ([`completed_recovery_point`], [`settled_backup_job`]).
 ///
 /// A blocking sleep rather than `tokio::time::sleep`: the workspace's `tokio`
 /// dependency enables only `macros`, `rt` and `rt-multi-thread`, and the root
@@ -64,10 +66,10 @@ pub(crate) fn router() -> MultiServiceRouter {
 }
 
 /// The same router BESIDE the engine its stores live in, for a suite that has to observe a
-/// backup whose work is still OUTSTANDING ([`hold_backup_in_flight`]): this emulator performs
-/// the whole backup inside `StartBackupJob`, so a job it accepted has nothing left to do and
-/// every read reports it completed — a suite that needs the other case holds one open here
-/// rather than racing a wall-clock span.
+/// backup whose work is still OUTSTANDING for as long as the case needs
+/// ([`hold_backup_in_flight`]): a started backup settles a span after the start that accepted
+/// it, so a suite that must keep one in flight across several calls holds it open here rather
+/// than racing that span.
 pub(crate) fn router_with_engine() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
@@ -89,10 +91,10 @@ const HELD_IN_FLIGHT: Duration = Duration::from_secs(3_600);
 /// — the job in `CREATED` having transferred nothing, the recovery point it is writing in
 /// `CREATING` — with its completion due [`HELD_IN_FLIGHT`] from now.
 ///
-/// What this exists for: the completion of a backup this emulator accepted is due at the
-/// instant its capture finished, which is inside the `StartBackupJob` call, so a job with work
-/// outstanding is a state no wait can observe. A case about THAT state holds one open here, so
-/// it is observed deterministically instead of inside a wall-clock window.
+/// What this exists for: a started backup settles the span the emulator chose after the start,
+/// so a case that has to make SEVERAL calls while the backup is still being performed would be
+/// racing that span. It holds one open instead, so the state is observed deterministically
+/// however loaded the host is.
 pub(crate) fn hold_backup_in_flight(engine: &engine::InMemoryEngine, job_id: &str) -> SystemTime {
     use service_com_amazonaws_backup_cryocontrollerusermanager::state as backup;
 
@@ -410,6 +412,49 @@ pub(crate) async fn settled_backup_job(
             std::time::Instant::now() < deadline,
             "case {case:?}: expected the job to settle within {POLL_DEADLINE:?}, \
              got {described:?}"
+        );
+        std::thread::sleep(POLL_WAIT);
+    }
+}
+
+/// `RecoveryPointStatus` of a point whose backup has finished (model enum
+/// `RecoveryPointStatus`: `COMPLETED | PARTIAL | DELETING | EXPIRED | AVAILABLE | STOPPED |
+/// CREATING`).
+pub(crate) const RECOVERY_POINT_COMPLETED: &str = "COMPLETED";
+
+/// The recovery point `point_arn` of `vault` once the backup that writes it has finished, as
+/// `DescribeRecoveryPoint` reports it, looked for again until it does or until
+/// [`POLL_DEADLINE`] passes.
+///
+/// `StartBackupJob` answers a job whose backup is still being taken, so the point it wrote is
+/// `CREATING` until the completion the clock owes it falls due; a point whose backup is still
+/// running is not addressable yet, so an unsettled point is simply looked at again. The wait is
+/// on the CONDITION rather than on a span, for the reason given on [`POLL_DEADLINE`].
+///
+/// Shared with the sibling suites whose subject is what a client does with a FINISHED recovery
+/// point rather than with the backup that wrote it.
+pub(crate) async fn completed_recovery_point(
+    router: &MultiServiceRouter,
+    case: &str,
+    vault: &str,
+    point_arn: &str,
+) -> Value {
+    let deadline = std::time::Instant::now() + POLL_DEADLINE;
+    loop {
+        let (status, read) = call(
+            router,
+            "GET",
+            &format!("/backup-vaults/{vault}/recovery-points/{point_arn}"),
+            None,
+        )
+        .await;
+        if status == 200 && string_at(&read, "Status") == RECOVERY_POINT_COMPLETED {
+            return read;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "case {case:?}: expected the recovery point {point_arn} to complete within \
+             {POLL_DEADLINE:?}, got {status} {read:?}"
         );
         std::thread::sleep(POLL_WAIT);
     }
@@ -770,9 +815,9 @@ async fn resource_type_is_derived_from_the_protected_resource_arn() {
 /// `DescribeBackupJob`, and the `CREATED` -> `COMPLETED` transition the clock
 /// owes is materialised from the stored due instant.
 ///
-/// The backup this emulator performs is complete when the start answers, so the job with its
-/// work still outstanding is held open ([`hold_backup_in_flight`]) and then released, which is
-/// how BOTH sides of the transition are observed without racing a span.
+/// The backup is held in flight ([`hold_backup_in_flight`]) and then released, so BOTH sides
+/// of the transition are observed deterministically rather than inside the window the span
+/// leaves.
 #[tokio::test]
 async fn a_started_job_is_stored_and_settles_from_created_to_completed() {
     let (router, engine) = router_with_engine();

@@ -35,7 +35,8 @@ use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::vault_and_backup_job::{
-    call, create_vault, string_at, ACCOUNT, POLL_DEADLINE, POLL_WAIT, REGION,
+    call, completed_recovery_point, create_vault, string_at, ACCOUNT, POLL_DEADLINE, POLL_WAIT,
+    REGION,
 };
 
 /// The prefix Amazon EFS binds its operations under, and the lifecycle state it reports for a
@@ -165,7 +166,7 @@ async fn reported_file_system(router: &MultiServiceRouter, file_system_id: &str)
 }
 
 /// Start a backup of `resource_arn` into `vault`, with the recovery-point tags the case asks
-/// for, and answer the ARN of the point it wrote.
+/// for, and answer the ARN of the point it wrote once that backup has finished.
 async fn backed_up(
     router: &MultiServiceRouter,
     case: &str,
@@ -186,7 +187,11 @@ async fn backed_up(
         status, 200,
         "setup {case:?}: StartBackupJob must answer 200, got {status} {started:?}"
     );
-    string_at(&started, "RecoveryPointArn")
+    let point_arn = string_at(&started, "RecoveryPointArn");
+    // A backup settles the span after the start that accepted it, so the point it wrote is
+    // looked at again until AWS Backup reports it finished.
+    completed_recovery_point(router, case, vault, &point_arn).await;
+    point_arn
 }
 
 /// The restore job `restore_job_id` once AWS Backup reports it in a terminal status, looked at

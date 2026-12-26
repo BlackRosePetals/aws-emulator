@@ -584,11 +584,26 @@ pub const IDEMPOTENCY_TOKEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// the call still observes the transient state, and the due instant is stored on the
 /// job ([`BackupJob::settles_at`]) so no handler ever sleeps for it.
 ///
-/// A BACKUP job has no such span: the backup it performs is the capture
-/// `StartBackupJob` already took of the protected resource, so nothing of it is
-/// outstanding once that call answers and its completion is due at the instant it
-/// was taken (`crate::ops::start_backup_job`).
 pub const JOB_SETTLE_AFTER: Duration = Duration::from_millis(500);
+
+/// How long after the call that accepted it a BACKUP job settles out of the
+/// non-terminal state `StartBackupJob` answers in: `CREATED` -> `COMPLETED` for
+/// the job, and `CREATING` -> `COMPLETED` for the recovery point it writes
+/// ([`ComAmazonawsBackupCryocontrollerusermanagerState::settle_job`],
+/// [`ComAmazonawsBackupCryocontrollerusermanagerState::settle_recovery_points_in`]).
+///
+/// A CHOSEN span, not a documented one: AWS takes as long as copying the
+/// protected resource needs. It is deliberately non-zero because
+/// `StartBackupJob` answers a job that is NOT in a terminal state, so a caller
+/// that reads, stops or deletes straight after the start still observes that
+/// state and the refusals that go with it; and it is wider than the span the
+/// service that owns the protected resource takes to settle the artefact this
+/// backup's recovery point IS (`crate::state::ec2_recovery_point`), so a job
+/// this emulator reports COMPLETED never names an artefact that service still
+/// reports as pending. The due instant is stored on the job and on the point
+/// ([`BackupJob::settles_at`], [`RecoveryPoint::settles_at`]) so no handler
+/// ever sleeps for it.
+pub const BACKUP_JOB_SETTLE_AFTER: Duration = Duration::from_secs(3);
 
 /// How far back a backup-job listing reaches: "Returns a list of existing
 /// backup jobs for an authenticated account for the last 30 days. For a longer
