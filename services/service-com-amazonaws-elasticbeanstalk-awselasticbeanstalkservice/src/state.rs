@@ -4138,6 +4138,30 @@ impl ComAmazonawsElasticbeanstalkAwselasticbeanstalkserviceState {
         self.application_of(environment_id, Some(version_label.as_str()), generation)
     }
 
+    /// The application the environment `environment_id`'s instances RUN — what a
+    /// consumer that hands WORK to that environment gives the work to, rather than
+    /// what its deployment carried.
+    ///
+    /// Which is the release the environment reports deployed, and the SAMPLE
+    /// APPLICATION where it reports none: "Default: If not specified, Elastic
+    /// Beanstalk attempts to deploy the sample application"
+    /// (`CreateEnvironment$VersionLabel`), so an environment that named no version
+    /// runs that application on its instances rather than nothing at all — the
+    /// same default the address it publishes is answered through
+    /// ([`Self::serving_application`]). The process is that environment's own, so
+    /// an application nothing has started yet is started by the first work handed
+    /// to it, exactly as the first request to the address starts it.
+    ///
+    /// `None` for an environment whose version this service holds no readable
+    /// bundle for, and one that is not running at all — "Terminated: Environment
+    /// is not running", so it runs no application either.
+    pub fn running_application(&self, environment_id: &str) -> Option<DeployedApplication> {
+        let environment = self.environments.get(environment_id)?;
+        let version_label = environment.version_label.clone();
+        let generation = environment.app_process_generation;
+        self.application_of(environment_id, version_label.as_deref(), generation)
+    }
+
     /// The application ONE request to the environment's address is served by: the
     /// release the instance answering it runs, in the process that instance runs
     /// it as ([`Environment::served_release`]).
