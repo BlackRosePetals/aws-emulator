@@ -143,17 +143,16 @@ table of connectors and environments.
   to learn whether a connection of the type can be queried through a federated catalog,
   routed through a proxy of the caller's, or authorized by the service itself. The fourth
   states whether the connector retrieves the resources of its source — the entities reachable
-  through it: a LISTING's brief publishes it for every connection type it lists, and a READ of
-  one type publishes it where a REST configuration drives the connector (a type an account
-  registered, or one published as a REST integration) and not for a connector the catalog
-  catalogues itself. The recorded catalog carries exactly these four and no other flag, so
+  through it: BOTH reads publish it for every connection type they answer, a LISTING's brief
+  for every type it lists and a READ for the type it answers, from the one value the catalog
+  records for that type. The recorded catalog carries exactly these four and no other flag, so
   nothing else is declared here.
-- **Where they are filled**: `crate::state::reported_capabilities` for the three both reads
-  publish, from the values the catalog records for THAT type (its own row in
+- **Where they are filled**: `crate::state::reported_capabilities` for the three every such
+  document carries, from the values the catalog records for THAT type (its own row in
   `crate::state::CONNECTION_TYPE_CATALOG`, or the registration of a custom connector);
-  `crate::state::listed_capabilities` for the fourth on a listing's brief, from that same row;
-  and `crate::state::registered_connector_capabilities` for it on a read of a registered type —
-  see their own documentation.
+  `crate::state::listed_capabilities` for the fourth, from that same row, on a listing's brief
+  and on a read of one type alike — `crate::state::registered_connector_capabilities` is the
+  same filler named for a read of a REGISTERED type — see their own documentation.
 
 ## The publication of a connection type on a read of ONE type
 

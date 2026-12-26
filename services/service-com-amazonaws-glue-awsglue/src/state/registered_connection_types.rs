@@ -259,7 +259,17 @@ impl RegisteredConnectionTypeEntry {
             .iter()
             .map(String::as_str)
             .collect();
-        let mut descriptors = authentication_configuration(&types, CUSTOM_CONNECTION_FAMILY, None)?;
+        // A connector an account registered is reached by the REST configuration that
+        // registration declared, so the stored secret is published the way it is for every
+        // connector reached by a key of its own, and the client application the caller
+        // registered with the provider is named by the type's own name.
+        let mut descriptors = authentication_configuration(
+            &types,
+            CUSTOM_CONNECTION_FAMILY,
+            None,
+            &self.connection_type,
+            true,
+        )?;
         if let Some(basic) = configuration.basic_authentication_properties.as_ref() {
             descriptors.basic_authentication_properties =
                 Some(at_credential_phase(basic_descriptors(basic)));

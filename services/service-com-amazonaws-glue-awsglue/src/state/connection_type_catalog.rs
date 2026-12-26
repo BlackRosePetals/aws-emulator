@@ -177,13 +177,10 @@ pub struct CapabilityFlags {
 /// differently. Nothing here is computed FROM the lists: every value is the one its caller
 /// holds for that type, because the catalog publishes each of them per type.
 ///
-/// These THREE are the flags BOTH connection-type reads publish for a type, and no other is
-/// filled in here: the document is reference data a client branches on, so a flag the service
-/// does not publish on this surface is not written under a value of this emulator's own. The
-/// fourth flag the catalog records — whether the connector retrieves the resources of its source
-/// — is published by a LISTING's brief for every type it lists ([`listed_capabilities`]) and by a
-/// READ of one type only where a REST configuration drives the connector
-/// ([`registered_connector_capabilities`]).
+/// These THREE are the flags filled in here, and no other: the fourth flag the catalog records
+/// — whether the connector retrieves the resources of its source — is stated beside them by
+/// whichever read publishes it ([`listed_capabilities`]), because the value of that one is
+/// recorded per type as well.
 #[must_use]
 pub fn reported_capabilities(
     supported_authentication_types: Vec<String>,
@@ -203,15 +200,16 @@ pub fn reported_capabilities(
     }
 }
 
-/// The capability document a LISTING's brief publishes for one connection type: the flags both
-/// reads publish ([`reported_capabilities`]) and, beside them, whether the connector RETRIEVES
-/// the resources of its source — enumerates the entities reachable through it, rather than
-/// reading the one entity a job names.
+/// The capability document a connection-type read publishes for one type: the three flags every
+/// such document carries ([`reported_capabilities`]) and, beside them, whether the connector
+/// RETRIEVES the resources of its source — enumerates the entities reachable through it, rather
+/// than reading the one entity a job names.
 ///
-/// The listing publishes that capability for EVERY type it lists, with the value the catalog
-/// records for that type ([`ConnectionTypeEntry::supports_resource_retrieval`]): a brief is the
+/// Both reads publish that capability for EVERY type they answer, with the value the catalog
+/// records for that type ([`ConnectionTypeEntry::supports_resource_retrieval`]): it is the
 /// discovery document a client gates its connector choice on, so a capability left out of it
-/// would read false by omission. This service holds a route to no connector's resources, so the
+/// would read false by omission — and a read of one type cannot state less about that type than
+/// a listing of every type does. This service holds a route to no connector's resources, so the
 /// catalog records every type it serves as retrieving none.
 #[must_use]
 pub fn listed_capabilities(
@@ -226,13 +224,9 @@ pub fn listed_capabilities(
 /// connection type carries ([`reported_capabilities`]) and, beside them, whether the connector
 /// retrieves the resources of its source.
 ///
-/// A READ of one type reports that flag for a connector a REST CONFIGURATION drives, because a
-/// registration is what declares how the connector's entities are retrieved
-/// (`RegisterConnectionTypeRequest$RestConfiguration`, "HTTP request and response configuration,
-/// validation endpoint, and ENTITY configurations for REST based data source"): a read of a
-/// connector the service catalogues itself reports no such flag. This service holds a route to no
-/// connector's resources, so a connector that reports the flag reports it as retrieving none, for
-/// the same reason nothing is reported as supporting a proxy of the caller's.
+/// This service holds a route to no connector's resources, so such a connector reports the flag
+/// as retrieving none, for the same reason nothing is reported as supporting a proxy of the
+/// caller's.
 #[must_use]
 pub fn registered_connector_capabilities(capabilities: Capabilities) -> Capabilities {
     listed_capabilities(capabilities, false)
@@ -470,16 +464,12 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
     // that connector's own descriptors wherever it records any.
     let profile = connector_profile(connection_type);
     let summary = entry.summary();
-    let mut capabilities = summary.capabilities;
-    // Whether the connector RETRIEVES the resources of its source is reported by a READ of one
-    // type for a connector DRIVEN BY A REST CONFIGURATION, whose entity configurations are what
-    // state how its entities are reached: a REST integration this service publishes, and a type
-    // an account registered ([`registered_connector_capabilities`]). A read of a catalogued
-    // connector reports none, where the LISTING's brief publishes the catalog's record of it for
-    // every type ([`listed_capabilities`]).
-    if entry.rest_integration {
-        capabilities = listed_capabilities(capabilities, entry.supports_resource_retrieval);
-    }
+    // Whether the connector RETRIEVES the resources of its source is published for EVERY type
+    // this read answers, with the value the catalog records for that type — the same capability,
+    // from the same record, the LISTING's brief publishes for it ([`listed_capabilities`]), so
+    // the two reads of one type cannot disagree about it and neither leaves a client to read it
+    // false by omission.
+    let capabilities = listed_capabilities(summary.capabilities, entry.supports_resource_retrieval);
     // The options the catalog LISTS for this type, in the order it lists them: the family's
     // own, with the connector's stated over them. The order is what a compute environment's
     // configuration publishes the position of each option from
@@ -500,8 +490,13 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
     } else {
         family.compute_environment_configurations(&capabilities, &listed_options, profile)
     };
-    let mut authentication_configuration =
-        authentication_configuration(entry.authentication_types, family, profile);
+    let mut authentication_configuration = authentication_configuration(
+        entry.authentication_types,
+        family,
+        profile,
+        connection_type_display_name(entry.connection_type),
+        entry.rest_integration,
+    );
     // Such a connector's credentials are keyed by the key its provider issues the credential
     // under, which is published for the KIND of connector rather than per product, so a row
     // the catalog records no credential key of its own for publishes that key
@@ -1335,10 +1330,21 @@ pub fn takes_stored_credentials(authentication_types: &[&str]) -> bool {
 /// own authorization and token endpoints and the keys its credential map is keyed by are
 /// published per connector, so two connectors reached the same way are reached through their
 /// own providers rather than through one shared descriptor.
+///
+/// `connector` is the name the catalog publishes the connector under, which the descriptors of
+/// the client application the CALLER registered with that provider name: what such a
+/// descriptor states is the application the caller built with THAT provider
+/// ([`user_managed_client_id_description`]).
+///
+/// `reached_by_its_own_key` is whether the catalog publishes this connector as one reached by
+/// calling the provider's own API with the key that provider issues, which is what decides the
+/// label the stored secret is published under ([`secret_arn_property`]).
 pub fn authentication_configuration(
     authentication_types: &[&str],
     family: ConnectionFamily,
     profile: Option<&ConnectorProfile>,
+    connector: &str,
+    reached_by_its_own_key: bool,
 ) -> Option<AuthConfiguration> {
     if authentication_types.is_empty() {
         return None;
@@ -1377,10 +1383,14 @@ pub fn authentication_configuration(
 
     Some(AuthConfiguration {
         authentication_type: supplied_at_credential_phase(authentication_type),
-        secret_arn: takes_stored_credentials(authentication_types)
-            .then(|| secret_arn_property(profile.is_some_and(|profile| profile.secret_required))),
+        secret_arn: takes_stored_credentials(authentication_types).then(|| {
+            secret_arn_property(
+                profile.is_some_and(|profile| profile.secret_required),
+                reached_by_its_own_key,
+            )
+        }),
         o_auth2_properties: supports(AUTHENTICATION_TYPE_OAUTH2)
-            .then(|| at_credential_phase(oauth2_properties(profile))),
+            .then(|| at_credential_phase(oauth2_properties(profile, connector))),
         basic_authentication_properties: supports(AUTHENTICATION_TYPE_BASIC)
             .then(|| at_credential_phase(basic_authentication_properties(family, profile))),
         custom_authentication_properties: supports(AUTHENTICATION_TYPE_CUSTOM)
@@ -1399,18 +1409,31 @@ pub fn authentication_configuration(
 /// secret ([`ConnectorProfile::secret_required`]), which is recorded per connector: a type the
 /// catalog records nothing of the kind for publishes the secret as the alternative to carrying
 /// the credentials on the connection itself, which is what makes it optional.
-fn secret_arn_property(due_of_every_create: bool) -> Property {
+///
+/// `reached_by_its_own_key` is whether the connector is published as one reached by calling the
+/// provider's own API with the key that provider issues: the catalog publishes the secret of
+/// such a connector under the shorter of the two labels it records for this property
+/// ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]) and with the partitions that kind of connector's
+/// own form names ([`REST_CONNECTOR_SECRET_ARN_PATTERN`]).
+fn secret_arn_property(due_of_every_create: bool, reached_by_its_own_key: bool) -> Property {
     let stated = property(
         "SecretArn",
         SECRET_ARN_DESCRIPTION,
         due_of_every_create,
         PROPERTY_TYPE_USER_INPUT,
     );
-    let mut property = supplied_at_credential_phase(labelled(stated, SECRET_ARN_DISPLAY_NAME));
-    property.validations = Some(vec![regex_validation(
-        SECRET_ARN_PATTERN,
-        SECRET_ARN_VALIDATION_DESCRIPTION,
-    )]);
+    let label = if reached_by_its_own_key {
+        REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME
+    } else {
+        SECRET_ARN_DISPLAY_NAME
+    };
+    let mut property = supplied_at_credential_phase(labelled(stated, label));
+    let form = if reached_by_its_own_key {
+        REST_CONNECTOR_SECRET_ARN_PATTERN
+    } else {
+        SECRET_ARN_PATTERN
+    };
+    property.validations = Some(vec![regex_validation(form, ARN_VALIDATION_DESCRIPTION)]);
     ordered(property, SECRET_ARN_ORDER)
 }
 
@@ -1433,32 +1456,43 @@ pub fn regex_validation(pattern: &str, description: &str) -> Validation {
 const SECRET_ARN_DESCRIPTION: &str = "Choose a secret from AWS Secrets Manager. AWS secrets \
                                       eliminate hardcoding sensitive information.";
 
-/// The label of the `SecretArn` property: what the caller PICKS rather than the words of the
-/// key's own name — a secret of this cloud, the ARN of which is the form the value takes
-/// ([`SECRET_ARN_PATTERN`]). The label names the thing chosen, not the shape of its
-/// identifier, so it is shorter than the key and than the form.
-const SECRET_ARN_DISPLAY_NAME: &str = "AWS Secret";
+/// The label of the `SecretArn` property: what the caller PICKS — a secret of this cloud,
+/// addressed by its ARN, which is the form the value takes ([`SECRET_ARN_PATTERN`]) — as the
+/// catalog publishes it for a connector it catalogues itself.
+const SECRET_ARN_DISPLAY_NAME: &str = "AWS Secret Manager ARN";
+
+/// The label the catalog publishes the same property under for a connector reached by calling
+/// the provider's own API with the key that provider issues: the thing chosen, named without
+/// the shape of its identifier. The label is published per connector, so one of the two is the
+/// answer for a given type and neither is composed from the key's own words.
+const REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME: &str = "AWS Secret";
 
 /// The position the catalog presents the stored secret at within the authentication
 /// configuration: after the authentication type a connection is created with and the
 /// credentials that type calls for.
 const SECRET_ARN_ORDER: i32 = 3;
 
-/// What the validation of the ROLE a connection is reached as requires of the value: an IAM
-/// ARN, which is the form that property is written in ([`role_arn_property`]).
+/// What the validation of an ARN-valued property requires of the value: an IAM ARN, which is
+/// the form the catalog publishes for every ARN this document carries — the role a connection
+/// is reached as ([`role_arn_property`]) and the secret its credentials are held in
+/// ([`secret_arn_property`]) alike.
 const ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in IAM ARN format";
 
-/// What the validation of the stored SECRET requires of the value: the ARN of a Secrets
-/// Manager secret. Each ARN-valued property states the form of the resource IT names, so the
-/// secret and the role state different requirements ([`ARN_VALIDATION_DESCRIPTION`]).
-const SECRET_ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in SecretsManager ARN format";
-
-/// The pattern the catalog publishes for a `SecretArn`: the ARN of a Secrets Manager secret
-/// in any partition the catalog admits — the commercial one, China, GovCloud and the
-/// sovereign partition — whose region and account fields may be empty or stated, and whose
-/// resource field is the secret's name followed by whatever stage or version the caller
-/// addressed.
+/// The pattern the catalog publishes for the `SecretArn` of a connector it CATALOGUES: the ARN
+/// of a Secrets Manager secret in any partition that form names — the commercial one, China,
+/// GovCloud and the sovereign partition — whose region and account fields may be empty or
+/// stated, and whose resource field is the secret's name followed by whatever stage or version
+/// the caller addressed.
 const SECRET_ARN_PATTERN: &str = r"^(arn:(?:aws|aws-cn|aws-us-gov|aws-eusc):secretsmanager:[\w\d-]*:\d{0,12}:secret:[\w\d-]*\/?[\w\d-]*)(\/.*)?.*$";
+
+/// The pattern it publishes for the same property on a connector reached by calling the
+/// provider's own API with the key that provider issues: the same form over one partition more,
+/// the isolated one. RECORDED per kind, like the label is
+/// ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]) — the recorded answer for a connector the
+/// catalog publishes as a REST integration carries that partition and the short label, and the
+/// recorded answer for a connector the catalog catalogues itself carries neither — so neither
+/// form is composed from the other and a connector is published the one its own kind records.
+const REST_CONNECTOR_SECRET_ARN_PATTERN: &str = r"^(arn:(?:aws|aws-cn|aws-us-gov|aws-eusc|aws-iso-e):secretsmanager:[\w\d-]*:\d{0,12}:secret:[\w\d-]*\/?[\w\d-]*)(\/.*)?.*$";
 
 /// The pattern the catalog publishes for a role: the ARN of an IAM resource of the account, in
 /// the partitions that property's own form names — the four the secret's form names and the
@@ -1563,7 +1597,14 @@ fn compute_environment_description(environment: &str) -> &'static str {
 /// records one ([`ConnectorProfile::published_oauth2_properties`]), over the descriptor every
 /// connector authorized through an OAuth2 authorization server carries — the same rule the
 /// create properties and the script options already follow.
-fn oauth2_properties(profile: Option<&ConnectorProfile>) -> HashMap<String, Property> {
+///
+/// `connector` is the name the catalog publishes this connector under: the descriptors of the
+/// client application the CALLER registered name the provider the application was built with,
+/// which is this connector's own ([`user_managed_client_id_description`]).
+fn oauth2_properties(
+    profile: Option<&ConnectorProfile>,
+    connector: &str,
+) -> HashMap<String, Property> {
     // An address of the provider's own authorization server, as the connector publishes it.
     //
     // Where the connector's catalog publishes ONE address, the SERVICE is what supplies it: the
@@ -1714,16 +1755,19 @@ fn oauth2_properties(profile: Option<&ConnectorProfile>) -> HashMap<String, Prop
         // client application this service registered, so each states that pair of cases as
         // its condition rather than being reported required of every create.
         required_for_caller_managed_client_application(
-            optional_input(
-                "UserManagedClientApplicationClientId",
-                USER_MANAGED_CLIENT_ID_DESCRIPTION,
+            labelled(
+                optional_input(
+                    "UserManagedClientApplicationClientId",
+                    &user_managed_client_id_description(connector),
+                ),
+                USER_MANAGED_CLIENT_ID_DISPLAY_NAME,
             ),
             connector_grants[0],
         ),
         required_for_caller_managed_client_application(
             optional_secret(
                 "UserManagedClientApplicationClientSecret",
-                USER_MANAGED_CLIENT_SECRET_DESCRIPTION,
+                &user_managed_client_secret_description(connector),
             ),
             connector_grants[0],
         ),
@@ -1776,7 +1820,7 @@ fn oauth2_properties(profile: Option<&ConnectorProfile>) -> HashMap<String, Prop
             labelled(
                 secret_property(
                     "USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET",
-                    USER_MANAGED_CLIENT_SECRET_DESCRIPTION,
+                    &user_managed_client_secret_description(connector),
                 ),
                 USER_MANAGED_CLIENT_SECRET_DISPLAY_NAME,
             ),
@@ -1847,13 +1891,23 @@ const AUTHORIZATION_CODE_URL_DESCRIPTION: &str =
     "The URL of the provider's authorization server the user is sent to, to issue an \
      authorization code for the AUTHORIZATION_CODE grant.";
 
-/// See [`TOKEN_URL_DESCRIPTION`]; `OAuth2ClientApplication$UserManagedClientApplicationClientId`.
-const USER_MANAGED_CLIENT_ID_DESCRIPTION: &str =
-    "The client application clientID if the ClientAppType is USER_MANAGED.";
+/// What the client id of the client application the CALLER registered IS, as the catalog
+/// publishes the descriptor: the id of the application the caller built WITH THIS CONNECTOR's
+/// provider, so the sentence names that connector — a caller reading it is told which
+/// provider's connected app the value comes from and not which member of the model holds it.
+fn user_managed_client_id_description(connector: &str) -> String {
+    format!("Enter the clientId of your {connector} connected app.")
+}
 
-/// See [`TOKEN_URL_DESCRIPTION`]; `OAuth2Credentials$UserManagedClientApplicationClientSecret`.
-const USER_MANAGED_CLIENT_SECRET_DESCRIPTION: &str =
-    "The client application client secret if the client application is user managed.";
+/// What the credential of that same application is; see [`user_managed_client_id_description`].
+fn user_managed_client_secret_description(connector: &str) -> String {
+    format!("Enter the ClientSecret of your {connector} connected app.")
+}
+
+/// The label the catalog publishes the client id of the caller's own client application under:
+/// the member's words with the id of the application spelled as its provider spells it, which
+/// is not how a label composed from the key's words would render it ([`display_label`]).
+const USER_MANAGED_CLIENT_ID_DISPLAY_NAME: &str = "User Managed Client Application ClientId";
 
 /// The label the catalog publishes the caller's own client secret under, for the key a create
 /// states it under: what the value IS, shorter than the key spells it.
@@ -1873,24 +1927,24 @@ const AWS_MANAGED_CLIENT_ID_DESCRIPTION: &str =
 const USE_AWS_MANAGED_CLIENT_APPLICATION_DESCRIPTION: &str =
     "The client application type. For example, AWS_MANAGED or USER_MANAGED.";
 
-/// See [`TOKEN_URL_DESCRIPTION`]; `OAuth2Credentials$AccessToken`.
-const ACCESS_TOKEN_DESCRIPTION: &str =
-    "The access token used when the authentication type is OAuth2.";
+/// What the `ACCESS_TOKEN` property IS, as the catalog publishes the descriptor: the token
+/// itself, which is the whole of what the catalog states about it for a connector whose own
+/// entry records no account of its provider's token
+/// ([`ConnectorProfile::published_oauth2_properties`]).
+const ACCESS_TOKEN_DESCRIPTION: &str = "Access Token";
 
-/// See [`TOKEN_URL_DESCRIPTION`]; `OAuth2Credentials$RefreshToken`.
-const REFRESH_TOKEN_DESCRIPTION: &str =
-    "The refresh token used when the authentication type is OAuth2.";
+/// What the `REFRESH_TOKEN` property is; see [`ACCESS_TOKEN_DESCRIPTION`].
+const REFRESH_TOKEN_DESCRIPTION: &str = "Refresh Token";
 
 /// See [`TOKEN_URL_DESCRIPTION`]; `OAuth2Credentials$JwtToken`.
 const JWT_TOKEN_DESCRIPTION: &str =
     "The JSON Web Token (JWT) used when the authentication type is OAuth2.";
 
 /// What the `Prompt` property IS, as the catalog publishes the descriptor: what the
-/// provider's authorization server asks the user for when the user is sent to it, which the
+/// provider's authorization server shows the user when the user is sent to it, which the
 /// connector publishes and the caller reads.
 const PROMPT_DESCRIPTION: &str =
-    "The prompt the provider's authorization server shows the user when the user is sent to \
-     it to issue an authorization code.";
+    "Prompt provide helpful content to users where they\u{2019}re working.";
 
 /// What the scopes a CREATE states for the token are, as the catalog publishes the
 /// descriptor: the access the token is asked for, stated by the caller rather than read off
@@ -1903,12 +1957,16 @@ const OAUTH_SCOPES_DESCRIPTION: &str = "The OAuth2 scopes the access token is re
 /// under the label composed from its name ([`display_label`]).
 const OAUTH_SCOPES_CREATE_DISPLAY_NAME: &str = "OAuth2 Scopes";
 
-/// What the scopes of an OAuth2 connection ARE, as the catalog publishes the descriptor: the
-/// access the token is asked for, named the way the PROVIDER names it. The same account
-/// wherever the configuration reports the scopes — as the member of the OAuth2 structure and
-/// as the key a create states them under — because both name one value.
+/// What the scopes of an OAuth2 connection ARE, as the catalog publishes the descriptor: what
+/// a scope DOES — which protected resources the connected app may reach — and when the app is
+/// assigned them. The same account wherever the configuration reports the scopes — as the
+/// member of the OAuth2 structure and as the key a create states them under — because both name
+/// one value, and the connector's own account of them is published over it where its entry
+/// records one ([`ConnectorProfile::published_oauth2_properties`]).
 const SCOPE_DESCRIPTION: &str =
-    "The scopes the access token is requested with, as the provider names them.";
+    "Scopes further define the type of protected resources that the connected app can access. \
+     You assign scopes to a connected app when you build it, and they're included with the \
+     OAuth2 tokens during the authorization flow.";
 
 /// The basic-authentication configuration of a family that authenticates that way: the user
 /// name and the password a connection of it is created with, keyed by the values of the

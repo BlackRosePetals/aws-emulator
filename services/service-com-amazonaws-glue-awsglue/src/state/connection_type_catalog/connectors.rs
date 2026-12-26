@@ -176,6 +176,16 @@ impl PropertySpec {
         }
     }
 
+    /// A descriptor restating a member the shared configuration already publishes an account
+    /// of: what the catalog states the value IS stays the one account, and this descriptor adds
+    /// what the connector's own entry records BESIDE it — who supplies the value, whether a
+    /// create has to carry it, the form it takes, the position it is presented at. One account
+    /// per member, held once ([`ConnectorProfile::published_oauth2_properties`] is where it is
+    /// read from).
+    pub const fn restating(name: &'static str) -> Self {
+        Self::new(name, "")
+    }
+
     /// The same descriptor, of a value that has to be supplied.
     pub const fn required(mut self) -> Self {
         self.required = true;
@@ -393,6 +403,12 @@ pub struct ConnectorProfile {
     /// catalog publishes one: the engine's own default port, which is what makes the create's
     /// port a property it may leave unset.
     pub default_port: Option<&'static str>,
+    /// The members of its OAuth2 configuration whose REQUIREMENT this connector's own entry
+    /// records, over the one the shared descriptor carries: whether the caller's own connected
+    /// app has to be named at all is recorded per connector, because one provider issues an
+    /// application the connection cannot be authorized without and another authorizes a caller
+    /// that names none.
+    pub oauth2_requirements: &'static [(&'static str, bool)],
     /// What this connector publishes about the compute environments it supports, one row per
     /// environment the catalog records anything of its own for ([`EnvironmentProfile`]).
     pub environments: &'static [EnvironmentProfile],
@@ -415,6 +431,7 @@ const fn profile(connection_type: &'static str) -> ConnectorProfile {
         authorization_code_urls: &[],
         scope: None,
         default_port: None,
+        oauth2_requirements: &[],
         environments: &[],
     }
 }
@@ -467,6 +484,13 @@ impl ConnectorProfile {
     /// The same profile, publishing these descriptors of its OAuth2 configuration.
     const fn oauth2(mut self, properties: &'static [PropertySpec]) -> Self {
         self.oauth2_properties = properties;
+        self
+    }
+
+    /// The same profile, whose entry records these requirements of members of its OAuth2
+    /// configuration.
+    const fn requiring(mut self, properties: &'static [(&'static str, bool)]) -> Self {
+        self.oauth2_requirements = properties;
         self
     }
 
@@ -607,6 +631,12 @@ impl ConnectorProfile {
             let mut descriptor = spec.property(&documentation_url);
             if let Some(shared) = published.get(spec.name) {
                 descriptor.conditionally_required = shared.conditionally_required.clone();
+                // A descriptor restating a member the shared configuration already publishes an
+                // account of keeps that account ([`PropertySpec::restating`]): the catalog
+                // states what a value IS once, so the two cannot drift apart.
+                if spec.description.is_empty() {
+                    descriptor.description = shared.description.clone();
+                }
                 if descriptor.allowed_values.is_none() {
                     descriptor.allowed_values = shared.allowed_values.clone();
                 }
@@ -624,6 +654,14 @@ impl ConnectorProfile {
                 }
             }
             published.insert(spec.name.to_string(), descriptor);
+        }
+        // A member whose requirement this connector's entry records is published with THAT
+        // requirement, beside the case the shared descriptor states it in: whether a create has
+        // to state the caller's own connected app follows the provider and not the member.
+        for (member, required) in self.oauth2_requirements {
+            if let Some(descriptor) = published.get_mut(*member) {
+                descriptor.required = *required;
+            }
         }
         published
     }
@@ -1313,12 +1351,16 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .scoped_to(&[DATA_OPERATION_READ]),
             entity_name("Select the Pendo entity a job reads."),
         ]),
+    // The delivery platform whose API is called with the token the account issues, sent under
+    // the key that provider names its token header by — which is the key the connector defines
+    // and the one a create states the credential under.
     profile("CIRCLECI").credentials(&[PropertySpec::new(
-        "apiToken",
+        "Circle-Token",
         "Your CircleCI personal API token.",
     )
     .required()
-    .credential()]),
+    .credential()
+    .located_in(PROPERTY_LOCATION_HEADER)]),
     // The work-tracking platform reached either through its own authorization server or with a
     // PERSONAL ACCESS TOKEN the account issues, which is what that provider calls the
     // credential its connector defines the key of — and what its catalog publishes the custom
@@ -1333,24 +1375,32 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // document does ([`ENDPOINT_URL_PATTERN`]).
         .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION)
         .documented()])
-        .credentials(&[PropertySpec::new(
-            "patToken",
-            "Your Asana personal access token.",
-        )
-        .required()
-        .credential()
-        .labelled("PAT Token")])
+        .credentials(&[PropertySpec::new("patToken", "Your Asana PAT Token.")
+            .required()
+            .credential()
+            .labelled("PAT Token")])
         // The credential this connector defines is the personal access token the provider
         // issues, so the authentication type it stands for is published as that token's own.
         .describing_authentication(&[(AUTHENTICATION_TYPE_CUSTOM, "PAT Authentication")])
         .authorization_urls(&[described_value(
             "https://app.asana.com/-/oauth_authorize",
-            "Asana auth code URL.",
+            "Select an authentication code URL to access Asana instance.",
         )])
         .token_urls(&[described_value(
             "https://app.asana.com/-/oauth_token",
-            "Asana token URL.",
+            "Asana Production token URL.",
         )])
+        // Every create of such a connection WRITES the address of the provider's token
+        // endpoint, which the catalog publishes as the value to write and matches against the
+        // form that provider's own endpoint is written in — the account of the endpoint being
+        // the one this row already publishes with the address.
+        .oauth2(&[PropertySpec::restating("TokenUrl")
+            .required()
+            .supplied_at_connection_creation()
+            .matching(
+                ASANA_TOKEN_URL_PATTERN,
+                "Entry must be in valid Asana token url format",
+            )])
         .asking_for("default"),
     profile("BIGQUERY").credentials(&[PropertySpec::new(
         "credentials",
@@ -1839,7 +1889,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .asking_for(
             "openid,read_organizations,additional_info.projectedProductContext,\
              additional_info.job_function",
-        ),
+        )
+        // The provider issues the client application of the account itself, so a connection
+        // authorized through the caller's own application names that application's id on every
+        // create that uses it.
+        .requiring(&[("UserManagedClientApplicationClientId", true)]),
     profile("BLACKBAUD")
         .properties(&[PropertySpec::new(
             "SUBSCRIPTION_KEY",
@@ -1861,8 +1915,25 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )])
         .token_urls(&[described_value(
             "https://oauth2.sky.blackbaud.com/token",
-            "Blackbaud Raiser's Edge token URL.",
-        )]),
+            "Blackbaud's token URL.",
+        )])
+        // The address of the provider's token endpoint is written by every create of such a
+        // connection, matched against the form that endpoint is written in; and its
+        // authorization server asks the user to consent, which is the prompt the connector
+        // publishes.
+        .oauth2(&[
+            PropertySpec::restating("TokenUrl")
+                .required()
+                .supplied_at_connection_creation()
+                .matching(
+                    BLACKBAUD_TOKEN_URL_PATTERN,
+                    "Entry must be in a valid Blackbaud token URL format.",
+                ),
+            PropertySpec::new("Prompt", PROMPT_DESCRIPTION)
+                .published()
+                .supplied_at_authentication()
+                .defaulting_to("consent"),
+        ]),
     // The provider authorizes the client APPLICATION rather than a user, so the grant its
     // token is obtained by is the client-credentials one and the credentials that grant calls
     // for are the ones a create of such a connection states. Its own account of the OAUTH2
@@ -1937,6 +2008,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 )
                 .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
         ])
+        // The provider authorizes a caller that names no connected app of its own, so the
+        // credential of the caller's application is not due of a create that presents it.
+        .requiring(&[("USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET", false)])
         .asking_for("rest_webservices"),
     profile("PRODUCTBOARD")
         .credentials(&[PropertySpec::new(
@@ -2407,13 +2481,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 "The PEM-encoded private key of that warehouse user's key pair.",
             )
             .credential(),
-            PropertySpec::new(
-                "USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET",
-                USER_MANAGED_CLIENT_SECRET_DESCRIPTION,
-            )
-            .credential()
-            .labelled(USER_MANAGED_CLIENT_SECRET_DISPLAY_NAME)
-            .at_position(1),
+            // The credential of the client application the caller registered with THIS
+            // provider, restating the one account the configuration publishes of it
+            // ([`PropertySpec::restating`]) at the position this row presents it at.
+            PropertySpec::restating("USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET")
+                .credential()
+                .labelled(USER_MANAGED_CLIENT_SECRET_DISPLAY_NAME)
+                .at_position(1),
             PropertySpec::new("REFRESH_TOKEN", REFRESH_TOKEN_DESCRIPTION)
                 .credential()
                 .at_position(2),
@@ -2600,6 +2674,15 @@ const ADOBE_TOKEN_URL: &str = "https://ims-na1.adobelogin.com/ims/token/v3";
 /// The form that address is written in; see [`COMMERCE_CLOUD_TOKEN_URL_PATTERN`].
 const ADOBE_TOKEN_URL_PATTERN: &str =
     r"^https:\/\/ims-na1\.adobelogin\.com\/ims\/token\/v3$";
+
+/// The form the token endpoint of the work-tracking platform is written in; see
+/// [`COMMERCE_CLOUD_TOKEN_URL_PATTERN`].
+const ASANA_TOKEN_URL_PATTERN: &str = r"^https://app\.asana\.com/-/oauth_token$";
+
+/// The form the token endpoint of the fundraising platform is written in; see
+/// [`COMMERCE_CLOUD_TOKEN_URL_PATTERN`].
+const BLACKBAUD_TOKEN_URL_PATTERN: &str =
+    r"^https:\/\/oauth2\.sky\.blackbaud\.com\/token$";
 
 /// The key such a catalog's own credential map is keyed by: the bearer token its REST API is
 /// called with, which is the credential a connection of it carries where the caller holds a

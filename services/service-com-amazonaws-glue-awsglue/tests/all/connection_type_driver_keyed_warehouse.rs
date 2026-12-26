@@ -422,7 +422,7 @@ const STORED_CREDENTIAL_ROWS: &[StoredCredentialRow] = &[
 
 /// Rule 3: the secret is due of every create of a connector whose own catalog row records it
 /// and of no other, whichever credentials the type admits — and wherever it is published it is
-/// published with the form a Secrets Manager ARN is written in.
+/// published with the form an ARN of this cloud is written in.
 #[tokio::test]
 async fn the_secret_is_due_of_every_create_of_the_connector_whose_row_records_it() {
     let router = emulator();
@@ -441,8 +441,8 @@ async fn the_secret_is_due_of_every_create_of_the_connector_whose_row_records_it
         );
         assert_eq!(
             secret["Validations"][0]["Description"].as_str(),
-            Some("Entry must be in SecretsManager ARN format"),
-            "case {case:?}: the secret names a Secrets Manager secret, got {secret}"
+            Some("Entry must be in IAM ARN format"),
+            "case {case:?}: the secret states the form of an ARN of this cloud, got {secret}"
         );
     }
 

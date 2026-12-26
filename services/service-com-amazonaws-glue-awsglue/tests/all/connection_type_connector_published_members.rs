@@ -345,17 +345,18 @@ async fn the_published_authentication_types_are_the_connectors_own() {
     }
 }
 
-/// The partitions the published form of a stored secret's ARN admits, and the one it does not:
-/// the four the catalog names.
+/// The partitions the published form of a stored secret's ARN admits on a connector the
+/// catalog CATALOGUES: the four that form names, and two it does not.
 const SECRET_PARTITIONS: &[(&str, bool)] = &[
     ("aws", true),
     ("aws-cn", true),
     ("aws-us-gov", true),
     ("aws-eusc", true),
     ("aws-iso-e", false),
+    ("aws-not-a-partition", false),
 ];
 
-/// The stored secret is published with the form of a SECRETS MANAGER ARN — what that form
+/// The stored secret is published with the form of an ARN of this cloud — what that form
 /// requires, and the partitions it admits — for every connector that may hold its credentials
 /// in one, and the address of the provider's authorization server is due of every create that
 /// makes the authorization exchange.
@@ -369,9 +370,9 @@ async fn the_shared_credential_members_carry_the_published_wording_and_requireme
         let validation = &secret["Validations"][0];
         assert_eq!(
             validation.get("Description").and_then(Value::as_str),
-            Some("Entry must be in SecretsManager ARN format"),
-            "case {connection_type}: the stored secret states the form of a Secrets Manager \
-             ARN, got {secret}"
+            Some("Entry must be in IAM ARN format"),
+            "case {connection_type}: the stored secret states the form of an ARN of this cloud, \
+             got {secret}"
         );
         let patterns = string_list(validation, "Patterns");
         let pattern = Regex::new(&patterns[0]).unwrap_or_else(|error| {
