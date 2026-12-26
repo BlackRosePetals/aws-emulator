@@ -15,6 +15,34 @@ Issue-Commit: f77849ea209804cc5b2a37ef2dfa353a8fa1b725
 ## Operation
 DescribeTasks
 
+## Resolution
+Cause 1 FIXED. Cause 2 is NOT addressed by this change and carries none of this issue's replay
+keys — see below.
+
+Cause 1 — a container of a `LINUX` task now runs on a kernel that publishes the reading
+process's own status at `/proc/self/status` (`state/container_procfs.rs`), whose
+`CapInh`/`CapPrm`/`CapEff`/`CapBnd`/`CapAmb` rows carry the capability set that container holds
+as the hexadecimal masks `capabilities(7)` numbers — the default configuration a container
+runtime provides with the container's own `linuxParameters.capabilities.drop` removed and its
+`add` applied (`state/kernel_capabilities.rs::granted_capability_mask`). The file is published
+per SESSION, because `/proc/self` names the process doing the reading
+(`state/container_shell.rs::publish_process_status`). Beside it, a REDIRECTION written on a
+compound command is now opened around the whole of it — "the redirection shall apply to the
+whole compound command" — so the commands inside read the one stream it opened and write to the
+file it names, and `read` walks that stream one line at a time, answering a status greater than
+zero at its end (`state/container_shell/redirected_compounds.rs`). Those two together are what a
+program written as `while read -r key val; do …; done < /proc/self/status` needs: before this
+change the loop reached a form the session performed nothing of, so the container claimed no
+exit status at all and its task never went terminal.
+
+Cause 2 is NOT addressed: it carries none of this issue's replay keys, and the capability it
+asks for — a CloudFormation-declared ASG-backed `AWS::ECS::CapacityProvider` whose instances
+register as container instances and then take placements — is implemented and pinned by
+`core/router/tests/all/cfn_deployed_managed_scaling_provider_acquires_its_capacity.rs` and
+`core/router/tests/all/cloudformation_ec2_capacity_ecs_service_converges.rs`. Nothing refuses
+the recorded chain; it does not finish inside the check's 60 s process budget. The open issues
+the issue text names own that symptom.
+
 ## Description
 Two net-new root causes in the ECS data plane. Both are observed as a replayed check being killed at the harness's 60s budget while blocked on an ECS read that AWS settles in seconds-to-minutes; in each case the emulator never advances the resource to the state AWS reaches, so the scenario produces no verdict at all.
 
