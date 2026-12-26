@@ -4396,10 +4396,11 @@ pub struct ComAmazonawsCloudfrontCloudfront20200531State {
     /// created ONCE, by the first call that needs it, and every later tenant that names no
     /// connection group is routed through it.
     pub connection_groups: BTreeMap<String, StoredConnectionGroup>,
-    /// The listener each connection group's ROUTING ENDPOINT is served on, keyed by
-    /// connection group id: the address it published as its `RoutingEndpoint` and the handle
-    /// that keeps the port open ([`EdgeEndpoint`]). A group created on an engine that vends
-    /// no listeners has no entry, and dropping an entry (the delete) closes that port.
+    /// The listener each connection group's tenants are SERVED on, keyed by connection group
+    /// id: the `host:port` a viewer of one of its tenants reaches and the handle that keeps the
+    /// port open ([`EdgeEndpoint`]). It is not the group's `RoutingEndpoint`, which is the DNS
+    /// name a tenant's domain is pointed at. A group created on an engine that vends no
+    /// listeners has no entry, and dropping an entry (the delete) closes that port.
     pub connection_group_endpoints: BTreeMap<String, EdgeEndpoint>,
     /// Every origin access identity this emulator holds, keyed by its id. A `BTreeMap`
     /// for the same reason as `distributions`: one stable total order for a listing to
