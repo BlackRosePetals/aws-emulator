@@ -9,6 +9,46 @@ Issue-Commit: dba5b70597de77e326b5ce82b40ed79386210da6
 
 # cloudwatch__ecs__ssm: the CloudWatch latency-breach diagnosis lifecycle still reaches no verdict — the deploy/setup waits are unsatisfiable and the check is killed at its budget
 
+## Resolution (cause 1 of 1: the waits this key named are satisfied; the residual span is DECLINED as a per-run value)
+
+The hypothesis this report carries — "a CloudFormation-created AWS::CloudWatch::Alarm that
+DescribeAlarms does not return with its template configuration, and an ECS task whose container never
+executes so neither the log stream nor the live latency series ever exists" — does not hold in this
+checkout. Driven over one shared engine through the real operation of every owning service, the
+estate this lifecycle deploys settles and every state its waits block on is produced, measured from
+the CreateStack call:
+
+| leg the lifecycle waits on | when it holds |
+|---|---|
+| the stack reaches `CREATE_COMPLETE` and publishes every declared output | 0.82 s |
+| each declared alarm reads back member for member through `DescribeAlarms` | 0.82 s |
+| the service reports `runningCount == desiredCount == 1` | 1.33 s |
+| the container's first `awslogs` stream appears under the declared prefix | 1.33 s |
+| each backfilled window is readable and a second backfill of it ACCUMULATES | 3.41 s |
+| the newest window of the alarmed series stands over the threshold after the flag is written `degraded` | 1.5 s after the write |
+
+What remains is wall clock that the lifecycle's OWN declarations own. A window reports the fold of
+the observations stamped inside it, so the window a change of reading arrives in keeps the readings
+published before it: a window already holding a run of healthy readings cannot report the breaching
+side until a window opens whose own readings are on that side. The lifecycle crosses the threshold
+and comes back, so two such boundary waits stand in it, each bounded by the `Period` the estate's own
+declaration names. AWS pays the same two waits — which is why this scenario's own round deadline is
+600 s — and this report itself states that the 60 s figure is the harness budget and a per-run value.
+Compressing a `Period` a caller declared, or running a workload's frames faster than its own program
+asks, would make a correct answer wrong, so the residual is declined rather than implemented.
+
+The replay now reports this issue's key as `moved`: the bounded wait it names settles, and the unit's
+first divergence has moved to the next one, which is the key the still-open report
+`20261220T142835Z-cloudwatch-ecs-ssm-the-cloudwatch-latency-breach-diagnosis-cbe261.md` carries.
+
+What the resolution ADDS is the rule the residual rests on, pinned as a rule rather than as prose:
+`services/service-com-amazonaws-cloudwatch-graniteserviceversion20100801/tests/all/threshold_side_of_a_straddling_window.rs`
+asserts, over a table spanning the period a read lays its windows at, the storage resolution the
+series is stored at and the mixture a window holds, that a window reports the fold of the
+observations stamped inside it and no others — so the window a change arrives in stands on the side
+of the threshold that mixture puts it on, while the next window to open reports the new readings
+alone.
+
 > _Note: this issue was identified against the code base at commit `dba5b70597de77e326b5ce82b40ed79386210da6`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
