@@ -1653,6 +1653,12 @@ mod resource_workload_identities;
 /// read of that memory reports. Re-exported, so a handler names `crate::state::…` for it
 /// exactly as it did when the record lived in this file.
 mod memory_record;
+/// The customer managed key a memory's data is encrypted under: whether AWS KMS would let
+/// this service encrypt anything under it, and the grant the memory holds on that key.
+/// Re-exported, so a handler names `crate::state::…` for it exactly as it does for the
+/// memory record it is about.
+pub mod memory_encryption_key;
+pub use memory_encryption_key::MemoryKeyGrant;
 pub use memory_record::*;
 pub use gateway_target_record::*;
 pub use harness_default_model::*;
