@@ -30,6 +30,13 @@
 //!
 //! A destination written on any registry that is NEITHER is refused, which is the one class
 //! the service refuses here.
+//!
+//! The other question a stored map answers is the converse one: whether a task asking for a
+//! particular image is served one at all ([`ContainerImageSources::maps`]). An image of the
+//! account's own private registry is pulled from there; any other is pulled only where the map
+//! maps it — by the image itself, or by the upstream registry it is written on — and an image
+//! neither covers is one the workflow reports a diagnostic about
+//! ([`super::workflow_ingest`]) rather than one it silently fails to pull.
 
 use ::std::sync::LazyLock;
 
@@ -108,6 +115,108 @@ pub fn container_registry_map_rejection(
             )
         })
     })
+}
+
+/// Where the container images a workflow's tasks ask for are pulled from, as the request
+/// settled it: the container registry map it carried, and the addresses this emulator
+/// publishes this account's own private registries at
+/// ([`emulator_registry_authorities`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ContainerImageSources<'a> {
+    /// The map the create carried, or `None` for one that carried none.
+    pub map: Option<&'a ContainerRegistryMap>,
+    /// The addresses this emulator published this account's own private registries at.
+    pub registry_authorities: &'a [String],
+}
+
+impl ContainerImageSources<'_> {
+    /// Whether a task asking for `image` is served one: an image of the account's OWN private
+    /// registry, which is pulled from there and needs nothing mapped, or one the container
+    /// registry map maps.
+    ///
+    /// A map maps an image either way it states a mapping: by the image itself
+    /// (`ImageMapping$sourceImage`, "the URI of the source image in the upstream registry"),
+    /// or by the upstream REGISTRY the image is written on
+    /// (`RegistryMapping$upstreamRegistryUrl`, "The URI of the upstream registry"), narrowed
+    /// to the repositories under `upstreamRepositoryPrefix` where the mapping states one.
+    #[must_use]
+    pub fn maps(&self, image: &str) -> bool {
+        if is_private_ecr_image_uri(image, self.registry_authorities) {
+            return true;
+        }
+        let Some(map) = self.map else {
+            return false;
+        };
+        let mapped_by_image = map
+            .image_mappings
+            .iter()
+            .flatten()
+            .any(|mapping| mapping.source_image.as_deref() == Some(image));
+        if mapped_by_image {
+            return true;
+        }
+        let (registry, repository) = image_parts(image);
+        map.registry_mappings
+            .iter()
+            .flatten()
+            .any(|mapping| registry_mapping_covers(mapping, registry, repository))
+    }
+}
+
+/// Whether one upstream-registry mapping covers an image written on `registry` under
+/// `repository`.
+///
+/// The mapping is of a whole upstream registry, so it covers every repository of that registry
+/// unless it names an `upstreamRepositoryPrefix` — "The repository prefix of the corresponding
+/// repository in the upstream registry" — in which case it covers the repositories under that
+/// prefix. An image naming no registry at all is on none this mapping states.
+fn registry_mapping_covers(
+    mapping: &crate::ops::types::RegistryMapping,
+    registry: Option<&str>,
+    repository: &str,
+) -> bool {
+    let Some(registry) = registry else {
+        return false;
+    };
+    if !names_the_same_registry(&mapping.upstream_registry_url, registry) {
+        return false;
+    }
+    mapping
+        .upstream_repository_prefix
+        .as_deref()
+        .is_none_or(|prefix| repository.starts_with(prefix.trim_end_matches('/')))
+}
+
+/// Whether `upstream` — an upstream registry as a mapping writes it — names the registry
+/// `registry` an image is written on.
+///
+/// A registry URL may be written with the scheme a browser needs or with a trailing separator,
+/// neither of which is part of the host a client dials, and a host is compared without regard
+/// to case.
+fn names_the_same_registry(upstream: &str, registry: &str) -> bool {
+    let upstream = upstream
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    upstream.eq_ignore_ascii_case(registry)
+}
+
+/// How an image reference divides: the registry it is written on and the repository path under
+/// it, or no registry and the whole reference for one that names none.
+fn image_parts(image: &str) -> (Option<&str>, &str) {
+    match image.split_once('/') {
+        // A reference's first component addresses a registry only when it carries what a host
+        // carries — a dot or a port — or names the local one; otherwise it is the first
+        // component of the repository path, and the registry the reference is pulled from is
+        // left implicit.
+        Some((first, path))
+            if first.contains('.') || first.contains(':') || first == "localhost" =>
+        {
+            (Some(first), path)
+        }
+        _ => (None, image),
+    }
 }
 
 /// Whether `image` addresses an image in a PRIVATE Amazon ECR registry: a registry host whose

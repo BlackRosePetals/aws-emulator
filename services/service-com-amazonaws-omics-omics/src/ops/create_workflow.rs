@@ -345,9 +345,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // ECR registry") — a registry its labels name, or one this emulator published at the
         // address the destination carries — so a destination written on any other registry is
         // refused before a workflow exists.
+        let registry_authorities = crate::state::emulator_registry_authorities(&*self.engine);
         if let Some(why) = crate::state::container_registry_map_rejection(
             input.container_registry_map.as_ref(),
-            &crate::state::emulator_registry_authorities(&*self.engine),
+            &registry_authorities,
         ) {
             crate::state::audit(
                 Self::NAME,
@@ -374,11 +375,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // What reading that content established about the WORKFLOW: the entry point it is
         // entered at, the parameters its inputs take — which `parameterTemplate`'s own
         // documentation says the service parses out of the definition when the request
-        // carries none — and what the read found, as the record's `statusMessage`.
+        // carries none — and what the read found, as the record's `statusMessage`, including
+        // what it has to say about the images the definition's tasks ask to be run in.
         let reading = crate::state::read_definition(
             input.engine.as_deref(),
             &definition_content,
             input.main.as_deref(),
+            crate::state::ContainerImageSources {
+                map: input.container_registry_map.as_ref(),
+                registry_authorities: &registry_authorities,
+            },
         );
         let uuid = crate::state::fresh_uuid();
 
