@@ -1377,6 +1377,25 @@ pub fn no_such_bucket() -> String {
     )
 }
 
+/// The object store's OWN answer to a call it refused, as that store's SDK renders it: the
+/// sentence the store stated, followed by the diagnostic clause naming the store as the
+/// component, the status it answered with and the error code it named
+/// ([`with_diagnostic`]).
+///
+/// Worded by the SAME rule as the answer this service quotes for a bucket the store holds none of
+/// ([`no_such_bucket`]), and used wherever the store's answer is quoted as the reason a write
+/// could not be made ([`iceberg_metadata_not_written`]) — so a client matching on the `Error
+/// Code` fragment reads the classification the store itself gave, whatever it refused the call
+/// for.
+pub fn object_store_refusal(sentence: &str, status_code: u16, error_code: &str) -> String {
+    with_diagnostic(
+        sentence,
+        DIAGNOSTIC_SERVICE_OBJECT_STORE,
+        status_code,
+        error_code,
+    )
+}
+
 /// The object store's own sentence for a bucket it holds none of
 /// ([`no_such_bucket`]), as that store's `NoSuchBucket` states it.
 const NO_SUCH_BUCKET: &str = "The specified bucket does not exist";
