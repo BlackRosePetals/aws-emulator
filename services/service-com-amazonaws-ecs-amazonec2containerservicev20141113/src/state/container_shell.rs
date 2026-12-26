@@ -365,8 +365,11 @@ const EXIT_SUCCESS: i32 = 0;
 /// * never more than [`WAIT_CEILING_WORK_SPANS`] of a standalone task's work span, so a wait of
 ///   an hour cannot put a number in a request in charge of how long every client of this
 ///   emulator waits. A client whose own work is SERIALISED behind a handful of such containers
-///   — one per unit of a scarce resource — reaches all of their verdicts inside one budget of
-///   its own, which a ceiling of minutes apiece would spend on the first one or two. The cap is
+///   — one per unit of a scarce resource, one per turn of a queue that admits one at a time —
+///   reaches all of their verdicts inside one budget of its own, and it spends part of that
+///   budget WATCHING the first hold and part of it on the control plane of every link, so the
+///   cap is a fraction of the budget rather than the whole of it: a ceiling of a minute apiece
+///   would be spent on the first container alone. The cap is
 ///   still longer than the slowest launch verdict this service reaches
 ///   ([`super::image_pull::FAILED_IMAGE_FETCH_TIMEOUT`]), because a client that tells a placement
 ///   which cannot fetch its images from one which can reads the RUNNING leg only once the other
@@ -503,7 +506,7 @@ const WAIT_FLOOR_WORK_SPANS: u32 = 1;
 
 /// How many spans of a standalone task's work the longest wait may spend ([`wait_ceiling`]).
 ///
-/// TWELVE, which holds the longest wait between the two bounds it has to sit between.
+/// NINE, the fewest whole spans the LOWER of the two bounds it has to sit between allows.
 ///
 /// Below it is the OTHER bound of this emulator a waiting container is read beside. The slowest
 /// verdict a launch of this service reaches is the one a placement with no path to its registry
@@ -517,15 +520,19 @@ const WAIT_FLOOR_WORK_SPANS: u32 = 1;
 /// make in between: the waiting task's program would be given up on, its container reported exited
 /// and the task stopped as one whose essential container ended, at about the instant the other leg
 /// reached its own stop. Twice the verdict leaves the waiting container up for the whole of it and
-/// as long again for those reads, which the assertion below holds this constant to.
+/// as long again for those reads, which the assertion below holds this constant to — nine spans
+/// being the fewest whole spans that clear it.
 ///
 /// Above it is the client whose work is SERIALISED behind such containers: it pays this cap once
 /// per link and still has to reach the whole chain's last verdict inside a budget of its own, and
-/// a client that submits a workload and then polls for it allows that workload about a minute. Two
-/// links at this cap, with the control plane of each, fit inside that minute, where a cap of
-/// several more spans would spend the whole of it on the first link alone — however many seconds
-/// that link's program named.
-const WAIT_CEILING_WORK_SPANS: u32 = 12;
+/// a client that submits a workload and then polls for it allows that workload about a minute.
+/// That client spends part of the minute WATCHING the first hold over several reads of its own,
+/// part of it on the control plane of every link and part of it on its own round trips, so every
+/// span the cap carries above the bound below is budget the chain behind the first link does not
+/// get: a cap of a whole minute apiece was spent on that link alone, and each further span is one
+/// the last verdict of a capped pair arrives later by. So the cap sits ON the lower bound rather
+/// than anywhere above it.
+const WAIT_CEILING_WORK_SPANS: u32 = 9;
 
 /// The relation the cap above exists to keep: one wait of a long-lived program outlasts the
 /// slowest launch verdict this emulator makes a client wait out, with as much again for the

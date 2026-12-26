@@ -222,7 +222,14 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 /// the job's end is its CONTAINER's exit, floored at one span of this clock so `RUNNING` is
 /// observable, and a span at or above that one would leave every such job ending exactly where
 /// the task stops itself — indistinguishable from a job that waited the compute plane out.
-pub const JOB_PHASE_MILLIS: i64 = 2_000;
+///
+/// And it is held DOWN by the same client, because that client pays the span once per move of
+/// every resource its workload touches: the two creates of an estate, the ladder each job of
+/// that estate walks, the ladder of every job SERIALISED behind it, and the moves the teardown
+/// of the estate owes. A workload a client submits and then polls for is a dozen such moves, so
+/// a span of several seconds spends that client's whole budget on the control plane and leaves
+/// the work it submitted ungraded; a second is the gap between two of its reads and no more.
+pub const JOB_PHASE_MILLIS: i64 = 1_000;
 
 /// What this emulator will store for one caller, and the answer past it.
 ///
