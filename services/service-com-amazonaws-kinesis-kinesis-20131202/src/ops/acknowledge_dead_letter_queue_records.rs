@@ -245,16 +245,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                             receipt_handle: handle,
                         });
                     }
-                    // The sentences the acknowledgement batches state an unusable handle in, one
-                    // place for both of them
-                    // ([`crate::state::acknowledgement_entry_failure_message`]): a value the
-                    // addressed queue holds no record under, however it is written, and a handle
-                    // whose record this queue is still delivering on its receive path — which this
-                    // call leaves in flight under that same handle rather than discarding. The
-                    // entry reports the handle it carried beside the sentence.
+                    // The sentences EVERY batch of this record surface states an unusable handle
+                    // in, one place for all of them
+                    // ([`crate::state::record_entry_failure_message`]): a value the addressed queue
+                    // holds no record under, selected by how that value is written and by the
+                    // record path this operation addresses, and a handle whose record this queue is
+                    // still delivering on its receive path — which this call leaves in flight under
+                    // that same handle rather than discarding. The entry reports the handle it
+                    // carried beside the sentence.
                     failure => {
-                        let message =
-                            crate::state::acknowledgement_entry_failure_message(failure);
+                        let message = crate::state::record_entry_failure_message(
+                            failure,
+                            &handle,
+                            crate::state::QueueRecordPath::DeadLetter,
+                        );
                         failed.push(AcknowledgeDeadLetterQueueRecordsErrorEntry {
                             receipt_handle: handle,
                             error_code: crate::state::ENTRY_ERROR_CODE_INVALID_ARGUMENT

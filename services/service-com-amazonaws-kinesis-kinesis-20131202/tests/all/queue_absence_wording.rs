@@ -25,8 +25,8 @@
 //!   inside a 200 under `Failed`, with the `ErrorCode` of the four its own member documents that
 //!   is about the value the entry carried (`InvalidArgumentException`) and the sentence that
 //!   surface words the fault with — selected by how the value is WRITTEN and by which record path
-//!   the operation addresses, with the handle the entry carried reported beside the message in its
-//!   own member.
+//!   the operation addresses, the same way for every batch of the surface, with the handle the
+//!   entry carried reported beside the message in its own member.
 //!
 //! The rows differ along what the rules generalise over: which operation the request reached
 //! (every queue operation taking a `QueueARN`), HOW the queue fails to exist — never created,
@@ -88,15 +88,11 @@ fn written_as_a_handle_token(value: &str) -> bool {
 }
 
 /// The whole sentence the entry of `operation` carrying `value` is reported in, by the rule the
-/// surface states: the two ACKNOWLEDGEMENT batches word every handle the queue holds no record
-/// under in one fixed sentence, whatever the value looks like, while the visibility updates and the
-/// restore quote a value written as a token back and otherwise state the fixed sentence the record
-/// path that operation addresses words the fault with — the dead-letter operations are the four
-/// whose names say so.
+/// surface states: every batch of the surface — the two acknowledgements, the two visibility
+/// updates and the restore — quotes a value written as a token back and otherwise states the fixed
+/// sentence the record path that operation addresses words the fault with; the dead-letter
+/// operations are the four whose names say so.
 fn unissued_handle_message(operation: &str, value: &str) -> String {
-    if operation.starts_with("Acknowledge") {
-        return UNISSUED_HANDLE_MESSAGE.to_string();
-    }
     if written_as_a_handle_token(value) {
         return not_a_valid_handle_message(value);
     }
@@ -680,13 +676,12 @@ async fn a_receipt_handle_the_queue_never_issued_fails_its_entry_rather_than_the
                 "case {case}: expected {expected:?}, got {response}"
             );
             // The same requirement read the other way: the sentence names the value the entry
-            // presented exactly where the rule quotes it, and withholds it everywhere else — so an
-            // acknowledgement entry never carries it, whatever the value looks like.
+            // presented exactly where the rule quotes it, and withholds it everywhere else.
             assert_eq!(
                 expected.contains(handle.as_str()),
-                written_as_a_handle_token(&handle) && !operation.starts_with("Acknowledge"),
+                written_as_a_handle_token(&handle),
                 "case {case}: expected the rejected value quoted only where it is written as a \
-                 token and the operation quotes it, got {expected:?}"
+                 token, got {expected:?}"
             );
         }
     }
