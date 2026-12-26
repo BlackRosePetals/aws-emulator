@@ -680,6 +680,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             input.volume_configurations.as_deref().unwrap_or_default(),
         );
 
+        // "The discoveryName ... must be unique within the Cloud Map namespace": whether the
+        // names a configuration this update NAMES asks to publish are free is the Cloud Map
+        // namespace's own membership, read from that store here — before this service's store
+        // is locked, under the same lock order as the reads above
+        // ([`crate::state::taken_discovery_name_refusal`]). What it says is acted on once the
+        // cluster and the service have resolved, so this update is still refused for either of
+        // them not being there first.
+        let taken_discovery_name = crate::state::taken_discovery_name_refusal(
+            &*self.engine,
+            &region,
+            &cluster_name,
+            &name,
+            input.service_connect_configuration.as_ref(),
+        );
+
         // The capacity the account's Amazon EC2 instances owe their clusters, in place
         // before the scheduler looks for it ([`crate::state::settle_ec2_capacity`]) and with
         // NO guard of this store held, since it reads the Amazon EC2 store under that
@@ -764,6 +779,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         {
             return Err(UpdateServiceErrorModeled::ClientException(ClientException {
                 message: Some(message.to_string()),
+            })
+            .into());
+        }
+
+        // And the Cloud Map read taken before the lock, acted on now that both have: a
+        // configuration asking to publish a discovery name the namespace already holds a Cloud
+        // Map service under names a service Amazon ECS cannot create, so nothing of the update
+        // is written for it ([`crate::state::taken_discovery_name_refusal`]).
+        if let Some(message) = taken_discovery_name {
+            return Err(UpdateServiceErrorModeled::ClientException(ClientException {
+                message: Some(message),
             })
             .into());
         }
