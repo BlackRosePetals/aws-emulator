@@ -3652,9 +3652,12 @@ pub fn report_group_name_from_arn(arn: &str) -> Option<&str> {
 /// documents no format for the alias (the model types it only as `NonEmptyString`), so
 /// this emulator mints it as the first 16 bytes of the SHA-256 of the project's ARN,
 /// hex-encoded. It is therefore a function of the project alone — stable across reads,
-/// the same again when a project is re-published, and distinct for distinct projects —
-/// rather than a value that changes per run. The digest is SHA-256 (`sha2`), already a
-/// dependency of this crate.
+/// the same again whichever visibility the project is later given, and distinct for
+/// distinct projects — rather than a value that changes per run. The digest is SHA-256
+/// (`sha2`), already a dependency of this crate.
+///
+/// WHETHER a project has an alias at all is `UpdateProjectVisibility`'s to decide: a
+/// project is given one when its visibility is set, and keeps it from then on.
 pub fn public_project_alias(project_arn: &str) -> String {
     use ::sha2::Digest;
     ::hex::encode(&::sha2::Sha256::digest(project_arn.as_bytes())[..16])
