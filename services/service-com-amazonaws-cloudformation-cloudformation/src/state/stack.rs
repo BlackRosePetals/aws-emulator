@@ -726,6 +726,19 @@ impl StoredStack {
             .filter(|_| super::status_preserved_a_failure(&self.status))
     }
 
+    /// Whether a failed CREATE of this stack takes the stack ITSELF away, which is what its
+    /// request asked for when it named `DELETE` ("DELETE - if stack creation fails, delete the
+    /// stack", `CreateStackInput$OnFailure`).
+    ///
+    /// The one reader of that action, because a create can fail at any time — inside the call
+    /// that started it, or long after it answered, when a wait for an owning service runs out,
+    /// a resource withheld behind another one is refused, a success signal does not arrive or a
+    /// rollback trigger fires — and the action the request named is what it gets in every one of
+    /// those cases ([`Self::begin_failed_create_unwind`]).
+    pub fn deletes_itself_on_failure(&self) -> bool {
+        self.on_failure.as_deref() == Some(super::on_failure::DELETE)
+    }
+
     /// "Whether to disable rollback of the stack if the stack operation fails" as the REQUEST
     /// stated it, which is what `Stack$DisableRollback` reports.
     ///
@@ -3155,7 +3168,7 @@ impl StoredStack {
         if !creating {
             return None;
         }
-        self.begin_rollback(now, summary);
+        self.begin_failed_create_unwind(now, summary);
         Some(self.current_resources())
     }
 

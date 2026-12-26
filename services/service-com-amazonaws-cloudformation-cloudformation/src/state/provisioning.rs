@@ -1892,11 +1892,11 @@ pub async fn advance_stabilisations_in(
                     )
                 })
             };
-            // "ROLLBACK — Roll back the stack creation. This is the default": the resources
-            // the failed create had already made are removed again in the services that own
-            // them, exactly as `crate::ops::create_stack`'s own failure path removes them,
-            // and only a delete one of those services REFUSES changes the status the
-            // rollback settles into.
+            // The resources the failed create had already made are removed again in the
+            // services that own them, exactly as `crate::ops::create_stack`'s own failure
+            // path removes them, whichever unwind the create's `OnFailure` opened — and only
+            // a delete one of those services REFUSES changes the status that unwind settles
+            // into.
             let Some((resources, held, needs, policies)) = unwinding else {
                 continue;
             };
@@ -1926,20 +1926,18 @@ pub async fn advance_stabilisations_in(
             stack.schedule_resource_events(&deleted.transitions);
             stack.record_materialised_resources(deleted.resources);
             if let Some(failure) = deleted.failure {
-                // Reported once this teardown has asked about every resource it still can
-                // ([`super::StoredStack::hold_teardown_failure`]).
+                // In the failed status of the unwind in flight, which is the one the create's
+                // own `OnFailure` opened ([`super::failed_status_of`]) — and reported once
+                // this teardown has asked about every resource it still can.
+                let failed_status = super::failed_status_of(&stack.status);
                 if !stack.hold_teardown_failure(
                     &deleted.transitions,
                     &deleted.removing,
                     &deleted.refused,
-                    super::status::ROLLBACK_FAILED,
+                    failed_status,
                     &failure,
                 ) {
-                    stack.fail_transition(
-                        SystemTime::now(),
-                        super::status::ROLLBACK_FAILED,
-                        failure,
-                    );
+                    stack.fail_transition(SystemTime::now(), failed_status, failure);
                 }
             }
         }
@@ -2285,16 +2283,18 @@ async fn settle_expired_waits(
         stack.schedule_resource_events(&deleted.transitions);
         stack.record_materialised_resources(deleted.resources);
         if let Some(failure) = deleted.failure {
-            // Reported once this teardown has asked about every resource it still can
+            // In the failed status of the unwind in flight ([`super::failed_status_of`]), and
+            // reported once this teardown has asked about every resource it still can
             // ([`super::StoredStack::hold_teardown_failure`]).
+            let failed_status = super::failed_status_of(&stack.status);
             if !stack.hold_teardown_failure(
                 &deleted.transitions,
                 &deleted.removing,
                 &deleted.refused,
-                super::status::ROLLBACK_FAILED,
+                failed_status,
                 &failure,
             ) {
-                stack.fail_transition(SystemTime::now(), super::status::ROLLBACK_FAILED, failure);
+                stack.fail_transition(SystemTime::now(), failed_status, failure);
             }
         }
     }

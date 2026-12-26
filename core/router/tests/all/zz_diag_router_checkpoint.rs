@@ -8,8 +8,7 @@
 //! TLS port, carrying the `Host` of the emulator's own address and signed as an SDK signs it —
 //! and the form-wire, `X-Amz-Target` and Amazon SQS calls built on it. Its callers were the
 //! Elastic Beanstalk worker-tier leg on the started binary and the Auto Scaling checkpoint probe,
-//! both now husks themselves (`crate::zz_diag_eb_worker_ready`,
-//! `crate::zz_diag_started_checkpoint`), so nothing called these shapes any more.
+//! both retired, so nothing called these shapes any more.
 //!
 //! Who holds a started-binary call now: `crate::started_emulator`, which every suite that drives
 //! the built binary reaches it through.
