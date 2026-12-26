@@ -90,6 +90,8 @@ pub mod build_metrics;
 /// What a build's `PARAMETER_STORE` environment variable is worth inside the build: the
 /// parameter the build's own role reads before its first command runs.
 mod build_parameters;
+/// WHO waits out the span a build that is still being PROVISIONED takes.
+mod build_provisioning;
 /// WHEN a build leaves the queue, what it occupies while it runs, and what it reports
 /// while it is still running.
 mod build_queue;
@@ -174,6 +176,7 @@ pub use build_logs::*;
 pub use build_network_interface::*;
 pub use build_metrics::{publish_completed_builds, CompletedBuild};
 pub use build_parameters::*;
+pub use build_provisioning::*;
 pub use build_queue::*;
 pub use build_reports::*;
 pub use build_run::*;
@@ -217,12 +220,18 @@ pub const DEFAULT_BUILD_TIMEOUT_MINUTES: i32 = 60;
 /// Every build CodeBuild mints walks `SUBMITTED`, `QUEUED` and `PROVISIONING`
 /// before any command of any phase runs, so a build that has just been minted —
 /// by `StartBuild`, by `RetryBuild` or as one group of a batch — is still
-/// `IN_PROGRESS`, with `buildComplete` false, when its caller reads it next,
-/// whatever its own commands state they take. The span is CHOSEN (AWS documents no
-/// provisioning time: it depends on the environment the build is given) and it is
-/// deliberately not zero, so a caller acting straight after the start still
-/// observes the build in flight and the phase it sits in. The due instant is
-/// stored, never slept on.
+/// `IN_PROGRESS`, with `buildComplete` false, in the answer the minting call
+/// itself gives, whatever its own commands state they take. The span is CHOSEN
+/// (AWS documents no provisioning time: it depends on the environment the build is
+/// given) and it is deliberately not zero, so a caller ACTING on the build it just
+/// started — stopping it, counting what its project has in flight — still reaches a
+/// build that is running, because no call that writes ever waits for it.
+///
+/// The due instant is STORED, and who waits it out is the emulator and never the
+/// client: the report that would answer a build as still being provisioned waits out
+/// the remainder of that instant itself and then reports
+/// ([`build_provisioning::await_provisioned_builds`]), because a client has only the
+/// calls it makes to spend and not the wall-clock time between them.
 ///
 /// It is also how far apart the clock holds the LEVELS of a batch build
 /// ([`batch_group_settle_due_millis`]) and the span the batch itself takes after
