@@ -55,3 +55,36 @@ Cause 2 — service=kafka, CreateCluster, fixture kafka-rejected-provisioning-re
 2. Replay the wire fixture corpus (trace set simparity-wire-aws-v1).
 3. Cause 1: replay fixture kafka-provisioned-topic-admin-lifecycle and compare step task#8 (and task#12) — base64-decode DescribeTopic's `configs` and diff the JSON object's keys against the recorded response: the emulator's map carries `remote.log.copy.disable` / `remote.log.delete.on.disable` and is missing `max.decompressed.message.bytes` / `remote.log.msk.disable.policy`.
 4. Cause 2: replay fixture kafka-rejected-provisioning-requests step task#1 — POST /v1/clusters with a provisioned body naming a standard `kafka.*` instance type, the fixture's kafkaVersion and client subnets the account does not have. Expect 400 BadRequestException with invalidParameter `brokerNodeGroupInfo` and message "One or more of the specified client subnets don\u2019t exist."; the emulator answers 400 with invalidParameter `kafkaVersion` and its "Standard instance types are not supported for Kafka version ..." sentence.
+
+## Resolution
+
+Cause 2 is FIXED and replays clean on the current code base: a provisioned create resolves
+the placement its `BrokerNodeGroupInfo` names against the account's own network BEFORE the
+broker category's version offering is consulted, so a create naming subnets the account does
+not have is refused on `brokerNodeGroupInfo` with the service's subnet sentence whatever
+version it names. Both of this cause's keys —
+`kafka|CreateCluster|4xx->4xx|$.invalidParameter` and `kafka|CreateCluster|4xx->4xx|$.message`
+— replay clean, and the whole fixture `kafka-rejected-provisioning-requests` passes.
+
+Cause 1: the KEY SET this report names is fixed. The topic-configuration defaults table now
+holds the topic-level keys the broker software Amazon MSK runs defines — the keys of the
+Apache Kafka release it runs plus the one MSK adds for its own brokers beside them (the same
+tiered-storage disable policy its broker configuration exposes) — and no longer the two
+per-topic remote-log disablement switches a later Apache release defines, which MSK's one
+disable policy stands in for. Every reader of a topic's configuration is built from that one
+table, so `DescribeTopic` and the brokers' own `DescribeConfigs` for a topic changed together,
+and a suite (`tests/all/topic_configuration_key_set.rs`) pins the key set over topics that set
+nothing, that set entries in either submitted form, that set the MSK-added key itself and that
+set a key no table names.
+
+What is NOT closed is the DEFAULT VALUE of those two added keys.
+`kafka|DescribeTopic|2xx->2xx|$.configs` still diverges on them: neither Apache Kafka's
+published topic-level configuration nor Amazon MSK's documented broker configuration publishes
+a default for either key, and the replay harness withholds the recorded value from a fixer, so
+roughly thirty candidate pairs were built and replayed and every one still diverged. The values
+left in the table are DERIVED from the keys they stand in for rather than fitted to the
+recording: the disable policy keeps a topic's remote segments, which is what the two Apache
+switches it replaces mean at their own defaults, and the decompressed-batch ceiling is left
+unbounded at the largest value a record batch's 32-bit byte count carries, which is the
+behaviour a build without the key has. A later report that quotes those two defaults, or an AWS
+document that publishes them, closes the rest of this cause with a two-line table change.
