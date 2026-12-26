@@ -202,6 +202,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let now = ::std::time::SystemTime::now();
         let region = crate::state::request_region(ctx);
+
+        // "Use the RoutingConfig parameter to specify a second version": a key of that map is
+        // a published version NUMBER, and the request walk never checks a map's KEY against
+        // its key shape (see
+        // [`crate::state::additional_version_key_shape_refusal`]), so the shape is applied
+        // here — on the REQUEST and ahead of every lookup, because a key that is no version
+        // number names no second version whatever function the request addressed — and
+        // answered the way the framework's own constraint walk answers a value outside a
+        // shape.
+        if let Some(message) =
+            crate::state::additional_version_key_shape_refusal(input.routing_config.as_ref())
+        {
+            return Err(crate::scaffolded::Scaffolded::validation(message));
+        }
+
         let mut store = state.lock();
 
         // An alias belongs to the function and invokes the version `FunctionVersion`
@@ -318,17 +333,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
         for additional in additional_version_weights.keys() {
-            // The map's own key shape (`AdditionalVersion`, pattern `^[0-9]+$`) admits
-            // only a published version number, and the wire does not check a map KEY's
-            // pattern, so a key that is not one is refused here with the validation
-            // message that names the member and the constraint it failed.
-            if additional.is_empty() || !additional.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(invalid_parameter(format!(
-                    "1 validation error detected: Value '{additional}' at \
-                     'routingConfig.additionalVersionWeights' failed to satisfy constraint: Map \
-                     keys must satisfy regular expression pattern: ^[0-9]+$"
-                )));
-            }
             // Traffic is shifted between two SNAPSHOTS of the function, and the
             // unpublished version is not one: its code and configuration keep changing
             // under the weights.

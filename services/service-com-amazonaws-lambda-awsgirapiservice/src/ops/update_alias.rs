@@ -207,6 +207,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let now = ::std::time::SystemTime::now();
         let region = crate::state::request_region(ctx);
+
+        // A key of the routing map is a published version NUMBER, and the request walk never
+        // checks a map's KEY against its key shape, so the shape is applied here — on the
+        // REQUEST and ahead of every lookup, under the one rule `CreateAlias` applies it by
+        // ([`crate::state::additional_version_key_shape_refusal`]).
+        if let Some(message) =
+            crate::state::additional_version_key_shape_refusal(input.routing_config.as_ref())
+        {
+            return Err(crate::scaffolded::Scaffolded::validation(message));
+        }
+
         let mut store = state.lock();
 
         // An alias belongs to the FUNCTION rather than to one of its versions, so a
@@ -324,17 +335,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 ));
             }
             for additional in weights.keys() {
-                // The map's own key shape (`AdditionalVersion`, pattern `^[0-9]+$`)
-                // admits only a published version number, and the wire does not check a
-                // map KEY's pattern, so a key that is not one is refused here with the
-                // validation message naming the member and the constraint it failed.
-                if additional.is_empty() || !additional.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return Err(invalid_parameter(format!(
-                        "1 validation error detected: Value '{additional}' at \
-                         'routingConfig.additionalVersionWeights' failed to satisfy constraint: \
-                         Map keys must satisfy regular expression pattern: ^[0-9]+$"
-                    )));
-                }
                 if target_version == crate::state::VERSION_LATEST {
                     return Err(invalid_parameter(
                         crate::state::WEIGHTED_ALIAS_ON_UNPUBLISHED_MESSAGE.to_string(),

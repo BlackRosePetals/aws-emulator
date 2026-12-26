@@ -1436,6 +1436,89 @@ pub const EXECUTION_ROLE_PRINCIPAL: &str = "lambda.amazonaws.com";
 pub const ROLE_NOT_ASSUMABLE_MESSAGE: &str =
     "The role defined for the function cannot be assumed by Lambda.";
 
+/// The characters a function's execution `Role` may reach.
+///
+/// AWS publishes this bound for the member itself — the `Role` of `CreateFunction` and
+/// `UpdateFunctionConfiguration` is documented with a 1600-character maximum — which is
+/// NARROWER than the 10000 this model's snapshot carries for `RoleArn`
+/// (`smithy_query(query="operation", operation="CreateFunction")`). So the request walk's
+/// boundary validator lets a longer value through and the handler is the only place that can
+/// refuse it, exactly as it is for the documented 64-character bound on a bare `FunctionName`
+/// and for the published memory and timeout quotas ([`configuration_quota_refusal`]).
+pub const MAX_ROLE_ARN_LEN: usize = 1600;
+
+/// The refusal a `Role` past [`MAX_ROLE_ARN_LEN`] gets, or `None` for a value inside it.
+///
+/// A bound on the VALUE of a member, so it is stated the way the boundary walk states one — the
+/// envelope over the clause, quoting the value and naming the member and the bound — and
+/// answered through the channel that walk answers through (a 400 `ValidationException`,
+/// [`crate::scaffolded::Scaffolded::validation`]). It is a fact of the REQUEST, so every
+/// operation that takes a `Role` asks it before anything is looked up or written.
+#[must_use]
+pub fn role_arn_length_refusal(role_arn: &str) -> Option<String> {
+    (role_arn.chars().count() > MAX_ROLE_ARN_LEN).then(|| {
+        format!(
+            "1 validation error detected: Value '{role_arn}' at 'role' failed to satisfy \
+             constraint: Member must have length less than or equal to {MAX_ROLE_ARN_LEN}"
+        )
+    })
+}
+
+/// The characters an IAM ROLE NAME may reach: IAM's own documented maximum for the name of a
+/// role ("IAM and AWS STS quotas": a role name is at most 64 characters).
+const MAX_IAM_ROLE_NAME_LEN: usize = 64;
+
+/// The characters an IAM role's PATH may reach, from the same published quotas: a path is at
+/// most 512 characters, the slashes it is written with included — the leading one the ARN
+/// writes as the separator after the resource type among them.
+const MAX_IAM_ROLE_PATH_LEN: usize = 512;
+
+/// Whether `role_arn` names a role NO account can hold, so that there is nothing for this
+/// service to assume whoever provisioned what.
+///
+/// An execution role is routinely provisioned OUTSIDE the client that creates the function, so
+/// a role this emulator's IAM holds no record of is served rather than refused
+/// ([`execution_role_is_unassumable`] answers only for a role IAM HOLDS). That reading is about
+/// what this emulator KNOWS; it is not a reason to serve a value that names no role AT ALL: the
+/// name and the path inside an IAM role ARN are bounded by IAM's own published quotas
+/// ([`MAX_IAM_ROLE_NAME_LEN`], [`MAX_IAM_ROLE_PATH_LEN`]), so a longer one is a role no account
+/// could ever hold — out of band or otherwise — and a function cannot run as it.
+///
+/// The refusal is therefore the one every unassumable role gets
+/// ([`ROLE_NOT_ASSUMABLE_MESSAGE`]): a role that cannot exist cannot be assumed, and Lambda
+/// words that refusal from the fact that it could not assume the role rather than from why.
+///
+/// The question is asked of the VALUE alone, before anything is written, and is answered `false`
+/// for every value that is not an IAM role ARN at all: a value the member's own `@pattern`
+/// refuses is a clause of the request boundary's own refusal, not a role this judges. The value
+/// is read through the tree's ONE reading of an ARN (`service_common::arn::parse`), so the
+/// fields this splits are the fields every other reader of an ARN sees.
+#[must_use]
+pub fn names_no_holdable_role(role_arn: &str) -> bool {
+    let Some(arn) = ::service_common::arn::parse(role_arn) else {
+        return false;
+    };
+    if arn.vendor != IAM_ARN_NAMESPACE || arn.resource_type() != IAM_ROLE_RESOURCE_TYPE {
+        return false;
+    }
+    // `RoleArn`'s pattern writes the separating slash as optional (`role/?`), so what follows
+    // the resource type is the role's path and name — the path with the leading slash IAM
+    // counts as part of it, and the name after the last one.
+    let Some(after) = arn.resource.strip_prefix(IAM_ROLE_RESOURCE_TYPE) else {
+        return false;
+    };
+    let name = after.rsplit_once('/').map_or(after, |(_, name)| name);
+    let path = &after[..after.len() - name.len()];
+    name.chars().count() > MAX_IAM_ROLE_NAME_LEN || path.chars().count() > MAX_IAM_ROLE_PATH_LEN
+}
+
+/// The ARN vendor field of the service that holds a role, as
+/// [`service_common::arn::parse`] reads one.
+const IAM_ARN_NAMESPACE: &str = "iam";
+
+/// The resource TYPE an IAM role's ARN names, which the path and the name follow.
+const IAM_ROLE_RESOURCE_TYPE: &str = "role";
+
 /// Whether IAM ANSWERED that `role_arn` is a role it HOLDS and this service could not
 /// assume: this account's IAM holds a role under the name the ARN carries, and the trust
 /// policy that STORED role carries does not let [`EXECUTION_ROLE_PRINCIPAL`] assume it.
@@ -3683,6 +3766,46 @@ pub fn parse_layer_version_arn(value: &str) -> Option<LayerVersionReference> {
     }
 }
 
+/// The number of characters a layer's NAME may reach, wherever that name appears — the bare
+/// member, and the `layer:<name>` segment of an ARN that names one of its versions.
+///
+/// One bound, read off the model once: it is the `@length` maximum `LayerName` declares and
+/// the `{1,140}` each branch of the name member's own alternation splices in
+/// (`crate::service::published_patterns::PUBLISHED_LAYER_NAME_LENGTH`, which publishes it as the
+/// bound a clause states). `LayerVersionArn` writes its ARN's name run UNBOUNDED
+/// (`[a-zA-Z0-9-_]+`) under a 2048-character whole-value `@length`, so an ARN whose name segment
+/// is past this bound satisfies that member's own expression and still names no layer version
+/// there is: the name inside it is no layer name ([`invalid_layer_version_refusal`]).
+pub const MAX_LAYER_NAME_LEN: usize = 140;
+
+/// The refusal an ARN that names no layer VERSION gets: the fixed text and the ARN exactly as
+/// the request supplied it, because what the caller has to change is that value.
+///
+/// A parameter error rather than an absent resource: what is wrong is the value, not the store
+/// — the same reading every other malformed layer identifier of this service gets
+/// ([`layer_name_in`]'s `Invalid Layer name: <value>`), worded as the read BY ARN words it.
+#[must_use]
+pub fn invalid_layer_version_message(arn: &str) -> String {
+    format!("Invalid layer version {arn}")
+}
+
+/// The refusal a `LayerVersionArn` whose layer-NAME segment is past [`MAX_LAYER_NAME_LEN`]
+/// gets, or `None` for an ARN whose name is inside that bound.
+///
+/// A layer's name is bounded wherever it appears, so an ARN carrying a longer one names no
+/// layer version at all and is answered for the VALUE, before anything is looked up: a caller
+/// can then tell a mistyped ARN from a layer it has not published yet, which the not-found
+/// sentence cannot say.
+#[must_use]
+pub fn invalid_layer_version_refusal(arn: &str) -> Option<String> {
+    let named_past_the_bound = matches!(
+        parse_layer_version_arn(arn),
+        Some(LayerVersionReference::Published { ref name, .. })
+            if name.chars().count() > MAX_LAYER_NAME_LEN
+    );
+    named_past_the_bound.then(|| invalid_layer_version_message(arn))
+}
+
 /// The region this request's ARNs carry: the one the caller signed for, from the SigV4
 /// credential scope, falling back to [`DEFAULT_REGION`] for an unsigned request.
 #[must_use]
@@ -4720,6 +4843,19 @@ pub use resource_tags::*;
 mod tag_key_shape;
 pub use tag_key_shape::{
     is_shaped_tag_key, tag_key_shape_refusal, tag_map_key_shape_refusal, PROPAGATED_TAGS_MEMBER,
+};
+
+/// The machinery every map of this model with a constrained KEY shape is judged by, which no
+/// request boundary applies; see the module's own header.
+pub mod map_key_shape;
+
+/// The constraints the version KEY of a routing weight carries, which no request boundary
+/// applies either, and the refusal a request naming one outside them gets; see the module's own
+/// header.
+mod additional_version_key_shape;
+pub use additional_version_key_shape::{
+    additional_version_key_shape_refusal, is_shaped_additional_version,
+    ADDITIONAL_VERSION_WEIGHTS_MEMBER,
 };
 
 /// Which LOG FORMAT a function's level filters may be configured on; see the module's own
