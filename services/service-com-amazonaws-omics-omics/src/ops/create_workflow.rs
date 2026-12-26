@@ -342,11 +342,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Each image mapping's destination is where a task's image is actually pulled from,
         // and that must be an image of the account's own private registry
         // (`ImageMapping$destinationImage`, "the URI of the corresponding image in the private
-        // ECR registry"), so a destination written on any other registry is refused before a
-        // workflow exists.
-        if let Some(why) =
-            crate::state::container_registry_map_rejection(input.container_registry_map.as_ref())
-        {
+        // ECR registry") — a registry its labels name, or one this emulator published at the
+        // address the destination carries — so a destination written on any other registry is
+        // refused before a workflow exists.
+        if let Some(why) = crate::state::container_registry_map_rejection(
+            input.container_registry_map.as_ref(),
+            &crate::state::emulator_registry_authorities(&*self.engine),
+        ) {
             crate::state::audit(
                 Self::NAME,
                 ctx,

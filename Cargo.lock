@@ -21690,6 +21690,7 @@ dependencies = [
  "regex",
  "serde_json",
  "service-com-amazonaws-cloudwatchlogs-logs-20140328",
+ "service-com-amazonaws-ecr-amazonec2containerregistry-v20150921",
  "service-com-amazonaws-s3-amazons3",
  "service-common",
  "sha2 0.10.9",
