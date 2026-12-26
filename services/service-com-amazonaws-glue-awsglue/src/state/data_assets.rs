@@ -140,7 +140,11 @@ impl FormTypeEntry {
 /// (`smithy_query(query="shape",shape="FormTypeName")`: pattern `^[A-Z]\w*$`,
 /// `length 1..128`) — held here exactly as declared, because a refusal of this member
 /// quotes the expression the way the model spells it.
-const FORM_TYPE_NAME_PATTERN: &str = r"^[A-Z]\w*$";
+///
+/// `pub` because the refusal layer in front of this service states WHICH of its expressions are
+/// published that way and reads this one off here (`crate::service::PUBLISHED_AS_DECLARED`), so
+/// the expression has ONE home whichever layer states the clause.
+pub const FORM_TYPE_NAME_PATTERN: &str = r"^[A-Z]\w*$";
 
 /// See [`FORM_TYPE_NAME_PATTERN`].
 const FORM_TYPE_NAME_MAX_CHARS: i64 = 128;
