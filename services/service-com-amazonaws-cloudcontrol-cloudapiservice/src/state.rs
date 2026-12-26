@@ -2697,6 +2697,10 @@ const CREATE_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
         &["KeyName", "KeyType", "KeyFormat", "PublicKeyMaterial"],
     ),
     ("AWS::EC2::VPC", &["CidrBlock", "Ipv4IpamPoolId"]),
+    // The Data Catalog a database belongs to is part of where the database IS: every AWS Glue
+    // call on one addresses it by catalog and name together, so a patch that would move a
+    // database to another catalog asks for a different database.
+    ("AWS::Glue::Database", &["CatalogId"]),
     // A thing's NAME is its identity: "You can't change a thing's name after you create it"
     // (`iot:CreateThing$thingName`), so a patch that would change it asks for a different
     // thing.
