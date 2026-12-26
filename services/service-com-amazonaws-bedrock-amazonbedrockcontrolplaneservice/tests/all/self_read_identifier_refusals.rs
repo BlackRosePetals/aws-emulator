@@ -241,8 +241,9 @@ fn cases() -> Vec<Case> {
         },
         Case {
             // The same class of value as the first row, spelled as a policy ARN of ANOTHER
-            // REGION: past the member's length it is still a value no policy ARN could be, so
-            // it is the identifier sentence and not the region one.
+            // REGION: the region FIELD places what the value names at an endpoint this one
+            // does not serve however wide the resource field behind it is, so it is the region
+            // sentence and not the identifier one.
             case: "a policy ARN of another region past its member's length, exported",
             method: "GET",
             path: format!(
@@ -250,12 +251,12 @@ fn cases() -> Vec<Case> {
                 label(&elsewhere_policy_arn(POLICY_ARN_MAX_LENGTH + 1))
             ),
             body: None,
-            expect: Expect::Sentence(PROVIDED_ARN_INVALID),
+            expect: Expect::Sentence(POLICY_ARN_NOT_SERVED),
         },
         Case {
-            // The same ARN INSIDE the member's length: its resource field still carries more
-            // than the id and version a policy ARN spells there, so there is no policy of any
-            // region it could name and the identifier sentence answers it.
+            // The same ARN INSIDE the member's length: its resource field carries more than
+            // the id and version a policy ARN spells there, and its region field still names
+            // the endpoint that would serve it, so the region sentence answers it too.
             case: "a policy ARN of another region whose resource field is past its extent",
             method: "GET",
             path: format!(
@@ -263,7 +264,7 @@ fn cases() -> Vec<Case> {
                 label(&elsewhere_policy_arn(POLICY_ARN_MAX_LENGTH))
             ),
             body: None,
-            expect: Expect::Sentence(PROVIDED_ARN_INVALID),
+            expect: Expect::Sentence(POLICY_ARN_NOT_SERVED),
         },
         Case {
             // RECORDED: a policy ARN of another region whose policy id is one character wider

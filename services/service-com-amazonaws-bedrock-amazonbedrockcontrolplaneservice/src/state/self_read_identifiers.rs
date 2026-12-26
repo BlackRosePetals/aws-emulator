@@ -41,13 +41,14 @@
 //!
 //! WHICH of a family's sentences a covered value draws follows from the ARN's own FIELDS and
 //! not from the clause the member's expression broke ([`SelfReadIdentifier::sentence_for`]): a
-//! value the member's LENGTH admits that is the family's ARN naming a region this endpoint does
-//! not serve was read and will not be served, which a family whose region this service reads
-//! words its own way ([`SelfReadIdentifier::not_served`]), while every other covered value —
-//! one past that length among them, which no identifier of that length could be — is an
-//! identifier this service could not read. Recorded too: the export of a policy version answers
-//! the region sentence for a policy ARN of another region its expression refuses, and the
-//! sentence for an unreadable ARN for a value past the member's length.
+//! value whose REGION FIELD names a region this endpoint does not serve is placed at another
+//! endpoint and will not be served here, which a family whose region this service reads words
+//! its own way ([`SelfReadIdentifier::not_served`]), while every other covered value — one
+//! carrying no region field to disagree with among them — is an identifier this service could
+//! not read. Recorded too: the export of a policy version answers the region sentence for a
+//! policy ARN of another region whatever its expression then makes of the service namespace,
+//! the policy id or the version behind that field, and the sentence for an unreadable ARN for
+//! a value naming this endpoint's own region that it could not read.
 //!
 //! WHICH OPERATIONS answer an entry's sentence is recorded too
 //! ([`SelfReadIdentifier::operations`]): Amazon Bedrock's control plane answers one endpoint
@@ -277,13 +278,13 @@ pub const SELF_READ_IDENTIFIER_SHAPES: &[SelfReadIdentifier] = &[
     // one past the member's own length, one whose addressing fields are not a policy's, and one
     // whose resource field carries something other than a version where the version of a cut
     // version belongs — is an identifier it could not use ([`super::PROVIDED_ARN_INVALID`]). A
-    // value it READ as a policy revision of another REGION is one it will not serve, which is
+    // value whose REGION FIELD names another region is one it will not serve, which is
     // the region sentence ([`ARN_INVALID_FOR_SERVICE_REGION`]) — the same answer the export
     // gives a well-formed ARN of another region ahead of its lookup
     // (`crate::ops::export_automated_reasoning_policy_version`) and an ARN of a partition this
     // endpoint does not serve draws one layer earlier (`crate::service`), because being placed
-    // at another endpoint is one answer however the member's expression rules on the policy id
-    // that ARN carries.
+    // at another endpoint is one answer however the member's expression rules on the service
+    // namespace, the policy id or the version that ARN carries.
     //
     // ONLY that operation: the corpus records the read of a policy, the listing of its build
     // workflows, the listing of its test cases and the delete of one answering the modelled
@@ -472,7 +473,7 @@ mod tests {
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", &"a".repeat(2048)),
                 true,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN of another region naming a policy",
@@ -486,7 +487,7 @@ mod tests {
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("ap-southeast-2", &"a".repeat(4096)),
                 true,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN of another region carrying a version that is not one",
@@ -523,37 +524,38 @@ mod tests {
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", &"a".repeat(2000)),
                 false,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN of another region one character past that extent",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", &"a".repeat(26)),
                 false,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN of another region whose account field is no account",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 "arn:aws:bedrock:eu-west-1:0:automated-reasoning-policy/abcdef123456".to_string(),
                 false,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN of another region naming the type with no policy id",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("eu-west-1", ""),
                 false,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
-                // The region field is read as a REGION: a field no region could be names
-                // none to disagree with, so the ARN is one this service could not read.
+                // The region FIELD is what places the resource: a field this endpoint does
+                // not serve places it elsewhere whatever that field spells, so a field no
+                // region could be is still not this endpoint's.
                 "the export, for an ARN whose region field is past a region's length",
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of(&"a".repeat(21), "abcdef123456"),
                 false,
-                Some(PROVIDED_ARN_INVALID),
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
             ),
             (
                 "the export, for an ARN whose region field is region-shaped at its bound",
@@ -567,12 +569,34 @@ mod tests {
                 Some("ExportAutomatedReasoningPolicyVersion"),
                 policy_arn_of("EU-WEST-1", "abcdef123456"),
                 false,
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
+            ),
+            (
+                // The IAM role ARN carries an EMPTY region field, which names no region to
+                // disagree with: a partition-global resource is written that way.
+                "the export, for an ARN of another service carrying no region",
+                Some("ExportAutomatedReasoningPolicyVersion"),
+                "arn:aws:iam::000000000000:role/not-a-policy".to_string(),
+                false,
                 Some(PROVIDED_ARN_INVALID),
             ),
             (
-                "the export, for an ARN of another service naming another region",
+                // The service NAMESPACE is not this service's, so the value names no policy
+                // whatever is behind it — and its region field still places what it names at
+                // an endpoint this one does not serve.
+                "the export, for an ARN of another namespace naming another region",
                 Some("ExportAutomatedReasoningPolicyVersion"),
-                "arn:aws:iam::000000000000:role/not-a-policy".to_string(),
+                "arn:aws:bedrock-x:eu-west-1:000000000000:automated-reasoning-policy/abcdef123456"
+                    .to_string(),
+                false,
+                Some(ARN_INVALID_FOR_SERVICE_REGION),
+            ),
+            (
+                "the export, for an ARN of another namespace naming this endpoint's region",
+                Some("ExportAutomatedReasoningPolicyVersion"),
+                format!(
+                    "arn:aws:bedrock-x:{HOME}:000000000000:automated-reasoning-policy/abcdef123456"
+                ),
                 false,
                 Some(PROVIDED_ARN_INVALID),
             ),

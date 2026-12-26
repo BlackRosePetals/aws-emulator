@@ -48,6 +48,14 @@ const FOREIGN_ACCOUNTS: &[&str] = &["999999999999", "123456789012"];
 /// between the rows is the ACCOUNT field and nothing else.
 const RESOURCE_ID: &str = "abcdef123456";
 
+/// The operations the CONTROL below leaves out: ones that read WHO the ARN was issued to
+/// further than its account field, so an id this account never issued — which [`RESOURCE_ID`]
+/// is — names a resource of another account under THIS account's digits as well. The export
+/// of a policy version is the one recorded doing that, and
+/// `export_policy_version_ownership.rs` is the rule; the foreign-account rows above cover it
+/// like every other call.
+const READS_THE_ISSUED_ID: &[&str] = &["ExportAutomatedReasoningPolicyVersion"];
+
 /// One operation that carries a resource ARN of this service: how it addresses `arn`.
 struct Call {
     case: &'static str,
@@ -229,6 +237,9 @@ async fn an_arn_of_another_account_is_refused_before_the_resource_it_names_is_re
         // The CONTROL: the same ARN under the account this endpoint serves names a resource
         // this account could hold, so it is answered by the family's own lookup — never by
         // the cross-account refusal — even though nothing is stored under it.
+        if READS_THE_ISSUED_ID.contains(&call.case) {
+            continue;
+        }
         let own = arn(ACCOUNT, call.resource_type);
         let case = format!("{} / this account", call.case);
         let reply = issue(&emu, &call, &own).await;
