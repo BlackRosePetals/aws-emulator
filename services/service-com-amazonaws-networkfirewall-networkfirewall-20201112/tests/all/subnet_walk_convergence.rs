@@ -20,7 +20,8 @@
 //!
 //! The rows span what the rule generalises over: WHICH refusal interrupts the walk (the
 //! last-mapping rule, and a change-protection setting), and with it which error class answers it
-//! and which call is refused — each row owning its own VPC, subnets and address ranges.
+//! and which call is refused, and HOW MANY Availability Zones the firewall spans while the walk
+//! shrinks it one mapping at a time — each row owning its own VPC, subnets and address ranges.
 //!
 //! The waits below are poll loops on the CONDITION with a generous deadline, never a fixed
 //! sleep: what they pin is that the condition holds, not how fast the host is.
@@ -395,6 +396,251 @@ async fn the_subnet_mapping_walk_settles_at_every_step() {
         // The teardown runs to completion: the firewall stops resolving on the FIRST read after
         // its delete, its policy is free at once, and Amazon EC2 holds nothing of the firewall's
         // against the subnets or the VPC.
+        harness
+            .ok("DeleteFirewall", &json!({ "FirewallArn": firewall_arn }))
+            .await;
+        let (status, body) = harness
+            .call("DescribeFirewall", &json!({ "FirewallArn": firewall_arn }))
+            .await;
+        assert_eq!(
+            (status, error_code(&body).as_str()),
+            (400, "ResourceNotFoundException"),
+            "case {label:?}: a deleted firewall must stop resolving at once, got {status} with \
+             {body:?}"
+        );
+        harness
+            .ok(
+                "DeleteFirewallPolicy",
+                &json!({ "FirewallPolicyArn": policy_arn }),
+            )
+            .await;
+        for subnet_id in &subnet_ids {
+            ec2.delete_subnet()
+                .subnet_id(subnet_id)
+                .send()
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "case {label:?}: nothing must hold {subnet_id} once the firewall is \
+                         gone: {error:?}"
+                    )
+                });
+        }
+        ec2.delete_vpc()
+            .vpc_id(&vpc_id)
+            .send()
+            .await
+            .unwrap_or_else(|error| {
+                panic!("case {label:?}: nothing must hold {vpc_id} any more: {error:?}")
+            });
+    }
+}
+
+/// RULE (the same convergence, over the count the walk generalises over): a firewall settles on
+/// its terminal status whatever number of Availability Zones it spans, and the at-least-one
+/// rule is about the SURVIVING set and not about the span — so a firewall can be shrunk one
+/// mapping at a time, each removal answered at once and settling back to ready with exactly the
+/// mappings it left and with exactly the removed subnet's endpoint given back, until the last
+/// mapping, whose removal is refused and changes nothing. The teardown then runs to completion.
+///
+/// The rows span the count: a firewall created on ONE mapping, which is at its last mapping
+/// from the start; one on two zones; and one on EVERY zone the Region publishes, a firewall
+/// taking at most one subnet per zone ("each subnet must belong to a different Availability
+/// Zone in the VPC",
+/// `smithy_query(query="doc",shape="CreateFirewallRequest",member="SubnetMappings")`). Each row
+/// owns its own VPC and address ranges, and each shrinking step is a differently sized
+/// surviving set.
+#[tokio::test]
+async fn the_walk_converges_however_many_zones_a_firewall_spans() {
+    struct Case {
+        label: &'static str,
+        vpc_cidr: &'static str,
+        /// How many zones (and so how many subnets) the firewall is created across, or `None`
+        /// for every zone the Region publishes.
+        span: Option<usize>,
+    }
+    let cases = [
+        Case {
+            label: "one zone, at its last mapping from the start",
+            vpc_cidr: "10.97.0.0/16",
+            span: Some(1),
+        },
+        Case {
+            label: "two zones, shrunk to the last mapping",
+            vpc_cidr: "10.98.0.0/16",
+            span: Some(2),
+        },
+        Case {
+            label: "every zone the Region publishes, shrunk to the last mapping",
+            vpc_cidr: "10.99.0.0/16",
+            span: None,
+        },
+    ];
+
+    for case in cases {
+        let label = case.label;
+        let harness = Harness::with_ec2();
+        let ec2 = harness.ec2();
+        let span = match case.span {
+            Some(span) => span,
+            None => available_zones(&ec2, label).await.len(),
+        };
+        assert!(
+            span > 0,
+            "case {label:?}: expected the Region to publish at least one zone to place a \
+             firewall subnet in"
+        );
+        let prefix = case
+            .vpc_cidr
+            .split_once(".0.0/16")
+            .unwrap_or_else(|| {
+                panic!(
+                    "case {label:?}: expected a /16 row CIDR, got {cidr}",
+                    cidr = case.vpc_cidr
+                )
+            })
+            .0
+            .to_string();
+        let owned_cidrs: Vec<String> = (1..=span)
+            .map(|index| format!("{prefix}.{index}.0/24"))
+            .collect();
+        let subnet_cidrs: Vec<&str> = owned_cidrs.iter().map(String::as_str).collect();
+        let (vpc_id, subnet_ids) =
+            available_network(&ec2, label, case.vpc_cidr, &subnet_cidrs).await;
+
+        let policy_arn = harness.shared_policy("zone-span-policy").await;
+        let created = harness
+            .ok(
+                "CreateFirewall",
+                &json!({
+                    "FirewallName": "zone-span-fw",
+                    "FirewallPolicyArn": policy_arn,
+                    "VpcId": vpc_id,
+                    "SubnetMappings": subnet_ids
+                        .iter()
+                        .map(|subnet_id| json!({ "SubnetId": subnet_id }))
+                        .collect::<Vec<Value>>(),
+                    "DeleteProtection": false,
+                    "SubnetChangeProtection": false,
+                    "FirewallPolicyChangeProtection": false,
+                }),
+            )
+            .await;
+        let firewall_arn = string_at(&created, &["Firewall", "FirewallArn"]).to_string();
+
+        // However many zones it spans, the firewall reaches its terminal status with every
+        // mapping it was created with and an endpoint of its own in each of those subnets.
+        let ready = ready_firewall(&harness, label, &firewall_arn).await;
+        assert_eq!(
+            mapped_subnets(&ready),
+            subnet_ids.clone(),
+            "case {label:?}: the firewall must carry every mapping it was created with"
+        );
+        for subnet_id in &subnet_ids {
+            assert_eq!(
+                interfaces_in_subnet(&ec2, label, subnet_id).await.len(),
+                1,
+                "case {label:?}: a ready firewall must have its endpoint in {subnet_id}, EC2 \
+                 reports {held:?}",
+                held = interfaces_in_subnet(&ec2, label, subnet_id).await
+            );
+        }
+
+        // One mapping at a time, every removal that leaves the firewall at least one is served
+        // and settles back to ready on exactly the remainder.
+        let mut remaining = subnet_ids.clone();
+        while remaining.len() > 1 {
+            let removed = remaining.remove(0);
+            let token = string_at(&describe(&harness, &firewall_arn).await, &["UpdateToken"])
+                .to_string();
+            let served = harness
+                .ok(
+                    "DisassociateSubnets",
+                    &json!({
+                        "FirewallArn": firewall_arn,
+                        "SubnetIds": [removed],
+                        "UpdateToken": token,
+                    }),
+                )
+                .await;
+            let left: Vec<String> = served["SubnetMappings"]
+                .as_array()
+                .unwrap_or_else(|| {
+                    panic!("case {label:?}: expected SubnetMappings in {served:?}")
+                })
+                .iter()
+                .map(|mapping| string_at(mapping, &["SubnetId"]).to_string())
+                .collect();
+            assert_eq!(
+                left, remaining,
+                "case {label:?}: removing {removed} must leave {remaining:?} mapped, got {left:?}"
+            );
+            let settled = ready_firewall(&harness, label, &firewall_arn).await;
+            assert_eq!(
+                mapped_subnets(&settled),
+                remaining,
+                "case {label:?}: the firewall must settle back to ready on {remaining:?}"
+            );
+            assert_eq!(
+                interfaces_in_subnet(&ec2, label, &removed).await,
+                Vec::<String>::new(),
+                "case {label:?}: the removed mapping must give {removed} back"
+            );
+        }
+
+        // The last mapping is protected whatever the firewall started out spanning, and the
+        // refusal leaves the firewall, its token and its endpoint exactly as they were.
+        let before = describe(&harness, &firewall_arn).await;
+        let token = string_at(&before, &["UpdateToken"]).to_string();
+        let (status, body) = harness
+            .call(
+                "DisassociateSubnets",
+                &json!({
+                    "FirewallArn": firewall_arn,
+                    "SubnetIds": remaining,
+                    "UpdateToken": token,
+                }),
+            )
+            .await;
+        assert_eq!(
+            status, 400,
+            "case {label:?}: emptying the mapping set must be refused with HTTP 400, got \
+             {status} with {body:?}"
+        );
+        assert_eq!(
+            error_code(&body),
+            "InvalidRequestException",
+            "case {label:?}: expected InvalidRequestException, got {body:?}"
+        );
+        assert_eq!(
+            error_message(&body),
+            last_mapping_message(&remaining),
+            "case {label:?}: the refusal carries the wrong text"
+        );
+        let after = describe(&harness, &firewall_arn).await;
+        assert!(
+            reports_ready(&after),
+            "case {label:?}: the refusal must leave the firewall ready, got {after:?}"
+        );
+        assert_eq!(
+            mapped_subnets(&after),
+            remaining,
+            "case {label:?}: the refusal must leave {remaining:?} mapped"
+        );
+        assert_eq!(
+            string_at(&after, &["UpdateToken"]),
+            token,
+            "case {label:?}: the refusal must leave the UpdateToken alone, got {after:?}"
+        );
+        assert_eq!(
+            interfaces_in_subnet(&ec2, label, &remaining[0]).await.len(),
+            1,
+            "case {label:?}: the refusal must leave the endpoint in {subnet_id}",
+            subnet_id = remaining[0]
+        );
+
+        // And the teardown completes: the firewall stops resolving on the first read after its
+        // delete, its policy is free at once, and every subnet and the VPC are released.
         harness
             .ok("DeleteFirewall", &json!({ "FirewallArn": firewall_arn }))
             .await;
