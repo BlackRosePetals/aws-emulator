@@ -1160,9 +1160,12 @@ impl VerificationCode {
         Self::minted(new_verification_code(), attribute, destination, now)
     }
 
-    /// A fresh one-time password of a MESSAGE factor for `attribute`, addressed
-    /// to its stored `destination`: the eight-digit code the `EMAIL_OTP` and
-    /// `SMS_OTP` challenges deliver, whichever medium carries it.
+    /// A fresh one-time password of a message factor that stands IN FOR a
+    /// password, for `attribute`, addressed to its stored `destination`: the
+    /// eight-digit code the `EMAIL_OTP` and `SMS_OTP` FIRST factors of a
+    /// choice-based (`USER_AUTH`) sign-in deliver, whichever medium carries it.
+    /// A code delivered beside a password — an MFA challenge's second factor —
+    /// is the six-digit code of [`Self::issued`].
     pub fn issued_one_time_password(attribute: &str, destination: &str, now: SystemTime) -> Self {
         Self::minted(new_sign_in_otp_code(), attribute, destination, now)
     }

@@ -3587,12 +3587,18 @@ const CSV_HEADER_TRAILING_COLUMNS: [&str; 3] = [
 ];
 
 /// How many digits a minted verification code carries: Amazon Cognito's
-/// verification messages carry a six-digit code.
+/// messages carry a six-digit code in place of their template's `{####}`
+/// placeholder — the confirmation of a sign-up, the authorisation of a password
+/// reset, the verification of an attribute, and the one-time password an MFA
+/// challenge delivers over either message medium.
 const VERIFICATION_CODE_LENGTH: usize = 6;
 
-/// How many digits a minted sign-in one-time password carries: Amazon Cognito's
-/// `EMAIL_OTP` and `SMS_OTP` challenges deliver an eight-digit one-time
-/// password.
+/// How many digits a minted sign-in one-time password carries: the password-less
+/// one-time password that stands IN FOR a password as a FIRST authentication
+/// factor of a choice-based (`USER_AUTH`) sign-in — the `EMAIL_OTP` and
+/// `SMS_OTP` challenges a `PREFERRED_CHALLENGE` or a `SELECT_CHALLENGE` answer
+/// raises — is eight digits, where a code delivered BESIDE a password (an MFA
+/// challenge's) is [`VERIFICATION_CODE_LENGTH`].
 const SIGN_IN_OTP_CODE_LENGTH: usize = 8;
 
 /// A fresh verification code: [`VERIFICATION_CODE_LENGTH`] decimal digits.
