@@ -283,13 +283,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // Nothing of the request is held to a requirement the model does not declare: the
-        // shape `ProductCode` targets admits a value of no characters at all (`@length` floor
-        // 0, and `^[-a-zA-Z0-9/=:_.@]*$` matches the empty string), so a request naming no
-        // product carries a member the API accepts and is judged by what follows — the
-        // caller's platform below, and the seller's catalog after it
-        // ([`crate::service::product_code`]).
-        //
+        // What the REQUEST has to carry to be read at all, before anything is resolved from it
+        // and before anything about the caller is judged: this operation REPORTS usage, so the
+        // member naming the metered product must name one. A member carrying no characters
+        // names no product, and is refused with the framework's own clause for the constraint
+        // it broke ([`crate::service::required_members::unnamed_product_clause`]) rather than
+        // carried into the judgements that follow — where the caller is metering from, and
+        // what the seller's catalog holds.
+        if let Some(clause) = crate::service::required_members::unnamed_product_clause(
+            crate::service::required_members::PRODUCT_CODE_MEMBER,
+            Some(input.product_code.as_str()),
+        ) {
+            return Err(MeterUsageError::validation(clause));
+        }
+
         // One quantity, in whichever of the two members spelled it. A request that
         // names both members cannot be read as one quantity at all, and the model
         // declares no error of this operation for a member combination that cannot

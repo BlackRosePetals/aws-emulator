@@ -4,26 +4,40 @@
 //! published product.
 //!
 //! Every operation that meters usage takes the product code as the member that NAMES the
-//! product the usage is reported for, and the shape the model ships states the whole of that
-//! member's form (`smithy_query(query="shape", shape="ProductCode")`: `@length(0..255)` and
-//! `^[-a-zA-Z0-9/=:_.@]*$`, a floor of NO characters and a pattern the empty string matches).
-//! Both bounds are enforced by the framework's own validating walk against the model before a
-//! handler runs, so this service adds nothing of its own for the member: a value the model
-//! admits is carried into the judgements the operation documents rather than refused for its
-//! length.
+//! product the usage is reported for, and the shape the model ships states the FORM that
+//! member's value takes (`smithy_query(query="shape", shape="ProductCode")`: `@length(0..255)`
+//! and `^[-a-zA-Z0-9/=:_.@]*$`). Both are enforced by the framework's own validating walk
+//! against the model before a handler runs, so this service adds nothing of its own for the
+//! form: a value the model admits is carried into the judgements the operation documents
+//! rather than refused for its spelling.
+//!
+//! What the API adds is a requirement about what the member NAMES, and only for a usage
+//! REPORT: the member must name a product, so a request that reports usage and names none is
+//! refused as the malformed request it is, with the constraint clause for the form the member
+//! arrived in and before anything else about the request is judged
+//! ([`super::required_members`] carries that requirement and the clause).
 //!
 //! So a request naming no product at all — a member submitted with no characters, and for
-//! `BatchMeterUsage` a member left out, which carries the `""` the model defaults it to — is
-//! answered by those judgements in their own order:
+//! `BatchMeterUsage` a member left out — is answered by the operation it was sent to:
 //!
-//! * where the caller is metering from, for the two operations a platform binds
-//!   ([`super::caller_platform`]): `RegisterUsage` answers `PlatformNotSupportedException` and
-//!   `MeterUsage` answers `AccessDeniedException` to a caller that did not sign with the
-//!   compute platform's own role, whatever the request names;
-//! * then what the seller's catalog holds for the code
+//! * `MeterUsage` reports usage, so it is refused with that clause, ahead of where the caller
+//!   is metering from and ahead of the catalog;
+//! * `BatchMeterUsage` reports usage too, so a batch whose records name no agreement is
+//!   refused with that clause as well — a batch whose records DO name agreements names its
+//!   product through them and the member names nothing it is held to (below);
+//! * `RegisterUsage` reports no usage: it registers the running software instance, and the
+//!   recorded API carries a member of no characters into the judgements that operation
+//!   documents, in their own order — where the caller is metering from
+//!   ([`super::caller_platform`]), which answers `PlatformNotSupportedException` to a caller
+//!   that did not sign with the compute platform's own role whatever the request names, and
+//!   then what the seller's catalog holds for the code
 //!   ([`crate::state::ComAmazonawsMarketplacemeteringAwsmpmeteringserviceState::published_product`]),
 //!   which holds no product under a code of no characters and refuses it with
 //!   `InvalidProductCodeException` like any other code it does not hold.
+//!
+//! A code the model admits that names a product nobody published is the catalog's answer for
+//! every one of the three, and `MeterUsage` answers `AccessDeniedException` to a caller that
+//! did not sign with the compute platform's own role before it consults the catalog.
 //!
 //! `BatchMeterUsage` is the one operation whose product may be named another way: "the
 //! `LicenseArn` in each `UsageRecord` identifies both the product and the specific agreement"
@@ -91,9 +105,9 @@ mod tests {
     fn rows() -> Vec<Row> {
         vec![
             Row {
-                // The floor the model publishes: a value of no characters is inside the
-                // shape's `@length(0..255)` and matches its pattern, so it is judged like
-                // every other code rather than refused for its length.
+                // Inside the shape's `@length(0..255)` and matching its pattern, so the walk
+                // passes it: what answers it is the operation it was sent to — the clause for
+                // a usage report naming no product, and `RegisterUsage`'s own judgements.
                 case: "a code of no characters at all",
                 product_code: String::new(),
                 published: false,
@@ -235,15 +249,15 @@ mod tests {
         }
     }
 
-    /// No operation refuses a `ProductCode` the MODEL admits for the value it carries — the
-    /// empty one included: every such form of the member is carried into the judgements the
-    /// operation documents — where the caller is metering from, and then what the seller's
-    /// catalog holds for the code — so the answer turns on those and never on a requirement
-    /// the shape does not declare.
+    /// No operation refuses a `ProductCode` the MODEL admits for the LENGTH or the spelling of
+    /// the value it carries: the member is read for what it NAMES — and only where the
+    /// operation reports usage, which is refused when it names no product — and every value
+    /// that names one is carried into the judgements the operation documents, where the caller
+    /// is metering from and then what the seller's catalog holds for the code.
     ///
-    /// The rows differ along the form of the submitted member; the columns along the two
-    /// judgements that follow it — the credential the call presents, and what the catalog
-    /// holds for the code.
+    /// The rows differ along the form of the submitted member; the columns along the operation
+    /// and the two judgements that follow it — the credential the call presents, and what the
+    /// catalog holds for the code.
     #[tokio::test]
     async fn a_product_code_the_model_admits_is_judged_by_the_platform_and_the_catalog() {
         let router = seeded();
@@ -300,11 +314,22 @@ mod tests {
                         call_presenting(&router, operation, body, presenting_a_token.then_some(PLATFORM_SECURITY_TOKEN))
                             .await;
 
-                    // Where the caller is metering from is what the operations requiring a
-                    // platform answer first; every request that gets past it is answered by
-                    // what the catalog holds for the code it named, whatever that code's
-                    // length.
-                    let expected = if let (false, Some((code_name, message))) =
+                    // What the member NAMES is read first, and only where the operation
+                    // reports usage: a report naming no product is refused with the clause
+                    // for the form the member arrived in. Where the caller is metering from
+                    // is what the operations requiring a platform answer next; every request
+                    // that gets past both is answered by what the catalog holds for the code
+                    // it named, whatever that code's length.
+                    let reports_usage = matches!(*operation, "MeterUsage" | "BatchMeterUsage");
+                    let expected = if let (true, Some(clause)) = (
+                        reports_usage,
+                        crate::service::required_members::unnamed_product_clause(
+                            crate::service::required_members::PRODUCT_CODE_MEMBER,
+                            Some(code),
+                        ),
+                    ) {
+                        Some(("ValidationException", clause))
+                    } else if let (false, Some((code_name, message))) =
                         (presenting_a_token, unsupported_caller(operation))
                     {
                         Some((code_name, message.to_string()))
@@ -340,28 +365,34 @@ mod tests {
                         error_message(&answered)
                     );
                     // The clause of a constraint the model does not declare is what no answer
-                    // here may be: a member inside its shape's bounds is never refused for
-                    // its length or its spelling.
-                    assert!(
-                        !error_message(&answered).contains("failed to satisfy constraint"),
-                        "case {case:?}: expected no boundary constraint clause, got {:?}",
-                        error_message(&answered)
-                    );
+                    // about a member the model ADMITS may be: only a report naming no product
+                    // is refused with a constraint clause, and every other answer here turns
+                    // on the caller or the catalog.
+                    if expected_code != "ValidationException" {
+                        assert!(
+                            !error_message(&answered).contains("failed to satisfy constraint"),
+                            "case {case:?}: expected no boundary constraint clause, got {:?}",
+                            error_message(&answered)
+                        );
+                    }
                 }
             }
         }
     }
 
-    /// The one member that may be LEFT OUT carries the `""` the model defaults it to, so a
-    /// batch naming neither a code nor a licence is answered by the catalog over that default
-    /// — the same answer as the batch that submitted the member empty, and never a clause
-    /// about an absent member.
+    /// A batch naming neither a code nor a licence names no product at all, so it is refused
+    /// with the clause for the FORM its product-naming member arrived in: the absent-member
+    /// clause for the batch that left the member out, and the length clause for the batch that
+    /// submitted it empty. Both are the framework's own sentences for those constraints, and
+    /// neither is the catalog's answer, which is owed only to a code that names a product
+    /// nobody published.
     ///
     /// `BatchMeterUsageRequest$ProductCode` is the member in question: `@default("")` with
     /// `@addedDefault`, where `MeterUsage` and `RegisterUsage` declare theirs `@required`
-    /// (`smithy_query(query="operation", operation="BatchMeterUsage")`).
+    /// (`smithy_query(query="operation", operation="BatchMeterUsage")`), so this is the one
+    /// request of this service that can name its product in neither form.
     #[tokio::test]
-    async fn a_batch_that_left_the_member_out_is_answered_over_the_default_it_carries() {
+    async fn a_batch_naming_no_product_is_refused_for_the_form_the_member_arrived_in() {
         let router = seeded();
         let timestamp = crate::state::now_epoch_secs() - 60;
         let record = json!({
@@ -370,19 +401,21 @@ mod tests {
             "Dimension": DIMENSION,
             "Quantity": 3,
         });
-        // (case, the request)
-        let rows: [(&str, Value); 2] = [
+        // (case, the request, the member as it arrived)
+        let rows: [(&str, Value, Option<&str>); 2] = [
             (
                 "a batch that left the member out",
                 json!({ "UsageRecords": [record.clone()] }),
+                None,
             ),
             (
                 "a batch that submitted the member empty",
                 json!({ "ProductCode": "", "UsageRecords": [record] }),
+                Some(""),
             ),
         ];
 
-        for (case, body) in rows {
+        for (case, body, submitted) in rows {
             let (status, answered) =
                 call_presenting(&router, "BatchMeterUsage", &body, Some(PLATFORM_SECURITY_TOKEN))
                     .await;
@@ -390,13 +423,16 @@ mod tests {
                 status, 400,
                 "case {case:?}: expected HTTP 400, got {status}: {answered}"
             );
-            assert_eq!(
-                error_code(&answered),
-                "InvalidProductCodeException",
-                "case {case:?}: expected InvalidProductCodeException, got {}",
+            assert!(
+                error_code(&answered).ends_with("ValidationException"),
+                "case {case:?}: expected ValidationException, got {}",
                 error_code(&answered)
             );
-            let expected = invalid_product_code_message("");
+            let expected = crate::service::required_members::unnamed_product_clause(
+                crate::service::required_members::PRODUCT_CODE_MEMBER,
+                submitted,
+            )
+            .expect("a member naming no product is owed a clause");
             assert_eq!(
                 error_message(&answered),
                 expected,
@@ -404,8 +440,8 @@ mod tests {
                 error_message(&answered)
             );
             assert!(
-                !error_message(&answered).contains("failed to satisfy constraint"),
-                "case {case:?}: expected no boundary constraint clause, got {:?}",
+                !error_message(&answered).contains(&invalid_product_code_message("")),
+                "case {case:?}: expected no catalog refusal, got {:?}",
                 error_message(&answered)
             );
         }

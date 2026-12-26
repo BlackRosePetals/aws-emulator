@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! What a `@required` member of this service is held to: the constraints its shape declares,
-//! and nothing beside them.
+//! and the one requirement the API enforces beyond them.
 //!
 //! Every member this service's operations declare `@required` is enforced by the framework's
 //! own validating walk against the model, before any handler of this crate runs: a request
@@ -11,15 +11,69 @@
 //! service is ([`crate::service::stated_refusal`] states only how two of that clause's slots
 //! are RENDERED, never which requirements there are).
 //!
-//! So this service adds no requirement of its own for any of them. In particular the member
-//! every metering operation names its product by is held to its shape alone, which admits a
-//! value of no characters: what answers a request naming no product is stated beside the
-//! member it is about ([`super::product_code`]), and it is never a clause about the member's
-//! length.
+//! Beyond that walk, the two operations that REPORT usage hold the member naming the metered
+//! product to a value of at least one character. The published shape does not state that
+//! requirement — `smithy_query(query="shape", shape="ProductCode")` declares `@length(0..255)`
+//! and `^[-a-zA-Z0-9/=:_.@]*$`, which both admit a value of no characters, and
+//! `BatchMeterUsageRequest$ProductCode` carries a `""` `@addedDefault` — and the API enforces
+//! it: a usage report whose product-naming member carries nothing is refused as the malformed
+//! request it is, with the framework's own constraint clause for the form the member arrived
+//! in ([`unnamed_product_clause`]), ahead of every judgement about the caller and about what
+//! the seller published.
 //!
-//! So this module carries this statement and the tests that hold the service to it, and no
-//! enforcement code: there is none to carry. A requirement this service added of its own would
-//! be a requirement the model does not declare.
+//! The scope is the two operations that REPORT usage. `RegisterUsage` holds its own
+//! `ProductCode` to the model alone: that operation's recorded answer to a member of no
+//! characters is its modelled refusal for where the call was made from
+//! ([`super::caller_platform`]), so the member reaches the operation's own judgements there
+//! rather than a clause about its length.
+//!
+//! Which form the member arrived in is what the clause states, and the two forms are the two
+//! the request can be in: `BatchMeterUsage` declares the member optional, so a batch may leave
+//! it out, and a member that was never sent is refused as the absent member it is; every other
+//! usage report carries the member, so one carrying no characters is refused for its length.
+//! Neither sentence is spelled here: both come from the framework's own clause for the
+//! constraint ([`Violation::message`]), the same sentence the walk states when it finds the
+//! same constraint broken.
+
+use ::aws_smithy_schema_server::{Violation, ViolationKind};
+
+/// The member a metering request names its product by, as the API spells that parameter in a
+/// clause about it: the lowerCamel member path the framework's own walk reports it under.
+pub const PRODUCT_CODE_MEMBER: &str = "productCode";
+
+/// The fewest characters the product-naming member of a usage report may carry.
+///
+/// Not a bound the published shape declares — it states a floor of none — but the one the API
+/// enforces for a usage report, which is what the clause below quotes.
+pub const PRODUCT_CODE_MIN_LENGTH: i64 = 1;
+
+/// How a usage report whose product-naming member names no product at all is refused, or
+/// `None` for a member that names one.
+///
+/// `submitted` is the member as the request carried it: `None` for a member the request never
+/// sent (only `BatchMeterUsage` declares one that may be left out) and `Some(value)` for one it
+/// sent, whatever that value holds. So the clause states the constraint the submitted FORM
+/// broke — an absent member is not null-and-too-short, it is absent — and both sentences are
+/// the framework's own for those constraints rather than wording of this crate's, built through
+/// [`Violation::message`] exactly as the validating walk builds the clause it states for the
+/// same constraint found in the same member.
+#[must_use]
+pub fn unnamed_product_clause(member: &str, submitted: Option<&str>) -> Option<String> {
+    let kind = match submitted {
+        None => ViolationKind::MissingRequiredMember,
+        Some("") => ViolationKind::MinLength(PRODUCT_CODE_MIN_LENGTH),
+        Some(_) => return None,
+    };
+    Some(
+        Violation {
+            path: member.to_string(),
+            kind,
+            value: submitted.map(str::to_string),
+            sensitive: false,
+        }
+        .message(),
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -160,5 +214,83 @@ mod tests {
                 error_message(&answered)
             );
         }
+    }
+
+    /// The clause a usage report naming no product is refused with states the constraint the
+    /// SUBMITTED FORM of the member broke, names the member it is about, and is the
+    /// framework's own sentence for that constraint; a member that names a product yields no
+    /// clause at all.
+    ///
+    /// The rows differ along the form the member arrived in — never sent, sent with no
+    /// characters, and sent with a value — and, for a value, along its length against the
+    /// bounds the shape publishes (one character, the usual 25-character code, and the
+    /// maximum of 255) and the characters it spells from the set
+    /// `^[-a-zA-Z0-9/=:_.@]*$` admits (`smithy_query(query="shape", shape="ProductCode")`).
+    #[test]
+    fn the_clause_states_the_constraint_the_submitted_form_broke() {
+        // A code at the maximum the shape publishes, held outside the rows so a row can
+        // borrow it.
+        let longest = "z".repeat(255);
+
+        // (case, the member as the request carried it, the clause owed for it)
+        let rows: &[(&str, Option<&str>, Option<String>)] = &[
+            (
+                "a member the request never sent",
+                None,
+                Some(
+                    "Value null at 'productCode' failed to satisfy constraint: Member must \
+                     not be null"
+                        .to_string(),
+                ),
+            ),
+            (
+                "a member sent with no characters",
+                Some(""),
+                Some(
+                    "Value '' at 'productCode' failed to satisfy constraint: Member must have \
+                     length greater than or equal to 1"
+                        .to_string(),
+                ),
+            ),
+            ("a member of one character", Some("a"), None),
+            (
+                "the usual 25-character code",
+                Some("7xkh1qv0ab2cd3ef4gh5ij6kl"),
+                None,
+            ),
+            (
+                "a code spelling every punctuation the pattern allows",
+                Some("-prod/code=1:2_3.4@5"),
+                None,
+            ),
+            (
+                "a code at the published maximum length",
+                Some(longest.as_str()),
+                None,
+            ),
+        ];
+
+        for (case, submitted, expected) in rows {
+            let stated =
+                super::unnamed_product_clause(super::PRODUCT_CODE_MEMBER, *submitted);
+            assert_eq!(
+                &stated, expected,
+                "case {case:?}: expected {expected:?}, got {stated:?}"
+            );
+        }
+
+        // The member the clause is about is the one it is asked about, never a name of this
+        // module's own.
+        let stated = super::unnamed_product_clause("someOtherMember", Some(""));
+        assert_eq!(
+            stated,
+            Some(
+                "Value '' at 'someOtherMember' failed to satisfy constraint: Member must have \
+                 length greater than or equal to 1"
+                    .to_string()
+            ),
+            "case \"another member of no characters\": expected the clause to name it, got \
+             {stated:?}"
+        );
     }
 }
