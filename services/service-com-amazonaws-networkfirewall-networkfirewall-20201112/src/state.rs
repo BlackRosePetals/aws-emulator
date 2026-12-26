@@ -3760,12 +3760,88 @@ fn policy_rule_group_references(policy: &FirewallPolicy) -> impl Iterator<Item =
 /// because they are different to a caller: a value that is not an ARN of this
 /// service's form is MALFORMED, while one that is an ARN of another vendor names
 /// a resource that is simply not addressable here.
+///
+/// Every FIELD of the ARN is held to the form one of this service's own resource
+/// ARNs carries, not just the vendor and the resource type: the Region field a
+/// Region label ([`addressable_region`]), the account field an account id or the
+/// namespace Amazon Web Services publishes its own rule groups in
+/// ([`addressable_account`]) — and, in that namespace, a resource the published
+/// catalog actually holds — and the resource's NAME the one form this service
+/// names a resource in ([`is_resource_name`]). A value outside any of them could
+/// not have been minted or published for any resource at all, in this account or
+/// another, so it is the malformed reference
+/// ([`ARN_INVALID_FORMAT_MESSAGE`]) — answered BEFORE the store is consulted —
+/// rather than a lookup that happens to miss.
 fn reference_resource(arn: &str) -> Result<(&str, &str), ResolveError> {
-    let vendor = ::service_common::arn::vendor(arn).ok_or(ResolveError::MalformedArn)?;
-    if vendor != ARN_NAMESPACE {
+    let parsed = ::service_common::arn::parse(arn).ok_or(ResolveError::MalformedArn)?;
+    if parsed.vendor != ARN_NAMESPACE {
         return Err(ResolveError::WrongResourceType);
     }
-    own_resource(arn).ok_or(ResolveError::MalformedArn)
+    if !addressable_region(parsed.region) || !addressable_account(parsed.account) {
+        return Err(ResolveError::MalformedArn);
+    }
+    // Amazon Web Services' own namespace is not an account whose contents change:
+    // the published catalog IS the whole collection it holds
+    // ([`managed_rule_groups::CATALOG`], seeded rather than created), so an ARN
+    // there naming none of its rows names no resource that could ever exist —
+    // another malformed reference rather than a resource this caller might create
+    // later, which is what a miss in an account's own namespace is.
+    if parsed.account == managed_rule_groups::MANAGED_ACCOUNT
+        && managed_rule_groups::published(arn).is_none()
+    {
+        return Err(ResolveError::MalformedArn);
+    }
+    let (resource_type, resource_name) = own_resource(arn).ok_or(ResolveError::MalformedArn)?;
+    if !is_resource_name(resource_name) {
+        return Err(ResolveError::MalformedArn);
+    }
+    Ok((resource_type, resource_name))
+}
+
+/// Whether `region` is the Region field one of this service's resource ARNs
+/// carries: a Region LABEL, the form every model's ARN pattern states for that
+/// field (`::service_common::arn::region_label`).
+///
+/// A resource of this service lives in a Region — the ARNs it mints carry the one
+/// the request was signed for ([`request_region`]) and the published catalog is
+/// read in the Region its own ARN names — so a field that is no Region label
+/// names no Region, and the ARN names no resource of this service.
+fn addressable_region(region: &str) -> bool {
+    ::service_common::arn::region_label(region).is_some()
+}
+
+/// Whether `account` is the account field one of this service's resource ARNs
+/// carries: an AWS account id, or the namespace Amazon Web Services publishes its
+/// own rule groups in ([`managed_rule_groups::MANAGED_ACCOUNT`]).
+///
+/// Those are the two collections this API addresses — "the default setting of
+/// `ACCOUNT` … returns all of the rule groups in your account. A setting of
+/// `MANAGED` returns all available managed rule groups" (`ListRuleGroups$Scope`)
+/// — and every other resource kind here belongs to an account. A field that is
+/// neither belongs to neither collection.
+fn addressable_account(account: &str) -> bool {
+    ::service_common::arn::is_account_id(account)
+        || account == managed_rule_groups::MANAGED_ACCOUNT
+}
+
+/// The longest a resource of this service can be NAMED: `ResourceName`'s
+/// `@length` maximum (`smithy_query(query="shape",shape="ResourceName")`: 1..128,
+/// `@pattern "^[a-zA-Z0-9-]+$"`).
+pub const MAX_RESOURCE_NAME_LENGTH: usize = 128;
+
+/// Whether `name` is of the form this service names a resource in — the
+/// `ResourceName` shape every one of its name members targets (see
+/// [`MAX_RESOURCE_NAME_LENGTH`]).
+///
+/// The name segment of an ARN carries the resource's name, so a segment outside
+/// that form names no resource this service could hold: the boundary holds every
+/// NAME member to this same shape, so a resource by such a name cannot exist.
+fn is_resource_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_RESOURCE_NAME_LENGTH
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// The shared name-or-ARN resolution rule, in the order a caller observes it: a
