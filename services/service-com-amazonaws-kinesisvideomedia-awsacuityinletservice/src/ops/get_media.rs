@@ -518,10 +518,6 @@ fn stated_instant(value: &::aws_smithy_types::DateTime) -> String {
         .unwrap_or_else(|_| value.secs().to_string())
 }
 
-/// Half a millisecond, in nanoseconds: what [`wire_timestamp_millis`] adds before it
-/// divides, which is what makes that division round to the nearest millisecond.
-const HALF_MILLISECOND_NANOS: i64 = 500_000;
-
 /// A timestamp a request carried, in epoch milliseconds at the NEAREST millisecond, or
 /// `None` for one the platform's millisecond space cannot hold.
 ///
@@ -530,17 +526,20 @@ const HALF_MILLISECOND_NANOS: i64 = 500_000;
 /// epoch SECONDS with a fractional part, and a decimal fraction of a second is not a
 /// binary fraction (`…9.484` arrives as `…9.48399996…`), so taking the sub-second nanos as
 /// they stand and dividing them down would place a cursor one millisecond BEFORE the
-/// instant the caller named. The sibling read plane reads the same wire form at the same
-/// resolution
-/// ([`::service_com_amazonaws_kinesisvideoarchivedmedia_awsacuityreader::state::date_time_millis`]),
-/// so one archive is queried in one integer space.
+/// instant the caller named.
 ///
-/// A sub-second part that rounds up to a full second carries into the seconds, because
-/// `secs * 1000 + 1000` is the next second in that same space.
+/// One wire timestamp names one instant of one archive: this cursor and the sibling read
+/// plane's selectors and bounds read the same wire form at the same resolution, so the
+/// reading is stated ONCE — by that plane's
+/// [`::service_com_amazonaws_kinesisvideoarchivedmedia_awsacuityreader::state::checked_date_time_millis`],
+/// rather than by a second conversion here that could drift from it — and one archive is
+/// queried in one integer space. That statement is the CHECKED one, so a number the
+/// millisecond space cannot hold is answered as the instant it is not rather than as a
+/// pinned one, which is what lets this route refuse it.
 fn wire_timestamp_millis(value: &::aws_smithy_types::DateTime) -> Option<i64> {
-    value.secs().checked_mul(1000).and_then(|millis| {
-        millis.checked_add((i64::from(value.subsec_nanos()) + HALF_MILLISECOND_NANOS) / 1_000_000)
-    })
+    ::service_com_amazonaws_kinesisvideoarchivedmedia_awsacuityreader::state::checked_date_time_millis(
+        value,
+    )
 }
 
 /// One fragment's SERVER stamp — the instant this service received it — in epoch
