@@ -160,6 +160,17 @@ pub const READ_ONLY_PROPERTIES: &[ReadOnlyProperties] = &[
         resource_type: super::APIGATEWAY_DOCUMENTATION_PART,
         read_only: &[APIGATEWAY_DOCUMENTATION_PART_ID],
     },
+    // A GATEWAY RESPONSE publishes the plain `Id` the three types below publish: the identifier
+    // of the customization itself, which API Gateway addresses by the api and the response type
+    // the declaration states ([`crate::state::template::apigateway_gateway_response_identity`])
+    // and `PutGatewayResponse` takes no member for. It is a read-only property this emulator
+    // records the type's own handler REFUSING a declaration for
+    // ([`REFUSED_READ_ONLY_PROPERTIES`]), so it stays in the document for that refusal to be
+    // made of.
+    ReadOnlyProperties {
+        resource_type: super::APIGATEWAY_GATEWAY_RESPONSE,
+        read_only: &[APIGATEWAY_ID],
+    },
     // A USAGE PLAN, a USAGE PLAN KEY and the ACCOUNT's own settings each publish ONE read-only
     // property, `Id`: the id `CreateUsagePlan` answered, the id of the association
     // `CreateUsagePlanKey` made, and the identifier of the account's own API Gateway settings,
@@ -540,22 +551,68 @@ const SCHEDULED_ACTION_NAME: &str = "ScheduledActionName";
 /// that states the `ApiKeyId` AWS AppSync mints while it ignores the key and the ARN beside it,
 /// where the read-only properties of every other `AWS::AppSync::*` type are ignored, and
 /// `AWS::ApiGateway::DocumentationPart`'s refuses one that states the `DocumentationPartId`
-/// API Gateway mints — the identity its create answers with — while the identifiers the other
-/// `AWS::ApiGateway::*` types publish are ignored. So this is
-/// stated per type, the same way every other per-type fact about a provider is, and a type with
-/// no row ignores every read-only property it carries.
+/// API Gateway mints — the identity its create answers with — and
+/// `AWS::ApiGateway::GatewayResponse`'s refuses one that states the `Id` of the customization
+/// itself, while the identifiers the other `AWS::ApiGateway::*` types publish are ignored. So
+/// this is stated per type, the same way every other per-type fact about a provider is, and a
+/// type with no row ignores every read-only property it carries. How each handler WORDS that
+/// refusal is a fact of the handler too, which is why the row carries it
+/// ([`ReadOnlyWording`]).
 ///
 /// A property named here must be one its type's row above carries: it is read-only first, and
 /// refused second, which `a_refused_read_only_property_is_one_the_type_publishes` holds the
 /// rows to.
-pub const REFUSED_READ_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
-    (
-        super::APIGATEWAY_DOCUMENTATION_PART,
-        &[APIGATEWAY_DOCUMENTATION_PART_ID],
-    ),
-    (super::APPSYNC_API_KEY, &[APPSYNC_API_KEY_ID]),
-    (super::SQS_QUEUE, &[SQS_QUEUE_URL]),
+pub const REFUSED_READ_ONLY_PROPERTIES: &[RefusedReadOnlyProperties] = &[
+    RefusedReadOnlyProperties {
+        resource_type: super::APIGATEWAY_DOCUMENTATION_PART,
+        refused: &[APIGATEWAY_DOCUMENTATION_PART_ID],
+        wording: ReadOnlyWording::Sentence,
+    },
+    RefusedReadOnlyProperties {
+        resource_type: super::APIGATEWAY_GATEWAY_RESPONSE,
+        refused: &[APIGATEWAY_ID],
+        wording: ReadOnlyWording::Clause,
+    },
+    RefusedReadOnlyProperties {
+        resource_type: super::APPSYNC_API_KEY,
+        refused: &[APPSYNC_API_KEY_ID],
+        wording: ReadOnlyWording::Sentence,
+    },
+    RefusedReadOnlyProperties {
+        resource_type: super::SQS_QUEUE,
+        refused: &[SQS_QUEUE_URL],
+        wording: ReadOnlyWording::Sentence,
+    },
 ];
+
+/// One type's read-only properties its own handler refuses a declaration for, and the text it
+/// refuses them in.
+#[derive(Debug, Clone, Copy)]
+pub struct RefusedReadOnlyProperties {
+    /// The resource type the row is about, as a template declares it.
+    pub resource_type: &'static str,
+    /// The read-only properties of that type its handler refuses a declaration for.
+    pub refused: &'static [&'static str],
+    /// How that handler words the refusal ([`ReadOnlyWording`]).
+    pub wording: ReadOnlyWording,
+}
+
+/// How a type's own handler WORDS the refusal of a read-only property it was handed.
+///
+/// The statement is the same for every one of them — the property is read-only — and the text
+/// is the HANDLER's, which is why it is recorded per type beside the properties it refuses: a
+/// handler is a program of its own, and two of them state it differently. Neither form carries
+/// a document location, since the handler checked the model itself rather than running it
+/// through the schema validator
+/// ([`crate::state::provisioning::model_validation::read_only_reason`] renders them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOnlyWording {
+    /// A full SENTENCE: `<Property> is a read-only property.`
+    Sentence,
+    /// The same statement as a CLAUSE, unhyphenated and closed by nothing:
+    /// `<Property> is a read only property`
+    Clause,
+}
 
 /// The properties of `resource_type` its schema marks read-only ([`READ_ONLY_PROPERTIES`]),
 /// and the empty set for a type with no row.
@@ -569,10 +626,21 @@ pub fn read_only_properties(resource_type: &str) -> &'static [&'static str] {
 /// The read-only properties of `resource_type` its own handler REFUSES a declaration for
 /// ([`REFUSED_READ_ONLY_PROPERTIES`]), and the empty set for a type with no row.
 pub fn refused_read_only_properties(resource_type: &str) -> &'static [&'static str] {
+    refused_read_only_row(resource_type).map_or(&[], |row| row.refused)
+}
+
+/// How `resource_type`'s own handler words that refusal ([`ReadOnlyWording`]), and the
+/// sentence form for a type with no row — which is the form every handler whose wording this
+/// emulator has not recorded otherwise states it in.
+pub fn read_only_refusal_wording(resource_type: &str) -> ReadOnlyWording {
+    refused_read_only_row(resource_type).map_or(ReadOnlyWording::Sentence, |row| row.wording)
+}
+
+/// The row [`REFUSED_READ_ONLY_PROPERTIES`] holds for `resource_type`, if it holds one.
+fn refused_read_only_row(resource_type: &str) -> Option<&'static RefusedReadOnlyProperties> {
     REFUSED_READ_ONLY_PROPERTIES
         .iter()
-        .find(|(row_type, _)| *row_type == resource_type)
-        .map_or(&[], |(_, refused)| *refused)
+        .find(|row| row.resource_type == resource_type)
 }
 
 /// `properties` as the document the owning service is asked to apply: the declaration
@@ -960,6 +1028,22 @@ mod tests {
                 json!({"RestApiId": "a1b2c3", "Location": {"Type": "API"}}),
                 json!({"RestApiId": "a1b2c3", "Location": {"Type": "API"}}),
             ),
+            (
+                "a gateway response carrying the id of the customization itself",
+                super::super::APIGATEWAY_GATEWAY_RESPONSE,
+                json!({"RestApiId": "a1b2c3", "ResponseType": "DEFAULT_4XX",
+                       "Id": "a1b2c3:DEFAULT_4XX"}),
+                json!({"RestApiId": "a1b2c3", "ResponseType": "DEFAULT_4XX",
+                       "Id": "a1b2c3:DEFAULT_4XX"}),
+            ),
+            (
+                "a gateway response carrying none of it",
+                super::super::APIGATEWAY_GATEWAY_RESPONSE,
+                json!({"RestApiId": "a1b2c3", "ResponseType": "DEFAULT_4XX",
+                       "StatusCode": "404"}),
+                json!({"RestApiId": "a1b2c3", "ResponseType": "DEFAULT_4XX",
+                       "StatusCode": "404"}),
+            ),
         ];
         for (case, resource_type, declared, handled) in rows {
             let deployed = without_read_only(resource_type, declared.clone());
@@ -975,7 +1059,12 @@ mod tests {
     /// property the type's own read-only row carries.
     #[test]
     fn a_refused_read_only_property_is_one_the_type_publishes() {
-        for (resource_type, refused) in REFUSED_READ_ONLY_PROPERTIES {
+        for RefusedReadOnlyProperties {
+            resource_type,
+            refused,
+            ..
+        } in REFUSED_READ_ONLY_PROPERTIES
+        {
             let read_only = read_only_properties(resource_type);
             for property in *refused {
                 assert!(
