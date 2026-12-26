@@ -136,6 +136,16 @@ pub struct PropertySpec {
     /// publishes a place for it (the modelled `PropertyLocation`): the body of the request a
     /// credential or a scope is exchanged in, say. `None` where the catalog publishes none.
     pub property_location: Option<&'static str>,
+    /// The key the connector sends the value under where that key is not the descriptor's own
+    /// name (`ConnectorProperty$KeyOverride`, the key to send the property under "if different
+    /// from the display name"): the header a provider takes its credential in, say. `None`
+    /// where the connector sends the value under the key the descriptor is named by.
+    pub key_override: Option<&'static str>,
+    /// The template the value is written into where the connector sends it as part of a larger
+    /// one: a credential sent as a bearer token is written into that scheme's own template,
+    /// which carries the value in place of its placeholder. `None` where the connector sends
+    /// the value as written.
+    pub format: Option<&'static str>,
     /// The position the catalog presents the property at within the map it is published in,
     /// where it records one of its own for it rather than the position the list it belongs to
     /// is published in ([`published_in_order`]).
@@ -171,6 +181,8 @@ impl PropertySpec {
             phase: None,
             validation: None,
             property_location: None,
+            key_override: None,
+            format: None,
             order: None,
             documented: false,
         }
@@ -273,6 +285,21 @@ impl PropertySpec {
         self
     }
 
+    /// The same descriptor, whose value the connector sends under this key rather than under
+    /// the key the descriptor is named by: the header name a provider takes its own credential
+    /// in, say.
+    pub const fn sent_as(mut self, key: &'static str) -> Self {
+        self.key_override = Some(key);
+        self
+    }
+
+    /// The same descriptor, whose value the connector writes into this template: the scheme a
+    /// credential is sent under, which carries the value in place of its placeholder.
+    pub const fn formatted_as(mut self, format: &'static str) -> Self {
+        self.format = Some(format);
+        self
+    }
+
     /// The same descriptor, documented on the section of this service's own documentation
     /// that describes the connection type it belongs to.
     pub const fn documented(mut self) -> Self {
@@ -331,6 +358,12 @@ impl PropertySpec {
         }
         if let Some(location) = self.property_location {
             reported.property_location = Some(location.to_string());
+        }
+        if let Some(key) = self.key_override {
+            reported.key_override = Some(key.to_string());
+        }
+        if let Some(format) = self.format {
+            reported.format = Some(format.to_string());
         }
         if let Some(order) = self.order {
             reported = ordered(reported, order);
@@ -415,7 +448,7 @@ pub struct ConnectorProfile {
 }
 
 /// A profile recording nothing yet, which every row below states its own data over.
-const fn profile(connection_type: &'static str) -> ConnectorProfile {
+pub(super) const fn profile(connection_type: &'static str) -> ConnectorProfile {
     ConnectorProfile {
         connection_type,
         connection_properties: &[],
@@ -438,7 +471,7 @@ const fn profile(connection_type: &'static str) -> ConnectorProfile {
 
 impl ConnectorProfile {
     /// The same profile, publishing these create properties.
-    const fn properties(mut self, properties: &'static [PropertySpec]) -> Self {
+    pub(super) const fn properties(mut self, properties: &'static [PropertySpec]) -> Self {
         self.connection_properties = properties;
         self
     }
@@ -450,7 +483,7 @@ impl ConnectorProfile {
     }
 
     /// The same profile, whose connector defines these credential keys.
-    const fn credentials(mut self, credentials: &'static [PropertySpec]) -> Self {
+    pub(super) const fn credentials(mut self, credentials: &'static [PropertySpec]) -> Self {
         self.credentials = credentials;
         self
     }
@@ -482,7 +515,7 @@ impl ConnectorProfile {
     }
 
     /// The same profile, publishing these descriptors of its OAuth2 configuration.
-    const fn oauth2(mut self, properties: &'static [PropertySpec]) -> Self {
+    pub(super) const fn oauth2(mut self, properties: &'static [PropertySpec]) -> Self {
         self.oauth2_properties = properties;
         self
     }
@@ -515,19 +548,19 @@ impl ConnectorProfile {
     }
 
     /// The same profile, publishing these token endpoints.
-    const fn token_urls(mut self, urls: &'static [PublishedValue]) -> Self {
+    pub(super) const fn token_urls(mut self, urls: &'static [PublishedValue]) -> Self {
         self.token_urls = urls;
         self
     }
 
     /// The same profile, publishing these authorization endpoints.
-    const fn authorization_urls(mut self, urls: &'static [PublishedValue]) -> Self {
+    pub(super) const fn authorization_urls(mut self, urls: &'static [PublishedValue]) -> Self {
         self.authorization_code_urls = urls;
         self
     }
 
     /// The same profile, whose access token is asked for these scopes.
-    const fn asking_for(mut self, scope: &'static str) -> Self {
+    pub(super) const fn asking_for(mut self, scope: &'static str) -> Self {
         self.scope = Some(scope);
         self
     }
@@ -719,10 +752,16 @@ fn published_in_order(
 
 /// The catalog of `connection_type`'s own connector, or `None` where the catalog records
 /// nothing about that connector beyond what its family publishes.
+///
+/// The rows of the connectors read over their PROVIDER'S OWN API are recorded beside these
+/// ([`PROVIDER_API_CONNECTORS`](super::provider_api_connectors::PROVIDER_API_CONNECTORS)), and a
+/// read resolves a connector against both: which table a row is written in is how the catalog is
+/// organised, not something a read of one type answers.
 #[must_use]
 pub fn connector_profile(connection_type: &str) -> Option<&'static ConnectorProfile> {
     CONNECTOR_PROFILES
         .iter()
+        .chain(super::provider_api_connectors::PROVIDER_API_CONNECTORS)
         .find(|profile| profile.connection_type == connection_type)
 }
 
@@ -1121,10 +1160,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // The caller PICKS which of the provider's authorization servers the connection is
         // authorized against, so the address is one it writes on the create — and an address
         // the caller writes is published with the form that provider's own endpoint is written
-        // in, which is what a client matches the value it is about to send against.
+        // in, which is what a client matches the value it is about to send against. The choice
+        // is made in the authorization exchange the address is read in, which is the phase this
+        // connector's catalog records for it, and the connector states in its own words what
+        // picking one means.
         .oauth2(&[
-            PropertySpec::new("AuthorizationCodeUrl", AUTHORIZATION_CODE_URL_DESCRIPTION)
-                .supplied_at_connection_creation()
+            PropertySpec::new("AuthorizationCodeUrl", SALESFORCE_AUTHORIZATION_CODE_URL_DESCRIPTION)
+                .supplied_at_authentication()
                 .matching(
                     SALESFORCE_AUTHORIZATION_URL_PATTERN,
                     "Entry must be a valid Salesforce auth code url",
@@ -2696,14 +2738,19 @@ const ICEBERG_REST_CATALOG_CREDENTIALS: &[PropertySpec] = &[PropertySpec::new(
 
 /// The `URL` descriptor a connector reached over the vendor's own API publishes: the key a
 /// create states the base address under ([`BASE_URL_PROPERTY`](super::BASE_URL_PROPERTY)),
-/// published with what that value is and with the address the connector reaches when a create
-/// states none.
+/// published with what that value is, with the address the connector reaches when a create
+/// states none, and with the form such an address is written in — the one form the catalog
+/// publishes for that key, whoever states the value
+/// ([`published_base_url`](super::published_base_url) publishes it for a type an account
+/// registered).
 ///
 /// `default_address` is the base address of the VENDOR's own API, which is the value the
 /// connector is configured with unless a create overrides it — an account on a tenant of its
 /// own states that tenant's address instead.
-const fn published_base_address(default_address: &'static str) -> PropertySpec {
-    PropertySpec::new(BASE_URL_PROPERTY, BASE_URL_DESCRIPTION).defaulting_to(default_address)
+pub(super) const fn published_base_address(default_address: &'static str) -> PropertySpec {
+    PropertySpec::new(BASE_URL_PROPERTY, BASE_URL_DESCRIPTION)
+        .defaulting_to(default_address)
+        .matching(BASE_URL_PATTERN, URL_VALIDATION_DESCRIPTION)
 }
 
 /// The option a job names the Region of the Amazon Web Services service it reaches under,
@@ -2762,6 +2809,13 @@ const SALESFORCE_TOKEN_URLS: &[PublishedValue] = &[
 /// own published form follows.
 const SALESFORCE_AUTHORIZATION_URL_PATTERN: &str =
     r"^https:\/\/(login|test)\.salesforce\.com\/services\/oauth2\/authorize$";
+
+/// What picking one of those addresses means, as this connector's catalog states it: the
+/// environment of the product the connection is authorized against, named in the order the
+/// addresses are published in.
+const SALESFORCE_AUTHORIZATION_CODE_URL_DESCRIPTION: &str =
+    "Select an authentication code URL to access Salesforce Production (default option) or \
+     Sandbox (2nd option) environment.";
 
 /// The versions of the Salesforce REST API this connector reads an entity through, each under
 /// the release of that API it names.

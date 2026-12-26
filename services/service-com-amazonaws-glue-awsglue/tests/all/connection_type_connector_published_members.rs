@@ -25,6 +25,7 @@
 
 use fancy_regex::Regex;
 use serde_json::{json, Value};
+use service_com_amazonaws_glue_awsglue::state::is_published_rest_connector;
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::wire::{emulator, ok, string_list};
@@ -253,11 +254,23 @@ const AUTHENTICATION_ROWS: &[AuthenticationRow] = &[
 ///
 /// A connector whose OWN catalog records an account of a mechanism publishes that account —
 /// a provider that names the credential it issues names the mechanism after it — and every
-/// other type is published with the account the catalog carries for the value.
+/// other type is published with the account the catalog carries for the value: the value's own
+/// spelling followed by what it is for a type published BY THE PROTOCOL its connector speaks,
+/// whose document writes every mechanism as the value spells it, and the word the catalog names
+/// the mechanism by for a type published under a vendor id of its own.
 ///
 /// ONE copy, shared: `crate::connection_type_authentication_descriptor` walks every entry of
 /// the catalog against the same wording, so neither suite can expect a different one.
 pub fn published_wording(connection_type: &str, authentication_type: &str) -> &'static str {
+    if is_published_rest_connector(connection_type) {
+        return match authentication_type {
+            "CUSTOM" => "CUSTOM Authentication",
+            "OAUTH2" => "OAUTH2 Authentication",
+            "BASIC" => "BASIC Authentication",
+            "IAM" => "IAM Authentication",
+            other => panic!("the catalog publishes no other authentication type, got {other}"),
+        };
+    }
     match (connection_type, authentication_type) {
         // The work-tracking platform names the mechanism after the personal access token its
         // accounts issue, and the business-intelligence platform ends its own account of the

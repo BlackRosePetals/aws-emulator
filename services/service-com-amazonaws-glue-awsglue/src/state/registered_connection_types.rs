@@ -375,6 +375,9 @@ fn required_connection_property(name: &str, description: &str) -> Property {
         allowed_values: None,
         data_operation_scopes: None,
         key_override: None,
+        // A declaration of a property states no template of its own for a value a create
+        // writes whole.
+        format: None,
         property_location: None,
         property_type: Some(PROPERTY_TYPE_USER_INPUT.to_string()),
         display_name: Some(display_label(name)),
@@ -423,6 +426,9 @@ fn descriptor_of(property: &ConnectorProperty) -> Property {
         }),
         data_operation_scopes: None,
         key_override: property.key_override.clone(),
+        // The template the connector writes the value into, as the declaration states it
+        // (`ConnectorProperty$Format`).
+        format: property.format.clone(),
         property_location: property.property_location.clone(),
         // The primary of the one type the declaration states, the label of the name it was
         // declared under, the type of its value and the empty validation list, exactly as

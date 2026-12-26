@@ -85,16 +85,18 @@ targets)
 ## The property members the connection-type document carries beside the modelled ones
 
 `Property$PropertyType`, `Property$DisplayName`, `Property$DataType`, `Property$Phase`,
-`Property$Order`, `Property$DocumentationUrl`, `Property$Validations` (and the `Validation`
-shape it targets), `AllowedValue$DisplayName`
+`Property$Order`, `Property$DocumentationUrl`, `Property$Format`, `Property$Validations` (and the
+`Validation` shape it targets), `AllowedValue$DisplayName`
 
 - **What AWS does**: `DescribeConnectionType` answers each property descriptor with the
   PRIMARY property type beside the `PropertyTypes` list, with the human-readable label a
   console renders in place of the key a request sends the value under, with the type of the
   VALUE the property takes, with the phase of the connection's life the value is supplied
   at, with the position the property is presented at among the connector's own properties,
-  with the page its value is documented on, and with the validations the catalog declares
-  for the value beside the constraints its type and its allowed values already state. Each
+  with the page its value is documented on, with the template the value is written into where
+  the connector sends it as part of a larger one (a credential sent as a bearer token), and
+  with the validations the catalog declares for the value beside the constraints its type and
+  its allowed values already state. Each
   value a property admits carries the same kind of label. The phase is recorded PER MEMBER:
   a value the connector's authorization exchange itself consumes — the environment of the
   product it authorizes against, the tenant the provider's endpoints are addressed by, the
@@ -111,7 +113,10 @@ shape it targets), `AllowedValue$DisplayName`
   (`crate::state::supplied_at_credential_phase`); `Order` is the position the connector's own
   catalog lists the property at (`crate::state::ordered`, filled for a connector's own create
   properties and for nothing a connector publishes no position for); `DocumentationUrl` is
-  the page that catalog records for the property (`crate::state::documented`); and
+  the page that catalog records for the property (`crate::state::documented`); `Format` is the
+  template that catalog records the value is written into, reported for the properties it
+  records one for and for no other, and carried across from a registration's own declaration
+  (`ConnectorProperty$Format`) for a type an account registered; and
   `Validations` is the empty list for a property whose value has no form of its own, an
   address, an ARN and a tenant key being the ones that have.
 
