@@ -2111,6 +2111,13 @@ pub use image_disablement::*;
 mod image_instance_type_specification;
 pub use image_instance_type_specification::*;
 
+/// WHICH INSTANCE TYPES a set of `InstanceRequirements` names: the one evaluation of a
+/// requirement set against the published instance type catalog, which
+/// `GetInstanceTypesFromInstanceRequirements` previews. Re-exported, so a handler reaches it
+/// as `crate::state::<item>` like every other primitive of this module.
+mod instance_requirements_match;
+pub use instance_requirements_match::*;
+
 // WHO MAY LAUNCH from one AMI of the account beside its owner: the launch permissions
 // `ModifyImageAttribute` grants and revokes, `DescribeImageAttribute` reports and
 // `DescribeImages` narrows its `ExecutableUsers` on, in a module of its own. Re-exported, so a
