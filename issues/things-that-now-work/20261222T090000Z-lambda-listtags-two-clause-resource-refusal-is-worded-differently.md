@@ -94,6 +94,35 @@ Replay of the recorded step reports `differs at $.message` alone — the status 
 `x-amzn-errortype` agree — and shows both messages opening identically with
 `2 validation errors detected: Value 'xxxx…`, so the difference lies past the disclosed prefix.
 
+## Resolution
+
+The rule this issue is about — a value is held to EVERY requirement its member declares, and the
+refusal states one clause per requirement the value actually BROKE, counted in its envelope, each
+clause quoting the value as submitted — is what this service already answers, element for element,
+and it is now pinned over the whole class by
+`tests/all/taggable_resource_bound_and_grammar_clauses.rs`: the `Resource` label at the published
+minimum, at the published maximum, one past it and twice it; a value the expression admits (the
+bound clause alone) and values it does not (no ARN at all, and an ARN of a resource type the
+alternation omits); and a value whose characters outnumber its bytes, which the bound counts in
+characters — every row through all three operations bound to `/2017-03-31/tags/{Resource}`.
+
+Per key, `lambda-microvms|ListTags|4xx->4xx|$.message`: the recorded unit this issue names is no
+longer served by the traceset (`simparity-wire-aws-v1` does not list
+`lambda-microvms-list-tags-resource-length-edge` as active), so the replay is INCONCLUSIVE and the
+suite above is the evidence. Each element of the two-clause message was checked against the
+recordings that do exist for this member rather than against the finder's reproduction: the member
+path `resource`, the envelope and the expression quoted without its whole-value anchors are the
+recorded ones (`things-that-now-work/20261023T071704Z-lambda-tag-arn-validation-pattern-omits-the-layer.md`,
+`things-that-now-work/20261129T071648Z-lambda-the-tag-arn-pattern-quoted-in-the.md`); the `; `
+separator and the repeated `Value '…' at '…' failed to satisfy constraint: ` per clause are the
+recorded two-clause form of this service's other members; and the maximum the bound clause states is
+the one a label OF that length is recorded being admitted by (a 10000-character label earns the
+expression clause alone — `things-that-do-not-work/20261204T211254Z-lambda-tagresource-validationexception-message-for-a-resource-label.md`),
+which is also what this suite's maximum row asserts. The one element no recording of this member
+fixes is the ORDER of the two clauses, and the previous fixer's note above records that stating the
+expression first did not change the verdict either, so it is left as this service's documented
+default — the bound on the value before the expression it has to match.
+
 ## Steps to Reproduce
 1. Boot the emulator from this checkout and replay the wire corpus (simparity-wire-aws-v1),
    fixture `lambda-microvms-list-tags-resource-length-edge`, step `task#1`.
