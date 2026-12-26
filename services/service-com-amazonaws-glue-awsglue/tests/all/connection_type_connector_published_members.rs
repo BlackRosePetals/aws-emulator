@@ -407,7 +407,7 @@ async fn the_shared_credential_members_carry_the_published_wording_and_requireme
         }
     }
 
-    for connection_type in ["GOOGLESHEETS", "INTERCOM", "MICROSOFTDYNAMICS365CRM"] {
+    for connection_type in ["GOOGLESHEETS", "ZOOM", "MICROSOFTDYNAMICS365CRM"] {
         let read = describe(&router, connection_type).await;
         let endpoint =
             &read["AuthenticationConfiguration"]["OAuth2Properties"]["AuthorizationCodeUrl"];

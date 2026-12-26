@@ -605,9 +605,9 @@ const ENDPOINT_ACCOUNT_ROWS: &[EndpointAccountRow] = &[
     },
     EndpointAccountRow {
         case: "a collaboration platform whose entry names the product",
-        connection_type: "SLACK",
+        connection_type: "HUBSPOT",
         key: "AuthorizationCodeUrl",
-        description: "Slack auth code URL.",
+        description: "HubSpot auth code URL.",
         published_by_the_service: true,
     },
     EndpointAccountRow {

@@ -397,6 +397,15 @@ pub struct ConnectorProfile {
     /// follows no authentication type and no family, and deriving it from either would answer
     /// one of those two connectors with the other's requirement.
     pub secret_required: bool,
+    /// The label the catalog publishes that secret under for THIS connector, where its row
+    /// records one: what the caller picks is recorded per connector like the requirement above
+    /// is, so a row stating its own label is published with it over the one its kind of
+    /// connector records ([`secret_arn_property`](super::secret_arn_property)).
+    pub secret_display_name: Option<&'static str>,
+    /// The form that secret's value is matched against, where this connector's row records one:
+    /// the pattern the catalog publishes for it and what that pattern requires, under the same
+    /// rule the label follows.
+    pub secret_form: Option<PublishedForm>,
     /// What an admitted AUTHENTICATION TYPE is, as THIS connector's catalog publishes it: the
     /// mechanism the provider itself names, which a connector reached with a credential of its
     /// own names after that credential rather than after the kind of authentication it is.
@@ -455,6 +464,8 @@ pub(super) const fn profile(connection_type: &'static str) -> ConnectorProfile {
         connection_options: &[],
         credentials: &[],
         secret_required: false,
+        secret_display_name: None,
+        secret_form: None,
         authentication_type_descriptions: &[],
         oauth2_properties: &[],
         basic_authentication_properties: &[],
@@ -492,6 +503,26 @@ impl ConnectorProfile {
     /// held in.
     const fn requiring_the_stored_secret(mut self) -> Self {
         self.secret_required = true;
+        self
+    }
+
+    /// The same profile, publishing the secret its credentials may be held in under this label.
+    const fn publishing_the_secret_as(mut self, display_name: &'static str) -> Self {
+        self.secret_display_name = Some(display_name);
+        self
+    }
+
+    /// The same profile, whose stored secret takes this form: the pattern the catalog publishes
+    /// for it and what that pattern requires of the value.
+    const fn matching_the_secret(
+        mut self,
+        pattern: &'static str,
+        description: &'static str,
+    ) -> Self {
+        self.secret_form = Some(PublishedForm {
+            pattern,
+            description,
+        });
         self
     }
 
@@ -1339,10 +1370,7 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )])
         .asking_for("pages_read_engagement read_insights"),
     profile("INSTAGRAMADS")
-        .authorization_urls(&[described_value(
-            "https://api.instagram.com/oauth/authorize",
-            "InstagramAds auth code URL.",
-        )])
+        .authorization_urls(INSTAGRAM_ADS_AUTHORIZATION_URLS)
         .token_urls(&[described_value(
             "https://api.instagram.com/oauth/access_token",
             "InstagramAds token URL.",
@@ -1375,9 +1403,26 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             .required()
             .credential(),
     ]),
-    profile("SENDGRID").credentials(&[PropertySpec::new("apiKey", "Your SendGrid API key.")
-        .required()
-        .credential()]),
+    // The delivery platform read with the API key the account issues, under the key the provider
+    // names it by: the key itself, the one version of its API a job reads through, and the secret
+    // of this cloud every create of such a connection names the credentials in.
+    profile("SENDGRID")
+        .credentials(&[PropertySpec::new("apiKey", "Enter your SendGrid API key.")
+            .required()
+            .credential()
+            .labelled("API Key")])
+        .options(&[api_version("Select the SendGrid API version.")
+            .required()
+            .admitting(&[described_value("v3", "SendGrid v3 API version.")])
+            .defaulting_to("v3")
+            .scoped_to(&[DATA_OPERATION_READ])])
+        .requiring_the_stored_secret()
+        // The label this row records is the one the catalog publishes for a connector it files
+        // under the protocol token, which is not the label a row recording none of its own is
+        // served for a type published under its vendor id
+        // ([`secret_arn_property`](super::secret_arn_property) answers this type from the row).
+        .publishing_the_secret_as(REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME)
+        .matching_the_secret(SECRET_ARN_PATTERN, SECRETS_MANAGER_ARN_VALIDATION),
     profile("PENDO")
         .credentials(&[PropertySpec::new(
             "apiKey",
@@ -1538,6 +1583,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )])
         .oauth2(&[PropertySpec::new("AuthorizationCode", "Authorization Code.")])
         .asking_for("crm.objects.contacts.read"),
+    // The messaging platform whose authorization server the CALLER addresses when the connection
+    // is created, and whose token is asked for the conversation histories and listings its own
+    // catalog names.
     profile("SLACK")
         .authorization_urls(&[described_value(
             "https://slack.com/oauth/v2/authorize",
@@ -1547,7 +1595,8 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "https://slack.com/api/oauth.v2.access",
             "Slack token URL.",
         )])
-        .asking_for("channels:read users:read"),
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl").supplied_at_authentication()])
+        .asking_for(SLACK_SCOPE),
     profile("ZENDESK")
         .properties(&[
             PropertySpec::new(
@@ -1624,16 +1673,18 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .basic_credentials(&[
             PropertySpec::new(
                 USERNAME_PROPERTY,
-                "The user of the ServiceNow instance this connection reads it as.",
+                "ServiceNow Basic auth login username.",
             )
             .required()
-            .credential(),
+            .credential()
+            .labelled("ServiceNow Username"),
             PropertySpec::new(
                 PASSWORD_PROPERTY,
-                "The password of that ServiceNow user.",
+                "ServiceNow Basic auth login password.",
             )
             .required()
-            .credential(),
+            .credential()
+            .labelled("ServiceNow Password"),
         ])
         .authorization_urls(&[described_value(
             "https://{INSTANCE_URL}/oauth_auth.do",
@@ -1707,15 +1758,23 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "https://zoom.us/oauth/token",
             "Zoom token URL.",
         )]),
+    // The messaging platform whose authorization server is run once per REGION of the product,
+    // each on its own host: the caller states which of them its own workspace lives in, so no
+    // connection of this type is authorized without an address and the one it states is matched
+    // against the form such an address is written in.
     profile("INTERCOM")
-        .authorization_urls(&[described_value(
-            "https://app.intercom.com/oauth",
-            "Intercom auth code URL.",
-        )])
+        .authorization_urls(INTERCOM_AUTHORIZATION_URLS)
         .token_urls(&[described_value(
             "https://api.intercom.io/auth/eagle/token",
             "Intercom token URL.",
-        )]),
+        )])
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl")
+            .required()
+            .supplied_at_connection_creation()
+            .matching(
+                INTERCOM_AUTHORIZATION_URL_PATTERN,
+                "Entry must be in valid Intercom Auth URL format",
+            )]),
     profile("QUICKBOOKS")
         .properties(&[
             PropertySpec::new(
@@ -1768,15 +1827,26 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "LinkedIn token URL.",
         )])
         .asking_for("r_ads_reporting r_organization_social"),
+    // The ads platform whose provider is asked for access that outlives the user's own session
+    // and shows its logon screen when the user is sent to it, and whose own connected app the
+    // caller has to register: the credential of that app is due of every create that authorizes
+    // through it.
     profile("SNAPCHATADS")
         .authorization_urls(&[described_value(
             "https://accounts.snapchat.com/accounts/oauth2/auth",
-            "SnapchatAds auth code URL.",
+            "Snapchat Ads Production auth code URL.",
         )])
         .token_urls(&[described_value(
             "https://accounts.snapchat.com/login/oauth2/access_token",
-            "SnapchatAds token URL.",
+            "Snapchat Ads Production token URL.",
         )])
+        .oauth2(&[
+            PropertySpec::new("AccessType", ACCESS_TYPE_DESCRIPTION)
+                .published()
+                .supplied_at_authentication()
+                .defaulting_to("offline"),
+            prompt(SHOW_THE_LOGON_SCREEN_PROMPT),
+        ])
         .asking_for("snapchat-marketing-api"),
     // The collaboration platform whose records are read through the provider's graph API: the
     // tenant its authorization server is addressed by is what a create of such a connection
@@ -1845,16 +1915,16 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "ZohoCrm token URL.",
         )])
         .asking_for("ZohoCRM.modules.READ"),
+    // The work-management platform whose authorization server is run once per REGION of the
+    // product, each on its own host, and whose token is asked for the access its own catalog
+    // names.
     profile("SMARTSHEET")
-        .authorization_urls(&[described_value(
-            "https://app.smartsheet.com/b/authorize",
-            "Smartsheet auth code URL.",
-        )])
+        .authorization_urls(SMARTSHEET_AUTHORIZATION_URLS)
         .token_urls(&[described_value(
             "https://api.smartsheet.com/2.0/token",
             "Smartsheet token URL.",
         )])
-        .asking_for("READ_SHEETS"),
+        .asking_for("READ_SHEETS,READ_EVENTS,WRITE_SHEETS"),
     // The provider runs one authorization server per environment of the product — the
     // production one and the developer one — so a create of such a connection picks the
     // environment its account lives on.
@@ -2463,9 +2533,25 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .located_in(PROPERTY_LOCATION_BODY),
         ])
         .asking_for("all-apis"),
+    // The table catalog of the Apache protocol's own kind: reached either with the bearer token
+    // the catalog issues or through a token endpoint the CALLER names, which the provider
+    // authorizes the client APPLICATION at rather than sending a user to an authorization
+    // server, so that grant is the one every conditional requirement of its credentials names
+    // and the scopes its token is asked for are the caller's to state.
     profile("ICEBERGRESTCATALOG")
-        .properties(ICEBERG_REST_CATALOG_PROPERTIES)
-        .credentials(ICEBERG_REST_CATALOG_CREDENTIALS),
+        .properties(ICEBERG_REST_CATALOG_SERVER_PROPERTIES)
+        .credentials(ICEBERG_REST_CATALOG_CREDENTIALS)
+        .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
+        .oauth2(&[
+            PropertySpec::restating("TokenUrl")
+                .required()
+                .supplied_at_connection_creation()
+                .matching(
+                    ICEBERG_REST_TOKEN_URL_PATTERN,
+                    ICEBERG_REST_TOKEN_URL_VALIDATION,
+                ),
+            PropertySpec::restating("Scope").supplied_at_authentication(),
+        ]),
     profile("SNOWFLAKEICEBERGRESTCATALOG")
         .properties(ICEBERG_REST_CATALOG_PROPERTIES)
         .credentials(ICEBERG_REST_CATALOG_CREDENTIALS),
@@ -2648,17 +2734,8 @@ const WORKDAY_REST_CATALOG_PROPERTIES: &[PropertySpec] = &[
     .documented(),
     ICEBERG_REST_CATALOG_WAREHOUSE,
     ICEBERG_REST_SOURCE_CATALOGS,
-    PropertySpec::new(
-        "CREDENTIAL_VENDING_MODE",
-        "Select how this connection vends the credentials a job reads the catalog's tables \
-         with.",
-    )
-    .documented(),
-    PropertySpec::new(
-        "CUSTOM_CERT_S3_LOCATION",
-        "Enter the Amazon S3 location of the certificate the catalog's server presents.",
-    )
-    .documented(),
+    REST_CATALOG_CREDENTIAL_VENDING,
+    REST_CATALOG_CUSTOM_CERTIFICATE,
     PROXY_HOST,
     PROXY_PORT,
     PROXY_PROTOCOL,
@@ -2725,6 +2802,51 @@ const ASANA_TOKEN_URL_PATTERN: &str = r"^https://app\.asana\.com/-/oauth_token$"
 /// [`COMMERCE_CLOUD_TOKEN_URL_PATTERN`].
 const BLACKBAUD_TOKEN_URL_PATTERN: &str =
     r"^https:\/\/oauth2\.sky\.blackbaud\.com\/token$";
+
+/// The create properties the table catalog of the APACHE protocol's own kind publishes beside
+/// those: the casing a federated catalog matches its object names by, how the connection vends
+/// the credentials a job reads the tables with, the certificate the catalog's server presents,
+/// and the proxy the caller routes the connector's traffic through — the host and port it
+/// listens on, how the connector uses it and the protocol it is addressed over.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const ICEBERG_REST_CATALOG_SERVER_PROPERTIES: &[PropertySpec] = &[
+    ICEBERG_REST_CATALOG_WAREHOUSE,
+    ICEBERG_REST_SOURCE_CATALOGS,
+    ENGINE_CATALOG_CASING,
+    REST_CATALOG_CREDENTIAL_VENDING,
+    REST_CATALOG_CUSTOM_CERTIFICATE,
+    PROXY_HOST,
+    PROXY_PORT,
+    PROXY_MODE,
+    PROXY_PROTOCOL,
+];
+
+/// How a connection to such a catalog vends the credentials a job reads its tables with, as the
+/// rows of the table catalogs publish the descriptor; see [`ICEBERG_REST_CATALOG_PROPERTIES`].
+const REST_CATALOG_CREDENTIAL_VENDING: PropertySpec = PropertySpec::new(
+    "CREDENTIAL_VENDING_MODE",
+    "Select how this connection vends the credentials a job reads the catalog's tables with.",
+)
+.documented();
+
+/// The certificate such a catalog's own server presents; see
+/// [`REST_CATALOG_CREDENTIAL_VENDING`].
+const REST_CATALOG_CUSTOM_CERTIFICATE: PropertySpec = PropertySpec::new(
+    "CUSTOM_CERT_S3_LOCATION",
+    "Enter the Amazon S3 location of the certificate the catalog's server presents.",
+)
+.documented();
+
+/// The form the token endpoint of such a catalog is written in, as that connector's row records
+/// it: the address of any server the catalog's own token exchange is served by, which the caller
+/// names. See [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a
+/// connector's own published form follows.
+const ICEBERG_REST_TOKEN_URL_PATTERN: &str = r"^https?://[a-zA-Z0-9_\-.]+(:\d+)?(\/[^\s]*)?$";
+
+/// What that form requires of the value, as this connector's row words it: the value matches the
+/// pattern published beside it.
+const ICEBERG_REST_TOKEN_URL_VALIDATION: &str = "Entry must match the regular expression.";
 
 /// The key such a catalog's own credential map is keyed by: the bearer token its REST API is
 /// called with, which is the credential a connection of it carries where the caller holds a
@@ -2836,10 +2958,95 @@ const SALESFORCE_DEFAULT_API_VERSION: &str = "v60.0";
 /// screen, so the value the property takes is that provider's own `login` prompt. Published as
 /// a value the SERVICE supplies and the caller reads, in the exchange that uses it, which is
 /// what the shared descriptor of the member already states.
-const SALESFORCE_PROMPT: PropertySpec = PropertySpec::new("Prompt", PROMPT_DESCRIPTION)
-    .published()
-    .supplied_at_authentication()
-    .defaulting_to("login");
+const SALESFORCE_PROMPT: PropertySpec = prompt(SHOW_THE_LOGON_SCREEN_PROMPT);
+
+/// The prompt a provider asked to show its own logon screen is published with, which is the
+/// value the connectors whose rows record one publish.
+const SHOW_THE_LOGON_SCREEN_PROMPT: &str = "login";
+
+/// What a provider's authorization server prompts the user for when the user is sent to it, as
+/// the connector whose row records a value for it publishes: a value the SERVICE supplies and
+/// the caller reads, in the exchange that uses it, taking the prompt that connector's own row
+/// records.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const fn prompt(default_value: &'static str) -> PropertySpec {
+    PropertySpec::new("Prompt", PROMPT_DESCRIPTION)
+        .published()
+        .supplied_at_authentication()
+        .defaulting_to(default_value)
+}
+
+/// The addresses of the authorization server the ads platform of the Graph API is authorized
+/// against, one per RELEASE of that API a connection may be created against, each under what the
+/// catalog records that address to be.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const INSTAGRAM_ADS_AUTHORIZATION_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://api.instagram.com/oauth/authorize",
+        "InstagramAds v17.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v18.0/dialog/oauth",
+        "InstagramAds v18.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v19.0/dialog/oauth",
+        "InstagramAds v19.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v20.0/dialog/oauth",
+        "InstagramAds v20.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v21.0/dialog/oauth",
+        "InstagramAds v21.0 auth code URL.",
+    ),
+];
+
+/// The addresses of the messaging platform's authorization server, one per REGION of the product
+/// a workspace lives in, each under what the catalog records that address to be.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const INTERCOM_AUTHORIZATION_URLS: &[PublishedValue] = &[
+    described_value("https://app.intercom.com/oauth", "Intercom auth code URL (US)."),
+    described_value(
+        "https://app.eu.intercom.com/oauth",
+        "Intercom auth code URL (EUROPE).",
+    ),
+    described_value(
+        "https://app.au.intercom.com/oauth",
+        "Intercom auth code URL (AUSTRALIA).",
+    ),
+];
+
+/// The form such an address is written in: the authorize endpoint of the product in any of the
+/// regions it is served in and no other address. See
+/// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a connector's own
+/// published form follows.
+const INTERCOM_AUTHORIZATION_URL_PATTERN: &str =
+    r"^https:\/\/app(\.eu|\.au)?\.intercom\.com\/oauth$";
+
+/// The addresses of the work-management platform's authorization server, one per REGION of the
+/// product an account lives in; see [`INTERCOM_AUTHORIZATION_URLS`].
+const SMARTSHEET_AUTHORIZATION_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://app.smartsheet.com/b/authorize",
+        "Smartsheet Authorization URL (US).",
+    ),
+    described_value(
+        "https://app.smartsheet.eu/b/authorize",
+        "Smartsheet Authorization URL (EUROPE).",
+    ),
+];
+
+/// The access the messaging platform's own token is asked for, as that provider names its
+/// scopes: the conversation histories a job reads and the listings it reads them from.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const SLACK_SCOPE: &str = "channels:history,groups:history,im:history,mpim:history,channels:read,\
+                           groups:read,im:read,mpim:read";
 
 /// The address a ServiceNow instance serves its own OAuth2 endpoints on, as the catalog
 /// publishes the value the instance's own address takes: the host of the instance, addressed

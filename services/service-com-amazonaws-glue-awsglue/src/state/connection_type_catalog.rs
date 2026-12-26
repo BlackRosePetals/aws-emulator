@@ -1406,12 +1406,8 @@ pub fn authentication_configuration(
 
     Some(AuthConfiguration {
         authentication_type: supplied_at_credential_phase(authentication_type),
-        secret_arn: takes_stored_credentials(authentication_types).then(|| {
-            secret_arn_property(
-                profile.is_some_and(|profile| profile.secret_required),
-                published_by_protocol,
-            )
-        }),
+        secret_arn: takes_stored_credentials(authentication_types)
+            .then(|| secret_arn_property(profile, published_by_protocol)),
         o_auth2_properties: supports(AUTHENTICATION_TYPE_OAUTH2)
             .then(|| at_credential_phase(oauth2_properties(profile, connector))),
         basic_authentication_properties: supports(AUTHENTICATION_TYPE_BASIC)
@@ -1428,34 +1424,48 @@ pub fn authentication_configuration(
 /// catalog presents it at within the authentication configuration
 /// ([`SECRET_ARN_ORDER`]).
 ///
-/// `due_of_every_create` is whether the catalog records that a create of this type NAMES the
-/// secret ([`ConnectorProfile::secret_required`]), which is recorded per connector: a type the
-/// catalog records nothing of the kind for publishes the secret as the alternative to carrying
-/// the credentials on the connection itself, which is what makes it optional.
+/// `profile` is the CONNECTOR's own catalog: whether a create of this type NAMES the secret
+/// ([`ConnectorProfile::secret_required`]), the label the secret is published under
+/// ([`ConnectorProfile::secret_display_name`]) and the form its value is matched against
+/// ([`ConnectorProfile::secret_form`]) are each recorded per connector, exactly as every other
+/// published descriptor of a connector is — nothing about this property follows from the
+/// authentication types the type admits or from the way its source is reached, so a row
+/// recording any of the three is published with what it records.
 ///
 /// `published_by_protocol` is whether the catalog publishes the type BY THE PROTOCOL its connector
-/// speaks: the catalog publishes the secret of such a connector under the shorter of the two labels
-/// it records for this property ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]) and with the
-/// partitions that kind of connector's own form names ([`REST_CONNECTOR_SECRET_ARN_PATTERN`]).
-fn secret_arn_property(due_of_every_create: bool, published_by_protocol: bool) -> Property {
+/// speaks, which is what decides the label and the form of a row that records neither: the catalog
+/// publishes the secret of such a connector under the shorter of the two labels it records for this
+/// property ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]) and with the partitions that kind of
+/// connector's own form names ([`REST_CONNECTOR_SECRET_ARN_PATTERN`]).
+fn secret_arn_property(
+    profile: Option<&ConnectorProfile>,
+    published_by_protocol: bool,
+) -> Property {
     let stated = property(
         "SecretArn",
         SECRET_ARN_DESCRIPTION,
-        due_of_every_create,
+        profile.is_some_and(|profile| profile.secret_required),
         PROPERTY_TYPE_USER_INPUT,
     );
-    let label = if published_by_protocol {
-        REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME
-    } else {
-        SECRET_ARN_DISPLAY_NAME
-    };
+    let label = profile
+        .and_then(|profile| profile.secret_display_name)
+        .unwrap_or(if published_by_protocol {
+            REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME
+        } else {
+            SECRET_ARN_DISPLAY_NAME
+        });
     let mut property = supplied_at_credential_phase(labelled(stated, label));
-    let form = if published_by_protocol {
-        REST_CONNECTOR_SECRET_ARN_PATTERN
-    } else {
-        SECRET_ARN_PATTERN
-    };
-    property.validations = Some(vec![regex_validation(form, ARN_VALIDATION_DESCRIPTION)]);
+    let form = profile
+        .and_then(|profile| profile.secret_form)
+        .unwrap_or(PublishedForm {
+            pattern: if published_by_protocol {
+                REST_CONNECTOR_SECRET_ARN_PATTERN
+            } else {
+                SECRET_ARN_PATTERN
+            },
+            description: ARN_VALIDATION_DESCRIPTION,
+        });
+    property.validations = Some(vec![regex_validation(form.pattern, form.description)]);
     ordered(property, SECRET_ARN_ORDER)
 }
 
@@ -1499,6 +1509,13 @@ const SECRET_ARN_ORDER: i32 = 3;
 /// is reached as ([`role_arn_property`]) and the secret its credentials are held in
 /// ([`secret_arn_property`]) alike.
 const ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in IAM ARN format";
+
+/// What the validation of the stored secret requires of the value on a connector whose row
+/// records the SECRET's own form rather than the ARN form every ARN of this document carries
+/// ([`ConnectorProfile::secret_form`]): the ARN of a Secrets Manager secret, named after the
+/// service that holds it.
+pub(super) const SECRETS_MANAGER_ARN_VALIDATION: &str =
+    "Entry must be in SecretsManager ARN format";
 
 /// The pattern the catalog publishes for the `SecretArn` of a connector it CATALOGUES: the ARN
 /// of a Secrets Manager secret in any partition that form names — the commercial one, China,
