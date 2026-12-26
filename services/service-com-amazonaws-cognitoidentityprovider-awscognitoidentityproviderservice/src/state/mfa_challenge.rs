@@ -463,8 +463,7 @@ pub fn challenge_parameters_listing(
     entry: &str,
     settings: &[String],
 ) -> HashMap<String, String> {
-    let mut parameters = HashMap::new();
-    parameters.insert(super::USER_ID_FOR_SRP.to_string(), username.to_string());
+    let mut parameters = super::named_user_challenge_parameters(username);
     parameters.insert(
         entry.to_string(),
         ::serde_json::Value::Array(
@@ -494,7 +493,7 @@ pub fn mfa_challenge_parameters(
         .as_ref()
         .map(delivered_code_challenge_parameters)
         .unwrap_or_default();
-    parameters.insert(super::USER_ID_FOR_SRP.to_string(), username.to_string());
+    parameters.extend(super::named_user_challenge_parameters(username));
     parameters
 }
 
