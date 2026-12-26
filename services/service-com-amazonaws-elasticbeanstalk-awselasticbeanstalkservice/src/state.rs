@@ -2840,9 +2840,19 @@ pub struct ComAmazonawsElasticbeanstalkAwselasticbeanstalkserviceState {
     pub platform_versions: BTreeMap<String, PlatformVersion>,
     /// Environments by `EnvironmentId`.
     pub environments: BTreeMap<String, Environment>,
-    /// `EnvironmentName` -> `EnvironmentId`, so an operation that takes either
-    /// one resolves the same record.
-    pub environment_name_index: BTreeMap<String, String>,
+    /// `(Region, EnvironmentName)` -> `EnvironmentId`, so an operation that
+    /// takes either identifier resolves the same record.
+    ///
+    /// Keyed by the REGION the environment was created in beside its name,
+    /// because that is the namespace the name belongs to:
+    /// `CreateEnvironment$EnvironmentName` is "a unique name for the
+    /// environment" whose "name must be unique within a region in your
+    /// account", so one account holds at most one environment of a name PER
+    /// REGION and two Regions each hold their own. An application's name is a
+    /// namespace of the whole account (`CreateApplication$ApplicationName`:
+    /// "must be unique within your account"), which is why the application
+    /// records are keyed by name alone.
+    pub environment_name_index: BTreeMap<(String, String), String>,
     /// The environment information `RequestEnvironmentInfo` has compiled, by
     /// `(EnvironmentId, InfoType)` — the one record `RetrieveEnvironmentInfo`
     /// reports that information from. A second request for the same
@@ -3500,20 +3510,43 @@ impl ComAmazonawsElasticbeanstalkAwselasticbeanstalkserviceState {
     }
 
     /// The id of the environment named by `EnvironmentId` or `EnvironmentName`,
-    /// whichever the caller supplied.
+    /// whichever the caller supplied, AMONG the environments of `region`.
+    ///
+    /// An environment is a resource of the Region it was created in: its name
+    /// resolves inside that Region's namespace
+    /// ([`Self::environment_name_index`]), and its `EnvironmentId` names it only
+    /// to a call made in that Region — a call made in any other Region names no
+    /// environment this account holds there, whichever identifier it used.
     pub fn resolve_environment_id(
         &self,
+        region: &str,
         environment_id: Option<&str>,
         environment_name: Option<&str>,
     ) -> Option<String> {
         if let Some(id) = environment_id {
-            if self.environments.contains_key(id) {
-                return Some(id.to_string());
-            }
-            return None;
+            return self
+                .environments
+                .get(id)
+                .filter(|environment| environment.region == region)
+                .map(|environment| environment.environment_id.clone());
         }
         let name = environment_name?;
-        self.environment_name_index.get(name).cloned()
+        self.environment_name_index
+            .get(&(region.to_string(), name.to_string()))
+            .cloned()
+    }
+
+    /// The environment `region` holds under `environment_name`, if it holds one.
+    ///
+    /// The one reading of "the environment of this Region carrying that name",
+    /// for the operations that resolve the name alone (a configuration set named
+    /// by an environment, a composed component); every one of them resolves it
+    /// here, so none of them can read another Region's environment.
+    pub fn environment_named(&self, region: &str, environment_name: &str) -> Option<&Environment> {
+        let environment_id = self
+            .environment_name_index
+            .get(&(region.to_string(), environment_name.to_string()))?;
+        self.environments.get(environment_id)
     }
 
     /// The id of the environment named by `EnvironmentId` or `EnvironmentName`,
@@ -3525,14 +3558,17 @@ impl ComAmazonawsElasticbeanstalkAwselasticbeanstalkserviceState {
     /// documents.
     pub fn environment_id_for(
         &self,
+        region: &str,
         environment_id: Option<&str>,
         environment_name: Option<&str>,
     ) -> Result<String, EnvironmentRefusal> {
         match (environment_id, environment_name) {
             (None, None) => Err(EnvironmentRefusal::NoIdentifier),
-            (id, name) => self.resolve_environment_id(id, name).ok_or_else(|| {
-                EnvironmentRefusal::NotFound(missing_environment_message(id, name))
-            }),
+            (id, name) => self
+                .resolve_environment_id(region, id, name)
+                .ok_or_else(|| {
+                    EnvironmentRefusal::NotFound(missing_environment_message(id, name))
+                }),
         }
     }
 
@@ -4441,14 +4477,14 @@ impl ComAmazonawsElasticbeanstalkAwselasticbeanstalkserviceState {
         let excess = retired.len() - MAX_RETAINED_TERMINATED_ENVIRONMENTS;
         for (_, environment_id) in retired.into_iter().take(excess) {
             if let Some(environment) = self.environments.remove(&environment_id) {
-                // Release the name only if it still resolves to this record.
-                if self
-                    .environment_name_index
-                    .get(&environment.environment_name)
-                    == Some(&environment.environment_id)
-                {
-                    self.environment_name_index
-                        .remove(&environment.environment_name);
+                // Release the name only if it still resolves to this record,
+                // in the Region whose namespace that name belongs to.
+                let key = (
+                    environment.region.clone(),
+                    environment.environment_name.clone(),
+                );
+                if self.environment_name_index.get(&key) == Some(&environment.environment_id) {
+                    self.environment_name_index.remove(&key);
                 }
             }
         }
