@@ -4081,6 +4081,9 @@ mod fis;
 /// Amazon MQ's own wire facts, reached through the AWS SDK integration family alone.
 mod mq;
 
+/// AWS X-Ray's own wire facts, reached through the AWS SDK integration family alone.
+mod xray;
+
 /// AWS Batch's own wire facts, reached through the AWS SDK integration family alone.
 mod batch;
 

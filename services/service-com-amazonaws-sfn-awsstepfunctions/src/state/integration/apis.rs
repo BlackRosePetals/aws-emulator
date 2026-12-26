@@ -609,6 +609,7 @@ pub(super) static AWS_SDK_APIS: &[&Api] = &[
     &s3::S3_API,
     &secretsmanager::SECRETSMANAGER_API,
     &securityagent::SECURITYAGENT_API,
+    &xray::XRAY_API,
 ];
 
 #[cfg(test)]
