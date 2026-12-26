@@ -8,10 +8,10 @@
 //! The rule these cases assert, one level above any single call:
 //!
 //! > An address this emulator announces for a client to DIAL names a host THIS process
-//! > ANSWERS on — the emulator's own endpoint the request reached, when this process answers
-//! > on that host, else the address this process is SERVED at — never a host AWS publishes an
-//! > endpoint at and never an authority the request merely carried that nothing here answers
-//! > on.
+//! > ANSWERS on — the emulator's own endpoint the request reached, port and all, when this
+//! > process answers on that host, else the address this process is SERVED at — never a host
+//! > AWS publishes an endpoint at and never an authority the request merely carried that
+//! > nothing here answers on.
 //!
 //! Three members of this surface carry such an address, and all three are asserted here for
 //! every row: the `HTTPS` (and `WEBRTC`) `ResourceEndpoint` of
@@ -353,13 +353,17 @@ async fn every_announced_signaling_address_is_one_this_emulator_answers_on() {
             })
             .collect();
 
-        // The relay a viewer dials is the address this PROCESS answers on, whichever of this
-        // emulator's addresses the asking client used, in the documented TURN URI form
-        // (`scheme ":" host [":" port] ["?transport=" transport]`, with no `//` marker).
+        // The relay a viewer dials is the address the ICE call itself reached — the announced
+        // HTTPS endpoint this row just dialled, which is the carried addressing where this
+        // process answers on its host and the served address otherwise — in the documented TURN
+        // URI form (`scheme ":" host [":" port] ["?transport=" transport]`, no `//` marker).
         let expected_uris: Vec<String> = RELAY_TRANSPORTS
             .iter()
             .map(|(scheme, transport)| {
-                format!("{scheme}:{SERVED_AUTHORITY}?transport={transport}")
+                format!(
+                    "{scheme}:{}?transport={transport}",
+                    row.expected_authority
+                )
             })
             .collect();
         for (index, uris) in per_server.iter().enumerate() {

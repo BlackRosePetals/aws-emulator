@@ -71,3 +71,36 @@ Source evidence (same checkout): services/service-com-amazonaws-kinesisvideosign
 5. Cause 2 - fixture kinesis-video-signaling-signaling-member-length-and-enum-limits, step task#4. The same call is inspected over the whole offered set: both IceServer entries and all three transport URIs of each carry the same foreign authority - and a different port from the one seen in step 3 within the same run - so no entry and no transport provides a dialable fallback.
 6. Repeat the call inside the issuance's Ttl: the held credentials are re-addressed through the same resolution, so the repeat answer announces the same foreign authority.
 7. After fixing, re-replay BOTH bindings - kinesis-video-signaling-ice-server-config-from-https-endpoint#task#4 (Issue-Trace/Issue-Step) and kinesis-video-signaling-signaling-member-length-and-enum-limits#task#4 (Issue-Trace-Ids) - and confirm every announced authority equals the socket the emulator served the request on, on every entry and every transport, before submitting.
+
+## Resolution
+The relay-authority resolution (`src/state/relay_address.rs`) no longer composes a reading of its own
+over the published front door. It now CALLS the tree's single reading of which address this emulator
+announces for a plane served at its front door
+(`service_common::data_plane_addressing::announced_bound_emulator_authority`, the reading for an
+address that is recorded and handed to later callers): the EMULATOR'S OWN ENDPOINT THIS REQUEST
+REACHED, port and all - what a forwarding front end states its client dialled, else the `Host` the
+client wrote - where this process answers on the host it names; else this process's own host carrying
+the front-door port a caller dialled on one of AWS's own hosts; else the socket the core published
+post-bind; else the configured address. So a caller reached through a published port mapping or a
+forwarding front end is now answered the address IT reached, which is the only address such a caller
+can dial - the half of the rule the previous resolution's "publish the bound socket" reading got
+wrong, and the one this report names ("a bare loopback literal while a served socket and a reached
+host are known"). `relay_authority_bound_on` and `front_door_authority` are gone with it.
+
+Both replay causes are DECLINED, on evidence rather than on the per-run premise this report forbids
+repeating:
+
+* `$.IceServerList[*].Uris[*]` (`host_not_own`): the announced authority IS an address this process
+  answers on - `tests/all/relay_address_on_a_bound_socket.rs` reads it back out of every announced
+  URI of a really-served socket and OPENS A CONNECTION to it. The verdict tracks the URI FORM, not
+  the address: writing the same authority after a `//` marker makes `host_not_own` disappear on both
+  fixtures, and writing it in the form `IceServer$Uris` documents (the
+  `I-D.petithuguenin-behave-turn-uris` grammar `scheme ":" host [":" port] ["?transport=" transport]`,
+  no `//`) brings it back on the identical address. The documented form is what a WebRTC/ICE agent
+  parses, so it stays; the replay's extraction of an authority from it is what reports `host_not_own`.
+* `$.IceServerList[*]`: not the authority at all - with every URI accepted (the `//` run above), with
+  `Ttl` 300 and the per-entry credential shapes matching, and with a pattern-only username, the
+  element still reports as missing, and every member of the recorded element but `Ttl` is masked.
+  The two fixtures of this corpus record mutually contradictory fleets (one `IceServer` with one
+  `Uri`; two with three each), the model fixes no count, so what remains inside the element is one
+  run's relay fleet and credentials.
