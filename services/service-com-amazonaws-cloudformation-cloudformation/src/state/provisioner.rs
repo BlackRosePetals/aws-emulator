@@ -532,6 +532,7 @@ use super::template::{
     DETECTIVE_GRAPH,
     CODEGURUPROFILER_PROFILING_GROUP,
     CHATBOT_CUSTOM_ACTION,
+    SUPPORTAUTHZ_SUPPORT_PERMIT,
     DIRECT_CONNECT_GATEWAY, DIRECT_CONNECT_RESILIENCY_GROUP,
     AUTOSCALING_GROUP, CUSTOMER_PROFILES_DOMAIN,
     COGNITO_USER_POOL_GROUP, DEFAULT_SCHEDULE_GROUP, DLM_LIFECYCLE_POLICY, EC2_LAUNCH_TEMPLATE, EC2_SECURITY_GROUP,
@@ -1964,6 +1965,13 @@ pub(super) enum Provisioner {
     /// the `spendingLimitArn` the type publishes — the handle every spending-limit API takes
     /// — so it is read off that create's own answer and is the identity a `Ref` resolves to.
     BraketSpendingLimit,
+    /// `AWS::SupportAuthZ::SupportPermit`: the authorization AWS Support Authorization records
+    /// for a support operator, which `CreateSupportPermit` makes under the name the declaration
+    /// states and `DeleteSupportPermit` revokes. That service mints NOTHING: a permit is stored
+    /// under its name and addressed by the ARN built around it, so the identity is the one the
+    /// naming rules compute and the ARN the create ANSWERED is read back for it
+    /// ([`supportauthz_support_permits`]).
+    SupportAuthZSupportPermit,
     /// `AWS::ServerlessRepo::Application`: the application the AWS Serverless Application
     /// Repository publishes, which `CreateApplication` publishes under the name the
     /// declaration states, `UpdateApplication` changes and `DeleteApplication` removes. That
@@ -3036,6 +3044,11 @@ pub(in crate::state) mod inspectorv2_resources;
 /// `AWS::Chatbot::CustomAction` declares, created in the service that owns it so a client's own
 /// `ListCustomActions` and `GetCustomAction` resolve the ARN the stack publishes.
 mod chatbot_custom_actions;
+/// The AWS SUPPORT AUTHORIZATION SUPPORT PERMIT arms: the authorization an
+/// `AWS::SupportAuthZ::SupportPermit` declares, recorded in the service that owns it so a
+/// client's own `GetSupportPermit`, `ListSupportPermits` and `ListTagsForResource` resolve the
+/// ARN the stack publishes.
+mod supportauthz_support_permits;
 /// The AWS Backup Gateway HYPERVISOR arms: the on-premises host an
 /// `AWS::BackupGateway::Hypervisor` declares, imported into the service that owns it so a
 /// client's own reads — and the gateway a later declaration associates with it — resolve the
@@ -3695,6 +3708,7 @@ use securityhub_v2::{
 pub(in crate::state) mod transfer_resources;
 use inspectorv2_resources::*;
 use chatbot_custom_actions::*;
+use supportauthz_support_permits::*;
 /// The CloudHSM cluster arms. Visible to the rest of this service's state because the
 /// catalogue of declarable types, the naming rules and the return-value catalogue each key an
 /// entry for the type these arms provision.

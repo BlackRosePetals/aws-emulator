@@ -2335,6 +2335,14 @@ impl Provisioner {
             Self::AiOpsInvestigationGroup => {
                 retag_investigation_group(ctx, region, resource, declared, propagated).await
             }
+            // A support permit's tags are AWS Support Authorization's own `TagResource` and
+            // `UntagResource`: `CreateSupportPermit`'s `tags` map applies to the permit that
+            // call creates, and that service publishes no update of a permit at all, so this is
+            // where the set a carried-forward permit is to end up carrying is reconciled — by
+            // the ARN it is stored under, which is the resource's physical id.
+            Self::SupportAuthZSupportPermit => {
+                retag_support_permit(ctx, region, resource, declared, propagated).await
+            }
             // Either Amazon VPC Lattice resource's tags are that service's own `TagResource`
             // and `UntagResource`: each create's `tags` map applies to the resource that call
             // creates, and neither update carries tags at all, so this is where the set either

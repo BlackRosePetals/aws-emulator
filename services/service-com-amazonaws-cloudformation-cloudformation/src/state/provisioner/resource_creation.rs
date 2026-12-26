@@ -2043,6 +2043,12 @@ impl Provisioner {
             Self::ChatbotCustomAction => {
                 create_chatbot_custom_action(ctx, region, resource, propagated).await
             }
+            // `AWS::SupportAuthZ::SupportPermit` publishes `Tags` as a MAP, which is the shape
+            // `CreateSupportPermit`'s own `tags` member takes, so a permit a stack creates
+            // carries the tags CloudFormation gives it beside the ones the declaration asks for.
+            Self::SupportAuthZSupportPermit => {
+                create_support_permit(ctx, region, resource, propagated).await
+            }
             // `AWS::MWAA::Environment` publishes `Tags` as a MAP, which is the shape
             // `CreateEnvironment`'s own `Tags` member takes, so an environment a stack
             // creates carries the tags CloudFormation gives it beside the ones the

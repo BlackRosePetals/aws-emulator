@@ -603,6 +603,19 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // the limit's amount and its period and no device at all, so a declaration naming
         // another device asks for a different limit.
         BRAKET_SPENDING_LIMIT => &["DeviceArn"],
+        // A support permit keeps everything its create recorded: AWS Support Authorization
+        // publishes no update of a permit at all — `CreateSupportPermit` records the
+        // authorization and `DeleteSupportPermit` revokes it — so a declaration restating the
+        // authorized actions and resources, the description, the signing key or the support case
+        // it was raised for asks for a DIFFERENT permit, which CloudFormation replaces. (Its
+        // NAME is in that position through [`name_is_create_only`], and its `Tags` are
+        // reconciled through that service's own `TagResource`/`UntagResource`.)
+        SUPPORTAUTHZ_SUPPORT_PERMIT => &[
+            "Description",
+            "Permit",
+            "SigningKeyInfo",
+            "SupportCaseDisplayId",
+        ],
         // A vocabulary FILTER keeps the language its words are in: `UpdateVocabularyFilter`
         // takes the filter's own name together with the words it is rebuilt from and takes no
         // `LanguageCode` at all, so a declaration naming another language asks for a DIFFERENT

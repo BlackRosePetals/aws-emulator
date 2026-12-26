@@ -1657,6 +1657,11 @@ impl Provisioner {
             Self::ChatbotCustomAction => {
                 describe_chatbot_custom_action(ctx, region, physical_resource_id).await
             }
+            // AWS Support Authorization's own read of ONE support permit, by the ARN it is
+            // stored under.
+            Self::SupportAuthZSupportPermit => {
+                describe_support_permit(ctx, region, physical_resource_id).await
+            }
             // AWS Config's own reads of the three resources, each by the name it was
             // created under.
             Self::ConfigConfigurationRecorder => {

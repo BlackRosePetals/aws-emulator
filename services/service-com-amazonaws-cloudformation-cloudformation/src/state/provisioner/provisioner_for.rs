@@ -514,6 +514,7 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
             Some(Provisioner::InspectorV2CodeSecurityScanConfiguration)
         }
         CHATBOT_CUSTOM_ACTION => Some(Provisioner::ChatbotCustomAction),
+        SUPPORTAUTHZ_SUPPORT_PERMIT => Some(Provisioner::SupportAuthZSupportPermit),
         CONFIG_CONFIGURATION_RECORDER => Some(Provisioner::ConfigConfigurationRecorder),
         CONFIG_DELIVERY_CHANNEL => Some(Provisioner::ConfigDeliveryChannel),
         CONFIG_CONFIG_RULE => Some(Provisioner::ConfigConfigRule),

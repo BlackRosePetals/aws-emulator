@@ -3457,6 +3457,11 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     // `CustomActionArn` every call of that service on an action takes, which is the value its
     // `Ref` returns too.
     CHATBOT_CUSTOM_ACTION,
+    // The AWS Support Authorization SUPPORT PERMIT, publishing the ARN that service stores it
+    // under — the value its `Ref` returns too — and the identifier that ARN carries, both
+    // computed from the `Name` the declaration states. (The status the permit is in and the
+    // instant it was created at are that service's to report, so neither is computed here.)
+    SUPPORTAUTHZ_SUPPORT_PERMIT,
     // The CloudHSM cluster, publishing the ARN built around the id that service mints for it
     // and the read-only values it reports for the cluster.
     CLOUDHSM_CLUSTER,

@@ -1688,6 +1688,11 @@ impl Provisioner {
             Self::ChatbotCustomAction => {
                 delete_chatbot_custom_action(ctx, region, physical_resource_id).await
             }
+            // A support permit is addressed by the ARN AWS Support Authorization stored it
+            // under, which is this resource's physical id.
+            Self::SupportAuthZSupportPermit => {
+                delete_support_permit(ctx, region, physical_resource_id).await
+            }
             // Each of the three AWS Config types is addressed by its own name, which is
             // this resource's physical id.
             Self::ConfigConfigurationRecorder => {
