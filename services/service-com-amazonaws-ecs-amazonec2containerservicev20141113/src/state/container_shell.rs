@@ -352,9 +352,10 @@ const EXIT_SUCCESS: i32 = 0;
 /// Both readings are served by a ceiling that is ORDERED by the seconds the wait named rather
 /// than flat, and CAPPED:
 ///
-/// * one span of this emulator's clock for every [`WAIT_DIVISOR`] the wait named, so a program
-///   written to be there for longer is there for longer — which is what a client that places
-///   such a container to hold a slot, a licence seat or a queue's turn depends on;
+/// * one span of this emulator's clock for every [`WAIT_DIVISOR`] the wait named, times
+///   [`WAIT_SHARE_NUMERATOR`], so a program written to be there for longer is there for longer —
+///   which is what a client that places such a container to hold a slot, a licence seat or a
+///   queue's turn depends on;
 /// * never less than the window a client WATCHING what the container holds samples it over
 ///   ([`wait_floor`]) — such a client judges the hold from SEVERAL reads at its own cadence,
 ///   which is a read every couple of seconds and half a dozen of them, so a wait that ran out
@@ -417,11 +418,15 @@ pub fn published_period_wait_ceiling(stated: Duration) -> Duration {
     )
 }
 
-/// The reading both ceilings share: one part in [`WAIT_DIVISOR`] of the seconds the wait named,
-/// never below the window a watching client samples the hold over ([`wait_floor`], itself never
-/// above `cap`), never above `cap`, and never above the wait itself.
+/// The reading both ceilings share: [`WAIT_SHARE_NUMERATOR`] parts in [`WAIT_DIVISOR`] of the
+/// seconds the wait named, never below the window a watching client samples the hold over
+/// ([`wait_floor`], itself never above `cap`), never above `cap`, and never above the wait itself.
 fn wait_ceiling_capped(stated: Duration, cap: Duration) -> Duration {
-    stated.min((stated / WAIT_DIVISOR).clamp(wait_floor().min(cap), cap))
+    let share = stated
+        .saturating_mul(WAIT_SHARE_NUMERATOR)
+        .checked_div(WAIT_DIVISOR)
+        .unwrap_or(stated);
+    stated.min(share.clamp(wait_floor().min(cap), cap))
 }
 
 /// The window a client WATCHING what a waiting container holds samples it over, which is the
@@ -444,14 +449,32 @@ fn wait_floor() -> Duration {
 }
 
 /// What part of the seconds a wait names this emulator spends on it, before the floor and the
-/// cap below bound that reading ([`wait_ceiling`]).
+/// cap below bound that reading ([`wait_ceiling`]): [`WAIT_SHARE_NUMERATOR`] parts in this many.
 ///
-/// FOUR, so the reading is ORDERED by the seconds named — a program written to be there for longer
-/// is there for longer — while every wait past the floor is spent strictly SHORT of what it named.
-/// What holds it here is the chain arithmetic under [`WAIT_FLOOR_WORK_SPANS`]: the links of one
-/// client's chain have to fit inside that client's own budget together with the control plane of
-/// every link and the calls the client makes to read the results.
-const WAIT_DIVISOR: u32 = 4;
+/// TWO FIFTHS, so the reading is ORDERED by the seconds named — a program written to be there for
+/// longer is there for longer — while every wait past the floor is spent strictly SHORT of what it
+/// named. The share is held between the two readings of the SAME wait, and it is the tens of
+/// seconds a dwelling workload is written with that fix it:
+///
+/// * a client that WATCHES what the waiting container holds — the task `RUNNING`, the AWS Batch
+///   job placed as it, the quantity or the slot that job holds — reads those facts several times
+///   at a cadence of its own and then ACTS on what it read: it cancels the job it found running,
+///   or asks which claimant holds the unit. Such a client reads half a dozen times a few seconds
+///   apart and makes one more round trip after that, so a wait in that band has to outlast a
+///   window of twenty-odd seconds; a smaller share ran out inside it and reported the container
+///   gone while the client was still watching it hold what it holds.
+/// * the client whose work is SERIALISED behind a chain of such waits — one per unit of a scarce
+///   resource, one per index of an array ordered by a dependency — pays the share once per link
+///   and still has to reach the WHOLE chain's verdict inside a budget of its own, which is the
+///   chain arithmetic under [`WAIT_FLOOR_WORK_SPANS`]: two links of that same band, with the
+///   control plane of each link and the client's own reads on top, fit inside the minute such a
+///   client allows the workload it submitted, where a larger share spends that minute on the
+///   waits alone.
+const WAIT_DIVISOR: u32 = 5;
+
+/// How many parts in [`WAIT_DIVISOR`] of the seconds a wait names this emulator spends on it; see
+/// that constant for what fixes the share.
+const WAIT_SHARE_NUMERATOR: u32 = 2;
 
 /// How many spans of a standalone task's work the window a watching client samples a hold over
 /// is ([`wait_floor`]).
@@ -480,21 +503,29 @@ const WAIT_FLOOR_WORK_SPANS: u32 = 1;
 
 /// How many spans of a standalone task's work the longest wait may spend ([`wait_ceiling`]).
 ///
-/// TWENTY, which is what it takes for this bound not to contradict the OTHER bound of this
-/// emulator a waiting container is read beside. The slowest verdict a launch of this service
-/// reaches is the one a placement with no path to its registry earns: nothing answers that fetch,
-/// so the agent spends [`super::image_pull::FAILED_IMAGE_FETCH_TIMEOUT`] on it before the task is
-/// stopped. A client comparing two placements of one revision — a task placed where the registry
-/// is reachable beside one placed where it is not, which is how a client tells a networking
-/// failure from an application exit — has to wait that verdict out before it can read the first
-/// of them at all, and it reads it with round trips of its own on top. A cap at that verdict left
-/// the two spans equal, so which of them the comparison caught was decided by the calls the client
-/// happened to make in between: the waiting task's program would be given up on, its container
-/// reported exited and the task stopped as one whose essential container ended, at about the
-/// instant the other leg reached its own stop. Twice the verdict leaves the waiting container up
-/// for the whole of it and as long again for those reads, which the assertion below holds this
-/// constant to.
-const WAIT_CEILING_WORK_SPANS: u32 = 20;
+/// TWELVE, which holds the longest wait between the two bounds it has to sit between.
+///
+/// Below it is the OTHER bound of this emulator a waiting container is read beside. The slowest
+/// verdict a launch of this service reaches is the one a placement with no path to its registry
+/// earns: nothing answers that fetch, so the agent spends
+/// [`super::image_pull::FAILED_IMAGE_FETCH_TIMEOUT`] on it before the task is stopped. A client
+/// comparing two placements of one revision — a task placed where the registry is reachable beside
+/// one placed where it is not, which is how a client tells a networking failure from an
+/// application exit — has to wait that verdict out before it can read the first of them at all,
+/// and it reads it with round trips of its own on top. A cap at that verdict left the two spans
+/// equal, so which of them the comparison caught was decided by the calls the client happened to
+/// make in between: the waiting task's program would be given up on, its container reported exited
+/// and the task stopped as one whose essential container ended, at about the instant the other leg
+/// reached its own stop. Twice the verdict leaves the waiting container up for the whole of it and
+/// as long again for those reads, which the assertion below holds this constant to.
+///
+/// Above it is the client whose work is SERIALISED behind such containers: it pays this cap once
+/// per link and still has to reach the whole chain's last verdict inside a budget of its own, and
+/// a client that submits a workload and then polls for it allows that workload about a minute. Two
+/// links at this cap, with the control plane of each, fit inside that minute, where a cap of
+/// several more spans would spend the whole of it on the first link alone — however many seconds
+/// that link's program named.
+const WAIT_CEILING_WORK_SPANS: u32 = 12;
 
 /// The relation the cap above exists to keep: one wait of a long-lived program outlasts the
 /// slowest launch verdict this emulator makes a client wait out, with as much again for the
