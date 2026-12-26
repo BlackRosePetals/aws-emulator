@@ -20,8 +20,10 @@
 //!
 //! The rows span what the rule generalises over: WHICH refusal interrupts the walk (the
 //! last-mapping rule, and a change-protection setting), and with it which error class answers it
-//! and which call is refused, and HOW MANY Availability Zones the firewall spans while the walk
-//! shrinks it one mapping at a time — each row owning its own VPC, subnets and address ranges.
+//! and which call is refused, HOW MANY Availability Zones the firewall spans while the walk
+//! shrinks it one mapping at a time, and WHETHER the firewall was created protected against
+//! deletion, so that the teardown has to clear that protection before the delete it then has to
+//! answer — each row owning its own VPC, subnets and address ranges.
 //!
 //! The waits below are poll loops on the CONDITION with a generous deadline, never a fixed
 //! sleep: what they pin is that the condition holds, not how fast the host is.
@@ -58,6 +60,12 @@ fn last_mapping_message(named: &[String]) -> String {
 fn change_protected_message(operation: &str, member: &str) -> String {
     format!("Cannot {operation} because {member} is on")
 }
+
+/// The fixed text a delete refused by the object's delete protection carries. It names "the
+/// object" rather than the firewall, the refusal being a property of the setting and not of the
+/// request.
+const DELETE_PROTECTED_MESSAGE: &str =
+    "Unable to delete the object because delete protection is enabled";
 
 /// `DescribeFirewall` by ARN, which must be served.
 async fn describe(harness: &Harness, firewall_arn: &str) -> Value {
@@ -231,6 +239,9 @@ async fn the_subnet_mapping_walk_settles_at_every_step() {
         /// `AssociateSubnets` adds.
         subnet_cidrs: &'static [&'static str],
         refusal: Refusal,
+        /// Whether the create turns delete protection on, which is what the teardown then has
+        /// to clear before the firewall can go.
+        delete_protected: bool,
     }
     let cases = [
         Case {
@@ -238,12 +249,21 @@ async fn the_subnet_mapping_walk_settles_at_every_step() {
             vpc_cidr: "10.92.0.0/16",
             subnet_cidrs: &["10.92.1.0/24", "10.92.2.0/24"],
             refusal: Refusal::LastMapping,
+            delete_protected: false,
         },
         Case {
             label: "subnet change protection blocks the association",
             vpc_cidr: "10.93.0.0/16",
             subnet_cidrs: &["10.93.1.0/24", "10.93.2.0/24"],
             refusal: Refusal::SubnetChangeProtected,
+            delete_protected: false,
+        },
+        Case {
+            label: "the last mapping cannot be removed, and the teardown clears delete protection",
+            vpc_cidr: "10.100.0.0/16",
+            subnet_cidrs: &["10.100.1.0/24", "10.100.2.0/24"],
+            refusal: Refusal::LastMapping,
+            delete_protected: true,
         },
     ];
 
@@ -263,7 +283,7 @@ async fn the_subnet_mapping_walk_settles_at_every_step() {
                     "FirewallPolicyArn": policy_arn,
                     "VpcId": vpc_id,
                     "SubnetMappings": [{ "SubnetId": subnet_ids[0] }],
-                    "DeleteProtection": false,
+                    "DeleteProtection": case.delete_protected,
                     "SubnetChangeProtection": false,
                     "FirewallPolicyChangeProtection": false,
                 }),
@@ -393,9 +413,56 @@ async fn the_subnet_mapping_walk_settles_at_every_step() {
             "case {label:?}: only the subnet that was added must remain mapped"
         );
 
-        // The teardown runs to completion: the firewall stops resolving on the FIRST read after
-        // its delete, its policy is free at once, and Amazon EC2 holds nothing of the firewall's
-        // against the subnets or the VPC.
+        // The teardown runs to completion: a firewall the create protected answers the delete
+        // with its protection refusal and is still there afterwards, so the walk clears the
+        // protection and the identical delete is then served.
+        if case.delete_protected {
+            let (status, body) = harness
+                .call("DeleteFirewall", &json!({ "FirewallArn": firewall_arn }))
+                .await;
+            assert_eq!(
+                (status, error_code(&body).as_str()),
+                (400, "InvalidOperationException"),
+                "case {label:?}: a delete-protected firewall's delete must be refused, got \
+                 {status} with {body:?}"
+            );
+            assert_eq!(
+                error_message(&body),
+                DELETE_PROTECTED_MESSAGE,
+                "case {label:?}: the delete-protected refusal carries the wrong text"
+            );
+            let still_there = describe(&harness, &firewall_arn).await;
+            assert!(
+                reports_ready(&still_there),
+                "case {label:?}: the refused delete must leave the firewall ready, got \
+                 {still_there:?}"
+            );
+            assert_eq!(
+                mapped_subnets(&still_there),
+                subnet_ids[1..].to_vec(),
+                "case {label:?}: the refused delete must leave the mappings as they were, got \
+                 {still_there:?}"
+            );
+            assert_eq!(
+                still_there["Firewall"]["DeleteProtection"],
+                json!(true),
+                "case {label:?}: the refused delete must leave the protection on, got \
+                 {still_there:?}"
+            );
+            let cleared = harness
+                .ok(
+                    "UpdateFirewallDeleteProtection",
+                    &json!({ "FirewallArn": firewall_arn, "DeleteProtection": false }),
+                )
+                .await;
+            assert_eq!(
+                cleared["DeleteProtection"],
+                json!(false),
+                "case {label:?}: clearing the protection must report it off, got {cleared:?}"
+            );
+        }
+        // The firewall stops resolving on the FIRST read after its delete, its policy is free at
+        // once, and Amazon EC2 holds nothing of the firewall's against the subnets or the VPC.
         harness
             .ok("DeleteFirewall", &json!({ "FirewallArn": firewall_arn }))
             .await;
