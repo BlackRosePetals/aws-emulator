@@ -42,6 +42,44 @@ Expected (AWS), in order:
 
 Actual (emulator): none of the above was observed — the process was killed at the harness cap with no assertion result, while the step-1 poll (bounded at 300 s with its own 'did not happen within 300s' message) was still waiting, which places the stall at the ECS-managed target-tracking policy/alarm never being created rather than at any later propagation or refusal step.
 
+## Resolution note
+
+Cause 1 — "an Auto Scaling group capacity provider created with managedScaling ENABLED and
+associated with a cluster produces no ECS-managed scaling wiring at all" — is DECLINED: it is not
+a defect of this code base. The wiring the report names as absent is served, and was served at the
+commit the report was written against. A provider over a caller's Auto Scaling group with managed
+scaling `ENABLED` that reserves capacity for a cluster has exactly one Amazon ECS-owned
+`TargetTrackingScaling` policy on that group, over the `AWS/ECS/ManagedScaling`
+`CapacityProviderReservation` series of that `(provider, cluster)` pair (dimensions
+`{CapacityProviderName, ClusterName}`), at the provider's own `targetCapacity`, with the
+`GreaterThanThreshold` alarm grading that same series against that same value
+(`src/state/managed_scaling_policy.rs`, `src/state/capacity_provider_reservation_series.rs`, and
+the alarms Amazon EC2 Auto Scaling's own writer materialises in CloudWatch); the cluster reports
+the plan as its own attachment and settles `attachmentsStatus` `UPDATE_COMPLETE`
+(`src/state/cluster_attachments.rs`); an in-range `UpdateCapacityProvider` moves provider, policy
+and alarm together and settles `UPDATE_COMPLETE`; and a `targetCapacity` outside the published
+1..100 range is refused with HTTP 400 `ClientException` and AWS's fixed sentence, leaving all
+three where they stood (`src/ops/update_capacity_provider.rs`,
+`crate::state::managed_scaling_target_capacity_violation`).
+
+What this change adds is the suite that pins the rule over the ESTATE this report records, which no
+suite spanned before: `tests/all/managed_scaling_wiring_on_a_group_that_launches_nothing.rs` builds
+a VPC and a private subnet through Amazon EC2's own API, a launch template through it, an Auto
+Scaling group placed in that subnet at zero capacity whose scaling processes are SUSPENDED through
+Amazon EC2 Auto Scaling's own API — a group that holds no host and can never acquire one — binds a
+provider onto it by the ARN that service minted as well as by the group's short name, and then
+drives the whole recorded sequence: the wiring appears and tracks the created target, the cluster
+attaches the plan `DescribePolicies` reports, an in-range update moves all of it, each value
+outside the range is refused with the fixed sentence and moves none of it over a window of repeated
+reads, and a later in-range update re-targets the same plan and the same alarms.
+
+The recorded check is still cut off by its own 60 s replay budget inside its `_wiring()` helper,
+whose body the recording does not expose — the same conclusion the earlier reports of this one
+check reached (`20261115T034057Z-…`, `20261120T071621Z-…`, `20261204T205410Z-…`,
+`20261208T131502Z-…`). Its own step 5 watches the refused wiring over a `>=60 s` window, so the
+check's wall clock exceeds that budget whatever the emulator answers. No call of the scenario is
+refused or withheld.
+
 ## Steps to Reproduce
 1. git_clone this checkout and boot the emulator.
 2. Create a VPC and a private subnet, an ECS-optimized launch template (ssm.GetParameter('/aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id')) and an Auto Scaling group over that subnet with capacity 0 and the Launch process suspended.
