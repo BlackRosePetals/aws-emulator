@@ -84,3 +84,31 @@ Cause 2 (add-on configurationValues):
 Observed: the check never gets this far; its process is killed at the 60 s budget.
 
 Replay eks.list-pod-identity-associations-max-results-outside-range-rejected, eks.update-access-entry-repeated-token-restamps-the-entry and eks.addon-configuration-values-reach-the-in-cluster-workload.
+
+## Resolution
+
+No emulator behaviour needed changing; both causes were measured on the binary this
+checkout builds, started on its own TLS port and driven with signed requests.
+
+- Cause 1 is DECLINED as a per-run value (the wall clock a check had left). `CreateCluster`
+  naming a role IAM holds and subnets Amazon EC2 resolves in two zones is accepted on its
+  FIRST attempt (200, `CREATING`, 35 ms) — `InvalidParameterException` is never answered for
+  it — and `DescribeCluster` reports `ACTIVE` 0.5 s later with no further prompting; the whole
+  prefix measured 1.1 s. The recorded assertion fires on the first poll because the check's
+  wait is `max(0.0, min(1500.0, ctx.time_left() - 60.0))` against a 60 s budget, which leaves
+  it ~0 s, so its single read lands inside the activation span. The two replay keys therefore
+  stay failing and were not fixed: nothing about the emulator's answers differs from the
+  modelled ones.
+- Cause 2 is not a defect: the whole chain answers, in 4.9 s end to end — node group `ACTIVE`,
+  `CreateAddon` with `configurationValues` `ACTIVE`, the `kube-system/metrics-server`
+  Deployment reporting `spec.replicas` and `status.readyReplicas` at the configured count at
+  the published endpoint over TLS verified by the published certificate authority, the update
+  reconciling it, the removal taking it off the cluster and a later `UpdateAddon` refused 404
+  `ResourceNotFoundException`. It is pinned by
+  `core/router/tests/all/eks_addon_configuration_runs_in_the_dialled_cluster.rs` and the
+  started-binary suite beside it.
+- Added with this resolution:
+  `core/router/tests/all/eks_create_cluster_prefix_is_terminal_in_one_session.rs`, which grades
+  the prefix over a table of roles, paths and subnet lists and then drives, in the same
+  session, the two behaviours these checks never reached (the pod-identity page-size bounds
+  and the re-stamped access entry).
