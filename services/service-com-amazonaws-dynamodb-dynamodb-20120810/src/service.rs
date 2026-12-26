@@ -2358,8 +2358,9 @@ impl<Eng: Send + Sync + 'static> ErasedOperation for OperationScopedClauseForm<E
                 ctx.parts(),
                 &answered,
             );
-            // And where what the request's outcome WAS is counted: the items a read returned
-            // and the writes a condition turned down, settled under the store's lock and
+            // And where what the request's outcome WAS is counted: the items a read returned,
+            // the writes a condition turned down and the item-level requests a transaction's
+            // hold on the item turned down, settled under the store's lock and
             // published with it released ([`crate::state::request_outcome_metrics`]).
             crate::state::publish_pending_request_outcomes(&*self.engine);
             // And the account's own refusal count, for an answer that turned the request

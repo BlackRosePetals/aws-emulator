@@ -4098,12 +4098,15 @@ pub mod provisioned_capacity_metrics;
 pub use provisioned_capacity_metrics::publish_due_capacity_settings;
 
 /// The CloudWatch series this service counts a request's OUTCOME into — the items a read
-/// returned and the writes a condition turned down — in their own file: they are about what a
+/// returned, the writes a condition turned down and the item-level requests a transaction's
+/// hold on the item turned down — in their own file: they are about what a
 /// request DID rather than about the table and item store itself. Re-exported below, so every
 /// caller still names them `crate::state::…`.
 pub mod request_outcome_metrics;
 
-pub use request_outcome_metrics::{operation_dimensions, publish_pending_request_outcomes};
+pub use request_outcome_metrics::{
+    operation_dimensions, publish_pending_request_outcomes, record_transaction_conflict,
+};
 
 /// The CloudWatch series this service counts the events a capacity ceiling turned DOWN into
 /// — the read and write throttle events — in their own file: they are about what a ceiling
