@@ -3939,6 +3939,17 @@ mod topology_network_nodes;
 /// below, so a handler reaches it as `crate::state::DEFAULT_FLOW_LOG_FORMAT` like any other
 /// primitive of this module.
 mod flow_log_records;
+/// The COLUMN one record field is read as — its name and its type — shared by the Athena table
+/// an integration declares over the delivered objects and the columnar file the delivery writes.
+/// Everything it declares is re-exported below, so a handler reaches it as
+/// `crate::state::flow_log_column_type` like any other primitive of this module.
+mod flow_log_columns;
+pub use flow_log_columns::*;
+/// The Apache Parquet log file a flow log whose destination options ask for that format
+/// delivers. Everything it declares is re-exported below, so a handler reaches it as
+/// `crate::state::flow_log_parquet_file` like any other primitive of this module.
+mod flow_log_parquet;
+pub use flow_log_parquet::*;
 /// The DELIVERY of those records: the interfaces a flow log's scope contains, the window the
 /// clock closes, and the write into the CloudWatch Logs group the flow log names. Everything
 /// it declares is re-exported below, so a handler reaches it as
