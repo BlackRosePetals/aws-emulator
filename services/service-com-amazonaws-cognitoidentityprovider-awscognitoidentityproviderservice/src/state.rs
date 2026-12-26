@@ -1479,25 +1479,18 @@ pub const DOMAIN_NOT_CONFIGURED_FOR_POOL_MESSAGE: &str =
 pub const POOL_ALREADY_HAS_DOMAIN_MESSAGE: &str = "User pool already has a domain configured.";
 
 /// The message `CreateUserPoolDomain` carries when the `Domain` the request asks
-/// for is a name the pool it NAMES already holds — the same domain again.
+/// for is a name that is already in use — the same domain again on the pool the
+/// request names, or a name ANOTHER user pool holds.
 ///
 /// What the refusal reports is that the NAME is taken, which is why it is
 /// answered ahead of the one-domain-per-pool refusal
 /// ([`POOL_ALREADY_HAS_DOMAIN_MESSAGE`]) a pool already configured with a domain
 /// of that kind earns for any OTHER name: a request repeating a name is told the
-/// name exists whatever else the pool holds. Fixed text in full, with no
-/// variable part, so the sentence reports neither the domain nor the pool.
+/// name exists whatever else the pool holds. One taken name is ONE class however
+/// the name came to be taken: the sentence is fixed text in full, with no
+/// variable part, so it reports neither the domain nor the pool — and so says
+/// nothing about a pool the caller may not own.
 pub const DOMAIN_ALREADY_EXISTS_MESSAGE: &str = "Domain already exists.";
-
-/// The message `CreateUserPoolDomain` carries when the `Domain` the request asks
-/// for is one ANOTHER user pool already holds.
-///
-/// A domain string resolves to one pool, so the name is not free — but it is the
-/// configuration of a pool the caller may not own. The sentence is fixed text in
-/// full: it reports only that the name is held elsewhere, and names neither the
-/// domain nor the pool holding it, so it discloses nothing about that pool.
-pub const DOMAIN_OF_ANOTHER_POOL_EXISTS_MESSAGE: &str =
-    "Domain already associated with another user pool.";
 
 // ---------------------------------------------------------------------------
 // User pool replicas
@@ -4569,7 +4562,9 @@ impl LimitLookupFailure {
 /// what lets a caller tell a limit it has already set from one this call moved.
 /// A limit this account has provisioned NOTHING for is in no such state,
 /// whatever rate that limit is enforced at, so its FIRST provisioning is stored
-/// at every rate of the range — the included rate among them.
+/// at every rate of the range — the included rate among them, which the model
+/// admits: "the value must be between the default limit and your account-level
+/// maximum limit in Service Quotas" (`UpdateProvisionedLimit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RateRefusal {
     /// The requested rate is below the rate the limit includes, which is the
@@ -4627,6 +4622,9 @@ impl RateRefusal {
 /// The one sentence a request for the rate this account has already provisioned
 /// is refused with. It carries no category, no rate and no bound, so it is the
 /// same sentence for every limit and every rate.
+///
+/// Recorded behaviour: the sentence ends without a full stop, which is this
+/// service's own wording and not a typo to correct.
 pub const SAME_AS_PROVISIONED_MESSAGE: &str =
     "Requested value is the same as the current provisioned limit";
 
