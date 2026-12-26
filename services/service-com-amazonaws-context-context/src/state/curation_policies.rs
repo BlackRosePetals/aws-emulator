@@ -164,6 +164,55 @@ impl StoredCurationPolicy {
         version
     }
 
+    /// Whether this record is the DELETED tombstone a delete left behind, which
+    /// `CurationPolicyStatus` describes as "The policy is deleted. Nothing enforces it,
+    /// and only GetCurationPolicy still returns it" — so every operation but a read
+    /// refuses it.
+    pub fn is_deleted(&self) -> bool {
+        self.status == CURATION_POLICY_STATUS_DELETED
+    }
+
+    /// Mark the policy deleted, leaving the tombstone `GetCurationPolicy` still
+    /// answers for.
+    ///
+    /// "After the delete, GetCurationPolicy returns the policy with status DELETED,
+    /// and ListCurationPolicies doesn't return it", so the record stays where it is
+    /// and only its status moves; `updatedAt` is "when the resource last changed",
+    /// which this is. The working copy's `revisionId` stays as it stood: the token is
+    /// what the NEXT write of the working copy presents, and a deleted policy takes
+    /// none.
+    pub fn delete(&mut self, now: SystemTime) {
+        self.status = CURATION_POLICY_STATUS_DELETED.to_string();
+        self.updated_at = now;
+    }
+
+    /// Apply an edit to the working copy, and answer the fresh `revisionId` it now
+    /// carries.
+    ///
+    /// `UpdateCurationPolicy` "updates only the members that you include. You can't use
+    /// it to clear an optional member", so an absent member leaves the stored one
+    /// where it is. The edit mints a new `revisionId` — the token the next write has to
+    /// present — and moves `updatedAt`, which is "when the resource last changed".
+    pub fn edit(&mut self, patch: CurationPolicyEdit, now: SystemTime) -> String {
+        if let Some(name) = patch.name {
+            self.name = name;
+        }
+        if let Some(description) = patch.description {
+            // `description`'s doc across this service: "An empty string is the same as
+            // none."
+            self.description = stored_description(Some(description));
+        }
+        if let Some(policy_document) = patch.policy_document {
+            self.policy_document = policy_document;
+        }
+        if let Some(seconds) = patch.auto_reject_after_seconds {
+            self.auto_reject_after_seconds = Some(seconds);
+        }
+        self.revision_id = mint_revision_id();
+        self.updated_at = now;
+        self.revision_id.clone()
+    }
+
     /// The condensed projection `ListCurationPolicies` reports.
     ///
     /// `CurationPolicySummary`'s doc: "A summary of a curation policy … It omits the
@@ -226,6 +275,18 @@ impl StoredCurationPolicy {
     }
 }
 
+/// The members an `UpdateCurationPolicy` request replaces on the working copy.
+///
+/// Each is `Some` only when the request carried it: "This operation updates only the
+/// members that you include. You can't use it to clear an optional member."
+#[derive(Debug, Default, Clone)]
+pub struct CurationPolicyEdit {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub policy_document: Option<String>,
+    pub auto_reject_after_seconds: Option<i64>,
+}
+
 /// One curation policy as a read reports it: the working copy, or a published
 /// snapshot.
 ///
@@ -265,6 +326,31 @@ impl ComAmazonawsContextContextState {
     pub fn curation_policy(&self, identifier: &str) -> Option<&StoredCurationPolicy> {
         self.curation_policies
             .get(curation_policy_id_of(identifier))
+    }
+
+    /// The ids of the agent contexts still associated with the curation policy
+    /// `curation_policy_id`, in ascending order so a refusal that reports them reads
+    /// the same way whatever order the store holds them in.
+    ///
+    /// `curationPolicyIds` addresses each policy "by its ID … or its full ARN", so
+    /// every stored association is compared by the id it names.
+    pub fn agent_contexts_enforcing_curation_policy(
+        &self,
+        curation_policy_id: &str,
+    ) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .agent_contexts
+            .values()
+            .filter(|context| {
+                context
+                    .curation_policy_ids
+                    .iter()
+                    .any(|identifier| curation_policy_id_of(identifier) == curation_policy_id)
+            })
+            .map(|context| context.id.clone())
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// One page of the curation-policy listing: the stored policies the request's
@@ -406,7 +492,7 @@ pub fn curation_policy_version_not_found(
 ) -> ResourceNotFoundException {
     ResourceNotFoundException {
         message: format!(
-            "{} {curation_policy_id} has no version {version}.",
+            "{} {curation_policy_id} has no version {version}",
             resource_noun(RESOURCE_TYPE_CURATION_POLICY)
         ),
         resource_id: Some(curation_policy_id.to_string()),
@@ -418,9 +504,10 @@ pub fn curation_policy_version_not_found(
 /// working copy currently carries.
 ///
 /// `revisionId` is "The revisionId of the working copy …, as last read. A working copy
-/// whose revision has since advanced is a ConflictException", so the sentence states
-/// the token the request presented, the policy it addressed, and the read that recovers
-/// the current token — which is what the caller has to do before retrying.
+/// whose revision has since advanced is a ConflictException", so the sentence names the
+/// policy the request addressed and the token it presented — the whole reference the
+/// caller sent, which is what a caller comparing it to the token a fresh read reports
+/// needs to see.
 pub fn curation_policy_revision_conflict(
     curation_policy_id: &str,
     revision_id: &str,
@@ -429,9 +516,48 @@ pub fn curation_policy_revision_conflict(
         RESOURCE_TYPE_CURATION_POLICY,
         curation_policy_id,
         format!(
-            "The revisionId {revision_id} doesn't match the current revision of curation \
-             policy {curation_policy_id}. Read the curation policy to get its current \
-             revisionId, and then retry the request."
+            "Revision conflict on policy {curation_policy_id} (expected \
+             revisionId={revision_id})"
+        ),
+    )
+}
+
+/// Why a requested `policyDocument` cannot be stored, or `None` when it can.
+///
+/// `policyDocument` is "The policy's rules, as a Cedar policy document": ONE static
+/// Cedar policy, read by the Cedar language's own implementation (`cedar_policy`, the
+/// parser the language publishes) rather than by a text scan written here. A document
+/// that parser cannot read as a single static policy is refused by naming the member,
+/// with the parser's own reason for THIS document after the fixed sentence — so a
+/// caller reads back what about the text was rejected rather than only that something
+/// was.
+pub fn policy_document_rejection(policy_document: &str) -> Option<ValidationException> {
+    let reason = ::cedar_policy::Policy::parse(None, policy_document)
+        .err()?
+        .to_string();
+    Some(field_validation(
+        "policyDocument",
+        format!("policyDocument must be a single well-formed static Cedar policy: {reason}"),
+    ))
+}
+
+/// The modelled 409 for deleting a curation policy an agent context still enforces.
+///
+/// "While the policy is associated with any agent context, the request fails with
+/// ConflictException. Disassociate it with DisassociateCurationPolicy first" — so the
+/// sentence names the policy the request addressed and the call that clears the
+/// association, while `resourceId` reports the agent contexts that CAUSED the conflict.
+pub fn curation_policy_in_use_conflict(
+    curation_policy_id: &str,
+    agent_context_ids: &[String],
+) -> ConflictException {
+    conflict(
+        RESOURCE_TYPE_AGENT_CONTEXT,
+        &agent_context_ids.join(","),
+        format!(
+            "Curation policy {curation_policy_id} is associated with one or more agent \
+             contexts. Disassociate it with DisassociateCurationPolicy, and then retry \
+             the request."
         ),
     )
 }
