@@ -506,13 +506,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `DomainIAMRoleName` is "the name of the IAM role to use when making API calls to
         // the Directory Service", so the domain join this modification asks for is only
-        // performable under a role the Directory Service integration can assume
-        // ([`crate::state::check_domain_iam_role_trust`]). Answered before the store is
-        // reached, so a role Amazon RDS could never act under leaves the cluster's domain
-        // membership exactly as it was.
-        crate::state::check_domain_iam_role_trust(
+        // performable under a role the Directory Service integration can assume, and only
+        // where a role is named at all ([`crate::state::check_domain_join_role`]). Answered
+        // before the store is reached, so a join Amazon RDS could never perform leaves the
+        // cluster's domain membership exactly as it was.
+        crate::state::check_domain_join_role(
             ctx,
             &region,
+            input.domain.as_deref(),
             input.domain_iam_role_name.as_deref(),
         )
         .await
