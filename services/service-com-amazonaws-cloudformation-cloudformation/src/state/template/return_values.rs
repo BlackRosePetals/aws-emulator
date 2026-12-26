@@ -3304,16 +3304,22 @@ pub fn unsupported_attribute_reason(resource_type: &str, attribute: &str) -> Str
 }
 
 /// What CloudFormation says about an `Fn::GetAtt` naming a property the type's schema HAS but
-/// marks WRITE-ONLY: "Attribute '<attribute>' does not exist." Fixed text around the attribute
-/// the template asked for.
+/// does not mark READ-ONLY: "Requested attribute <attribute> must be a readonly property in
+/// schema for <resource type>". Fixed text around the attribute the template asked for and the
+/// type whose schema carries it as something other than a readable one.
 ///
-/// A DIFFERENT sentence from the one above, because it is a different fact: the schema carries
-/// the property, so nothing can be said about it not being in the schema — what does not exist
-/// is the ATTRIBUTE, the property being an input the create carries and no value any read
-/// answers ([`write_only_properties`]). The name alone, and no type: the type is not what the
-/// author has to change.
-pub fn write_only_attribute_reason(attribute: &str) -> String {
-    format!("Attribute '{attribute}' does not exist.")
+/// The SAME opening and the same closing as the sentence above, and a different clause between
+/// them, because it is a different fact about the same read: the schema carries the property, so
+/// nothing can be said about it not being in the schema — what it is not is READABLE, the
+/// property being an input a create or an update carries and no value any read of the resource
+/// answers ([`write_only_properties`]). An attribute resolves out of a type's READ-ONLY
+/// properties ([`read_only_properties`](super::read_only_properties)), which is the condition
+/// this sentence states the read against, and the type is named for the same reason the other
+/// sentence names it: the attributes a resource answers are a property of its type's schema.
+pub fn write_only_attribute_reason(resource_type: &str, attribute: &str) -> String {
+    format!(
+        "Requested attribute {attribute} must be a readonly property in schema for {resource_type}"
+    )
 }
 
 /// Every resource of `template` whose declaration reads an attribute the resource it names

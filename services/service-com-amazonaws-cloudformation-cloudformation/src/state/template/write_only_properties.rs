@@ -11,10 +11,10 @@
 //! value of an attribute from a resource in the template", and which attributes a resource has
 //! is a property of its type's schema, so a read naming a write-only property can never
 //! resolve — and CloudFormation refuses it in its OWN sentence for that
-//! ([`super::write_only_attribute_reason`]: `Attribute '<name>' does not exist.`), which is not
-//! the sentence it words for a name the schema does not carry at all
-//! ([`super::unsupported_attribute_reason`]): the schema HAS this property, so what does not
-//! exist is the attribute.
+//! ([`super::write_only_attribute_reason`]: `Requested attribute <name> must be a readonly
+//! property in schema for <type>`), which is not the sentence it words for a name the schema does
+//! not carry at all ([`super::unsupported_attribute_reason`]): the schema HAS this property, so
+//! what it is not is readable.
 //!
 //! A write-only classification also reaches INSIDE a property: a schema states a pointer per
 //! write-only member, so a structure some of whose members travel one way only
@@ -116,6 +116,19 @@ pub const WRITE_ONLY_PROPERTIES: &[WriteOnlyProperties] = &[
             "Code/SourceKMSKeyArn",
             "Code/ZipFile",
         ],
+    },
+    // `AWS::StepFunctions::StateMachine`: the three forms a declaration states the WORKFLOW in
+    // that travel one way only — the definition written as a template document, the Amazon S3
+    // object a definition is fetched from, and the substitutions applied to either before the
+    // workflow is created. None of the three is answered by a read of the machine:
+    // `DescribeStateMachine` reports the definition as the TEXT the state machine holds, with
+    // every substitution already applied and no location it was fetched from, which is the
+    // type's own `DefinitionString` and is therefore not among them. The machine's `Arn` and
+    // `Name` are not among them either: those are the values Step Functions computes for it,
+    // which are the attributes the type publishes ([`super::published_attribute_names`]).
+    WriteOnlyProperties {
+        resource_type: super::STEP_FUNCTIONS_STATE_MACHINE,
+        write_only: &["Definition", "DefinitionS3Location", "DefinitionSubstitutions"],
     },
     // `AWS::S3::Bucket`: the canned ACL the bucket is created with, the NAMESPACE its name is
     // allocated from, and the members of a LIFECYCLE RULE Amazon S3 answers under another name or
@@ -356,6 +369,36 @@ mod tests {
                 "the description of that same secret, which its read reports",
                 super::super::SECRETSMANAGER_SECRET,
                 "Description",
+                false,
+            ),
+            (
+                "the workflow a state machine declares as a template document",
+                super::super::STEP_FUNCTIONS_STATE_MACHINE,
+                "Definition",
+                true,
+            ),
+            (
+                "the object that workflow is fetched from instead",
+                super::super::STEP_FUNCTIONS_STATE_MACHINE,
+                "DefinitionS3Location",
+                true,
+            ),
+            (
+                "the substitutions applied to it before the machine is created",
+                super::super::STEP_FUNCTIONS_STATE_MACHINE,
+                "DefinitionSubstitutions",
+                true,
+            ),
+            (
+                "the definition TEXT a read of the state machine answers",
+                super::super::STEP_FUNCTIONS_STATE_MACHINE,
+                "DefinitionString",
+                false,
+            ),
+            (
+                "the ARN Step Functions minted for it, which that read answers too",
+                super::super::STEP_FUNCTIONS_STATE_MACHINE,
+                "Arn",
                 false,
             ),
         ];

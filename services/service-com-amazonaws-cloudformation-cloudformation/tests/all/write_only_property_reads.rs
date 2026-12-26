@@ -7,10 +7,10 @@
 //! a property a type's schema lists under `writeOnlyProperties` is an input its create carries
 //! and no value any read of the resource answers — so it is no attribute of the type and a read
 //! of one can never resolve, whatever the declaration states for it. CloudFormation cannot
-//! carry such a deployment through: the stack reports `Attribute '<name>' does not exist.` and
-//! rolls back. The sentence is its own, and a DIFFERENT one from the sentence for a name the
-//! schema does not carry at all (`Requested attribute <name> does not exist in schema for
-//! <type>`): the schema HAS a write-only property, so what does not exist is the attribute.
+//! carry such a deployment through: the stack reports `Requested attribute <name> must be a
+//! readonly property in schema for <type>` and rolls back. That is a DIFFERENT sentence from the
+//! one for a name the schema does not carry at all (`Requested attribute <name> does not exist in
+//! schema for <type>`): the schema HAS a write-only property, so what it is not is readable.
 //!
 //! The rows span what the rule generalises over: WHICH write-only property is read (each of the
 //! three an `AWS::SSM::Parameter` carries), whether the declaration STATES that property,
@@ -41,7 +41,10 @@ const PARAMETER_TYPE: &str = "AWS::SSM::Parameter";
 /// reports one of a name the schema does not carry at all. Written out here rather than read
 /// off the emulator's own formatters, so the assertions pin both wordings.
 fn write_only_attribute(attribute: &str) -> String {
-    format!("Attribute '{attribute}' does not exist.")
+    format!(
+        "Requested attribute {attribute} must be a readonly property in schema for \
+         {PARAMETER_TYPE}"
+    )
 }
 fn unsupported_attribute(attribute: &str) -> String {
     format!("Requested attribute {attribute} does not exist in schema for {PARAMETER_TYPE}")
