@@ -63,7 +63,8 @@ pub use request_listing::{
     INVALID_NEXT_TOKEN,
 };
 pub use role_authorization::{
-    failed_authorization, names_a_role, reads_as_a_single_line, ROLE_ARN_PATTERN,
+    failed_authorization, names_a_role, reads_as_a_single_line, reads_as_an_arn,
+    resolved_by_the_authorization_step, ROLE_ARN_PATTERN,
 };
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
