@@ -22,8 +22,11 @@
 //!   step that choice names ([`runbook::holds`]) — the whole of what that action does;
 //! * `aws:sleep` waits out the span its `Duration` names, or until the instant its
 //!   `Timestamp` names, read with the one ISO 8601 reading this emulator has
-//!   (`service_common::iso8601_span`), and the step is reported `InProgress` until that
-//!   instant has passed;
+//!   (`service_common::iso8601_span`). That wait is the EXECUTION's own clock: nothing
+//!   outside it can change what it comes to, so a wait inside [`OWN_CLOCK_HORIZON`] is carried
+//!   as soon as the walk is asked ([`AutomationExecutionRecord::materialize_due`]) rather than
+//!   holding the automation back in host time, and a longer one — a wait a client watches —
+//!   leaves the step `InProgress` until that instant has passed;
 //! * `aws:changeInstanceState` brings the Amazon EC2 instances its `InstanceIds` name to
 //!   the state its `DesiredState` asks for, by calling THAT service — the instance is its
 //!   resource and the transition is its own — and the step is reported `InProgress` until
@@ -58,7 +61,11 @@
 //! A step that declares a `timeoutSeconds` is held to it whatever it is waiting for: the
 //! window opens when the step does and a step still running when it closes ends `TimedOut`,
 //! which ends the execution `TimedOut` when that step is critical
-//! ([`AutomationExecutionRecord::time_out_step`]). A step that declares a `maxAttempts` is
+//! ([`AutomationExecutionRecord::time_out_step`]). The window is the step's OWN, so a step
+//! waiting on nothing but its own clock is held to it on the execution's own clock — a wait
+//! longer than the window the runbook gave it ends `TimedOut` as soon as the walk is asked,
+//! and one that fits inside it ends `Success` — while a step waiting for another party is held
+//! to it in host time. A step that declares a `maxAttempts` is
 //! given that many TRIES of its action: a try that fails does not fail the step while another
 //! is left, so the walk runs its action again
 //! ([`AutomationExecutionRecord::retry_failed_step`]) and the step is failed only once its
@@ -432,6 +439,29 @@ pub const ACTION_CLAIM_LEASE: Duration = Duration::from_secs(120);
 /// allows for every record an execution may hold ([`MAX_STEP_RECORDS`]) beside the entries
 /// a runbook's own steps make.
 pub const MAX_STEP_ENTRIES: usize = MAX_STEP_RECORDS + runbook::MAX_RUNBOOK_STEPS * 2;
+
+/// How many instants of its OWN one execution's walk is carried over in one pass
+/// ([`AutomationExecutionRecord::materialize_due`]).
+///
+/// A step the execution's own clock decides costs at most two of them: the instant the step
+/// opens at, and the instant its own wait is due or its own window closes at. So the bound on
+/// how many steps one walk enters ([`MAX_STEP_ENTRIES`]) bounds these too, and a runbook whose
+/// steps are all its own to decide is carried to its end inside one pass however many of them
+/// it declares.
+pub const MAX_OWN_CLOCK_INSTANTS: usize = MAX_STEP_ENTRIES * 2;
+
+/// How far ahead of the host's clock one execution's own clock may run
+/// ([`AutomationExecutionRecord::materialize_due`]).
+///
+/// CHOSEN, and the one bound on the walk's own clock: longer than the spans a runbook bounds a
+/// STEP by — the pickup this emulator owes a start ([`PICKUP_DELAY`]) and the windows a
+/// `timeoutSeconds` gives a step, which Systems Manager's own runbooks state in seconds and
+/// tens of seconds — so an outcome those decide is reported as soon as it is decided, and
+/// shorter than the waits a runbook holds an automation at for a client to act on (a pause of
+/// minutes, a wait for an operator), which are spans a client WATCHES and so are spent in host
+/// time, leaving the automation running at that step for a caller to stop, signal or read it
+/// standing there.
+pub const OWN_CLOCK_HORIZON: Duration = Duration::from_secs(120);
 
 /// How many step execution records ONE execution holds.
 ///
@@ -1566,12 +1596,89 @@ impl AutomationExecutionRecord {
         valid
     }
 
-    /// Materialise everything the clock already owes this execution at `now`: the pickup
-    /// its start was answered with, and every step the walk can run from where it stands.
+    /// Materialise everything this execution's own clock owes at `now` — the pickup its start
+    /// was answered with, and every step the walk can run from where it stands — and then
+    /// carry the walk over every LATER instant this execution alone decides.
     ///
     /// Owed whether or not anybody called, which is why a read may run it: nothing here
     /// depends on the request, only on the instant.
+    ///
+    /// The spans an automation waits out are the EXECUTION's own: an `aws:sleep` step waits
+    /// out the span its `Duration` names and a step that declares a `timeoutSeconds` is held
+    /// to the window that opens when it does, and nothing outside the execution can change
+    /// what either of them comes to — the wait ends at the instant the runbook asked for and
+    /// the window closes at the instant it declared, whoever calls in between. So the walk is
+    /// carried over them as soon as it is asked ([`Self::next_instant_of_its_own`]): the step
+    /// that outlives its window ends `TimedOut` and the one that finishes inside it ends
+    /// `Success`, each at the instant of the execution's own clock that decided it, and the
+    /// outcome is reported when it is DECIDED rather than after the host has spent the span.
+    /// The alternative is to hold every such automation back in host time, which reports no
+    /// outcome at all to a client that reads the execution the way a client reads one — right
+    /// after starting it.
+    ///
+    /// What the execution is waiting for ANOTHER party to do is not carried: a step parked for
+    /// a host run ([`actions`]), one waiting on an Amazon EC2 instance ([`instance_state`]), an
+    /// `aws:pause`, an `aws:approve` and an `Interactive` execution's next step all wait for
+    /// something that happens outside this record, so their instants belong to the host clock
+    /// and stay there — the step is `InProgress` or `Waiting` until that party has acted, and
+    /// its own window closes in host time. Neither is a span of its own longer than
+    /// [`OWN_CLOCK_HORIZON`]: a wait that long is one a client WATCHES, so the automation is
+    /// left standing at that step in host time.
     pub fn materialize_due(&mut self, now: SystemTime) {
+        let carry_until = now.checked_add(OWN_CLOCK_HORIZON);
+        let mut at = now;
+        for _ in 0..MAX_OWN_CLOCK_INSTANTS {
+            self.materialize_owed(at);
+            let Some(next) = self
+                .next_instant_of_its_own(at)
+                .filter(|next| carry_until.is_some_and(|until| *next <= until))
+            else {
+                return;
+            };
+            at = next;
+        }
+    }
+
+    /// The soonest instant after `at` that THIS execution alone decides: the pickup it is owed,
+    /// the instant the wait its current step is sleeping out is due, or the instant that step's
+    /// own `timeoutSeconds` window closes at — and `None` when it is waiting for anything else,
+    /// or for nothing at all.
+    fn next_instant_of_its_own(&self, at: SystemTime) -> Option<SystemTime> {
+        if self.ended() || self.status == STATUS_WAITING {
+            return None;
+        }
+        let mut soonest: Option<SystemTime> = None;
+        let mut consider = |instant: Option<SystemTime>| {
+            if let Some(instant) = instant.filter(|instant| *instant > at) {
+                soonest = Some(soonest.map_or(instant, |held: SystemTime| held.min(instant)));
+            }
+        };
+        // Nothing of the runbook has been entered yet: what the execution waits for is the
+        // service picking it up ([`PICKUP_DELAY`]), which is this record's own instant — for a
+        // rate-controlled parent too, whose children are released once it has been picked up.
+        if self.status == STATUS_PENDING {
+            consider(self.runnable_at);
+            return soonest;
+        }
+        // A rate-controlled parent waits for its CHILDREN, each of which is carried over its
+        // own instants by this same walk ([`ComAmazonawsSsmAmazonssmState::advance_rate_control`]).
+        if !self.children.is_empty() {
+            return None;
+        }
+        let step = self.current.and_then(|index| self.steps.get(index))?;
+        // A step another party has still to act on waits in host time, however long its own
+        // window is: what it comes to is not this record's to decide.
+        if step.host_action.is_some() || step.instance_state.is_some() {
+            return None;
+        }
+        consider(step.due_at);
+        consider(step.timeout_at);
+        soonest
+    }
+
+    /// Everything this execution's clock owes AT `now`, with nothing carried past it: the
+    /// pickup, and the walk from where it stands.
+    fn materialize_owed(&mut self, now: SystemTime) {
         if self.ended() {
             return;
         }
