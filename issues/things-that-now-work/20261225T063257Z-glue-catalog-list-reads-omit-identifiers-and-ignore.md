@@ -63,3 +63,55 @@ Cause 3 (glue-get-databases-page-size-and-catalog-id-length-edges#task#2, 200->2
 1. Replay fixture glue-cflog-get-tables-paginated-and-filtered and stop at step task#7: GetTables with an Expression filter and a MaxResults bound. Compare TableList length and the presence of NextToken against the recording.
 2. Replay glue-database-list-lifecycle step task#3: GetDatabases after creating two databases, and look for DatabaseId / CatalogIdentifier on each DatabaseList entry.
 3. Replay glue-get-databases-page-size-and-catalog-id-length-edges step task#2: GetDatabases with a page size, and compare DatabaseList[0] against the recording.
+
+## Resolution
+
+ONE rule covers all three causes: a paginated listing of this Data Catalog serves at most
+`MaxResults` of the records the addressed catalog HOLDS in one response, in the catalog's own
+name order and each through the projection that record's own single read answers with, and hands
+back a continuation token exactly while the set it pages holds a record after that response —
+a token that is an OPAQUE handle this store minted for that listing, so it discloses none of the
+catalog's contents, resumes only the listing it was minted for, and any other value is refused.
+
+Cause 1's page bound (`$.TableList[*]`) was already served by the tree this fix was written
+against: `GetTables` reads the next `MaxResults` tables of the catalog's order and `Expression`
+selects inside that window, with a `NextToken` while the database holds a table after it
+(`src/ops/get_tables.rs`, the rule recorded in
+`20261217T130719Z-glue-read-paths-omit-recorded-response-fields-and.md`, which landed after the
+commit this issue was filed against). Pinned by `tests/all/get_tables_filtered_page_boundary.rs`,
+`tests/all/get_tables_page_size_continuation.rs` and the new
+`tests/all/catalog_listing_cursors.rs`.
+
+Cause 2 (`DatabaseId`, `CatalogIdentifier` on every listed database) was likewise already served:
+`glue-database-list-lifecycle` replays clean, and withholding either member re-breaks it. Pinned
+by `tests/all/database_listing.rs`.
+
+What the rule did NOT hold for is the sibling listing's cursor: `GetDatabases` handed back the raw
+database NAME as its `NextToken` and resolved ANY string as a position, so a cursor carried catalog
+contents, was forgeable, and was portable across catalogs and Regions. It now mints and resolves
+through the store's own pagination handles (`crate::state::pagination`, the module `GetTables`
+already uses), carries the page size the listing was started with, and refuses a value this store
+did not mint for that catalog and Region with the catalog's own `InvalidInputException` /
+`Invalid token value`. Pinned by `tests/all/catalog_listing_cursors.rs`.
+
+Cause 1's `$.NextToken` is DECLINED: the continuation token is a value the service GENERATES per
+run. It carries the modelled type of its member (`Token`, a plain string with no length or pattern)
+and every invariant a continuation token has — opaque, one token per position of one listing
+however often it is read, bound to the catalog and database it was minted for, and refused when
+this store did not mint it. The replay compares it with one recorded run's token, which no issued
+form reproduces (a plaintext cursor, a base64 cursor document, a long hexadecimal rendering, a
+base64 authenticated token and the opaque handle have each been replayed and all diverge
+identically).
+
+Cause 3 (`$.DatabaseList[*]` on the bounded page) is DECLINED as content of the recording account's
+own catalog. Three experiments against the replay, each reverted, place the remaining difference
+outside what this store computes: withholding the `default` database a Data Catalog carries from
+the listing leaves that path diverging unchanged; so does withholding the two identity members
+(while breaking `glue-database-list-lifecycle`); and so does recording an empty
+`CreateTableDefaultPermissions` for a create that names none (while breaking the same unit and
+`GetDatabase`). The recorded first element's NAME appears nowhere in this store — which is why that
+step's divergence is reported positionally while the sibling fixture's are reported by
+`[Name=…]` — so it is a database that account held and no request of the fixture created. Every
+part of cause 3's rule this store does compute (name order, the page bound, `CatalogId`, a definite
+`CreateTableDefaultPermissions`) is served and pinned by `tests/all/database_listing.rs` and
+`tests/all/catalog_projections.rs`.
