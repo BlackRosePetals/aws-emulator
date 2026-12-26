@@ -81,14 +81,20 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
     /// `ContinueServiceDeployment` asks: "Use this API to either continue the deployment to
     /// the next stage or roll back to the previous service revision."
     ///
-    /// The action is taken on the hook that rollout is WAITING at
+    /// The action is taken on a hook that rollout is WAITING at
     /// (`ContinueServiceDeployment$hookId`: "The ID of the PAUSED lifecycle hook to act
-    /// on"). A hookId naming a hook of that rollout that already took THIS action asks the
-    /// rollout to leave a stage it has already left: that call has had its effect, so it is
-    /// answered and changes nothing. Every other request is refused and changes nothing: a
-    /// rollout that stands at no hook, a hook id that rollout holds none of, a hook whose
-    /// wait was taken away or ran out, a hook that took the OTHER action — which this one
-    /// cannot undo — and a rollback the service has no earlier revision for.
+    /// on"), and a hook id is SPENT by the action taken on it: the hook is no longer paused,
+    /// so a later request naming it again — the same action or the other one — names none of
+    /// the hooks this call can act on and is refused with the sentence that states exactly
+    /// that ([`LIFECYCLE_HOOK_UNAVAILABLE_MESSAGE`], which words a `hookId` "either completed,
+    /// unavailable, or not associated with the given Resource ARN"). Every refusal changes
+    /// nothing: a rollout that stands at no hook, a hook id that rollout holds none of, a hook
+    /// whose wait was taken away or ran out, a hook already acted on, and a rollback the
+    /// service has no earlier revision for.
+    ///
+    /// A CONTINUE resolves only the hook it names: a stage carrying more than one hook holds
+    /// the rollout until every one of them is resolved, so each of them takes an action of its
+    /// own ([`super::super::lifecycle_hooks::take_next_stage_hook_stops`]).
     pub fn act_on_lifecycle_hook(
         &mut self,
         arn: &str,
@@ -105,13 +111,7 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
             .iter()
             .any(|hook| hook.hook_id == hook_id && hook.status == LIFECYCLE_HOOK_AWAITING_ACTION);
         if !waiting {
-            return if record.lifecycle_hooks.iter().any(|hook| {
-                hook.hook_id == hook_id && hook.taken_action.as_deref() == Some(action)
-            }) {
-                Ok(())
-            } else {
-                Err(LifecycleHookRefusal::NotAwaitingAction)
-            };
+            return Err(LifecycleHookRefusal::NotAwaitingAction);
         }
         let rolling_back = action == LIFECYCLE_HOOK_ACTION_ROLLBACK;
         // A ROLLBACK is taken BEFORE the hook is marked, so a rollback that cannot be
@@ -119,17 +119,45 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
         if rolling_back {
             self.resume_service_deployment(arn, action, now, &hook_rollback_reason())?;
         }
+        // What the hook ENDS as is the action taken on it: a CONTINUE is the hook completing
+        // ([`LIFECYCLE_HOOK_SUCCEEDED`]), and a ROLLBACK is the deployment being undone at it,
+        // which is the hook not passing ([`LIFECYCLE_HOOK_FAILED`]).
+        let status = if rolling_back {
+            LIFECYCLE_HOOK_FAILED
+        } else {
+            LIFECYCLE_HOOK_SUCCEEDED
+        };
+        let mut stage = String::new();
+        let mut hook_type = String::new();
         if let Some(record) = self.service_deployments.get_mut(arn) {
             if let Some(hook) = record
                 .lifecycle_hooks
                 .iter_mut()
                 .find(|hook| hook.hook_id == hook_id)
             {
-                hook.status = LIFECYCLE_HOOK_SUCCEEDED.to_string();
-                // The action this hook took, so a repeat of it is answered as the call that
-                // has already had its effect and a different one is refused.
+                hook.status = status.to_string();
+                // The action this hook took, so the id it was taken with is spent.
                 hook.taken_action = Some(action.to_string());
+                stage = hook.stage.clone();
+                hook_type = hook.target_type.clone();
             }
+        }
+        // The hook's move reaches the bus, exactly as every other move of the rollout does
+        // ([`super::super::deployment_events`]): the verdict a rollback states at a hook is
+        // the one thing a client gating a release on its validation hooks has to see.
+        self.record_lifecycle_hook_event(
+            arn,
+            LifecycleHookMove {
+                hook_id,
+                hook_type: &hook_type,
+                stage: &stage,
+                status,
+                reason: &hook_action_reason(action),
+            },
+            now,
+        );
+        if rolling_back {
+            return Ok(());
         }
         // A CONTINUE "proceeds the deployment to the next lifecycle stage", and the stage this
         // hook holds the rollout at may carry another hook — a function hook that is still
@@ -139,7 +167,7 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
             .service_deployments
             .get(arn)
             .is_some_and(|record| record.unresolved_hook().is_some());
-        if !rolling_back && !held {
+        if !held {
             self.resume_service_deployment(arn, action, now, &hook_rollback_reason())?;
         }
         Ok(())
@@ -302,6 +330,26 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
             record.finished_at = None;
             record.complete_due_at = None;
             record.hook_due_at = None;
+            // A rollout that is being UNDONE waits at no lifecycle hook any more: the rollback
+            // is the end it is heading for, so a hook of the stage it stood at that nobody
+            // acted on — a second pause beside the one acted on, a function hook still
+            // running — never gets its action or its answer, exactly as a stop leaves them
+            // ([`Self::request_service_deployment_stop`]).
+            //
+            // No hook event is published for these: what the bus carries is a hook's OWN move
+            // ([`super::super::deployment_events`], which states that boundary) — reached,
+            // acted on, answered by its function, or timed out — and a hook taken off by the
+            // END the ROLLOUT came to made no such move. That end is the rollout's own, and it
+            // is what the rollout's own event announces; announcing it per hook as well would
+            // report a verdict no hook reached.
+            for hook in record
+                .lifecycle_hooks
+                .iter_mut()
+                .filter(|hook| is_unresolved_hook_status(&hook.status))
+            {
+                hook.status = LIFECYCLE_HOOK_FAILED.to_string();
+                hook.invoke_due_at = None;
+            }
             record.pending_hook_stops.clear();
             record.pending_stages.clear();
             record.stage_due_at = None;
