@@ -1533,11 +1533,16 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // (`crate::state::provisioner::ApiGatewayV2Child::create_only`).
         //
         // Each type whose identifier that service ASSIGNS publishes that identifier as a
-        // READ-ONLY property, and a declaration stating one is the resource's physical id
+        // READ-ONLY property, and for the types below a declaration stating one is the
+        // resource's physical id
         // (`crate::state::provisioner::apigatewayv2_stated_identifier`) — an identity no call
         // of the type can move — so a declaration stating it differently asks for a resource
         // with another identity, which CloudFormation makes by replacing this one. (A STAGE
-        // publishes no such property: it is addressed by the name its own declaration states.)
+        // publishes no such property: it is addressed by the name its own declaration states.
+        // An INTEGRATION's is in that position for the same reason, and a revision cannot
+        // state it differently in any case: that type's provider deploys the declaration
+        // WITHOUT the property, so neither revision's document carries it
+        // (`crate::state::template::READ_ONLY_PROPERTIES`).)
         APIGATEWAYV2_STAGE => &["ApiId"],
         APIGATEWAYV2_INTEGRATION => &["ApiId", "IntegrationId"],
         APIGATEWAYV2_ROUTE => &["ApiId", "RouteId"],

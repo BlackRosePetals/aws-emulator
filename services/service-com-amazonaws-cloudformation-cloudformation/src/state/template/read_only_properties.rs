@@ -184,6 +184,27 @@ pub const READ_ONLY_PROPERTIES: &[ReadOnlyProperties] = &[
         resource_type: super::APIGATEWAYV2_API,
         read_only: &["ApiEndpoint", "ApiId", "ExecuteApiArn"],
     },
+    // `AWS::ApiGatewayV2::Integration`: the `IntegrationId` API Gateway v2 assigns the
+    // integration it makes. `CreateIntegration` (`POST /v2/apis/{ApiId}/integrations`) declares
+    // no member for it — the id is only in that call's ANSWER and in a read of the integration —
+    // so the declaration this type's provider deploys is the one WITHOUT it, and the identity
+    // the stack publishes for the resource (its `Ref`, its own `IntegrationId` attribute and its
+    // physical id) is the id that service minted. Which is what makes a consumer resource that
+    // reads the attribute — a route whose `Target` is `integrations/<IntegrationId>` —
+    // address the integration the api really holds.
+    //
+    // Its SIBLING types inside an api — an authorizer, a deployment, a route, a model — are not
+    // catalogued here: what each of their providers does with a declared identifier is read from
+    // that type's own recorded deployment, and what is recorded for them so far is a declared
+    // `AuthorizerId` or `DeploymentId` kept as the resource's identity
+    // ([`crate::state::provisioner::apigatewayv2_stated_identifier`]), so none of them has a row
+    // yet. A row is added as a type's behaviour is observed, exactly as the handler behaviour
+    // below ([`REFUSED_READ_ONLY_PROPERTIES`]) is, and the absence of one stays the deliberate
+    // partiality this module's header describes.
+    ReadOnlyProperties {
+        resource_type: super::APIGATEWAYV2_INTEGRATION,
+        read_only: &[APIGATEWAYV2_INTEGRATION_ID],
+    },
     // `AWS::ApiGatewayV2::RoutingRule`: the rule's own id and the ARN API Gateway v2 builds
     // around it. That service assigns the id when it makes the rule and the ARN carries it, and
     // neither is a member of `CreateRoutingRule` or `PutRoutingRule`.
@@ -484,6 +505,12 @@ const APPSYNC_API_KEY_ID: &str = "ApiKeyId";
 /// refuses a declaration for ([`REFUSED_READ_ONLY_PROPERTIES`]).
 const APIGATEWAY_DOCUMENTATION_PART_ID: &str = "DocumentationPartId";
 
+/// The id API Gateway v2 mints for an integration of an api, which
+/// `AWS::ApiGatewayV2::Integration` publishes as its one read-only property: the value
+/// `CreateIntegration` answers with and `GetIntegration` reports, and a member of neither call's
+/// input.
+const APIGATEWAYV2_INTEGRATION_ID: &str = "IntegrationId";
+
 /// The name the ARN Amazon SNS mints for a topic is published under, which
 /// `AWS::SNS::Topic` states as its one read-only property and its `Ref` returns.
 const SNS_TOPIC_ARN: &str = "TopicArn";
@@ -596,7 +623,9 @@ mod tests {
     /// The rows span what the rule generalises over: which read-only property is carried, how
     /// many at once, the form of its value, a document carrying none of them, a document that
     /// is not an object at all, and a type the catalogue holds no row for — including one
-    /// whose own property set states a member another type marks read-only.
+    /// whose own property set states a member another type marks read-only, and a SIBLING of a
+    /// type with a row whose own declared identifier is kept instead
+    /// ([`crate::state::provisioner::apigatewayv2_stated_identifier`]).
     #[test]
     fn a_read_only_property_is_left_out_of_the_deployed_document() {
         // (case, resource type, the declaration, the document the deployment applies).
@@ -630,6 +659,33 @@ mod tests {
                 super::super::APIGATEWAYV2_API,
                 Value::Null,
                 Value::Null,
+            ),
+            (
+                "an integration of an api carrying the id that service mints for it, beside \
+                 its own members",
+                super::super::APIGATEWAYV2_INTEGRATION,
+                json!({"ApiId": {"Ref": "Api"}, "IntegrationType": "MOCK",
+                       "IntegrationId": "a1b2c3d"}),
+                json!({"ApiId": {"Ref": "Api"}, "IntegrationType": "MOCK"}),
+            ),
+            (
+                "an integration carrying that id as something other than text",
+                super::super::APIGATEWAYV2_INTEGRATION,
+                json!({"IntegrationType": "HTTP_PROXY", "IntegrationId": {"Ref": "Other"}}),
+                json!({"IntegrationType": "HTTP_PROXY"}),
+            ),
+            (
+                "an integration carrying none of it",
+                super::super::APIGATEWAYV2_INTEGRATION,
+                json!({"ApiId": "abcdef1", "IntegrationType": "MOCK", "Description": "echo"}),
+                json!({"ApiId": "abcdef1", "IntegrationType": "MOCK", "Description": "echo"}),
+            ),
+            (
+                "an authorizer of an api, a sibling type the catalogue holds no row for, \
+                 carrying the identifier of its own that service mints",
+                super::super::APIGATEWAYV2_AUTHORIZER,
+                json!({"ApiId": {"Ref": "Api"}, "Name": "gate", "AuthorizerId": "wv8tmp"}),
+                json!({"ApiId": {"Ref": "Api"}, "Name": "gate", "AuthorizerId": "wv8tmp"}),
             ),
             (
                 "a parameter carrying the ARN its own service mints, beside its own members",
