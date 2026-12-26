@@ -49,3 +49,24 @@ Fixture pipes-ecs-target-placement-expression-length-bound, step setup#5, operat
 3. Fixture pipes-ecs-target-placement-expression-length-bound, step setup#5: RegisterTaskDefinition for the plain EC2/bridge container definition used as the Pipes ECS task target.
 4. Read taskDefinition.requiresAttributes in the 200 response — AWS returns the derived one-element docker-remote-api capability list; the emulator returns nothing for the member.
 5. Call DescribeTaskDefinition on the returned revision to confirm the stored definition carries no requiresAttributes either, i.e. the gap is in the derivation/state rather than the serializer.
+
+## Resolution
+
+The derivation behind `TaskDefinition$requiresAttributes` treated the container-runtime API
+version the CREATE call for a task's containers is served at as if two container fields earned
+it (a soft memory limit and hosts-file entries), so a revision declaring neither required
+nothing of the kind — and a revision pinned to capacity with no container instance required it
+whenever one of those fields appeared.
+
+That version is required for being RUN on a container instance at all: the member is "the
+container instance attributes required by your task", "used when determining task placement for
+tasks hosted on Amazon EC2 instances", and "isn't supported for tasks run on Fargate". It is now
+derived from the capacity the registration left the revision runnable on — `requiresCompatibilities`
+pinning nothing, or pinning a launch type beside the one Amazon Web Services operates itself —
+once per revision, after the capabilities its containers' own features need and before the ones
+the revision as a whole needs. The two fields that used to earn it contribute nothing of their
+own, and a revision pinned to Fargate alone keeps only the attributes its features need.
+
+The issue's replay key reports `fixed` and the bound step no longer diverges. The one divergence
+left in the fixture is `pipes|DescribePipe|2xx->2xx|$.SourceParameters.SqsQueueParameters.BatchSize`,
+a cause this report carries no key for and this fix did not touch.
