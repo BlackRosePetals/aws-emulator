@@ -598,6 +598,7 @@ pub(super) fn names_no_error_shape(namespace: &str, code: &str) -> bool {
 pub(super) static AWS_SDK_APIS: &[&Api] = &[
     &cloudfront::CLOUDFRONT_API,
     &cloudwatch::CLOUDWATCH_API,
+    &cloudwatchlogs::CLOUDWATCHLOGS_API,
     &account::ACCOUNT_API,
     &apigatewayv2::APIGATEWAYV2_API,
     &rds::RDS_API,
