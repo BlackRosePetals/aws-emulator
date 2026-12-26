@@ -594,6 +594,9 @@ async fn one_row(row: &Row) {
 
     // Converge on the count the client asked for, asserting the ORDER on every pass: a task
     // this service reports RUNNING is one the group already holds a target for.
+    //
+    // Nothing this loop breaks with was read before the count it breaks on, which is what makes
+    // the assertions after it hold of the instant that count was reached.
     let deadline = Instant::now() + POLL_BUDGET;
     let (tasks, reported) = loop {
         // The COUNT is read first, and the tasks after it, so the pairing below is sound in
