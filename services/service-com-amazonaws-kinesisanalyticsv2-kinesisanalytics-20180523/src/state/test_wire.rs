@@ -211,6 +211,37 @@ pub(crate) async fn describe_application(
     answered["ApplicationDetail"].clone()
 }
 
+/// How long a suite waits for a status the clock OWES an application, and how often it looks
+/// again. Generous: a loaded host takes longer to make a transition due and still passes.
+pub(crate) const SETTLE_DEADLINE: ::std::time::Duration = ::std::time::Duration::from_secs(60);
+
+/// How often [`await_application_status`] looks again.
+const POLL_INTERVAL: ::std::time::Duration = ::std::time::Duration::from_millis(20);
+
+/// Look again until `name` reports `settled`, or [`SETTLE_DEADLINE`] passes.
+///
+/// A status the clock owes becomes due without any further call, so what a suite waits for is
+/// the CONDITION: a slow host waits longer rather than failing.
+pub(crate) async fn await_application_status(
+    router: &MultiServiceRouter,
+    case: &str,
+    name: &str,
+    settled: &str,
+) {
+    let give_up_at = tokio::time::Instant::now() + SETTLE_DEADLINE;
+    loop {
+        let detail = describe_application(router, case, name).await;
+        if detail["ApplicationStatus"].as_str() == Some(settled) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < give_up_at,
+            "case {case:?}: expected {name} to settle at {settled}, got {detail}"
+        );
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
 /// The Amazon S3 bucket a suite stages its objects in, as a `BucketARN`.
 pub(crate) fn bucket_arn(bucket: &str) -> String {
     format!("arn:aws:s3:::{bucket}")
