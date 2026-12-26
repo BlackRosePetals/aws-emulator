@@ -83,3 +83,31 @@ Replay of trace set simparity-wire-aws-v1 against the emulator built from this c
 4. Replay step `task#6` of the same fixture (the filtered/single-page read) and diff the same way — the same substitutions appear, so the divergence is in the catalog table, not in one paging path.
 5. Replay steps `task#7` (cluster task#7..task#12) and `task#13` (cluster task#13..task#15) of the same fixture and diff InstanceTypeDetails the same way — the same substitutions appear on the engine version whose rows carry AdvancedSecurityEnabled false.
 6. Confirm the fix by re-replaying all five bindings: opensearch-catalog-describe-reserved-instance-offerings#task#1, opensearch-catalog-list-instance-type-details#task#1, #task#6, #task#7 and #task#13.
+
+## Resolution (partial: causes 2-5 fixed as far as the rule goes, cause 1 declined)
+
+Causes 2-5 (ListInstanceTypeDetails) — two defects of the per-engine-version table were
+derivable and are fixed:
+
+* a hardware family's engine-release prerequisite is the one its PROCESSOR needs. The
+  catalog gated the whole current fleet on the release the Graviton line begins at, so no
+  release older than that line published the current x86 generations the recorded page of
+  such a release carries; those families now carry their own fleet's prerequisite instead,
+  and the Graviton families keep theirs;
+* the dedicated-coordinator role is published per family, so the fifth generation of the
+  compute-optimized line carries it (the recorded entry of that family does) while the
+  previous generation does not; it is no longer withheld from a whole instance class.
+
+The recorded page matches rows it did not match before. What remains open is which of the
+service's published instance types each release offers, row for row: the model fixes the row
+shape only and no published source states that per-release set, so the recording is its only
+statement of it.
+
+Cause 1 (DescribeReservedInstanceOfferings) — DECLINED. Each row is identified, and the
+whole catalog ordered, by `ReservedInstanceOfferingId`, a GUID the service mints per
+published offering; no rule produces those values, so matching the recorded page would mean
+transcribing them. Everything the model and the documented pricing semantics fix is already
+served: one offering per published instance type for each term and payment option, ids of the
+modelled GUID shape that are stable across calls and accepted by
+`PurchaseReservedInstanceOffering`, the catalog in ascending id order, and the price members
+each payment option implies.

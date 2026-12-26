@@ -118,16 +118,19 @@ pub(super) const ULTRAWARM_SINCE_ELASTICSEARCH: (u32, u32) = (6, 8);
 /// The Elasticsearch release the Graviton instance families are offered from.
 pub(super) const GRAVITON_SINCE_ELASTICSEARCH: (u32, u32) = (7, 9);
 
-/// The Elasticsearch release the FOURTH generation of the storage-optimized line is
-/// offered from — the NVMe-backed families of that generation, whose two Graviton halves
-/// (`im4gn`, the storage-dense one, and `i4g`) and Intel half (`i4i`) the service offers
-/// alongside each other, so one gate states the generation rather than one per half.
+/// The Elasticsearch release the GRAVITON halves of the FOURTH generation of the
+/// storage-optimized line are offered from — `im4gn`, the storage-dense one, and `i4g`,
+/// which the service offers alongside each other, so one gate states the two rather than
+/// one per family. The Intel half of the same generation (`i4i`) carries the x86 fleet's
+/// prerequisite instead ([`CURRENT_X86_FLEET_SINCE_ELASTICSEARCH`]), because what this gate
+/// holds is the PROCESSOR's prerequisite and not the generation's.
 ///
 /// Its value is the release the Graviton families are gated on
-/// ([`GRAVITON_SINCE_ELASTICSEARCH`]) and is stated apart from it because the generation,
-/// not the processor, is what it gates. Like every other generation gate here the release
-/// itself is the emulator's own statement of published content; what it fixes is that a
-/// release predating the generation offers neither half of it.
+/// ([`GRAVITON_SINCE_ELASTICSEARCH`]) and is stated apart from it because the
+/// storage-optimized generation, rather than the hot-tier line, is what it gates. Like
+/// every other generation gate here the release itself is the emulator's own statement of
+/// published content; what it fixes is that a release predating the Graviton line offers
+/// neither of those two families.
 pub(super) const NVME_STORAGE_GEN4_SINCE_ELASTICSEARCH: (u32, u32) = GRAVITON_SINCE_ELASTICSEARCH;
 
 /// The OpenSearch release the OpenSearch-optimized instance families are offered from:
@@ -143,18 +146,33 @@ pub(super) const NVME_STORAGE_GEN4_SINCE_ELASTICSEARCH: (u32, u32) = GRAVITON_SI
 /// in.
 pub(super) const OPENSEARCH_OPTIMIZED_SINCE: (u32, u32) = (1, 0);
 
-/// The Elasticsearch release the service's CURRENT hardware fleet is offered from — the
-/// generations it is still adding families to, the Intel ones and the Graviton ones
-/// alike.
+/// The Elasticsearch release the GRAVITON half of the service's current hardware fleet is
+/// offered from — the generations it is still adding Graviton families to.
 ///
 /// A family of that fleet is published for every release at or past this one, OF EITHER
 /// ENGINE, however much later than the release the family itself arrived: the recorded
 /// listings of releases that predate those families carry them, so a supported release is
-/// offered the hardware the service has added since it. The value is the release the fleet
-/// begins at ([`GRAVITON_SINCE_ELASTICSEARCH`]) and is stated apart from it because the
-/// fleet, not the processor, is what it gates: the releases OLDER than it — which predate
-/// the whole fleet — publish the generations recorded for them and none of this one.
+/// offered the hardware the service has added since it. The value is the release the
+/// Graviton line begins at ([`GRAVITON_SINCE_ELASTICSEARCH`]), because what a Graviton
+/// family needs is an engine build for that processor and the service publishes none
+/// before that release — the x86 half of the same fleet carries no such prerequisite
+/// ([`CURRENT_X86_FLEET_SINCE_ELASTICSEARCH`]).
 pub(super) const CURRENT_FLEET_SINCE_ELASTICSEARCH: (u32, u32) = GRAVITON_SINCE_ELASTICSEARCH;
+
+/// The Elasticsearch release the X86 half of the service's current hardware fleet is
+/// offered from — the seventh-generation Intel families of the hot-tier line (`m7i`, `c7i`,
+/// `r7i`) and the Intel halves of the storage-optimized generations that arrived beside
+/// them (`i7i`, `i4i`).
+///
+/// An x86 family needs no engine built for a second processor, so the only release
+/// prerequisite it carries is its own fleet's: the recorded listing of an Elasticsearch
+/// release well BEFORE the Graviton line publishes these families, while the same listing
+/// publishes no Graviton family at all. The value is therefore the release the x86 hot-tier
+/// fleet begins at ([`FIFTH_GENERATION_SINCE_ELASTICSEARCH`]) and not the Graviton line's:
+/// the releases older than that one — which predate the whole x86 fleet — publish the
+/// previous generations recorded for them and none of this one.
+pub(super) const CURRENT_X86_FLEET_SINCE_ELASTICSEARCH: (u32, u32) =
+    FIFTH_GENERATION_SINCE_ELASTICSEARCH;
 
 /// The Elasticsearch release the FIFTH generation of the hot-tier line is offered from —
 /// the general-purpose, compute-optimized and memory-optimized families of that
@@ -440,13 +458,15 @@ impl CatalogFamily {
 ///
 /// What a family's release scope states is the ENGINE that family needs, not the release it
 /// arrived in: the OpenSearch-optimized families need the OpenSearch engine and are
-/// published for every release of that line ([`OPENSEARCH_OPTIMIZED_SINCE`]), while a
-/// hardware family needs no particular engine and is published for every release at or past
-/// the one the fleet it belongs to begins at ([`CURRENT_FLEET_SINCE_ELASTICSEARCH`] for the
-/// fleet the service is still adding families to) — whichever engine that release runs, and
-/// however much older than the family it is. A release the service supports is offered the
-/// hardware the service has added since, which is what the recorded listings carry: the
-/// listing of a release that predates these families publishes them.
+/// published for every release of that line ([`OPENSEARCH_OPTIMIZED_SINCE`]), a Graviton
+/// family needs an engine built for that processor and is published from the release the
+/// service offers one on ([`CURRENT_FLEET_SINCE_ELASTICSEARCH`]), and an x86 family needs no
+/// engine of its own at all, so the only prerequisite it carries is the one its own fleet
+/// begins at ([`CURRENT_X86_FLEET_SINCE_ELASTICSEARCH`]) — whichever engine that release
+/// runs, and however much older than the family it is. A release the service supports is
+/// offered the hardware the service has added since, which is what the recorded listings
+/// carry: the listing of an Elasticsearch release that predates the Graviton line publishes
+/// the current x86 families and no Graviton one.
 ///
 /// Every other reader of an instance type — its roles, its limits, the validation of a
 /// cluster configuration — reads this one table, so no two of them can disagree about
@@ -483,7 +503,7 @@ pub(super) const INSTANCE_TYPE_CATALOG: &[CatalogFamily] = &[
             "m7i.24xlarge.search",
         ],
         roles: ROLES_WITH_COORDINATOR,
-        releases: OfferedReleases::SinceElasticsearch(CURRENT_FLEET_SINCE_ELASTICSEARCH),
+        releases: OfferedReleases::SinceElasticsearch(CURRENT_X86_FLEET_SINCE_ELASTICSEARCH),
     },
     CatalogFamily {
         family: "m7g",
@@ -583,7 +603,7 @@ pub(super) const INSTANCE_TYPE_CATALOG: &[CatalogFamily] = &[
             "c7i.24xlarge.search",
         ],
         roles: ROLES_WITH_COORDINATOR,
-        releases: OfferedReleases::SinceElasticsearch(CURRENT_FLEET_SINCE_ELASTICSEARCH),
+        releases: OfferedReleases::SinceElasticsearch(CURRENT_X86_FLEET_SINCE_ELASTICSEARCH),
     },
     CatalogFamily {
         family: "c6g",
@@ -705,7 +725,7 @@ pub(super) const INSTANCE_TYPE_CATALOG: &[CatalogFamily] = &[
             "r7i.24xlarge.search",
         ],
         roles: ROLES_WITH_COORDINATOR,
-        releases: OfferedReleases::SinceElasticsearch(CURRENT_FLEET_SINCE_ELASTICSEARCH),
+        releases: OfferedReleases::SinceElasticsearch(CURRENT_X86_FLEET_SINCE_ELASTICSEARCH),
     },
     CatalogFamily {
         family: "r6gd",
@@ -819,7 +839,7 @@ pub(super) const INSTANCE_TYPE_CATALOG: &[CatalogFamily] = &[
             "i7i.24xlarge.search",
         ],
         roles: ROLES_DATA_ONLY,
-        releases: OfferedReleases::SinceElasticsearch(CURRENT_FLEET_SINCE_ELASTICSEARCH),
+        releases: OfferedReleases::SinceElasticsearch(CURRENT_X86_FLEET_SINCE_ELASTICSEARCH),
     },
     CatalogFamily {
         family: "i4g",
@@ -847,7 +867,7 @@ pub(super) const INSTANCE_TYPE_CATALOG: &[CatalogFamily] = &[
             "i4i.24xlarge.search",
         ],
         roles: ROLES_DATA_AND_MASTER,
-        releases: OfferedReleases::SinceElasticsearch(NVME_STORAGE_GEN4_SINCE_ELASTICSEARCH),
+        releases: OfferedReleases::SinceElasticsearch(CURRENT_X86_FLEET_SINCE_ELASTICSEARCH),
     },
     CatalogFamily {
         family: "im4gn",
