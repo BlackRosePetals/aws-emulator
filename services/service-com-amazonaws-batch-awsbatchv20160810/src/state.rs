@@ -2664,6 +2664,13 @@ pub struct ComAmazonawsBatchAwsbatchv20160810State {
     /// The same, for the bounded walk of the SERVICE JOB plane
     /// ([`MAX_DISPATCH_STEPS_PER_CALL`]).
     dispatch_steps_turn: DrainTurn,
+    /// The Amazon ECS task definition revisions this service has registered for its jobs'
+    /// containers, oldest first: the content each one was registered from
+    /// ([`ecs_task::registration_fingerprint`]) and the revision Amazon ECS answered with, so
+    /// every job whose container runs the same thing runs as ONE revision rather than
+    /// registering one of its own ([`ecs_task`]). A ring bounded by
+    /// [`limits::MAX_REGISTERED_TASK_DEFINITIONS`].
+    registered_task_definitions: VecDeque<TaskDefinitionRegistration>,
 }
 
 impl ComAmazonawsBatchAwsbatchv20160810State {
