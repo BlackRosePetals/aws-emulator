@@ -2104,12 +2104,11 @@ pub struct StoredEvent {
     pub timestamp: SystemTime,
     pub resource_status: String,
     pub resource_status_reason: Option<String>,
-    /// `StackEvent$DetailedStatus`, for an event that reports one: the record that says a
-    /// resource's configuration has been applied carries it
-    /// ([`detailed_status::CONFIGURATION_COMPLETE`]), and so does the failure event of a
-    /// pre-deployment validation — which is marked by [`failed_validation`] rather than here,
-    /// because that stage's verdict is what decides it. [`detailed_status_of`] is the one
-    /// reading of both.
+    /// `StackEvent$DetailedStatus`, for an event that reports one: the failure event of a
+    /// pre-deployment validation carries it — which is marked by [`failed_validation`] rather
+    /// than here, because that stage's verdict is what decides it. A resource transition
+    /// reports no stage of its own, so no record of a provisioning carries one
+    /// ([`detailed_status`]); [`detailed_status_of`] is the one reading of the member.
     ///
     /// [`failed_validation`]: StoredEvent::failed_validation
     pub detailed_status: Option<&'static str>,

@@ -3572,11 +3572,10 @@ pub async fn reconcile(
                     // resource from here on: the record carries `materialised`, which is what
                     // makes a later teardown send the provider the `Delete` it owes.
                     resource.materialised = true;
-                    ResourceTransition::record_initiated_and_configured(
-                        &mut outcome.transitions,
+                    outcome.transitions.push(ResourceTransition::initiated(
                         &resource,
                         reporting.in_progress,
-                    );
+                    ));
                     outcome.stabilising.push(Stabilising {
                         awaited: super::stabilising::Awaited::Ready,
                         logical_id: resource.logical_id.clone(),
@@ -3704,11 +3703,10 @@ pub async fn reconcile(
             // mint a second one for a resource that was never replaced — is that the identity
             // of this type is one no deployment can recompute
             // ([`super::StoredStack::deploy_template`]).
-            ResourceTransition::record_initiated_and_configured(
-                &mut outcome.transitions,
+            outcome.transitions.push(ResourceTransition::initiated(
                 &resource,
                 reporting.in_progress,
-            );
+            ));
             ResourceTransition::record_completed(&mut outcome.transitions, &resource, reporting);
             outcome.resources.push(resource);
             continue;
@@ -3749,11 +3747,10 @@ pub async fn reconcile(
             // created, under the identifier the naming rules computed, so the completion of
             // that record is recorded too.
             None => {
-                ResourceTransition::record_initiated_and_configured(
-                    &mut outcome.transitions,
+                outcome.transitions.push(ResourceTransition::initiated(
                     &resource,
                     reporting.in_progress,
-                );
+                ));
                 ResourceTransition::record_completed(
                     &mut outcome.transitions,
                     &resource,
@@ -3851,11 +3848,10 @@ pub async fn reconcile(
                     }
                 }
                 resource.materialised = true;
-                ResourceTransition::record_initiated_and_configured(
-                    &mut outcome.transitions,
+                outcome.transitions.push(ResourceTransition::initiated(
                     &resource,
                     reporting.in_progress,
-                );
+                ));
                 // The create was ACCEPTED; whether the resource is usable is the owning
                 // service's to say. A type whose create leaves it coming up answers the
                 // state it is in, and the resource's creation is held open until that
