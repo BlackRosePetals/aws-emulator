@@ -189,16 +189,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // own regex engine cannot compile included (see [`crate::service`]) — so a name
         // outside it never reaches this handler.
 
-        // `VersionWithLatestPublished` also admits `$LATEST.PUBLISHED`, a destination
-        // this operation's own `FunctionVersion` output member cannot express
-        // (`^(\$LATEST|[0-9]+)$`) and which the model says nothing more about. Rather
-        // than invent what an alias to it invokes, that one value keeps the scaffold's
-        // 501; every other version is served below.
-        if input.function_version == LATEST_PUBLISHED {
-            return Err(crate::scaffolded::Scaffolded::not_implemented(&format!(
-                "CreateAlias with FunctionVersion={LATEST_PUBLISHED}"
-            )));
-        }
+        // `VersionWithLatestPublished` also admits `$LATEST.PUBLISHED`, which this
+        // operation's own `FunctionVersion` output member cannot express
+        // (`^(\$LATEST|[0-9]+)$`): no alias of a function ever invokes that qualifier, so it
+        // names no version an alias can be created on. It is therefore resolved like any
+        // other qualifier the function does not have — refused below with this service's
+        // version-not-found sentence, naming the function ARN at exactly the qualifier the
+        // request asked for.
 
         let now = ::std::time::SystemTime::now();
         let region = crate::state::request_region(ctx);
@@ -353,14 +350,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 )));
             }
             // One alias is one identity for the clients that invoke it, so the versions it
-            // splits its invocations between have to run AS the same principal: a request
-            // whose two versions carry different execution roles asks for an alias whose
-            // permissions depend on which way an invocation was routed.
-            if let Some(message) = crate::state::weighted_versions_role_refusal(
-                record,
-                &input.function_version,
-                additional,
-            ) {
+            // splits its invocations between have to agree on how an invocation is CARRIED
+            // OUT: the principal the run acts as, and where a failed asynchronous event is
+            // written (`crate::state::weighted_alias_versions`). A request whose two versions
+            // differ in either asks for an alias whose behaviour depends on which way an
+            // invocation was routed.
+            if let Some(message) =
+                crate::state::weighted_versions_refusal(record, &input.function_version, additional)
+            {
                 return Err(invalid_parameter(message));
             }
         }
@@ -388,9 +385,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         Ok(record.alias_configuration(stored))
     }
 }
-
-/// The one `FunctionVersion` value this operation does not serve; see the handler.
-const LATEST_PUBLISHED: &str = "$LATEST.PUBLISHED";
 
 /// The modelled 400 this operation refuses a request it cannot satisfy with.
 fn invalid_parameter(message: String) -> CreateAliasError {

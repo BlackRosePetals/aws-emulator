@@ -2630,12 +2630,13 @@ pub const TOO_MANY_ADDITIONAL_VERSIONS_MESSAGE: &str =
 pub const WEIGHTED_ALIAS_ON_UNPUBLISHED_MESSAGE: &str =
     "$LATEST is not supported for an alias pointing to more than 1 version";
 
-/// The refusal a `RoutingConfig` whose versions do not share one execution role gets.
-///
-/// Fixed text as AWS words it: the versions the request specified, and the requirement they
-/// broke.
-pub const WEIGHTED_ALIAS_ROLE_MISMATCH_MESSAGE: &str =
-    "Specified versions must be associated with the same execution role";
+/// What the two versions a weighted alias spans have to agree on, and the sentence refusing
+/// a pair that does not; see the module's own header.
+pub mod weighted_alias_versions;
+pub use weighted_alias_versions::{
+    weighted_versions_refusal, WEIGHTED_ALIAS_DEAD_LETTER_MISMATCH_MESSAGE,
+    WEIGHTED_ALIAS_ROLE_MISMATCH_MESSAGE,
+};
 
 /// The refusal a `RoutingConfig` whose `AdditionalVersionWeights` names the version the
 /// alias itself invokes gets.
@@ -2655,26 +2656,6 @@ pub fn routing_includes_invoked_version_message(version: &str) -> String {
         "Invalid function version {version}. Function version {version} is already included in \
          routing configuration."
     )
-}
-
-/// Whether the two versions an alias would split its invocations between run as DIFFERENT
-/// execution roles, and so the sentence refusing that alias — `None` when they run as the
-/// same role, and for a version this store holds no configuration for, which the caller
-/// has already refused as a version the function does not have.
-///
-/// An alias is ONE identity to the clients that invoke it, and a function RUNS AS the
-/// execution role its configuration names (`FunctionConfiguration$Role`), so two versions
-/// under one alias that name different roles would give that one identifier two sets of
-/// permissions, chosen by how an invocation happened to be routed.
-#[must_use]
-pub fn weighted_versions_role_refusal(
-    record: &FunctionRecord,
-    primary: &str,
-    additional: &str,
-) -> Option<String> {
-    let primary_role = &record.config_of(primary)?.role;
-    let additional_role = &record.config_of(additional)?.role;
-    (primary_role != additional_role).then(|| WEIGHTED_ALIAS_ROLE_MISMATCH_MESSAGE.to_string())
 }
 
 /// One alias of a function: "a function identifier that you can update to invoke a
@@ -3536,11 +3517,23 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     ) -> Vec<ListedFunction> {
         let mut entries = Vec::new();
         for function in self.functions_in(region) {
+            let mut unpublished =
+                listed_configuration(function.configuration(VERSION_LATEST, &function.config));
+            // With `FunctionVersion=ALL` every entry of the listing reports a VERSION, so
+            // every entry's `FunctionArn` carries the version it reports — the unpublished
+            // one included, which is the one ARN that differs from what an entry reporting
+            // the FUNCTION carries ([`FunctionRecord::versioned_arn`] leaves `$LATEST` off
+            // the function's own ARN, because an unqualified read acted on the function).
+            // The default listing reports one entry per FUNCTION, so it keeps that
+            // unqualified ARN. `ListVersionsByFunction`, whose every entry is a version,
+            // qualifies the same way.
+            if include_all_versions {
+                unpublished.function_arn =
+                    Some(configured_function_arn(&function.arn, VERSION_LATEST));
+            }
             entries.push(ListedFunction {
                 key: function.config.name.clone(),
-                configuration: listed_configuration(
-                    function.configuration(VERSION_LATEST, &function.config),
-                ),
+                configuration: unpublished,
             });
             if include_all_versions {
                 for published in function.versions.values() {
