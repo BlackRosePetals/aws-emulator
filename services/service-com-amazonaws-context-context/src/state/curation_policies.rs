@@ -13,10 +13,15 @@
 //! several operations read them and each is a property of the STORE rather than of a
 //! single request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
 use super::*;
+use crate::ops::types::CurationPolicySummary;
+
+/// The sequence a curation-policy page cursor names, so a cursor minted for one
+/// collection cannot be replayed against another.
+const CURATION_POLICY_PAGE_TOKEN_PREFIX: &str = "curation-policies:";
 
 /// The ARN resource type a curation policy is published under —
 /// `CurationPolicyArnString`'s pattern is `…:curation-policy/<id>`.
@@ -159,6 +164,25 @@ impl StoredCurationPolicy {
         version
     }
 
+    /// The condensed projection `ListCurationPolicies` reports.
+    ///
+    /// `CurationPolicySummary`'s doc: "A summary of a curation policy … It omits the
+    /// full resource's `description` and `policyDocument`", so the shape carries the
+    /// working copy's identity, window, revision and status and nothing else.
+    pub fn summary(&self) -> CurationPolicySummary {
+        CurationPolicySummary {
+            id: self.id.clone(),
+            arn: self.arn.clone(),
+            name: self.name.clone(),
+            last_published_version: self.last_published_version(),
+            revision_id: self.revision_id.clone(),
+            created_at: timestamp(self.created_at),
+            updated_at: timestamp(self.updated_at),
+            auto_reject_after_seconds: self.auto_reject_after_seconds,
+            status: self.status.clone(),
+        }
+    }
+
     /// The WORKING COPY as a read reports it.
     pub fn working_copy(&self) -> ReportedCurationPolicy {
         ReportedCurationPolicy {
@@ -241,6 +265,82 @@ impl ComAmazonawsContextContextState {
     pub fn curation_policy(&self, identifier: &str) -> Option<&StoredCurationPolicy> {
         self.curation_policies
             .get(curation_policy_id_of(identifier))
+    }
+
+    /// One page of the curation-policy listing: the stored policies the request's
+    /// filters admit, at most `page_size` of them, and the token the NEXT page
+    /// resumes after — `None` when nothing is left over. The whole answer is `None`
+    /// when `next_token` is a value this store did not mint, which the caller refuses.
+    ///
+    /// The filters come from the operation's own contract. A DELETED policy is never
+    /// among them (`CurationPolicyStatusFilter`: "Deleted policies are never listed",
+    /// and the status itself is "Nothing enforces it, and only GetCurationPolicy still
+    /// returns it"); `status` keeps only the policies standing in the status it names
+    /// ("If you omit it, policies in both statuses are returned"); and `agent_context_id`
+    /// keeps only the policies that agent context is associated with, while an
+    /// identifier naming no agent context of this account "returns an empty page
+    /// instead of an error".
+    ///
+    /// The walk itself is the one every listing of this service shares, over the same
+    /// total order (last changed first, the insertion sequence breaking a tie), which
+    /// is what makes a cursor over it sound.
+    pub fn curation_policy_page(
+        &self,
+        agent_context_id: Option<&str>,
+        status: Option<&str>,
+        next_token: Option<&str>,
+        page_size: usize,
+    ) -> Option<(Vec<CurationPolicySummary>, Option<String>)> {
+        let resume_after = match next_token {
+            None => None,
+            Some(token) => Some(decode_page_cursor(
+                &self.page_token_key,
+                CURATION_POLICY_PAGE_TOKEN_PREFIX,
+                token,
+            )?),
+        };
+        let associated = match agent_context_id {
+            None => None,
+            Some(identifier) => {
+                let Some(context) = self.agent_contexts.get(agent_context_id_of(identifier))
+                else {
+                    return Some((Vec::new(), None));
+                };
+                // An association is stored as the identifier the request carried, so
+                // each is read back as the id it names whichever form that was.
+                Some(
+                    context
+                        .curation_policy_ids
+                        .iter()
+                        .map(|associated| curation_policy_id_of(associated).to_string())
+                        .collect::<BTreeSet<String>>(),
+                )
+            }
+        };
+        let (page, resume_at) = page_of(
+            self.curation_policies
+                .values()
+                .filter(|record| record.status != CURATION_POLICY_STATUS_DELETED)
+                .filter(|record| status.is_none_or(|wanted| record.status == wanted))
+                .filter(|record| {
+                    associated
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&record.id))
+                })
+                .map(|record| (record_cursor(record.updated_at, record.seq), record)),
+            resume_after,
+            page_size,
+        );
+        Some((
+            page.iter().map(|record| record.summary()).collect(),
+            resume_at.map(|cursor| {
+                encode_page_cursor(
+                    &self.page_token_key,
+                    CURATION_POLICY_PAGE_TOKEN_PREFIX,
+                    cursor,
+                )
+            }),
+        ))
     }
 }
 
