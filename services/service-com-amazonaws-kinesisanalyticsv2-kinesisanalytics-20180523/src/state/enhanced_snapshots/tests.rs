@@ -300,9 +300,10 @@ async fn snapshot_operation_count(
 }
 
 /// RULE 2: a name this account already holds an enhanced snapshot under is a resource in use,
-/// refused in the ONE sentence that quotes the name the request asked for and the account the
-/// collision was resolved in — and the refusal is inert, leaving the snapshot that holds the
-/// name and its operation log exactly as they were.
+/// refused in the sentence the operation that COLLIDED with it words that collision with —
+/// the create surface naming the snapshot and the account unquoted and closing with the
+/// remedy, the import surface quoting both and closing at the account — and the refusal is
+/// inert, leaving the snapshot that holds the name and its operation log exactly as they were.
 ///
 /// A table rather than one case, because the rule generalises over WHICH operation minted the
 /// snapshot that holds the name, WHICH operation collides with it, and the FORM of the name:
@@ -377,11 +378,20 @@ async fn a_name_a_snapshot_already_holds_is_refused_as_in_use() {
             "case {case:?} through {collided_by}: expected the collision to be refused, got \
              {status} {again}"
         );
+        // Each operation keeps the wording AWS refuses the collision with on that surface.
+        let expected_message = if collided_by == "CreateSnapshot" {
+            format!(
+                "Snapshot with name {snapshot} already exists under account {ACCOUNT}. Delete \
+                 the existing snapshot before reusing the name."
+            )
+        } else {
+            format!("A snapshot named '{snapshot}' already exists in account '{ACCOUNT}'.")
+        };
         assert_eq!(
             error_message(&again),
-            format!("A snapshot named '{snapshot}' already exists in account '{ACCOUNT}'."),
-            "case {case:?} through {collided_by}: expected the name-collision sentence, got \
-             {again}"
+            expected_message,
+            "case {case:?} through {collided_by}: expected the name-collision sentence of that \
+             operation, got {again}"
         );
 
         // The refusal is inert: the snapshot that holds the name is exactly as it was — read
