@@ -936,20 +936,23 @@ impl<Eng: Send + Sync + 'static> FunctionUrlPlane<Eng> {
     ///
     /// The signature itself was verified by the emulator before this plane ran, so what is
     /// reported here is the identity THAT credential speaks for: the access key id the
-    /// request presented (the public half, never a secret) and the account's own principal,
-    /// which is the one long-term credential this emulator publishes
-    /// ([`service_common::caller_principal`]). A `NONE` URL reports no caller at all,
+    /// request presented (the public half, never a secret) and the principal the emulator
+    /// resolves that key to ([`crate::state::invoke_authorization::presented_identity`], this
+    /// crate's one reading of a request's principal) — a session for a temporary credential,
+    /// the owning IAM user for a long-term key, and the account's own published principal for
+    /// the credential this emulator publishes. A `NONE` URL reports no caller at all,
     /// whichever of its two mountings served the request, because the member the event
     /// carries it in is the `AWS_IAM` authorizer's.
     fn caller(&self, ctx: &OperationContext<'_>) -> Option<CallerIdentity> {
         if self.admits != Admits::SignedRestricted {
             return None;
         }
+        let identity = crate::state::invoke_authorization::presented_identity(&*self.engine, ctx)?;
         Some(CallerIdentity {
             access_key: ::engine::extract_akid(&ctx.parts().headers),
-            account_id: ::engine::emulator_account_id().to_string(),
-            user_arn: ::service_common::caller_principal::ambient_user_arn(),
-            user_id: ::service_common::caller_principal::ambient_user_id(),
+            account_id: identity.account,
+            user_arn: identity.arn,
+            user_id: identity.user_id,
         })
     }
 }
