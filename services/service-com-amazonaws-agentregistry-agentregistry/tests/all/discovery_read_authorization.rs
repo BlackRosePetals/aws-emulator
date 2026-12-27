@@ -13,11 +13,11 @@
 //! and reports nothing, while a request a matching `Allow` covers reaches the operation's
 //! own answer. The decision is taken before the store is read, so it does not depend on
 //! whether the registry exists. Two things are read per operation, as recorded AWS
-//! behaviour shows them: WHICH RESOURCE the decision is taken against — the list and the
-//! search resolve the identifier to the registry's ARN, whichever of the two forms
-//! `RegistryIdentifier` admits the caller spelled, while the batch read decides only for
-//! an entry that names its registry by ARN — and HOW a refusal is worded: IAM's own
-//! sentence for the two registry-scoped reads, and the batch read's own fixed sentence for
+//! behaviour shows them: WHICH RESOURCE the decision is taken against — the registry's own
+//! published ARN, whichever of the two forms `RegistryIdentifier` admits the caller spelled
+//! and whichever Region the read signs for, with the batch read deciding only for an entry
+//! that names its registry by ARN — and HOW a refusal is worded: IAM's own sentence for the
+//! two registry-scoped reads, and the batch read's own fixed sentence for
 //! the batch read.
 //!
 //! The role, the user, their policies and the session live in the IAM and STS stores of
@@ -32,8 +32,9 @@
 //! case, of the whole service and of everything), the principal (an assumed-role session,
 //! an IAM user's long-term access key and the account's own published credential), the
 //! resource an allow is scoped to (every resource, every registry of the account, this
-//! registry, another registry), whether the registry EXISTS, and the identifier form the
-//! request names it with.
+//! registry, another registry), whether the registry EXISTS, the identifier form the
+//! request names it with, and the Region the registry was created in beside the Region the
+//! reading request signs for.
 //!
 //! The last three tables are about what this decision does NOT pre-empt: whether a request is
 //! well formed is a property of the REQUEST, so a request outside a modelled bound, one
@@ -52,7 +53,9 @@ use service_com_amazonaws_iam_awsidentitymanagementv20100508::state as iam;
 use service_com_amazonaws_sts_awssecuritytokenservicev20110615::state as sts;
 use smithy_server_runtime::MultiServiceRouter;
 
-use crate::discovery_read_path::{encode_label, list_path, seed_record, Seeded};
+use crate::discovery_read_path::{
+    encode_label, list_path, seed_record, seed_record_in_region, Seeded,
+};
 // The two `ValidationExceptionReason` members a refused resumption token is reported under,
 // the sentence a read refuses a token it never issued with, and the rule a token it DID issue
 // for another registry broke: all four owned by the suite that pins which modelled shape each
@@ -68,8 +71,8 @@ use crate::registry_read_refusals::{
     admits_a_set_of_values, dimension_values, exactly_one_value, MOST_FILTER_VALUES,
 };
 
-/// The Region every call below is signed for, and so the Region of the registry ARN each
-/// decision is made against.
+/// The Region the calls of most tables below sign for, and the one [`REGISTRY`] is created
+/// in unless a case states another ([`router_with_identity_in`], [`call_as_in`]).
 const REGION: &str = "us-east-1";
 
 /// The registry the seeded store holds, and one it does not: the rule is about the
@@ -107,9 +110,19 @@ const SESSION_SECONDS: i32 = 3_600;
 /// hold. The store carries [`REGISTRY`] and one discoverable record in it, so an allowed
 /// call has something to answer with.
 fn router_with_identity() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
+    router_with_identity_in(REGION)
+}
+
+/// The same, with [`REGISTRY`] CREATED in `created_region`: the Region a registry lives in
+/// is the one its `CreateRegistry` signed for, and the ARN the owning plane published for
+/// it carries that Region whatever Region a later read signs for.
+fn router_with_identity_in(
+    created_region: &str,
+) -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
-    seed_record(
+    seed_record_in_region(
         &engine,
+        created_region,
         REGISTRY,
         Seeded::new(
             RECORD_ID,
@@ -144,18 +157,29 @@ async fn call_as(
     route: &str,
     body: &Value,
 ) -> (u16, Value) {
+    call_as_in(router, access_key_id, REGION, route, body).await
+}
+
+/// The same, signed for `region`: the Region a request's SigV4 credential scope names is
+/// the Region it reaches the service in, and the only Region anything about the request
+/// itself states.
+async fn call_as_in(
+    router: &MultiServiceRouter,
+    access_key_id: &str,
+    region: &str,
+    route: &str,
+    body: &Value,
+) -> (u16, Value) {
     let request = http::Request::builder()
         .method("POST")
-        .uri(format!(
-            "https://agent-registry.{REGION}.amazonaws.com{route}"
-        ))
-        .header("host", format!("agent-registry.{REGION}.amazonaws.com"))
+        .uri(format!("https://agent-registry.{region}.amazonaws.com{route}"))
+        .header("host", format!("agent-registry.{region}.amazonaws.com"))
         .header("content-type", "application/json")
         .header(
             "authorization",
             format!(
                 "AWS4-HMAC-SHA256 \
-                 Credential={access_key_id}/20260101/{REGION}/agent-registry/aws4_request, \
+                 Credential={access_key_id}/20260101/{region}/agent-registry/aws4_request, \
                  SignedHeaders=host, Signature=0000"
             ),
         )
@@ -190,11 +214,17 @@ fn stated(body: &Value) -> String {
     body["message"].as_str().unwrap_or_default().to_string()
 }
 
-/// The ARN of a registry of that id, as this service publishes it in the Region the
-/// request signed for.
+/// The ARN of a registry of that id, as this service publishes it for a registry created in
+/// the Region every call of a table signs for.
 fn registry_arn(registry_id: &str) -> String {
+    registry_arn_in(REGION, registry_id)
+}
+
+/// The ARN of a registry of that id in `region` — the ARN the owning plane mints for a
+/// registry created there.
+fn registry_arn_in(region: &str, registry_id: &str) -> String {
     format!(
-        "arn:aws:agent-registry:{REGION}:{}:registry/{registry_id}",
+        "arn:aws:agent-registry:{region}:{}:registry/{registry_id}",
         ::engine::emulator_account_id()
     )
 }
@@ -219,13 +249,24 @@ fn refusal_message(
     principal: &str,
     refusal: Refusal,
 ) -> String {
+    refusal_naming(
+        operation,
+        &registry_arn(registry_id_of(identifier)),
+        principal,
+        refusal,
+    )
+}
+
+/// The same sentence, for a refusal whose judged resource a case states itself: the ARN the
+/// service publishes for the registry, which is not the Region the request signed for
+/// whenever the registry was created in another one.
+fn refusal_naming(operation: &str, resource: &str, principal: &str, refusal: Refusal) -> String {
     if operation == BATCH_READ {
         return BATCH_READ_REFUSAL.to_string();
     }
     let action = format!("agent-registry:{operation}");
     format!(
-        "User: {principal} is not authorized to perform: {action} on resource: {} {}",
-        registry_arn(registry_id_of(identifier)),
+        "User: {principal} is not authorized to perform: {action} on resource: {resource} {}",
         refusal.reason(&action)
     )
 }
@@ -741,6 +782,147 @@ async fn the_resource_judged_is_the_one_each_read_names() {
                     &refusal_message(
                         operation,
                         &identifier,
+                        &session_arn(),
+                        Refusal::DefaultDeny,
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// One policy allowing every action of this service on exactly `resource`.
+fn allow_on(resource: &str) -> Value {
+    json!({
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": "agent-registry:*",
+            "Resource": resource,
+        }],
+    })
+}
+
+/// RULE: the resource a discovery read is judged against is the registry's OWN published
+/// ARN — the one the owning plane minted in the Region the registry was CREATED in, and the
+/// one every response reports that registry under — so the Region of the judged resource
+/// comes from the resource and not from the credential scope the reading request signed
+/// under. An identity-based policy scoped to the ARN this service publishes for a registry
+/// therefore governs the reads of it from every Region, while one scoped to that registry's
+/// id in the reader's Region — an ARN naming no registry this emulator holds — governs none
+/// of them.
+///
+/// The Regions below are Region labels, the `[a-z0-9-]+` segment `RegistryIdentifier`'s own
+/// `@pattern` admits in a registry ARN
+/// (`^(arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/)?[a-zA-Z0-9]{12,16}$`).
+#[tokio::test]
+async fn the_resource_judged_carries_the_registrys_own_region_not_the_readers() {
+    // (case, the Region the registry was created in, the Region the read signs for, the
+    // Region the identifier spells — `None` for a bare registry id)
+    let rows: [(&str, &str, &str, Option<&str>); 6] = [
+        (
+            "created and read in one Region, named by id",
+            "us-east-1",
+            "us-east-1",
+            None,
+        ),
+        (
+            "read from another Region, named by id",
+            "us-east-1",
+            "eu-west-1",
+            None,
+        ),
+        (
+            "created in a Region the reader does not sign for, named by id",
+            "ap-southeast-2",
+            "eu-central-1",
+            None,
+        ),
+        (
+            "read from another Region, named by its own ARN",
+            "us-east-1",
+            "eu-west-1",
+            Some("us-east-1"),
+        ),
+        (
+            "read from another Region, named by an ARN spelling the reader's Region",
+            "us-east-1",
+            "eu-west-1",
+            Some("eu-west-1"),
+        ),
+        (
+            "created in the Region the reader signs for, named by its own ARN",
+            "eu-west-1",
+            "eu-west-1",
+            Some("eu-west-1"),
+        ),
+    ];
+
+    for (row, created_region, reader_region, named_region) in rows {
+        let published = registry_arn_in(created_region, REGISTRY);
+        let readers_arn = registry_arn_in(reader_region, REGISTRY);
+        for (operation, ..) in reads_of(REGISTRY) {
+            let identifier = match named_region {
+                Some(region) => registry_arn_in(region, REGISTRY),
+                // The batch read takes no decision at all for an entry naming its registry
+                // by id (the table below), so a row driving it with a bare id would say
+                // nothing about WHICH resource is judged: it names the registry by the ARN
+                // the owning plane published instead.
+                None if operation == BATCH_READ => published.clone(),
+                None => REGISTRY.to_string(),
+            };
+            let (route, request, served_member) = read_of(operation, &identifier);
+
+            // A policy scoped to the ARN this service PUBLISHES for the registry governs
+            // the read, whichever Region the read is made from — and the records it is
+            // served report that very ARN, so the resource judged is the resource served.
+            let case = format!("{operation}, {row}, allowed on the published ARN");
+            let (router, engine) = router_with_identity_in(created_region);
+            given_session(&engine);
+            given_role_policy(&engine, Some(&allow_on(&published)));
+            let (status, answer) =
+                call_as_in(&router, SESSION_KEY_ID, reader_region, &route, &request).await;
+            assert_eq!(
+                status, 200,
+                "case {case:?}: an allowed request must be served, got {status} {answer}"
+            );
+            let reported = answer[served_member][0]["registryArn"]
+                .as_str()
+                .unwrap_or_default();
+            assert_eq!(
+                reported, published,
+                "case {case:?}: expected the served records to report the registry as \
+                 {published:?}, got {reported:?} in {answer}"
+            );
+
+            // A policy scoped to that registry's id in the READER's Region governs the read
+            // only where that is the Region the registry was created in; anywhere else it
+            // names no registry this emulator holds, so it grants nothing — and the refusal
+            // states the registry's own published ARN.
+            let case = format!("{operation}, {row}, allowed only in the reader's Region");
+            let (router, engine) = router_with_identity_in(created_region);
+            given_session(&engine);
+            given_role_policy(&engine, Some(&allow_on(&readers_arn)));
+            let (status, answer) =
+                call_as_in(&router, SESSION_KEY_ID, reader_region, &route, &request).await;
+            if reader_region == created_region {
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: the published ARN is the one in the reader's Region \
+                     here, so the request must be served, got {status} {answer}"
+                );
+                assert!(
+                    answer.get(served_member).is_some(),
+                    "case {case:?}: a served call must report {served_member}, got {answer}"
+                );
+            } else {
+                assert_refusal(
+                    &case,
+                    status,
+                    &answer,
+                    &refusal_naming(
+                        operation,
+                        &published,
                         &session_arn(),
                         Refusal::DefaultDeny,
                     ),
