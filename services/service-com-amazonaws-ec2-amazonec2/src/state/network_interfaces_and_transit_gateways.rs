@@ -1877,8 +1877,10 @@ pub fn multipath_resilience_status(requester_allows: bool, accepter_allows: bool
 /// Three rules, each the member's own: "If you don't specify this parameter, the default is
 /// `false`" (`$AllowMultipathResilience`); "You can specify this parameter ONLY IF
 /// `AllowMultipathResilience` is `true`", which is a pair of parameters that cannot hold
-/// together and so EC2's `InvalidParameterCombination`; and "If `AllowMultipathResilience` is
-/// `true` and you don't specify a mode, the default is `always-on`"
+/// together and so EC2's `InvalidParameterCombination`, in the fixed sentence EC2 words that
+/// dependency with — the two members named bare, whichever structure the request carried them
+/// under; and "If `AllowMultipathResilience` is `true` and you don't specify a mode, the default
+/// is `always-on`"
 /// ([`MULTIPATH_RESILIENCE_MODE_ALWAYS_ON`]). A mode the enum does not publish is refused
 /// with `InvalidParameterValue`, the way every other enum this crate reads by hand is. The
 /// mode comes back only for a side that allows multipath resilience, which is the rule the
@@ -1900,10 +1902,10 @@ pub fn multipath_resilience_choice<E>(
             )));
         }
         if !allows {
-            return Err(invalid_parameter_combination(format!(
-                "{parameter_path}.MultipathResilienceMode can only be specified when \
-                 {parameter_path}.AllowMultipathResilience is true"
-            )));
+            return Err(invalid_parameter_combination(
+                "MultipathResilienceMode may only be specified when AllowMultipathResilience is \
+                 set to true.",
+            ));
         }
     }
     let mode = allows.then(|| {
