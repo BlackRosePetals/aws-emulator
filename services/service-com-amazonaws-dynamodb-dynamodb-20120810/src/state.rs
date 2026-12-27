@@ -4408,6 +4408,12 @@ pub use numbers::*;
 mod capacity_accounting;
 pub use capacity_accounting::*;
 
+/// What a SWEEP of a source costs: the partitions a reader that walks a whole table or
+/// index reads, and the read capacity each of them is charged at. Re-exported below, so
+/// every caller still names them `crate::state::…`.
+mod swept_capacity;
+pub use swept_capacity::*;
+
 /// The store's item-write sites — one write, one delete — and the store-wide figure this
 /// emulator's host-protection ceilings measure against. Inherent methods of the state, so
 /// there is nothing to re-export: every caller reaches them on the store itself.

@@ -2981,8 +2981,9 @@ impl Table {
     }
 
     /// Whether this table is in on-demand (`PAY_PER_REQUEST`) capacity mode, which is what
-    /// decides which ceilings its requests are held to ([`Self::write_ceiling`]).
-    fn on_demand(&self) -> bool {
+    /// decides which ceilings its requests are held to ([`Self::write_ceiling`]) and how many
+    /// partitions a sweep of it reads ([`Self::swept_partitions`]).
+    pub(super) fn on_demand(&self) -> bool {
         self.billing_mode == BILLING_MODE_PAY_PER_REQUEST
     }
 

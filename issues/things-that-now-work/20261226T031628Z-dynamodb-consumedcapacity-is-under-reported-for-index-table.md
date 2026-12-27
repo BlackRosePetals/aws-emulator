@@ -105,6 +105,26 @@ The index names (by-n-keys, by-g-all, by-n-inc, by-g-keys) are the fixtures' own
 
 Model evidence: smithy_query shape ConsumedCapacity -> {CapacityUnits, ReadCapacityUnits, WriteCapacityUnits : double; Table : Capacity; LocalSecondaryIndexes, GlobalSecondaryIndexes : SecondaryIndexesCapacityMap}; shape Capacity -> {ReadCapacityUnits, WriteCapacityUnits, CapacityUnits : double}.
 
+## Resolution
+
+All six causes are fixed, by one rule rather than six figures: a read that NAMES a partition
+of its source (a `Query`, a `GetItem`, a PartiQL statement whose clause pins the source's
+partition key) reads that one partition and is charged one rounding over what the source held
+for the rows it read there, while a read that names none (a `Scan`, and the statement planned
+as one) has to read EVERY partition the source is spread over — each of those reads rounded to
+the 4 KB read unit on its own, never under the one unit a read takes, so a partition the sweep
+found nothing in carries that unit too. How many partitions a source has follows the throughput
+it serves (3,000 read / 1,000 write units a partition; an on-demand source is pre-warmed for
+12,000 read and 4,000 write request units, so it is spread over four). The accounting lives in
+`src/state/swept_capacity.rs` and is used by `Scan` and by the PartiQL `SELECT` whose plan is a
+scan; `Query`, `GetItem`, the batched and transactional reads and the per-item base-table fetch
+of an index read are unchanged, because each of them names what it reads.
+
+The rule is pinned by `tests/all/swept_read_capacity.rs` over the capacity mode and throughput
+of the source, the source itself (table, all-projected index, keys-only index), what the swept
+partition holds, the consistency asked for, the reader and the segment count; the suites that
+pinned the old page-wide rounding for scans were updated to it.
+
 ## Steps to Reproduce
 1. git_clone() this branch and boot the emulator built from it.
 2. replay_wire_corpus() and read the clusters whose divergence_key is service=dynamodb|Scan|status=200->200 or service=dynamodb|ExecuteStatement|status=200->200 and whose detail names $.ConsumedCapacity.CapacityUnits.
