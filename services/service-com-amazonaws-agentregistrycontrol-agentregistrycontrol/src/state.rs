@@ -24,6 +24,7 @@ mod artifact;
 mod custom_metadata;
 mod descriptor_payload;
 mod mcp_server_schema;
+mod paging;
 mod patch;
 mod publishers;
 mod quarantine;
@@ -57,6 +58,16 @@ pub use quarantine::*;
 pub use record_visibility::{
     document_refusal as record_visibility_document_refusal, RecordVisibility,
     RecordVisibilityRefusal, NO_CONFIG,
+};
+
+/// The paging rule every paginated list of this service follows: the opaque `nextToken` it
+/// hands out and the cursor one resumes at, how a token from elsewhere is refused, how many
+/// entries a page carries, and the lookahead that decides whether a token is owed. See
+/// [`paging`].
+pub use paging::{
+    decode_page_token, encode_page_token, page_size, resume_after, take_page,
+    ASSOCIATIONS_PAGE_SCOPE, CANNOT_PARSE, COLLECTION_SCOPE_NOUN, DEFAULT_PAGE_SIZE,
+    PUBLISHERS_PAGE_SCOPE, REGISTRIES_PAGE_SCOPE, REGISTRY_SCOPE_NOUN,
 };
 
 /// Applying the PATCH wrappers an update operation of this service takes: a leaf wrapper
@@ -213,12 +224,6 @@ pub const NOT_SUBMITTABLE_IN_STATUS: &str =
 /// when the resource they name is removed; this cap bounds what is left, oldest first,
 /// so a long-lived process cannot accumulate tokens for ever.
 const MAX_IDEMPOTENCY_ENTRIES: usize = 4_096;
-
-/// The page `ListRegistryRecords` returns when the caller names no `maxResults`, so one
-/// small request cannot serialise an entire registry. It is `MaxResults`' own documented
-/// maximum (range 1..100), and the caller pages on with `nextToken` exactly as it would
-/// with an explicit `maxResults`.
-pub const DEFAULT_PAGE_SIZE: usize = 100;
 
 // Status values below are the wire values of `RegistryStatus` and
 // `RegistryRecordStatus`; the full catalogues are
@@ -1487,40 +1492,6 @@ pub fn registry_arn(region: &str, registry_id: &str) -> String {
 /// The ARN of a record, which the model nests under its registry's ARN.
 pub fn record_arn(registry_arn: &str, record_id: &str) -> String {
     format!("{registry_arn}/record/{record_id}")
-}
-
-/// The opaque `nextToken` a paginated list of this service hands out: it carries the SCOPE
-/// it was issued for — the registry whose records are being listed, or the name of the
-/// collection ([`PUBLISHERS_PAGE_SCOPE`], [`ASSOCIATIONS_PAGE_SCOPE`]) — and the last key of
-/// the page, hex-encoded (the `hex` crate this crate already depends on) so a caller reads
-/// it as nothing but a cursor — and hex satisfies `NextToken`'s `^\S*$`, holding no
-/// whitespace.
-///
-/// The scope is the part before the first `/`, so a cursor that itself carries `/` (a
-/// record's ARN) survives the round trip.
-pub fn encode_page_token(scope: &str, cursor: &str) -> String {
-    ::hex::encode(format!("{scope}/{cursor}"))
-}
-
-/// The scope [`encode_page_token`] names a page of `ListPublishers` with. It is no registry
-/// id (`RegistryId` is 12..16 alphanumerics), so one list's token cannot resume another's.
-pub const PUBLISHERS_PAGE_SCOPE: &str = "publishers";
-
-/// The scope [`encode_page_token`] names a page of `ListPublisherAssociations` with, for the
-/// same reason as [`PUBLISHERS_PAGE_SCOPE`].
-pub const ASSOCIATIONS_PAGE_SCOPE: &str = "associations";
-
-/// The scope [`encode_page_token`] names a page of `ListRegistries` with, for the same reason
-/// as [`PUBLISHERS_PAGE_SCOPE`]: it is no registry id, so a token issued for one list cannot
-/// resume another's.
-pub const REGISTRIES_PAGE_SCOPE: &str = "registries";
-
-/// The cursor a page token resumes after, or `None` when the token is not one this
-/// service issued for `scope` — which is a refusal, not an implicit first page.
-pub fn decode_page_token(scope: &str, token: &str) -> Option<String> {
-    let decoded = String::from_utf8(::hex::decode(token).ok()?).ok()?;
-    let (issued_for, cursor) = decoded.split_once('/')?;
-    (issued_for == scope && !cursor.is_empty()).then(|| cursor.to_string())
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
