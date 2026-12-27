@@ -43,8 +43,11 @@
 //! is reported with the verdict ([`CheckFailure`]): a check the target answered with a status
 //! its group's `Matcher` does not accept is the model's own `Target.ResponseCodeMismatch`, one
 //! that came back with an error or with an answer that is no response at all is its
-//! `Target.FailedHealthChecks`, and one nothing answered within the check's own timeout is
-//! the model's `Target.Timeout`.
+//! `Target.FailedHealthChecks`, and one NOTHING answered is worded as the family of load
+//! balancer making the checks words such a check — the `Target.Timeout` an Application and a
+//! Gateway Load Balancer publish for a request that got no answer, and the
+//! `Target.FailedHealthChecks` a Network Load Balancer publishes for a check it could get no
+//! answer over ([`unanswered_report`]).
 //! What one check observes is decided in [`super::host_counts`], against the effective
 //! health-check port and the ports something behind the registration is listening on — the ones
 //! its scheduler declared ([`ServedPorts`]) — the whole answer where it declares one, the empty
@@ -76,8 +79,8 @@ use crate::ops::types::{
 use super::target_servers::INSTANCE_TARGET_TYPE;
 use super::{
     member_stated, target_group_attribute, targets_per_target_group, GuardingGroups,
-    RegisteredTarget, TargetGroupRecord, TargetKey, LAMBDA_TARGET_TYPE, LOAD_BALANCER_TARGET_TYPE,
-    SETTLE_AFTER,
+    LoadBalancerFamily, RegisteredTarget, TargetGroupRecord, TargetKey, LAMBDA_TARGET_TYPE,
+    LOAD_BALANCER_TARGET_TYPE, SETTLE_AFTER,
 };
 
 /// The target group attribute that holds how long a deregistering target drains, from
@@ -325,17 +328,22 @@ const UNAVAILABLE: (&str, &str, &str) = (
     "Target.HealthCheckDisabled",
     "Health checks are not enabled for this target",
 );
+/// The `unhealthy` an APPLICATION or a GATEWAY Load Balancer words a check nothing answered
+/// with: "`Target.Timeout` - The health check requests timed out" (`TargetHealth$Reason`),
+/// described as the request that timed out.
+///
+/// Which of the two wordings a check nothing answered is reported under is the one the family
+/// performing it publishes for such a check ([`unanswered_report`]).
 const UNHEALTHY_TIMED_OUT: (&str, &str, &str) =
     (UNHEALTHY_STATE, "Target.Timeout", "Request timed out");
-/// The `unhealthy` of a check the load balancer got an ANSWER to that is no response at all:
-/// "`Target.FailedHealthChecks` - The load balancer received an error while establishing a
-/// connection to the target or the target response was malformed" (`TargetHealth$Reason`).
+/// The `unhealthy` of a check the load balancer got an ANSWER to that is no response at all,
+/// and of one a NETWORK Load Balancer got no answer to: "`Target.FailedHealthChecks` - The load
+/// balancer received an error while establishing a connection to the target or the target
+/// response was malformed" (`TargetHealth$Reason`).
 ///
 /// A different FINDING from the timeout beside it ([`UNHEALTHY_TIMED_OUT`], "the health check
-/// requests timed out"), which is what a check nothing answered within its own timeout reaches
-/// ([`CheckFailure::Unanswered`]). Both are the model's reasons for their own condition, so
-/// each is reported for that condition whatever family of load balancer performed the check
-/// ([`unhealthy_report`]).
+/// requests timed out") wherever both are published for the family that performed the check
+/// ([`unanswered_report`] says which family publishes which).
 const UNHEALTHY_FAILED_CHECKS: (&str, &str, &str) = (
     UNHEALTHY_STATE,
     "Target.FailedHealthChecks",
@@ -383,8 +391,9 @@ pub enum Observed {
 /// registration whose verdict those checks reached is reported with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckFailure {
-    /// NOTHING answered the check within its own timeout — the condition the model words as
-    /// "the health check requests timed out" ([`UNHEALTHY_TIMED_OUT`]).
+    /// NOTHING answered the check: the probe got no answer within the check's own timeout,
+    /// and no answer at all where the connection it is could not be made. Which reason the
+    /// family performing it words that with is [`unanswered_report`]'s.
     Unanswered,
     /// The target ANSWERED, with the status carried here, and that status is not one its
     /// group's `Matcher` counts as a success ([`RESPONSE_CODE_MISMATCH_REASON`]).
@@ -417,22 +426,21 @@ impl Observed {
     }
 }
 
-/// How an `unhealthy` verdict is REPORTED, given what its last failing check found.
+/// How an `unhealthy` verdict is REPORTED, given what its last failing check found and which
+/// FAMILY of load balancer makes the checks of the group the registration belongs to.
 ///
-/// Each of the three reasons the model names for the state is a different FINDING of the
-/// checks, so what a verdict reports is the condition they found and never the family of load
-/// balancer that found it (`TargetHealth$Reason`):
+/// What the target itself answered is the same finding whoever checked it (`TargetHealth$Reason`):
 ///
 /// * a check the target ANSWERED with a status its group's criterion rejects is the mismatch —
 ///   "the health checks did not return an expected HTTP code" — described by the status that
 ///   answer carried;
 /// * a check that came back with an error or with an answer that is no response is "the load
 ///   balancer received an error while establishing a connection to the target or the target
-///   response was malformed" ([`UNHEALTHY_FAILED_CHECKS`]);
-/// * a check NOTHING answered within its own timeout is "the health check requests timed out"
-///   ([`UNHEALTHY_TIMED_OUT`]), which is also what a verdict whose failures are no longer known
-///   is reported as.
-fn unhealthy_report(failure: Option<CheckFailure>) -> TargetHealth {
+///   response was malformed" ([`UNHEALTHY_FAILED_CHECKS`]).
+///
+/// A check NOTHING answered is reported under the reason the family performing it publishes for
+/// such a check ([`unanswered_report`]), and so is a verdict whose failures are no longer known.
+fn unhealthy_report(failure: Option<CheckFailure>, family: LoadBalancerFamily) -> TargetHealth {
     match failure {
         Some(CheckFailure::ResponseCode(status)) => TargetHealth {
             state: Some(UNHEALTHY_STATE.to_string()),
@@ -440,7 +448,36 @@ fn unhealthy_report(failure: Option<CheckFailure>) -> TargetHealth {
             description: Some(response_code_mismatch_description(status)),
         },
         Some(CheckFailure::Malformed) => reported(UNHEALTHY_FAILED_CHECKS),
-        Some(CheckFailure::Unanswered) | None => reported(UNHEALTHY_TIMED_OUT),
+        Some(CheckFailure::Unanswered) | None => unanswered_report(family),
+    }
+}
+
+/// How a verdict reached by checks NOTHING answered is worded, which is the wording the family
+/// of load balancer performing those checks publishes for such a check.
+///
+/// Both wordings are `TargetHealthReasonEnum` values of the `unhealthy` state, and which of
+/// them a family reports is that family's own:
+///
+/// * an Application and a Gateway Load Balancer report the request that got no answer —
+///   "`Target.Timeout` - The health check requests timed out" ([`UNHEALTHY_TIMED_OUT`]) — which
+///   is the reason their own target-health references publish for a probe the target left
+///   unanswered;
+/// * a Network Load Balancer reports the connection its check is as one it could not get an
+///   answer over — "`Target.FailedHealthChecks` - The load balancer received an error while
+///   establishing a connection to the target or the target response was malformed"
+///   ([`UNHEALTHY_FAILED_CHECKS`]) — the reason its own reference publishes for a failed check,
+///   whose table carries no timeout at all.
+///
+/// Recorded behaviour, for the discriminator alone: a Network Load Balancer's group whose
+/// checks nothing answers is read back as the failed checks, while a Gateway Load Balancer's
+/// group checking an address that answers nothing, and an Application Load Balancer's whose
+/// probe the target's own firewall drops, are read back as the timeout.
+fn unanswered_report(family: LoadBalancerFamily) -> TargetHealth {
+    match family {
+        LoadBalancerFamily::Network => reported(UNHEALTHY_FAILED_CHECKS),
+        LoadBalancerFamily::Application | LoadBalancerFamily::Gateway => {
+            reported(UNHEALTHY_TIMED_OUT)
+        }
     }
 }
 
@@ -1189,8 +1226,9 @@ impl TargetGroupRecord {
             // considers a target unhealthy once the group's threshold of consecutive failures
             // is reached, and `TargetHealth$Reason` words the condition those checks found —
             // an answer the group's success criterion rejects, a check that came back with no
-            // response, or a check nothing answered at all ([`unhealthy_report`]).
-            return unhealthy_report(target.probe.failed_with());
+            // response, or a check nothing answered at all, which the family making the checks
+            // of this group words as its own ([`unhealthy_report`]).
+            return unhealthy_report(target.probe.failed_with(), self.family());
         }
         if target.probe.is_undetermined() {
             // The load balancer has not determined this registration's health: no check of it
@@ -1760,55 +1798,71 @@ mod tests {
 
     /// RULE: an `unhealthy` verdict is WORDED by the condition its last failing check found —
     /// an answer the group's criterion rejects as the model's response-code mismatch, described
-    /// by the status that answer carried; an error or an answer that is no response as the
-    /// model's failed checks; and a check nothing answered within its own timeout as the model's
-    /// own timeout. Each is the model's reason for THAT condition, so none of them depends on
-    /// the family of load balancer that performed the check — which is why the report is not
-    /// given one.
+    /// by the status that answer carried, and an error or an answer that is no response as the
+    /// model's failed checks, whoever performed the check; while a check NOTHING answered is
+    /// worded as the FAMILY of load balancer performing it words such a check: the model's own
+    /// timeout for an Application and a Gateway Load Balancer, and its failed checks for a
+    /// Network Load Balancer, whose own reference carries no timeout.
     ///
-    /// The rows span every condition a check can fail on, and the answered ones several statuses
-    /// — so the description is the code the target really answered rather than a constant. WHICH
-    /// condition a check of a target group of each family finds is `super::host_counts`'; that a
-    /// Network Load Balancer's target whose checks never arrive reports the timeout is read
-    /// end to end in `tests/all/target_health_verdict_span.rs`.
+    /// The rows span every condition a check can fail on, each against every family that can be
+    /// checking the group, and the answered ones several statuses — so the description is the
+    /// code the target really answered rather than a constant. WHICH condition a check of a
+    /// target group of each family finds is `super::host_counts`'; that a Network Load
+    /// Balancer's target whose checks never arrive reports the failed checks is read end to end
+    /// in `tests/all/target_health_verdict_span.rs`.
     #[test]
     fn an_unhealthy_verdict_is_worded_by_the_condition_its_checks_found() {
-        // A check the target ANSWERED: one reason, and a description naming that answer's own
-        // status.
-        for status in [500_u16, 503, 404, 301] {
-            let report = unhealthy_report(Some(CheckFailure::ResponseCode(status)));
-            let described = response_code_mismatch_description(status);
-            let expected = (UNHEALTHY_STATE, RESPONSE_CODE_MISMATCH_REASON, described.as_str());
+        // Every family that can be making the checks of a target group.
+        let families = [
+            ("an Application Load Balancer", LoadBalancerFamily::Application),
+            ("a Network Load Balancer", LoadBalancerFamily::Network),
+            ("a Gateway Load Balancer", LoadBalancerFamily::Gateway),
+        ];
+        for (checked_by, family) in families {
+            // A check the target ANSWERED: one reason, and a description naming that answer's
+            // own status, whichever family asked.
+            for status in [500_u16, 503, 404, 301] {
+                let report = unhealthy_report(Some(CheckFailure::ResponseCode(status)), family);
+                let described = response_code_mismatch_description(status);
+                let expected =
+                    (UNHEALTHY_STATE, RESPONSE_CODE_MISMATCH_REASON, described.as_str());
+                assert_eq!(
+                    members(&report),
+                    expected,
+                    "case answered {status} under {checked_by}: expected {expected:?}, got {:?}",
+                    members(&report)
+                );
+            }
+            // A check that came back with an error or an answer that is no response: the model's
+            // own reason for that condition, with no code to mismatch, whichever family asked.
+            let report = unhealthy_report(Some(CheckFailure::Malformed), family);
             assert_eq!(
                 members(&report),
-                expected,
-                "case answered {status}: expected {expected:?}, got {:?}",
+                UNHEALTHY_FAILED_CHECKS,
+                "case an error in place of a response under {checked_by}: expected \
+                 {UNHEALTHY_FAILED_CHECKS:?}, got {:?}",
                 members(&report)
             );
-        }
-        // A check that came back with an error or an answer that is no response: the model's own
-        // reason for that condition, with no code to mismatch.
-        let report = unhealthy_report(Some(CheckFailure::Malformed));
-        assert_eq!(
-            members(&report),
-            UNHEALTHY_FAILED_CHECKS,
-            "case an error in place of a response: expected {UNHEALTHY_FAILED_CHECKS:?}, got {:?}",
-            members(&report)
-        );
-        // A check nothing answered, and a verdict whose failures are no longer known: the
-        // model's own reason for a check that timed out.
-        for (case, failure) in [
-            ("a check nothing answered", Some(CheckFailure::Unanswered)),
-            ("a verdict whose failures are unknown", None),
-        ] {
-            let report = unhealthy_report(failure);
-            let expected = UNHEALTHY_TIMED_OUT;
-            assert_eq!(
-                members(&report),
-                expected,
-                "case {case}: expected {expected:?}, got {:?}",
-                members(&report)
-            );
+            // A check nothing answered, and a verdict whose failures are no longer known: the
+            // wording the family performing the checks publishes for such a check.
+            let unanswered = match family {
+                LoadBalancerFamily::Network => UNHEALTHY_FAILED_CHECKS,
+                LoadBalancerFamily::Application | LoadBalancerFamily::Gateway => {
+                    UNHEALTHY_TIMED_OUT
+                }
+            };
+            for (case, failure) in [
+                ("a check nothing answered", Some(CheckFailure::Unanswered)),
+                ("a verdict whose failures are unknown", None),
+            ] {
+                let report = unhealthy_report(failure, family);
+                assert_eq!(
+                    members(&report),
+                    unanswered,
+                    "case {case} under {checked_by}: expected {unanswered:?}, got {:?}",
+                    members(&report)
+                );
+            }
         }
     }
 
