@@ -71,6 +71,11 @@ pub use auto_ml_job_admission::*;
 pub mod auto_ml_run;
 pub use auto_ml_run::*;
 
+/// The PUBLICATION of what an AutoML job's run produced, and the stage of the work at which
+/// it appears in Amazon S3: see `state/auto_ml_artifact.rs`.
+pub mod auto_ml_artifact;
+pub use auto_ml_artifact::*;
+
 /// SERVING an inference from a model this emulator's own training produced: the variant an
 /// invocation routes to, the artifact behind it, and the prediction it computes. See
 /// `state/model_serving.rs`.
