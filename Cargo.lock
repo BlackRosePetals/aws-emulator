@@ -22579,6 +22579,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tracing",
+ "unicode-properties",
  "uuid",
  "vorbis_rs",
 ]
@@ -25932,6 +25933,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tracing",
+ "unicode-properties",
  "whatlang",
  "zip",
 ]

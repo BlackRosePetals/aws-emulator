@@ -71,7 +71,11 @@ pub mod bilingual;
 /// English headwords.
 pub mod western_european;
 
-pub use bilingual::{no_lexicon, Dictionary};
+/// The bilingual lexicon for Hindi and Japanese, as one table of English
+/// headwords.
+pub mod hindi_japanese;
+
+pub use bilingual::Dictionary;
 pub use lexicon::{
     canonical_language, is_supported_language, language_for_detector_code, SUPPORTED_LANGUAGES,
 };
