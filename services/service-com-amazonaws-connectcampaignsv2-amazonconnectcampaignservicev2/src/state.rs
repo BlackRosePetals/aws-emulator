@@ -3152,11 +3152,13 @@ pub fn service_linked_role_arn() -> String {
 /// an instance's integrations, and the two on the instance's communication limits), so
 /// two of them cannot disagree about a request they both refuse.
 ///
-/// Each of the other instance-scoped sentences is stated by its own operations: the
+/// Each of the other FOUR instance-scoped sentences is stated by its own operations: the
 /// ones whose wire states the instance's CONFIGURATION answer
 /// [`instance_config_not_found_message`], the onboarding START reports the instance id
-/// itself as unresolved ([`instance_id_not_found_message`]), and the campaign listing
-/// and the removal of an instance's configuration report the instance as not onboarded
+/// itself as unresolved ([`instance_id_not_found_message`]), the two whose own resource
+/// IS the instance's onboarding JOB report that record as not existing
+/// ([`onboarding_job_not_found_message`]), and the campaign listing and the removal of an
+/// instance's configuration report the instance as not onboarded
 /// ([`INSTANCE_NOT_ONBOARDED_MESSAGE`]).
 ///
 /// The sentence itself is the shared gate's
