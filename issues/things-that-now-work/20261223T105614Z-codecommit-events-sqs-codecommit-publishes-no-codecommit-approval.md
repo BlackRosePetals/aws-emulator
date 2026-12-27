@@ -47,3 +47,27 @@ for codecommit__events__sqs.approval-rule-template-associate-rejected-for-a-miss
 7. sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10, WaitTimeSeconds=5) in a loop for 30 s. Observed: no message. Expected: the approvalRuleTemplateCreated envelope above.
 8. cc.create_repository(repositoryName=STEM+"-repo"); cc.associate_approval_rule_template_with_repository(approvalRuleTemplateName=STEM+"-p0", repositoryName=STEM+"-repo"); poll again -> expect the approvalRuleTemplateAssociatedWithRepository envelope with detail.repositories == {STEM+"-repo": <repositoryId>}; observe none. Then disassociate -> expect approvalRuleTemplateDisassociatedFromRepository; observe none.
 9. Re-replay the check ids in trace_ids.
+
+## Resolution
+
+Cause 1 is FIXED, but not where the report expected it. The publication the cause says is
+missing is MADE and reaches the rule's queue: driving the recorded wiring by hand against the
+binary a client starts (the grant for `events.amazonaws.com`, the rule whose pattern nests a
+`prefix` filter under `detail`, the template create, the repository, the associate and the
+disassociate) handed every envelope over on the FIRST receive after the call that published it
+— the whole wiring was in place 59 ms in and the created template's envelope was on the queue
+22 ms after the create answered.
+
+What the recorded consumer never got was the `detail.event` it waits for. A single-repository
+association was published as `associateApprovalRuleTemplateWithRepository` and a
+disassociation as `disassociateApprovalRuleTemplateFromRepository` — the names of the API
+calls — where the published catalog names them for what happened to the TEMPLATE:
+`approvalRuleTemplateAssociatedWithRepository` and
+`approvalRuleTemplateDisassociatedFromRepository`. Only the two BATCH calls are named for the
+call itself (`batchAssociateApprovalRuleTemplateWithRepositories`,
+`batchDisassociateApprovalRuleTemplateFromRepositories`), which is what a recorded consumer of
+the batch call already grades. Both literals are corrected, and
+`services/service-com-amazonaws-codecommit-codecommit-20150413/tests/all/\
+approval_rule_template_event_names.rs` now pins the literal of every change in the catalog —
+spelled out rather than read from the crate's own constants, which is how the wrong value
+survived every suite that imports them.
