@@ -1096,12 +1096,26 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // The registries this update ATTACHES are held to the same rule the create's
             // are, against the revision the service will run: what an entry must name is
             // decided by the Cloud Map service's DNS record type and that revision's
-            // `networkMode` ([`crate::state::service_registry_binding_violation`]).
-            if let Some(message) = crate::state::service_registry_binding_violation(
-                Some(definition),
-                &requested_registries,
-                &registry_dns_records,
-            ) {
+            // `networkMode` ([`crate::state::service_registry_binding_violation`]). An update
+            // that names NO registries but moves the service onto another revision is
+            // re-checked for the part of that rule the mode decides alone, because a revision
+            // whose tasks are on no network can register none of the entries the service
+            // already holds — the same way its load-balancer attachments are re-checked.
+            let registry_refusal = if input.service_registries.is_some() {
+                crate::state::service_registry_binding_violation(
+                    Some(definition),
+                    &requested_registries,
+                    &registry_dns_records,
+                )
+            } else if input.task_definition.is_some() {
+                crate::state::service_registry_network_mode_refusal(
+                    &definition.network_mode,
+                    &snapshot.service_registries,
+                )
+            } else {
+                None
+            };
+            if let Some(message) = registry_refusal {
                 return Err(UpdateServiceErrorModeled::InvalidParameterException(
                     InvalidParameterException {
                         message: Some(message),
