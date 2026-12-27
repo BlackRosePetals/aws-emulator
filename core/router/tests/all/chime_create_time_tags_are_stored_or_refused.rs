@@ -38,154 +38,24 @@
 //! it; they are exercised for the stored side of the rule.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use bytes::Bytes;
-use serde_json::{json, Value};
+use serde_json::json;
 use smithy_server_runtime::MultiServiceRouter;
 
 use service_com_amazonaws_chimesdkidentity_chimeidentityservice::state as identity_state;
 use service_com_amazonaws_chimesdkidentity_chimeidentityservice::state::app_instance_user_arn;
 
-type Identity = service_com_amazonaws_chimesdkidentity_chimeidentityservice::EmulatedService<
-    engine::InMemoryEngine,
->;
-type Messaging = service_com_amazonaws_chimesdkmessaging_chimemessagingservice::EmulatedService<
-    engine::InMemoryEngine,
->;
-
-/// A SigV4 `Authorization` header whose credential scope names the signing name every Chime
-/// service shares, which is what routes a request to the family.
-const AUTHORIZATION: &str = "AWS4-HMAC-SHA256 \
-     Credential=AKIDTESTCHIME/20260101/us-east-1/chime/aws4_request, \
-     SignedHeaders=host;x-amz-date, Signature=0000";
-
-/// The Chime SDK Identity endpoint host: the member that owns the resources created below.
-const IDENTITY_HOST: &str = "identity-chime.us-east-1.amazonaws.com";
-
-/// The Chime SDK Messaging endpoint host: the sibling that binds the same shared `/tags`
-/// routes and answers them out of the one directory both members read.
-const MESSAGING_HOST: &str = "messaging-chime.us-east-1.amazonaws.com";
+// ONE mounted family, ONE signed request and ONE answer reader per test binary: this suite
+// drives `chime_family_wire.rs` rather than copying them.
+use crate::chime_family_wire::{
+    app_instance, call, router, router_and_engine, tag_list, Reply, IDENTITY_HOST, MESSAGING_HOST,
+};
 
 /// How many tags one Chime resource carries at once, and so the most a create can leave on
 /// one: the identity model bounds `TagList` at 50 members
 /// (`smithy_query(query="operation",operation="CreateAppInstanceUser")`: `Tags` ->
 /// `TagList, len 1..50`), which is the per-resource maximum the whole family shares.
 const MAX_TAGS_PER_RESOURCE: usize = 50;
-
-/// The two services that answer below, mounted on ONE engine exactly as `build_router` mounts
-/// them, so the tag directory they share is one directory — and that engine, so a row can seed
-/// and read the directory itself for an ARN no tagging call may address.
-fn router_and_engine() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
-    let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
-    let mut router = MultiServiceRouter::new();
-    router.set_request_authentication(false);
-    router.register_service(Identity::new(Arc::clone(&engine)));
-    router.register_service(Messaging::new(Arc::clone(&engine)));
-    (router, engine)
-}
-
-/// [`router_and_engine`] for a case that drives the two members over HTTP alone.
-fn router() -> MultiServiceRouter {
-    router_and_engine().0
-}
-
-/// One answer: the HTTP status, the restJson1 error type a client resolves the shape from,
-/// and the parsed body.
-struct Reply {
-    status: u16,
-    error_type: String,
-    body: Value,
-}
-
-impl Reply {
-    /// The `Code` and `Message` of a refusal, as a client reads them.
-    fn refusal(&self) -> (u16, String, String, String) {
-        (
-            self.status,
-            self.error_type.clone(),
-            self.body["Code"].as_str().unwrap_or_default().to_string(),
-            self.body["Message"].as_str().unwrap_or_default().to_string(),
-        )
-    }
-}
-
-async fn call(
-    router: &MultiServiceRouter,
-    method: &str,
-    host: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Reply {
-    let payload = body.map_or_else(Vec::new, |value| {
-        serde_json::to_vec(value).expect("a request body serializes")
-    });
-    let request = http::Request::builder()
-        .method(method)
-        .uri(format!("https://{host}{path}"))
-        .header("host", host)
-        .header("authorization", AUTHORIZATION)
-        .header("content-type", "application/json")
-        .body(Bytes::from(payload))
-        .expect("the test request is well formed");
-
-    let response = router.dispatch(request).await;
-    let status = response.status().as_u16();
-    let header_type = response
-        .headers()
-        .get("x-amzn-errortype")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let bytes = response.into_body();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    let error_type = header_type
-        .or_else(|| {
-            body.get("__type")
-                .and_then(Value::as_str)
-                .map(|wire| wire.rsplit('#').next().unwrap_or(wire).to_string())
-        })
-        .unwrap_or_default();
-    Reply {
-        status,
-        error_type,
-        body,
-    }
-}
-
-/// The `Tags` member of a request, from key/value pairs.
-fn tag_list(pairs: &[(String, String)]) -> Value {
-    Value::Array(
-        pairs
-            .iter()
-            .map(|(key, value)| json!({ "Key": key, "Value": value }))
-            .collect(),
-    )
-}
-
-/// Create an app instance through Chime SDK Identity and answer its ARN.
-async fn app_instance(router: &MultiServiceRouter, case: &str, name: &str) -> String {
-    let created = call(
-        router,
-        "POST",
-        IDENTITY_HOST,
-        "/app-instances",
-        Some(&json!({ "Name": name, "ClientRequestToken": format!("tok-{name}") })),
-    )
-    .await;
-    assert_eq!(
-        created.status, 201,
-        "case {case:?}: expected CreateAppInstance to answer 201, got {} {:?}",
-        created.status, created.body
-    );
-    created.body["AppInstanceArn"]
-        .as_str()
-        .unwrap_or_else(|| panic!("case {case:?}: no AppInstanceArn in {:?}", created.body))
-        .to_string()
-}
 
 /// `CreateAppInstanceUser` with `tags` (sent only when non-empty, `TagList` being
 /// `@length(min: 1)`), under the caller's token.
@@ -390,7 +260,7 @@ async fn a_create_stores_its_tags_or_is_refused_with_none_of_them_stored() {
     } in rows
     {
         let (router, shared_engine) = router_and_engine();
-        let instance = app_instance(&router, case, &format!("instance-{id}")).await;
+        let instance = app_instance(&router, &format!("instance-{id}")).await;
         let user_id = format!("alice-{id}");
         let arn = app_instance_user_arn(&instance, &user_id);
 

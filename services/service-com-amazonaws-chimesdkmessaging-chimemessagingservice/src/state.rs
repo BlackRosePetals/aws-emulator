@@ -2207,6 +2207,12 @@ impl ChannelRecord {
     /// of its own to change. Both are the modelled `ForbiddenException` (HTTP 403, `Code`
     /// `Forbidden`), each worded the way this service words that refusal
     /// ([`Self::read_refusal`] words the reporting side of the same two reasons).
+    ///
+    /// One function, so every write the model lists among a channel MEMBER's own
+    /// capabilities — moving the marker on its membership, giving that membership up by
+    /// leaving the channel — admits exactly the same callers and words each refusal the one
+    /// way; no role the channel confers widens it, because what such a write changes is the
+    /// caller's own membership and nothing else holds one.
     pub fn own_membership_refusal(&self, caller: &str) -> Option<&'static str> {
         if self.is_banned(caller) {
             return Some(BANNED_MESSAGE);

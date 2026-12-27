@@ -39,30 +39,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
-type Identity = service_com_amazonaws_chimesdkidentity_chimeidentityservice::EmulatedService<
-    engine::InMemoryEngine,
->;
-type Meetings = service_com_amazonaws_chimesdkmeetings_chimemeetingssdkservice::EmulatedService<
-    engine::InMemoryEngine,
->;
-
-/// A SigV4 `Authorization` header whose credential scope names the signing name all six
-/// Chime services share, which is what routes a request to the family.
-const AUTHORIZATION: &str = "AWS4-HMAC-SHA256 \
-     Credential=AKIDTESTCHIME/20260101/us-east-1/chime/aws4_request, \
-     SignedHeaders=host;x-amz-date, Signature=0000";
-
-/// The Chime SDK Meetings endpoint host: a request naming it is served by that service.
-const MEETINGS_HOST: &str = "meetings-chime.us-east-1.amazonaws.com";
-
-/// The emulator's own address: a request naming it names no family endpoint, so the
-/// family's declared tagging owner — a SIBLING of Chime SDK Meetings — serves its `/tags`
-/// calls.
-const EMULATOR_HOST: &str = "localhost:9297";
+// ONE mounted family and ONE signed request per test binary: this suite drives
+// `chime_family_wire.rs` rather than copying them.
+use crate::chime_family_wire::{router_and_engine, EMULATOR_HOST, MEETINGS_HOST};
 
 /// The message a tagging call naming a meeting the Chime SDK Meetings store holds no
 /// meeting under is refused with.
@@ -85,26 +67,23 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// latest, so only an observer blocked on a store the caller under test holds reaches it.
 const REPORT_DEADLINE: Duration = Duration::from_secs(3);
 
-/// Chime SDK Identity and Chime SDK Meetings, mounted on ONE engine exactly as
-/// `build_router` mounts them, with the engine kept so this suite can read the two stores a
-/// publication spans.
+/// The family mounted on ONE engine, with the engine kept so this suite can read the two
+/// stores a publication spans.
 struct Emulator {
     router: Arc<MultiServiceRouter>,
     engine: Arc<engine::InMemoryEngine>,
 }
 
 fn emulator() -> Emulator {
-    let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
-    let mut router = MultiServiceRouter::new();
-    router.set_request_authentication(false);
-    router.register_service(Identity::new(Arc::clone(&engine)));
-    router.register_service(Meetings::new(Arc::clone(&engine)));
+    let (router, engine) = router_and_engine();
     Emulator {
         router: Arc::new(router),
         engine,
     }
 }
 
+/// [`crate::chime_family_wire::call`], read as this suite judges an answer: its status and
+/// its body.
 async fn call(
     router: &MultiServiceRouter,
     method: &str,
@@ -112,27 +91,8 @@ async fn call(
     path: &str,
     body: Option<&Value>,
 ) -> (u16, Value) {
-    let payload = body.map_or_else(Vec::new, |value| {
-        serde_json::to_vec(value).expect("a request body serializes")
-    });
-    let request = http::Request::builder()
-        .method(method)
-        .uri(format!("https://{host}{path}"))
-        .header("host", host)
-        .header("authorization", AUTHORIZATION)
-        .header("content-type", "application/json")
-        .body(Bytes::from(payload))
-        .expect("the test request is well formed");
-
-    let response = router.dispatch(request).await;
-    let status = response.status().as_u16();
-    let bytes = response.into_body();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, body)
+    let answer = crate::chime_family_wire::call(router, method, host, path, body).await;
+    (answer.status, answer.body)
 }
 
 /// Which state of the Meetings store an observer is looking for.
