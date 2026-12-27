@@ -515,3 +515,95 @@ async fn the_conflict_states_the_name_the_request_asked_for_and_the_router_holdi
         );
     }
 }
+
+/// RULE: the id the conflict names RESOLVES — it is the id of the router that holds the name,
+/// so a caller that reads the sentence can address that router and find the name it asked for
+/// on it. That is what the id is FOR, and it is what tells this sentence from one carrying any
+/// other twelve-digit value.
+///
+/// The rows span what the rule generalises over: how many routers the account holds when the
+/// collision happens (the holder alone, and the holder behind several later routers), so a
+/// sentence naming the newest router or the last one minted satisfies no row but one. Each row
+/// takes the id out of the sentence, puts it back into the resource half of a prompt-router
+/// ARN, and reads THAT router: the name on it is the name the refused create asked for.
+#[tokio::test]
+async fn the_id_the_conflict_names_addresses_the_router_holding_the_name() {
+    /// The id the sentence `A router named <name> already exists: <id>.` names.
+    fn stated_id(sentence: &str) -> &str {
+        sentence
+            .rsplit_once(": ")
+            .map_or("", |(_, tail)| tail.trim_end_matches('.'))
+    }
+
+    /// `arn` with its resource half replaced by `id`, which is how a caller turns the id the
+    /// sentence names back into something a read is taken by.
+    fn arn_of_id(arn: &str, id: &str) -> String {
+        match arn.rsplit_once('/') {
+            Some((prefix, _)) => format!("{prefix}/{id}"),
+            None => id.to_string(),
+        }
+    }
+
+    let emu = emulator();
+    // (case, the name the holder takes, how many routers are minted AFTER it)
+    let rows: &[(&str, &str, usize)] = &[
+        ("the holder is the only router of the account", "sole holder", 0),
+        ("the holder is behind three later routers", "earlier holder", 3),
+    ];
+    for (case, name, later) in rows {
+        let holder = create(&emu, create_body(name, 0.0)).await;
+        assert_eq!(
+            holder.status, 200,
+            "case {case}: the create holding {name:?} must be admitted, got {} {:?}",
+            holder.status, holder.body
+        );
+        let held_arn = holder.text("promptRouterArn");
+
+        for index in 0..*later {
+            let fresh = format!("{name} later {index}");
+            let minted = create(&emu, create_body(&fresh, 5.0)).await;
+            assert_eq!(
+                minted.status, 200,
+                "case {case}: the create under {fresh:?} must be admitted, got {} {:?}",
+                minted.status, minted.body
+            );
+        }
+
+        let refused = create(&emu, create_body(name, 20.0)).await;
+        assert_eq!(
+            (refused.status, refused.error.as_deref()),
+            (400, Some(COLLISION_CLASS)),
+            "case {case}: the create under the held name is the conflict with its holder, got \
+             {} {:?}",
+            refused.status,
+            refused.body
+        );
+        let stated = refused
+            .body
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let named = stated_id(&stated);
+        assert_eq!(
+            named,
+            router_id(&held_arn),
+            "case {case}: the sentence must name the holder's id, got {stated:?}"
+        );
+
+        // And that id addresses the holder: read the router the id names and find the name the
+        // refused create asked for on it.
+        let addressed = get(&emu, &arn_of_id(&held_arn, named)).await;
+        assert_eq!(
+            addressed.status, 200,
+            "case {case}: the router the sentence's id names must read back, got {} {:?}",
+            addressed.status, addressed.body
+        );
+        assert_eq!(
+            addressed.body.get("promptRouterName").and_then(Value::as_str),
+            Some(*name),
+            "case {case}: the router the sentence's id names must hold {name:?}, got {:?}",
+            addressed.body
+        );
+    }
+}

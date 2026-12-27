@@ -93,7 +93,13 @@ pub mod build_metrics;
 /// What a build's `PARAMETER_STORE` environment variable is worth inside the build: the
 /// parameter the build's own role reads before its first command runs.
 mod build_parameters;
-/// WHO waits out the span a build that is still being PROVISIONED takes.
+/// WHO waits out the span a build that is still being PROVISIONED takes: the client, by
+/// reading the build again. The module holds that RULE and no items — the operations that
+/// report on a build are what keep it, by reading the stored due instant
+/// ([`StoredBuild::settle_due_millis`]) rather than waiting for it — and it is kept as a
+/// module of its own because the rule is about a whole family of reads rather than about one
+/// constant or one settle, and because this is the file a reader looks in for what used to
+/// wait here.
 mod build_provisioning;
 /// WHEN a build leaves the queue, what it occupies while it runs, and what it reports
 /// while it is still running.
@@ -180,7 +186,6 @@ pub use build_logs::*;
 pub use build_network_interface::*;
 pub use build_metrics::{publish_completed_builds, CompletedBuild};
 pub use build_parameters::*;
-pub use build_provisioning::*;
 pub use build_queue::*;
 pub use build_reports::*;
 pub use build_run::*;
@@ -231,11 +236,11 @@ pub const DEFAULT_BUILD_TIMEOUT_MINUTES: i32 = 60;
 /// started — stopping it, counting what its project has in flight — still reaches a
 /// build that is running, because no call that writes ever waits for it.
 ///
-/// The due instant is STORED, and who waits it out is the emulator and never the
-/// client: the report that would answer a build as still being provisioned waits out
-/// the remainder of that instant itself and then reports
-/// ([`build_provisioning::await_provisioned_builds`]), because a client has only the
-/// calls it makes to spend and not the wall-clock time between them.
+/// The due instant is STORED and never slept for: a call that REPORTS on a build
+/// materialises what the clock owes it by the instant the report is served and answers
+/// from the record as it stands, so a client reading a build back straight after the
+/// call that minted it is told the build is still coming up, exactly as it is told by
+/// CodeBuild, and the client's own poll loop is what carries it across the span.
 ///
 /// It is also how far apart the clock holds the LEVELS of a batch build
 /// ([`batch_group_settle_due_millis`]) and the span the batch itself takes after

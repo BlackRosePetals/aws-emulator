@@ -62,7 +62,7 @@ fn router_id(arn: &str) -> String {
 /// else the request carries — the create that repeats the holder's members and the one asking
 /// for a router of its own alike.
 #[tokio::test]
-async fn a_duplicate_name_is_refused_and_names_the_name_already_taken() {
+async fn a_duplicate_name_is_refused_and_names_the_router_already_holding_it() {
     let emu = emulator();
 
     for name in ["router one", "router_two-3", "R"] {

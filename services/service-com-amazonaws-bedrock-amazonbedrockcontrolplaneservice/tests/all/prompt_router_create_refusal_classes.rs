@@ -110,10 +110,10 @@ enum Fault {
 
 impl Fault {
     /// The modelled error class this fault is settled in: the tag quota is the bound
-    /// `TooManyTagsException` itself documents, and both a value this service cannot take — a
-    /// criteria it cannot read, a missing target model — and a name another router of the
-    /// account and region already holds are reported in the validation class, each in its own
-    /// sentence.
+    /// `TooManyTagsException` itself documents, a value this service cannot take — a criteria
+    /// it cannot read, a missing target model — is reported in the validation class, and a name
+    /// another router of the account and region already holds is the conflict with that router,
+    /// each in its own sentence.
     fn class(self) -> &'static str {
         match self {
             Fault::TagQuota => "TooManyTagsException",
