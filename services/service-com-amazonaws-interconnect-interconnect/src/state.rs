@@ -115,10 +115,16 @@ pub const DELETED_RECORD_RETENTION: Duration = Duration::from_secs(300);
 /// limit itself is emulator-chosen; what matters is that there IS one, and that
 /// exceeding it is answered with the quota error the service models
 /// (`ServiceQuotaExceededException`) rather than by growing the store for the life
-/// of the process. A quota counts live resources, so a record that has reached the
-/// terminal `deleted` state does not consume it — deleting a connection frees the
-/// budget at once — and such records leave the store entirely after
-/// [`DELETED_RECORD_RETENTION`], which is what bounds the memory.
+/// of the process. What it counts is what the account still HOLDS, which is the one
+/// question the quota and the ARN-addressed tag writers both ask of a stored record
+/// ([`ComAmazonawsInterconnectInterconnectState::held_connection_count`]): a record
+/// consumes a place for as long as it is in any state but the terminal `deleted` one —
+/// the transient state a `DeleteConnection` writes INCLUDED, because a circuit still
+/// being torn down is one the account still holds. So the place a delete frees becomes
+/// free when the clock settles that record into the terminal state, one
+/// [`PROVISIONING_SPAN`] after the delete, and not at the instant the delete is made;
+/// such records then leave the store entirely after [`DELETED_RECORD_RETENTION`], which
+/// is what bounds the memory.
 pub const MAX_CONNECTIONS: usize = 200;
 
 /// The most records the store holds at once, live and terminal together.
@@ -2106,6 +2112,12 @@ pub fn is_deleted_or_deleting(state: &str) -> bool {
 /// connection that has reached the terminal `deleted` state is gone, while the record
 /// itself stays readable by its identifier so a caller polling a delete sees that
 /// terminal state — and so every READER of that record reports what it holds.
+///
+/// The terminal state is the end of the teardown, not its start: [`apply_deletion`]
+/// writes the transient state and hands the terminal one to the clock, so a connection a
+/// `DeleteConnection` has been made on is still a resource of the account — one that
+/// consumes its place on [`MAX_CONNECTIONS`] and takes a tag write — until the clock
+/// settles it one [`PROVISIONING_SPAN`] later.
 fn exists_as_resource(stored: &StoredConnection) -> bool {
     stored.connection.state != DELETED_CONNECTION_STATE
 }
@@ -3030,3 +3042,217 @@ pub const ATTACH_POINT_TYPE_DIRECT_CONNECT_GATEWAY: &str = "DirectConnectGateway
 /// identifier syntax is the full ARN `AttachPoint$arn` "identifies an attach point by"
 /// ([`arn_attach_point_descriptor`]).
 pub const ATTACH_POINT_TYPE_ARN: &str = "ARN";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Every value `ConnectionState` accepts on the wire, as this crate's generated enumeration of
+    // that shape spells them: the whole set the question "is this record still a resource the
+    // account holds?" is asked about, read from the model's own list so the table below cannot
+    // drift from the shape.
+    use crate::ops::types::CONNECTION_STATE_VALUES;
+
+    /// The Region every record below belongs to. One Region on purpose: the quota is the
+    /// ACCOUNT's, so every record it counts is reached through the same endpoint here.
+    const REGION: &str = "us-east-1";
+
+    /// A bandwidth the published catalog offers, so a record here is built the way a
+    /// create builds one.
+    const BANDWIDTH: &str = "1Gbps";
+
+    /// A stored connection of `region` in `state`, owing the clock nothing: each case
+    /// below decides the state its record is in, rather than whatever a progression had
+    /// carried it to by the time the case looked.
+    fn stored_in(region: &str, id: &str, state: &str) -> StoredConnection {
+        let environment = environment_catalog(region)
+            .into_values()
+            .next()
+            .expect("the published catalog of a Region carries an Environment");
+        StoredConnection {
+            connection: Connection {
+                id: id.to_string(),
+                arn: connection_arn(region, id),
+                description: id.to_string(),
+                bandwidth: BANDWIDTH.to_string(),
+                attach_point: AttachPoint::directConnectGateway("dxgw-01234567".to_string()),
+                environment_id: environment.environment_id.clone(),
+                provider: environment.provider.clone(),
+                location: environment.location.clone(),
+                r#type: environment.r#type.clone(),
+                state: state.to_string(),
+                shared_id: new_shared_id(),
+                billing_tier: None,
+                owner_account: ::emulator_server::emulator_account_id().to_string(),
+                activation_key: new_activation_key(),
+                tags: None,
+            },
+            proposal: CapturedProposal {
+                environment_id: environment.environment_id,
+                bandwidth: BANDWIDTH.to_string(),
+            },
+            region: region.to_string(),
+            remote_account: None,
+            pending_transition: None,
+            accepted_proposal: None,
+            evict_due: None,
+        }
+    }
+
+    /// A store holding one connection of [`REGION`] in `state`, under `id`.
+    fn store_holding(id: &str, state: &str) -> ComAmazonawsInterconnectInterconnectState {
+        let mut store = ComAmazonawsInterconnectInterconnectState::default();
+        store
+            .connections
+            .insert(id.to_string(), stored_in(REGION, id, state));
+        store
+    }
+
+    /// A store holding `count` connections of [`REGION`], every one of them provisioned,
+    /// together with their identifiers in store order.
+    fn store_holding_many(
+        count: usize,
+    ) -> (ComAmazonawsInterconnectInterconnectState, Vec<String>) {
+        let mut store = ComAmazonawsInterconnectInterconnectState::default();
+        let ids: Vec<String> = (0..count).map(|index| format!("mcc-{index:08}")).collect();
+        for id in &ids {
+            store
+                .connections
+                .insert(id.clone(), stored_in(REGION, id, CONNECTION_READY_STATE));
+        }
+        (store, ids)
+    }
+
+    /// The account's quota counts every record but one in the terminal state a completed
+    /// delete settles into — the transient state a delete writes included — and the
+    /// ARN-addressed tag writers answer that same question, while a READER reports the
+    /// record whatever state it is in.
+    ///
+    /// One row per value `ConnectionState` models, taken from the model's own enumeration of
+    /// that shape ([`CONNECTION_STATE_VALUES`]), so every state a connection can report is a
+    /// case here and a value added to the shape is one too.
+    #[test]
+    fn every_state_but_the_terminal_one_is_a_resource_the_account_holds() {
+        for state in CONNECTION_STATE_VALUES.iter().copied() {
+            let id = "mcc-0a1b2c3d";
+            let mut store = store_holding(id, state);
+
+            let held = state != DELETED_CONNECTION_STATE;
+            let expected = usize::from(held);
+            let counted = store.held_connection_count();
+            assert_eq!(
+                counted, expected,
+                "case {state:?}: expected {expected} connection(s) to consume the account's \
+                 quota, got {counted}"
+            );
+
+            // The other site that asks it: a tag write is made only onto a record that is
+            // still a resource of the account.
+            let arn = connection_arn(REGION, id);
+            let writable = store.connection_in_for_arn_mut(REGION, &arn).is_some();
+            assert_eq!(
+                writable, held,
+                "case {state:?}: expected the ARN-addressed tag writers to resolve the \
+                 record = {held}, got {writable}"
+            );
+
+            // And the record stays readable by its identifier in every state, including
+            // the terminal one a caller polling a delete is waiting for.
+            let readable = store
+                .connection_in(REGION, id)
+                .map(|stored| stored.connection.state.clone());
+            assert_eq!(
+                readable.as_deref(),
+                Some(state),
+                "case {state:?}: expected the record to stay readable and report that \
+                 state, got {readable:?}"
+            );
+        }
+    }
+
+    /// A delete does not free its place on the account's quota at the instant it is made:
+    /// it writes the transient state and hands the terminal one to the clock, so the place
+    /// is free from the instant the clock settles that record — and from no earlier one.
+    ///
+    /// Driven by handing the store the instant the next call comes at, which is how every
+    /// owed transition of this service is materialised, so nothing here waits for the
+    /// clock or depends on how fast the host runs.
+    #[test]
+    fn a_deletes_quota_place_is_freed_when_the_clock_settles_the_record() {
+        // The case, how long after the delete the next call comes, the state that call
+        // reports for the deleted record (`None` once it has left the store), and how many
+        // of the account's places are taken then.
+        let table: [(&str, Duration, Option<&str>, usize); 6] = [
+            (
+                "the next call comes at the delete itself",
+                Duration::ZERO,
+                Some(DELETING_CONNECTION_STATE),
+                MAX_CONNECTIONS,
+            ),
+            (
+                "half way through the teardown",
+                PROVISIONING_SPAN / 2,
+                Some(DELETING_CONNECTION_STATE),
+                MAX_CONNECTIONS,
+            ),
+            (
+                "a moment before the teardown is due",
+                PROVISIONING_SPAN - Duration::from_nanos(1),
+                Some(DELETING_CONNECTION_STATE),
+                MAX_CONNECTIONS,
+            ),
+            (
+                "the instant the teardown is due",
+                PROVISIONING_SPAN,
+                Some(DELETED_CONNECTION_STATE),
+                MAX_CONNECTIONS - 1,
+            ),
+            (
+                "long after the teardown is due",
+                PROVISIONING_SPAN * 3,
+                Some(DELETED_CONNECTION_STATE),
+                MAX_CONNECTIONS - 1,
+            ),
+            (
+                "once the terminal record's retention has run out",
+                PROVISIONING_SPAN + DELETED_RECORD_RETENTION,
+                None,
+                MAX_CONNECTIONS - 1,
+            ),
+        ];
+
+        for (case, elapsed, reports, taken) in table {
+            let (mut store, ids) = store_holding_many(MAX_CONNECTIONS);
+            let held = store.held_connection_count();
+            assert_eq!(
+                held, MAX_CONNECTIONS,
+                "case {case:?}: expected the account to start at its quota, got {held}"
+            );
+
+            let deleted_at = Instant::now();
+            let stored = store
+                .connection_in_mut(REGION, &ids[0])
+                .expect("the record the delete is made on is in the store");
+            apply_deletion(stored, deleted_at);
+
+            // The next call of this service, at the instant it comes.
+            store.materialise_due_transitions(deleted_at + elapsed);
+
+            let reported = store
+                .connection_in(REGION, &ids[0])
+                .map(|stored| stored.connection.state.clone());
+            assert_eq!(
+                reported.as_deref(),
+                reports,
+                "case {case:?}: expected the deleted record to report {reports:?}, got \
+                 {reported:?}"
+            );
+
+            let counted = store.held_connection_count();
+            assert_eq!(
+                counted, taken,
+                "case {case:?}: expected {taken} of the account's {MAX_CONNECTIONS} places \
+                 to be taken, got {counted}"
+            );
+        }
+    }
+}
