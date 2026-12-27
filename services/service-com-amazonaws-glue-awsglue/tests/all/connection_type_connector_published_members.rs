@@ -274,9 +274,12 @@ pub fn published_wording(connection_type: &str, authentication_type: &str) -> &'
     match (connection_type, authentication_type) {
         // The work-tracking platform names the mechanism after the personal access token its
         // accounts issue, and the business-intelligence platform ends its own account of the
-        // OAuth2 mechanism with a full stop.
+        // OAuth2 mechanism with a full stop. The store platform writes the mechanism as the
+        // VALUE spells it, as a protocol-published connector's document does, though it is
+        // published under a vendor id of its own.
         ("ASANA", "CUSTOM") => "PAT Authentication",
         ("DOMO", "OAUTH2") => "OAUTH2 Authentication.",
+        ("WOOCOMMERCE", "CUSTOM") => "CUSTOM Authentication",
         (_, "CUSTOM") => "Custom Authentication",
         (_, "OAUTH2") => "OAUTH2 Authentication",
         // An account's own user name and password are published as the WORD the kind is named

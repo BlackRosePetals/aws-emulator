@@ -739,6 +739,17 @@ impl ConnectorProfile {
                 if spec.validation.is_none() && spec.supplied_by != SuppliedBy::Service {
                     descriptor.validations = shared.validations.clone();
                 }
+                // The label the member is published under and where in the exchange its value
+                // travels are the catalog's own statements about the MEMBER rather than about
+                // this connector, so a descriptor recording neither keeps the shared ones.
+                if spec.display_name.is_none() {
+                    descriptor.display_name.clone_from(&shared.display_name);
+                }
+                if spec.property_location.is_none() {
+                    descriptor
+                        .property_location
+                        .clone_from(&shared.property_location);
+                }
                 // The LABEL a member is published under, the place in the exchange its value
                 // travels in and the PHASE the value is read at are statements about the member
                 // itself, not about this connector: a row recording none of them leaves each as
@@ -1543,12 +1554,28 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 "Entry must be in valid Asana token url format",
             )])
         .asking_for("default"),
-    profile("BIGQUERY").credentials(&[PropertySpec::new(
-        "credentials",
-        "Your Google Cloud service account key, base64 encoded.",
-    )
-    .required()
-    .credential()]),
+    // The vendor's own warehouse, whose connector THIS SERVICE maintains: a connection is
+    // created with the members of the service-account key the vendor issues, whose keys the
+    // connector itself defines, beside the encoded key file its Spark driver loads; it names the
+    // project the warehouse's data lives in and how a catalog federation folds the names it
+    // reports; and the one connector is what every runtime loads, so each of them is configured
+    // with that connector's own parameters ([`BIGQUERY_ENVIRONMENTS`]).
+    profile("BIGQUERY")
+        .properties(&[
+            PropertySpec::new(
+                "PROJECT_ID",
+                "Enter the id of the Google Cloud project this connection reads.",
+            )
+            .required()
+            .documented(),
+            PropertySpec::new(
+                "CATALOG_CASING_FILTER",
+                "Select how a federated catalog folds the case of the names it reports.",
+            )
+            .documented(),
+        ])
+        .credentials(BIGQUERY_SERVICE_ACCOUNT_KEY)
+        .in_environments(BIGQUERY_ENVIRONMENTS),
     // The ads platform whose API is called with a developer token issued to the account the
     // calls are made under, and on behalf of the manager account that account belongs to: both
     // are the connection's own properties rather than credentials, because neither authorizes
@@ -2008,7 +2035,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "Docusign Monitor token URL.",
         )])
         .asking_for("extended"),
+    // The payments platform whose provider authorizes the client APPLICATION rather than a user,
+    // so the grant its token is obtained by is the client-credentials one and every conditional
+    // requirement of its credentials names that grant.
     profile("PAYPAL")
+        .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
         .authorization_urls(&[described_value(
             "https://www.paypal.com/connect",
             "PayPal auth code URL.",
@@ -2019,7 +2050,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // created and matched against the form a PayPal token endpoint is written in.
         .oauth2(&[PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
             .required()
-            .matching(PAYPAL_TOKEN_URL_PATTERN, "entry must be in valid paypal token url")]),
+            .matching(
+                PAYPAL_TOKEN_URL_PATTERN,
+                "Entry must be a valid PayPal token URL.",
+            )])
+        .asking_for("https://uri.paypal.com/services/reporting/search/read"),
     profile("ADOBEANALYTICS")
         .properties(&[
             PropertySpec::new(
@@ -2062,6 +2097,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .published()
                 .supplied_at_authentication()
                 .defaulting_to("login,consent"),
+            // This connector's own account of the access its token is asked for: the same
+            // sentence every connector authorized that way publishes, opening on the PHASES the
+            // provider's own catalog names them by rather than on the scopes
+            // ([`SCOPE_DESCRIPTION`](super::SCOPE_DESCRIPTION) is the shared one). What the
+            // descriptor states nothing of — who supplies the value, the label it is published
+            // under, where in the exchange it travels — stays as the shared one publishes it.
+            PropertySpec::new("Scope", ADOBE_SCOPE_DESCRIPTION),
         ])
         .asking_for(
             "openid,read_organizations,additional_info.projectedProductContext,\
@@ -2205,11 +2247,28 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .defaulting_to("https://app.productboard.com/oauth2/token")
                 .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
         ]),
-    profile("FRESHDESK").properties(&[PropertySpec::new(
-        SUBDOMAIN,
-        "The subdomain of the Freshdesk account this connection reads.",
-    )
-    .required()]),
+    // The customer-service platform whose API is called with the API key the account issues for
+    // its own instance, whose key the connector itself defines, read one version of that API at
+    // a time.
+    profile("FRESHDESK")
+        .properties(&[PropertySpec::new(
+            SUBDOMAIN,
+            "The subdomain of the Freshdesk account this connection reads.",
+        )
+        .required()])
+        .credentials(&[
+            PropertySpec::new("apiKey", "Your Freshdesk instance's API key.")
+                .required()
+                .credential(),
+        ])
+        .options(&[api_version("Select the Freshdesk API version.")
+            .required()
+            .admitting(&[described_value(
+                "v2",
+                "The v2 release of the Freshdesk API.",
+            )])
+            .defaulting_to("v2")
+            .scoped_to(&[DATA_OPERATION_READ])]),
     // The customer-service platform whose API is called with an API key the account issues,
     // read one version of that API at a time.
     profile("KUSTOMER")
@@ -2268,6 +2327,10 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .credential()])
         // Recorded: a create of one of these names the secret its credential is held in.
         .requiring_the_stored_secret(),
+    // The store platform whose REST API is called with the consumer key and secret of a key pair
+    // the store issues, whose keys the connector itself defines: the provider names that
+    // mechanism as the value spells it, and the version of its API applies to a read and to a
+    // write alike.
     profile("WOOCOMMERCE")
         .properties(&[PropertySpec::new(
             INSTANCE_URL,
@@ -2280,9 +2343,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .required()
                 .admitting(WOOCOMMERCE_API_VERSIONS)
                 .defaulting_to(WOOCOMMERCE_DEFAULT_API_VERSION)
-                .scoped_to(&[DATA_OPERATION_READ]),
+                .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
             entity_name("The resource of the WooCommerce REST API a job reads."),
         ])
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            "CUSTOM Authentication",
+        )])
         .credentials(&[
             PropertySpec::new(
                 "consumerKey",
@@ -2848,6 +2915,18 @@ const ADOBE_TOKEN_URL: &str = "https://ims-na1.adobelogin.com/ims/token/v3";
 const ADOBE_TOKEN_URL_PATTERN: &str =
     r"^https:\/\/ims-na1\.adobelogin\.com\/ims\/token\/v3$";
 
+/// What the scopes an Adobe Analytics connection's token is asked for ARE, as that connector's
+/// own catalog publishes the descriptor: the same account every connector authorized through an
+/// OAuth2 authorization server publishes, opening on the PHASES the provider's own catalog names
+/// the access by.
+///
+/// RECORDED catalog text, as every connector row is ([`CONNECTOR_PROFILES`]): what the catalog
+/// states a member IS is published per connector wherever its row records an account of its own.
+const ADOBE_SCOPE_DESCRIPTION: &str =
+    "Phases further define the type of protected resources that the connected app can access. \
+     You assign scopes to a connected app when you build it, and they're included with the \
+     OAuth2 tokens during the authorization flow.";
+
 /// The form the token endpoint of the work-tracking platform is written in; see
 /// [`COMMERCE_CLOUD_TOKEN_URL_PATTERN`].
 const ASANA_TOKEN_URL_PATTERN: &str = r"^https://app\.asana\.com/-/oauth_token$";
@@ -2938,6 +3017,58 @@ pub(super) const fn published_base_address(default_address: &'static str) -> Pro
     PropertySpec::new(BASE_URL_PROPERTY, BASE_URL_DESCRIPTION)
         .defaulting_to(default_address)
         .matching(BASE_URL_PATTERN, URL_VALIDATION_DESCRIPTION)
+}
+
+/// The keys the credential map of the vendor's own warehouse is keyed by: the members of the
+/// SERVICE-ACCOUNT KEY that vendor issues, each supplied as a credential, beside the encoded key
+/// file the Spark driver loads the same account from.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the keys are the
+/// members of the key document the vendor issues, which is what "the connector itself defines
+/// the keys of" means for this connector.
+const BIGQUERY_SERVICE_ACCOUNT_KEY: &[PropertySpec] = &[
+    service_account_member("project_id", "The project the service account belongs to."),
+    service_account_member("private_key", "The private key of the service account."),
+    service_account_member("private_key_id", "The id of that private key."),
+    service_account_member("client_email", "The address the service account is named by."),
+    service_account_member("client_id", "The id of the service account."),
+    service_account_member(
+        "auth_uri",
+        "The endpoint the service account is authorized at.",
+    ),
+    service_account_member(
+        "token_uri",
+        "The endpoint the service account's token is obtained at.",
+    ),
+    service_account_member(
+        "auth_provider_x509_cert_url",
+        "Where the certificates of the authorization provider are published.",
+    ),
+    service_account_member(
+        "client_x509_cert_url",
+        "Where the certificates of the service account itself are published.",
+    ),
+    service_account_member(
+        "universe_domain",
+        "The domain of the vendor's cloud the service account belongs to.",
+    ),
+    service_account_member("type", "What kind of credential the key document is."),
+    PropertySpec::new(
+        "credentials",
+        "Your Google Cloud service account key, base64 encoded.",
+    )
+    .required()
+    .credential(),
+];
+
+/// One member of that key document; see [`BIGQUERY_SERVICE_ACCOUNT_KEY`]. A member of the key is
+/// a credential the caller supplies, and the key document names them all, so a create that
+/// supplies the key supplies every one of them.
+const fn service_account_member(
+    name: &'static str,
+    description: &'static str,
+) -> PropertySpec {
+    PropertySpec::new(name, description).required().credential()
 }
 
 /// The option a job names the Region of the Amazon Web Services service it reaches under,
@@ -3179,28 +3310,30 @@ const SERVICENOW_TOKEN_URL_PATTERN: &str =
 /// The versions of the WooCommerce REST API this connector reads a resource through, each
 /// under the release of that API it names.
 ///
-/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
-const WOOCOMMERCE_API_VERSIONS: &[PublishedValue] = &[
-    described_value("v1", "The v1 release of the WooCommerce REST API."),
-    described_value("v2", "The v2 release of the WooCommerce REST API."),
-    described_value("v3", "The v3 release of the WooCommerce REST API."),
-];
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the catalog
+/// publishes the ONE release of that API this connector reads through, not every release the
+/// provider has shipped.
+const WOOCOMMERCE_API_VERSIONS: &[PublishedValue] = &[described_value(
+    "v3",
+    "The v3 release of the WooCommerce REST API.",
+)];
 
 /// The version of that API a read goes through unless a job states another; see
 /// [`WOOCOMMERCE_API_VERSIONS`].
 const WOOCOMMERCE_DEFAULT_API_VERSION: &str = "v3";
 
 /// The address of the PayPal token endpoint, one per environment of the product, each under
-/// the label of the environment it issues tokens for ([`PRODUCTION_ENVIRONMENT`]).
+/// the label of the environment it issues tokens for ([`PRODUCTION_ENVIRONMENT`]) and with the
+/// catalog's own account of the endpoint, which names that environment as the provider names it.
 const PAYPAL_TOKEN_URLS: &[PublishedValue] = &[
     described_value(
         "https://api-m.paypal.com/v1/oauth2/token",
-        "PayPal Production token URL.",
+        "PayPal Token URL (Live).",
     )
     .named(PRODUCTION_ENVIRONMENT),
     described_value(
         "https://api-m.sandbox.paypal.com/v1/oauth2/token",
-        "PayPal Sandbox token URL.",
+        "PayPal Token URL (SANDBOX).",
     )
     .named(SANDBOX_ENVIRONMENT),
 ];
@@ -3212,7 +3345,7 @@ const PAYPAL_TOKEN_URLS: &[PublishedValue] = &[
 /// — a valid token URL of that connector — rather than the form of an address in general
 /// ([`ENDPOINT_URL_PATTERN`]).
 const PAYPAL_TOKEN_URL_PATTERN: &str =
-    r"^https://api(-m)?(\.sandbox)?\.paypal\.com/v1/oauth2/token$";
+    r"^https:\/\/api-m\.(sandbox\.)?paypal\.com\/v1\/oauth2\/token$";
 
 /// See [`PAYPAL_TOKEN_URL_PATTERN`]: the endpoint of ONE subscription of the product,
 /// addressed by that subscription's own Munchkin id.

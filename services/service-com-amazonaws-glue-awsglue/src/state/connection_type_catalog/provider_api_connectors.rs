@@ -251,6 +251,20 @@ const DEMO_ENVIRONMENT: &str = "Demo";
 /// One row per connector read over its provider's own API whose published catalog the service
 /// records; see this module's own documentation for what a row holds.
 pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
+    // The customer-messaging platform: its API is called with an account's own user name and
+    // password ([`REST_CONNECTORS_TAKING_ACCOUNT_CREDENTIALS`](super::REST_CONNECTORS_TAKING_ACCOUNT_CREDENTIALS)),
+    // and every request states the TIER the connector reads the account's data through, under a
+    // header of the provider's own naming.
+    profile("CRISP")
+        .properties(&[
+            published_header(
+                "tier",
+                "The tier of the Crisp API this connector reads the account's data through.",
+                "plugin",
+            )
+            .sent_as("X-Crisp-Tier"),
+            published_base_address("https://api.crisp.chat"),
+        ]),
     // The payroll platform, authorized through the provider's own authorization server: its API
     // states the version the connector reads through and the media type it accepts on every
     // request it makes, and is reached at the address of the environment the account lives on.
@@ -267,6 +281,26 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
         ])
         .authorization_urls(GUSTO_AUTHORIZATION_URLS)
         .token_urls(GUSTO_TOKEN_URLS),
+    // The code-quality platform served at the one address its provider runs, reached with the
+    // token that provider issues presented as a bearer token: a request addresses the
+    // ORGANIZATION whose projects it reads in the query the connector writes.
+    profile("SONARCLOUD")
+        .properties(&[
+            addressed_by(
+                "organization",
+                "Enter the key of the SonarCloud organization this connection reads.",
+                PROPERTY_LOCATION_QUERY_PARAM,
+            ),
+            // The provider serves its API at ONE address no account overrides, so the SERVICE
+            // supplies it and the caller reads it.
+            published_base_address("https://sonarcloud.io")
+                .published()
+                .required(),
+        ])
+        .credentials(&[bearer_credential(
+            "token",
+            "The token SonarCloud issues for your account.",
+        )]),
     // The payments platform: its API is called with the access token of the application the
     // account authorized, presented as a bearer token, and every request states the version of
     // that API the connector reads through.
@@ -443,7 +477,7 @@ pub(super) const fn authorized_through_the_providers_server(connection_type: &st
 
 /// Whether two names are the same name, as a `const` lookup compares them: the byte-for-byte
 /// comparison `==` performs, written out because that operator is not available in a constant.
-const fn same_name(one: &str, other: &str) -> bool {
+pub(super) const fn same_name(one: &str, other: &str) -> bool {
     let (one, other) = (one.as_bytes(), other.as_bytes());
     if one.len() != other.len() {
         return false;

@@ -562,6 +562,15 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
         Some(profile) => profile.published_connection_properties(shared_properties),
         None => shared_properties,
     };
+    // A connector the catalog publishes BY THE PROTOCOL it speaks is reached by CALLING the
+    // provider's API, so the base address those calls go to is a property of every create of such
+    // a connection, whether or not the connector's own row records that address
+    // ([`with_rest_connector_base_address`]).
+    let connection_properties = if entry.rest_integration {
+        with_rest_connector_base_address(connection_properties)
+    } else {
+        connection_properties
+    };
     let environment_properties = |environment: &str| {
         environment_connection_properties(
             &capabilities,

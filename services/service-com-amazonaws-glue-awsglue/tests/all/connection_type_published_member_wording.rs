@@ -376,7 +376,29 @@ async fn the_tokens_of_an_oauth2_connection_are_described_as_the_catalog_names_t
         );
     }
 
-    for connection_type in ["ADOBEANALYTICS", "SALESFORCE", "ASANA"] {
+    for (connection_type, scope_description) in [
+        // The analytics platform's own entry records its account of the access, opening on the
+        // PHASES the provider's catalog names it by; the other two carry the one account every
+        // connector authorized that way publishes.
+        (
+            "ADOBEANALYTICS",
+            "Phases further define the type of protected resources that the connected app can \
+             access. You assign scopes to a connected app when you build it, and they're \
+             included with the OAuth2 tokens during the authorization flow.",
+        ),
+        (
+            "SALESFORCE",
+            "Scopes further define the type of protected resources that the connected app can \
+             access. You assign scopes to a connected app when you build it, and they're \
+             included with the OAuth2 tokens during the authorization flow.",
+        ),
+        (
+            "ASANA",
+            "Scopes further define the type of protected resources that the connected app can \
+             access. You assign scopes to a connected app when you build it, and they're \
+             included with the OAuth2 tokens during the authorization flow.",
+        ),
+    ] {
         let read = describe(&router, connection_type).await;
         let oauth2 = &read["AuthenticationConfiguration"]["OAuth2Properties"];
         assert_eq!(
@@ -389,11 +411,7 @@ async fn the_tokens_of_an_oauth2_connection_are_described_as_the_catalog_names_t
         let scope = &oauth2["Scope"];
         assert_eq!(
             scope.get("Description").and_then(Value::as_str),
-            Some(
-                "Scopes further define the type of protected resources that the connected app can \
-                 access. You assign scopes to a connected app when you build it, and they're \
-                 included with the OAuth2 tokens during the authorization flow."
-            ),
+            Some(scope_description),
             "case {connection_type}: expected the scopes described as the catalog states them, \
              got {scope}"
         );

@@ -55,6 +55,24 @@ const SCOPE_DESCRIPTION: &str =
      You assign scopes to a connected app when you build it, and they're included with the \
      OAuth2 tokens during the authorization flow.";
 
+/// The same account as the analytics suite's own entry records it: the connector's own account of
+/// a member is published over the shared one, and this one opens on the PHASES its provider names
+/// the access by.
+const ADOBE_SCOPE_DESCRIPTION: &str =
+    "Phases further define the type of protected resources that the connected app can access. \
+     You assign scopes to a connected app when you build it, and they're included with the \
+     OAuth2 tokens during the authorization flow.";
+
+/// What the catalog states a scope IS for `connection_type`: the one account every connector
+/// authorized through an OAuth2 authorization server publishes, and the connector's own where its
+/// entry records one.
+fn published_scope_description(connection_type: &str) -> &'static str {
+    match connection_type {
+        "ADOBEANALYTICS" => ADOBE_SCOPE_DESCRIPTION,
+        _ => SCOPE_DESCRIPTION,
+    }
+}
+
 /// The phase of the connection's life the authorization exchange itself is.
 const AUTHENTICATION: &str = "AUTHENTICATION";
 
@@ -142,7 +160,7 @@ async fn the_scopes_of_an_oauth2_type_are_published_as_the_catalog_publishes_the
         );
         assert_eq!(
             scope.get("Description").and_then(Value::as_str),
-            Some(SCOPE_DESCRIPTION),
+            Some(published_scope_description(row.connection_type)),
             "case {case:?}: expected the catalog's account of what a scope is, got {scope}"
         );
         assert_eq!(

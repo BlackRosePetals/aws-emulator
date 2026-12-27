@@ -444,9 +444,9 @@ const CATALOG_ROWS: &[CatalogRow] = &[
         connection_type: "WOOCOMMERCE",
         member: "ConnectionOptions",
         key: "API_VERSION",
-        admits: &["v1", "v2", "v3"],
+        admits: &["v3"],
         default_value: Some("v3"),
-        scopes: &["READ"],
+        scopes: &["READ", "WRITE"],
         has_form: false,
     },
     CatalogRow {
