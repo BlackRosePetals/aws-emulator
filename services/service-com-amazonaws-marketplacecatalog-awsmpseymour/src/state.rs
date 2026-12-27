@@ -371,15 +371,18 @@ pub const SORT_ORDER_DESCENDING: &str = "DESCENDING";
 /// documents "The default value is `DESCENDING`".
 pub const DEFAULT_SORT_ORDER: &str = SORT_ORDER_DESCENDING;
 
-/// Whether `sort_order` reads a page from the greatest sort key down.
+/// Whether a `Sort$SortOrder` reads a page from the greatest sort key down.
 ///
 /// `Sort$SortOrder` documents "The sorting order. Can be `ASCENDING` or
-/// `DESCENDING`" — so exactly the descending member reverses the ordering and
-/// every other value leaves it ascending. This is the one place that decision
-/// is made, so each list operation turns a `SortOrder` into a direction the
-/// same way, whatever order the default happens to be.
-pub fn sorts_descending(sort_order: &str) -> bool {
-    sort_order == SORT_ORDER_DESCENDING
+/// `DESCENDING`. The default value is `DESCENDING`" — so a request naming no
+/// order reads its page the way the documented default reads it, exactly the
+/// descending member reverses the ordering, and every other value leaves it
+/// ascending. This is the one place that decision is made, whole: `asked` is
+/// the member as the request carried it, so each list operation — and each of
+/// the sort members one call carries — defaults and turns a `SortOrder` into a
+/// direction the same way, whatever order the default happens to be.
+pub fn sorts_descending(asked: Option<&str>) -> bool {
+    asked.unwrap_or(DEFAULT_SORT_ORDER) == SORT_ORDER_DESCENDING
 }
 
 /// The attribute one `Filter` selects on and the values it matches, or the
