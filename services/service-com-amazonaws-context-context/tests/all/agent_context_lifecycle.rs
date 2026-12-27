@@ -236,12 +236,32 @@ async fn the_lifecycle_round_trips_through_stored_state() {
         (Some("updated".to_string()), created.name.clone()),
         "case {case:?}: an update writes the member it names and leaves the rest, got {updated:?}"
     );
+    // `updatedAt` is "when the resource last changed", reported at this service's
+    // whole-second resolution, so the instant the API reports for the update stands at
+    // or after the create's. That the update MOVED it is asserted on the stored record,
+    // which keeps the instant at the resolution the clock read it at — so this still
+    // fails if the update writes no instant at all.
     assert!(
         seconds(updated.updated_at) >= seconds(created.created_at),
         "case {case:?}: updatedAt must stand at or after createdAt, got {} and {}",
         seconds(updated.updated_at),
         seconds(created.created_at)
     );
+    {
+        let state = wire.store();
+        let store = state.lock();
+        let record = store
+            .agent_contexts
+            .get(&created.id)
+            .unwrap_or_else(|| panic!("case {case:?}: the created agent context is stored"));
+        assert!(
+            record.updated_at > record.created_at,
+            "case {case:?}: the update must move the stored updatedAt past createdAt, got \
+             {:?} and {:?}",
+            record.updated_at,
+            record.created_at
+        );
+    }
 
     let read_after_update = wire.get_agent_context(case, &created.id).await;
     assert_eq!(
