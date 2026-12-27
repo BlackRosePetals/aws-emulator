@@ -229,7 +229,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 )),
             ),
         ]);
-        let outcome = self.mint(input).await;
+        let outcome = self
+            .mint(
+                input,
+                // The issuer the minted token ANNOUNCES: an address this emulator serves the
+                // issuer's documents at, read off the request that reached it
+                // ([`crate::state::minted_token_issuer`]).
+                &crate::state::minted_token_issuer(ctx.parts(), ctx.endpoint().as_str()),
+            )
+            .await;
         crate::state::data_events::hold_data_event(
             &*self.engine,
             ctx.parts(),
@@ -255,10 +263,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 }
 
 impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> GetOpenIdToken<Eng> {
-    /// The call itself: resolve the identity and mint its OpenID token.
+    /// The call itself: resolve the identity and mint its OpenID token, announcing `issuer`.
     async fn mint(
         &self,
         input: GetOpenIdTokenInput,
+        issuer: &str,
     ) -> Result<GetOpenIdTokenOutput, GetOpenIdTokenError> {
         // "This is a public API. You do not need any credentials to call this API" (this
         // operation's own doc), so no principal is resolved and no identity-based policy is
@@ -537,11 +546,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> GetOpenIdToken<En
         // set of principal tags. A pool that maps none carries none rather than an empty map.
         let mapped_tags = store.requested_session_tags(&identity_pool_id, &logins);
         // A token is either SIGNED or not issued: a claim set nothing could sign is a server
-        // failure of this service, not a token. The issuer it names is this service's own,
-        // whatever endpoint the call reached it at ([`crate::state::OIDC_TOKEN_ISSUER`]).
+        // failure of this service, not a token. The issuer it ANNOUNCES is an address this
+        // emulator serves the discovery document and the key set under, which is the endpoint
+        // this very call reached ([`crate::state::minted_token_issuer`]), so the holder of the
+        // token can find the key its signature is checked against; the name every consumer
+        // MATCHES the token by stays this service's own
+        // ([`crate::state::OIDC_TOKEN_ISSUER`]).
         let Some(token) = crate::state::open_id_token(
             &identity_pool_id,
             &identity_id,
+            issuer,
             &authenticated_by,
             &mapped_tags,
             now,

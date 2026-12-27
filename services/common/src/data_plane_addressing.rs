@@ -1122,6 +1122,47 @@ pub fn names_a_service(host: &str) -> bool {
     service_named_by_host(host).is_some()
 }
 
+/// Whether `authority` is an ADDRESS of THIS emulator — a `host[:port]` and nothing else —
+/// rather than a name that resolves to a service or to a provider somewhere.
+///
+/// The reading behind [`reached_emulator_endpoint`] applied to an authority a service already
+/// holds (one it PUBLISHED, or one it reads back out of a value a caller presents): a value
+/// SHAPED like a host ([`is_host_shaped`]) that NAMES no service ([`names_a_service`]). A host
+/// of AWS's own resolves to the service it names and the issuer of a real identity provider is
+/// a name of that provider, so neither is an address of this emulator; what is left is the
+/// loopback and IP-literal addresses a client on this machine dials this process at.
+///
+/// A LOCATOR is no address: a value carrying a path, a query or a fragment is not a
+/// `host[:port]`, so it names no address of this emulator however its authority reads.
+///
+/// Nothing inlines it again — call this module.
+#[must_use]
+pub fn names_an_emulator_address(authority: &str) -> bool {
+    !authority.contains(['/', '?', '#']) && is_host_shaped(authority) && !names_a_service(authority)
+}
+
+/// Whether `issuer` is an issuer URL rooted at an ADDRESS of this emulator with no path of
+/// its own: `<scheme>://<host[:port]>` where the authority is one of this process's
+/// ([`names_an_emulator_address`]).
+///
+/// An OpenID Connect issuer this emulator SERVES announces the address a client reached it
+/// at, because a verifier dereferences the issuer to find the key that signed the token it
+/// holds (OpenID Connect Discovery 1.0 §4) and only an address of this process leads back
+/// here. So a service that MINTS such a token and a service that is handed one back read the
+/// same thing off the `iss` claim: whether the issuer it names is one hosted in this process
+/// at all. A trailing slash is not part of an issuer URL and an issuer carrying a PATH names a
+/// resource-scoped issuer (a user pool's, an account's) rather than a bare one.
+///
+/// Nothing inlines it again — call this module.
+#[must_use]
+pub fn issuer_at_an_emulator_address(issuer: &str) -> bool {
+    issuer
+        .trim()
+        .trim_end_matches('/')
+        .split_once("://")
+        .is_some_and(|(_, authority)| names_an_emulator_address(authority))
+}
+
 /// WHICH service `host` names, by the same reading [`names_a_service`] answers from — for a
 /// plane that has to tell its OWN service's endpoint from another service's, where "names a
 /// service" alone would reject the host its own control plane answers on.
@@ -3065,6 +3106,75 @@ mod tests {
                 *expected,
                 "case {case:?} (served at {served:?}, carrying {headers:?}): expected \
                  {expected:?}, got {announced:?}"
+            );
+        }
+    }
+
+    /// RULE: an address of this emulator is a bare `host[:port]` that names no service, and an
+    /// issuer URL rooted at one carries that authority and no path.
+    ///
+    /// The rows differ along the forms an authority and an issuer URL take: the addresses a
+    /// client on this machine dials, the endpoint hosts of AWS's own services, the issuers of
+    /// real identity providers, and locators that are no bare address at all.
+    #[test]
+    fn only_a_bare_address_of_this_process_is_one_of_its_own() {
+        // (the case, the value, whether it is an address, whether it is an issuer URL of one)
+        let rows: &[(&str, &str, bool, bool)] = &[
+            ("a loopback address with a port", "127.0.0.1:9297", true, false),
+            ("a bracketed IPv6 literal", "[::1]:9297", true, false),
+            ("a name under the loopback zone", "localhost.localdomain:9297", true, false),
+            (
+                "an issuer URL on a loopback address",
+                "https://127.0.0.1:41701",
+                false,
+                true,
+            ),
+            (
+                "the same issuer with a trailing slash",
+                "https://127.0.0.1:41701/",
+                false,
+                true,
+            ),
+            ("the same over plain http", "http://localhost:9297", false, true),
+            (
+                "a service's own endpoint host",
+                "cognito-identity.us-east-1.amazonaws.com",
+                false,
+                false,
+            ),
+            (
+                "an issuer URL on a service's own endpoint host",
+                "https://cognito-identity.amazonaws.com",
+                false,
+                false,
+            ),
+            (
+                "a public provider's issuer",
+                "https://accounts.google.com",
+                false,
+                false,
+            ),
+            (
+                "a path under an address of this emulator",
+                "https://127.0.0.1:41701/us-east-1_abc",
+                false,
+                false,
+            ),
+            ("a value that is no host at all", "not a host", false, false),
+            ("nothing at all", "", false, false),
+        ];
+        for (case, value, is_address, is_issuer) in rows {
+            let address = names_an_emulator_address(value);
+            assert_eq!(
+                address, *is_address,
+                "case {case:?}: expected names_an_emulator_address == {is_address}, got \
+                 {address} for {value:?}"
+            );
+            let issuer = issuer_at_an_emulator_address(value);
+            assert_eq!(
+                issuer, *is_issuer,
+                "case {case:?}: expected issuer_at_an_emulator_address == {is_issuer}, got \
+                 {issuer} for {value:?}"
             );
         }
     }
