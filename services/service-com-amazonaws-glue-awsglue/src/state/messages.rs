@@ -3720,18 +3720,27 @@ pub fn ml_transform_not_ready_to_evaluate(transform_id: &str) -> String {
 }
 
 /// The label file path a label task run names (`StartImportLabelsTaskRun$InputS3Path`,
-/// `StartExportLabelsTaskRun$OutputS3Path`) when it is no Amazon S3 path at all: the
-/// labels travel in an object, so a value naming no bucket names nowhere to read them from
-/// or write them to.
+/// `StartExportLabelsTaskRun$OutputS3Path`) when it names no object store location the
+/// labels can travel through: the labels travel in an object, so a value naming no bucket
+/// names nowhere to read them from or write them to.
 ///
-/// RECORDED template: the fixed text is the SDK's own reading of such a value — a URI it
-/// could not take a host out of — and the variable part is the path the request filled the
-/// member in with, stated at the end. The member the value arrived in is not named, because
-/// what answers is the reading of the URI rather than a validation of that member. WHERE the
-/// object store could not serve an otherwise well-formed path is a condition on the RUN,
-/// reported as the status that run comes to rest in rather than as a refusal of the start.
+/// RECORDED template: the fixed text is the SDK's own reading of such a value, and the
+/// variable part is the path the request filled the member in with, stated at the end. Which
+/// fixed text answers is which PART of the location the reading of the URI could not take out
+/// of the value: under the `s3` scheme the bucket IS the URI's authority, so a value carrying
+/// that scheme and no authority is a URI with no bucket
+/// ([`super::s3_uri_without_bucket`]), while any other value the labels cannot travel through
+/// left the reading no authority to take a host out of. The member the value arrived
+/// in is not named by either, because what answers is the reading of the URI rather than a
+/// validation of that member. WHERE the object store could not serve an otherwise well-formed
+/// path is a condition on the RUN, reported as the status that run comes to rest in rather
+/// than as a refusal of the start.
 pub fn invalid_label_file_path(path: &str) -> String {
-    format!("Invalid S3 URI: no hostname: {path}")
+    if super::s3_uri_without_bucket(path) {
+        format!("Invalid S3 URI: no bucket: {path}")
+    } else {
+        format!("Invalid S3 URI: no hostname: {path}")
+    }
 }
 
 /// `CancelMLTaskRun` against a task run whose task the service is no longer working
