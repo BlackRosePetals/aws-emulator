@@ -52,3 +52,22 @@ Cause 3: 'AssertionError: the scaled-in instance was neither retained nor remove
 2. Cause 1: create a Lambda function that calls CompleteLifecycleAction(CONTINUE) from the event it receives, grant the Auto Scaling service-linked role lambda:InvokeFunction, PutLifecycleHook for autoscaling:EC2_INSTANCE_LAUNCHING with that function as NotificationTargetARN (HeartbeatTimeout 3600, DefaultResult ABANDON), then SetDesiredCapacity 1 and poll DescribeAutoScalingGroups for InService.
 3. Cause 2: same shape but with HeartbeatTimeout 30, DefaultResult CONTINUE and a function that only logs the event; poll for InService after the heartbeat expires.
 4. Cause 3: create a group with InstanceLifecyclePolicy RetentionTriggers.TerminateHookAbandon='retain', add an autoscaling:EC2_INSTANCE_TERMINATING hook whose Lambda target answers ABANDON, SetDesiredCapacity 0, then poll for Terminating:Retained and call CompleteLifecycleAction on the retained instance.
+
+## Resolution
+
+Causes 1 and 3 are FIXED: a running Lambda handler can now reach Amazon EC2 Auto Scaling through
+the SDK its runtime supplies, so the function a hook names completes the action it was handed —
+the launch carries on into service, and the termination it abandons is retained under the group's
+retention trigger. Both of those recorded checks pass again.
+
+Cause 2 is NOT reproducible on this code base and is therefore not claimed fixed. The rule it
+states — a hook whose heartbeat runs out applies its own DefaultResult, with no caller at all — is
+implemented and is now pinned by a test of the owning crate
+(`tests/all/a_hook_times_out_to_its_default_result.rs`), which drives the shortest heartbeat the
+range publishes on the service's own clock and asserts both default results. The recorded check was
+re-run against a hook with a function target that only logs, against one with no target, with
+Amazon EC2 mounted and the launch template created over its wire, for a group placed by zone and by
+subnet, for a hook carried by the group's own specification list, for a hook that caught an
+in-flight launch, for the replacement a termination makes, and on the whole assembled emulator:
+every one reached InService about thirty seconds after the hold, so what that check still diverges
+on could not be located in this emulator's code.

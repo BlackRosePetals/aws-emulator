@@ -252,6 +252,9 @@ fn client_name(token: &str) -> String {
         ("kms", "KMS"),
         ("iam", "IAM"),
         ("ec2", "EC2"),
+        // The SDK publishes Amazon EC2 Auto Scaling as `@aws-sdk/client-auto-scaling`, whose
+        // client is `AutoScalingClient`.
+        ("auto-scaling", "AutoScaling"),
         ("ecs", "ECS"),
         ("ecr", "ECR"),
         ("eks", "EKS"),
