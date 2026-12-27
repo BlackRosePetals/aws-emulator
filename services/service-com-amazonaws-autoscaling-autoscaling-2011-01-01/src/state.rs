@@ -444,6 +444,13 @@ pub use refresh_members::{
     members_to_replace, MemberBehavior, MemberDisposition, WaitedCondition, MEMBER_CONDITION_WAIT,
 };
 
+/// The WARM POOL half of an instance refresh: the instances of a group's warm pool the
+/// refresh replaces once it has replaced the group's own, and the progress it reports over
+/// them.
+pub mod warm_pool_refresh;
+
+pub use warm_pool_refresh::warm_pool_members_to_replace;
+
 /// The scaling policies a CloudWatch ALARM drives: the notifications this service receives
 /// from the alarms whose actions name its policies, and what receiving one performs.
 pub mod alarm_driven_policies;
@@ -1914,6 +1921,16 @@ pub struct StoredInstanceRefresh {
     pub percentage_complete: i32,
     /// `InstancesToUpdate`.
     pub instances_to_update: i32,
+    /// The WARM POOL this refresh also replaces the instances of, for a group that had one
+    /// when the refresh started: what it set out to replace there, what it has left, and the
+    /// progress it has made — the three the warm pool's own half of `ProgressDetails` reports
+    /// ([`warm_pool_refresh`]).
+    ///
+    /// `None` for a refresh of a group with no warm pool, which has no second pool to replace
+    /// and reports no `ProgressDetails` at all: "reports progress on replacing instances in an
+    /// Auto Scaling group THAT HAS A WARM POOL"
+    /// (`smithy_query(query="shape",shape="InstanceRefreshProgressDetails")`).
+    pub warm_pool: Option<WarmPoolRefreshProgress>,
     /// The rollback of this refresh, once one has been asked for: `RollbackDetails`.
     pub rollback: Option<StoredRollback>,
     /// The replacement it is part way through, and the phase that replacement has reached:
@@ -1924,6 +1941,28 @@ pub struct StoredInstanceRefresh {
     /// one, or the refresh's own completion — comes due;
     /// `None` once it has reached a terminal status.
     pub next_step_due: Option<SystemTime>,
+}
+
+/// The WARM POOL half of one instance refresh: the instances of the group's warm pool it set
+/// out to replace, the ones it has left, and the progress it has made over them.
+///
+/// Held beside the group's own instances rather than mixed in with them, because the two are
+/// reported apart — "this includes separate details for instances in the warm pool and
+/// instances in the Auto Scaling group (the live pool)"
+/// (`smithy_query(query="shape",shape="InstanceRefreshProgressDetails")`) — and replaced
+/// apart: the warm pool's instances are replaced only once the group's own are done
+/// ([`warm_pool_refresh`]).
+#[derive(Debug, Clone)]
+pub struct WarmPoolRefreshProgress {
+    /// How many instances of the pool the refresh set out to replace, which is what its
+    /// percentage complete is a percentage OF.
+    pub instances_at_start: i32,
+    /// The instances of the pool it has still to replace, in the order it replaces them.
+    pub pending_instance_ids: Vec<String>,
+    /// `InstanceRefreshWarmPoolProgress$PercentageComplete`.
+    pub percentage_complete: i32,
+    /// `InstanceRefreshWarmPoolProgress$InstancesToUpdate`.
+    pub instances_to_update: i32,
 }
 
 /// The rollback of an instance refresh — the `RollbackDetails` a refresh reports once
