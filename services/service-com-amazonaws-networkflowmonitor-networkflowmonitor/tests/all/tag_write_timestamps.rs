@@ -183,6 +183,13 @@ async fn a_tag_write_moves_modified_at_exactly_when_it_changed_the_tag_set() {
             let before = before_read.instant("modifiedAt");
             let untouched = other_members(&before_read);
 
+            // The instant a record reports moves at the resolution this service reports one
+            // — the millisecond — so a write whose move has to be observable lands after
+            // the clock has passed the stamp it is compared against, looked for through the
+            // emulator rather than waited out.
+            if step.changes_record {
+                emulator.await_clock_past(before, case).await;
+            }
             let answer = match &step.call {
                 Call::Tag(tags) => emulator.tag_resource(resource.arn(), tags).await,
                 Call::Untag(keys) => emulator.untag_resource(resource.arn(), keys).await,

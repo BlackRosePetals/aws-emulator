@@ -223,7 +223,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 } else {
                     "INCOMPLETE"
                 },
-                Some(::aws_smithy_types::DateTime::from(active_at)),
+                Some(crate::state::reported_instant(active_at)),
             ),
         };
 

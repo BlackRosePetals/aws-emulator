@@ -1984,6 +1984,12 @@ async fn updating_a_performance_monitor_edits_its_targets_as_a_set() {
     ];
 
     for row in rows {
+        // A change is told from a no-op by the instant the record reports, which this
+        // service reports to the millisecond, so the clock has to have moved on before the
+        // change lands — looked for through the emulator rather than waited out.
+        if row.changed {
+            emulator.await_clock_past(modified_at, row.case).await;
+        }
         let updated = emulator.update_performance_monitor(name, row.body).await;
         assert_eq!(
             updated.status, 200,

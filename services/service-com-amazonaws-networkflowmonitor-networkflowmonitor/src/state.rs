@@ -765,6 +765,33 @@ pub fn tags_as_map(tags: &BTreeMap<String, String>) -> HashMap<String, String> {
         .collect()
 }
 
+/// A stored instant as a response of this service carries it: a `timestamp` whose
+/// value this wire reports as the protocol's own number of seconds since the epoch,
+/// at the MILLISECOND resolution this service keeps its records at.
+///
+/// Every instant this service reports targets its own `Iso8601Timestamp`
+/// (`smithy_query(query="shape",shape="Iso8601Timestamp")`), a bare `timestamp`
+/// carrying no `@timestampFormat`, and no member reporting one overrides it — so the
+/// FORM is whatever `restJson1` writes a format-less timestamp as, which is that
+/// number rather than a date-time string. What this function settles is the
+/// RESOLUTION of the value: a record of this service names its instants to the
+/// millisecond, so a reading the host clock handed back at a finer resolution is
+/// truncated to whole milliseconds and the number carries at most three fractional
+/// digits.
+///
+/// One home for the rule, called by every handler that reports an instant, so a
+/// create, a read and an update of one record all report that record's instants the
+/// same way.
+pub fn reported_instant(at: SystemTime) -> ::aws_smithy_types::DateTime {
+    let at = ::aws_smithy_types::DateTime::from(at);
+    match at.to_millis() {
+        Ok(millis) => ::aws_smithy_types::DateTime::from_millis(millis),
+        // An instant outside the range that conversion can express keeps the reading
+        // it came with: this truncates an instant, it never substitutes another one.
+        Err(_) => at,
+    }
+}
+
 /// The account id a `TargetId` union carries. `accountId` is its only member
 /// today ("currently, a target is always an Amazon Web Services account"), so an
 /// id that is not one compares equal to nothing.
