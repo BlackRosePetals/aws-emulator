@@ -121,6 +121,20 @@ pub struct ManagedRuleGroupDescriptor {
     /// inspected, so their namespace is WAF's (`awswaf:managed:token:…`) and not this
     /// group's. A group that publishes none carries an empty list.
     pub token_labels: &'static [&'static str],
+    /// Whether this group's vendor publishes, for EVERY rule the group runs, a label
+    /// whose text is that rule's own [`PublishedManagedRule::name`] — beside the labels
+    /// the group's detections add ([`PublishedManagedRule::published_label`]).
+    ///
+    /// Reference data the VENDOR publishes per group, like [`Self::label_slug`], and not
+    /// a property of a rule's name: a publisher that states ONE label text per rule
+    /// states it on the rule, and this flag stays `false` for that group, so nothing
+    /// derives a label from a rule's name where no publisher publishes one (a text that
+    /// differs from the rule's name even in case is a different label). The Bot Control
+    /// group publishes both surfaces at once — a label per rule, named after the rule, and
+    /// the bot labels its own detection adds, which its rules act on — so a client reading
+    /// the describe to learn which keys a `LabelMatchStatement` may use is given one key
+    /// for every rule the same answer lists.
+    pub publishes_rule_named_labels: bool,
 }
 
 impl ManagedRuleGroupDescriptor {
@@ -164,6 +178,16 @@ impl ManagedRuleGroupDescriptor {
         Self {
             versions,
             expired_versions,
+            ..self
+        }
+    }
+
+    /// This entry as a group whose vendor publishes a label named after each of the rules
+    /// it runs, beside the labels its detections add
+    /// ([`Self::publishes_rule_named_labels`]).
+    pub(super) const fn publishing_rule_named_labels(self) -> Self {
+        Self {
+            publishes_rule_named_labels: true,
             ..self
         }
     }
@@ -305,8 +329,13 @@ impl ManagedRuleGroupDescriptor {
     /// [`PublishedManagedRule::published_label`]).
     pub fn available_labels(&self) -> Vec<LabelSummary> {
         owned_label_summaries(
-            self.qualified(self.rules.iter().filter_map(|rule| rule.label()))
-                .chain(self.token_labels.iter().map(|label| (*label).to_string())),
+            self.qualified(
+                self.rules
+                    .iter()
+                    .filter_map(|rule| rule.label())
+                    .chain(self.rule_named_labels()),
+            )
+            .chain(self.token_labels.iter().map(|label| (*label).to_string())),
         )
     }
 
@@ -325,6 +354,18 @@ impl ManagedRuleGroupDescriptor {
                 .iter()
                 .filter_map(PublishedManagedRule::consumed_label),
         ))
+    }
+
+    /// The labels this group publishes that are named after its own RULES, as each rule
+    /// specifies them: one per rule the group runs where its vendor publishes them
+    /// ([`Self::publishes_rule_named_labels`]), and none where it does not.
+    pub fn rule_named_labels(&self) -> impl Iterator<Item = &'static str> {
+        let published: &'static [PublishedManagedRule] = if self.publishes_rule_named_labels {
+            self.rules
+        } else {
+            &[]
+        };
+        published.iter().map(|rule| rule.name)
     }
 
     /// Each of `labels` under this group's own namespace: the fully qualified text a
@@ -712,7 +753,8 @@ pub const MANAGED_RULE_GROUP_CATALOGUE: &[ManagedRuleGroupDescriptor] = &[
          evasive bots.",
         BOT_CONTROL_RULES,
         CLIENT_TOKEN_LABELS,
-    ),
+    )
+    .publishing_rule_named_labels(),
     advanced(
         "AWSManagedRulesATPRuleSet",
         "atp",
@@ -976,6 +1018,7 @@ pub(super) const fn descriptor(
         expired_versions: RETIRED_INITIAL_VERSION,
         rules,
         token_labels: NO_TOKEN_LABELS,
+        publishes_rule_named_labels: false,
     }
 }
 
@@ -1018,6 +1061,7 @@ pub(super) const fn unversioned(
         expired_versions: RETIRED_INITIAL_VERSION,
         rules,
         token_labels: NO_TOKEN_LABELS,
+        publishes_rule_named_labels: false,
     }
 }
 
@@ -1058,6 +1102,7 @@ pub(super) const fn advanced(
         expired_versions,
         rules,
         token_labels,
+        publishes_rule_named_labels: false,
     }
 }
 
@@ -1362,6 +1407,12 @@ pub(super) const ANONYMOUS_IP_RULES: &[PublishedManagedRule] = &[
 /// This group's rules act on the bot labels its own detection adds — a category rule
 /// on the category it names, a signal rule on the signal it names — so each of those
 /// labels is published in both the group's available and its consumed list.
+///
+/// Beside those, this group's vendor publishes ONE label per rule, named after the rule
+/// itself, which is why its catalogue entry is built
+/// `publishing_rule_named_labels` ([`ManagedRuleGroupDescriptor::publishes_rule_named_labels`]):
+/// the describe publishes a key for every rule the group lists, which is what a client
+/// reads to write a `LabelMatchStatement` against any rule of the group.
 ///
 /// The group runs rules at two protection levels: the COMMON ones above, which every
 /// configuration of the group runs, and the TARGETED ones below, which it runs at
