@@ -4962,3 +4962,9 @@ pub use tag_key_origin::*;
 /// whole, so a handler still reaches each name as `crate::state::…`.
 mod tagged_stage_not_found;
 pub use tagged_stage_not_found::*;
+
+/// WHICH endpoint type a REST API can be moved to from the one it is served at, and the sentence
+/// a move it cannot make is refused with; re-exported whole, so a handler still reaches each name
+/// as `crate::state::…`.
+mod rest_api_endpoint_type_migration;
+pub use rest_api_endpoint_type_migration::*;

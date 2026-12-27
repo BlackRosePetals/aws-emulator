@@ -267,7 +267,8 @@ fn apply_endpoint_patch(entry: &mut RestApiEntry, patch: &Patch) -> Result<(), P
 ///   this service ([`patch_string_set`]).
 ///
 /// Whatever the op, the set the patch leaves behind has to name an endpoint type the API can
-/// reach from the one it is served at: see [`cannot_update_endpoint`].
+/// reach from the one it is served at, which is the configuration's own rule
+/// ([`crate::state::migrates_between_edge_and_private`]).
 fn apply_endpoint_type_patch(
     configuration: &mut EndpointConfiguration,
     patch: &Patch,
@@ -283,53 +284,12 @@ fn apply_endpoint_type_patch(
     // that move — the migration's own `replace`, an `add` of the other type, a `remove` of the
     // one the API is served at — is held to the same rule.
     let now = configuration.types.as_deref().unwrap_or_default();
-    if let Some((from, to)) = migrates_between_edge_and_private(&held, now) {
-        return Err(PatchFailure::BadRequest(cannot_update_endpoint(from, to)));
+    if let Some((from, to)) = crate::state::migrates_between_edge_and_private(&held, now) {
+        return Err(PatchFailure::BadRequest(
+            crate::state::cannot_update_endpoint(from, to),
+        ));
     }
     Ok(())
-}
-
-/// The endpoint types a `types` set going from `held` to `now` would move the API `(from, to)`,
-/// where that move is between the edge-optimized and the private endpoint type; `None` for
-/// every move an API makes.
-///
-/// A set that names none of the endpoint types leaves the API at the one a created API
-/// defaults to ([`crate::state::DEFAULT_ENDPOINT_TYPE`]), which is how a `remove` that empties
-/// the set and an API whose configuration never named a type are read.
-fn migrates_between_edge_and_private<'held>(
-    held: &'held [String],
-    now: &'held [String],
-) -> Option<(&'static str, &'static str)> {
-    let serves = |types: &[String], kind: &str| -> bool {
-        types.iter().any(|held| held == kind)
-            || (kind == crate::state::DEFAULT_ENDPOINT_TYPE
-                && !types
-                    .iter()
-                    .any(|held| ENDPOINT_TYPE_VALUES.contains(&held.as_str())))
-    };
-    let edge = crate::state::EDGE_ENDPOINT_TYPE;
-    let private = crate::state::PRIVATE_ENDPOINT_TYPE;
-    if serves(held, edge) && serves(now, private) {
-        return Some((edge, private));
-    }
-    if serves(held, private) && serves(now, edge) {
-        return Some((private, edge));
-    }
-    None
-}
-
-/// The `BadRequestException` message for a patch that would move an API straight between the
-/// edge-optimized and the private endpoint type.
-///
-/// An API is served at exactly one endpoint type, and those two have no endpoint in common: an
-/// edge-optimized API answers at a CloudFront distribution and a private one only inside the
-/// VPCs whose interface endpoints its `vpcEndpointIds` name, so API Gateway migrates between
-/// them only through the regional endpoint type. The sentence is fixed text about the move,
-/// carrying the endpoint type the API is served at and the one the patch asked for — the two
-/// values of `EndpointConfiguration$types` the move is between, and nothing else of the
-/// request.
-pub fn cannot_update_endpoint(from: &str, to: &str) -> String {
-    format!("Cannot update endpoint from {from} to {to}")
 }
 
 /// The write half of [`apply_endpoint_type_patch`]: the set the patch's own op leaves behind,
