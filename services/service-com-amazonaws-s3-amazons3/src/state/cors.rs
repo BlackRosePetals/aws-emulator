@@ -555,6 +555,7 @@ const CORS_DOCUMENT: DocumentSchema = DocumentSchema {
     required: CORS_DOCUMENT_REQUIRED_ELEMENTS,
     repeatable: CORS_DOCUMENT_REPEATABLE_ELEMENTS,
     numeric: &[],
+    repeats_that_agree: false,
 };
 
 /// Why S3 refuses the cors document `document`, read from the DOCUMENT itself rather than

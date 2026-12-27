@@ -2495,6 +2495,24 @@ impl<E> Scaffolded<E> {
         )
     }
 
+    /// The refusal a METADATA READ answers with when S3 describes no version at that address at
+    /// all: the NOT FOUND status and an empty body, carrying neither a `<Code>` nor a
+    /// `<Message>` for the same reason [`Scaffolded::metadata_read_refusal`] carries none — a
+    /// `HEAD` response has no body to put them in, so the status is the whole of what the answer
+    /// says.
+    ///
+    /// Not an error class either: it travels on the refusal channel through the code that renders
+    /// a refusal with no error document
+    /// ([`crate::service::object_write::ERRORLESS_REFUSAL_CODE`]), with the status every absent
+    /// address of this service answers ([`crate::state::NO_SUCH_KEY_STATUS`]).
+    pub fn absent_metadata_read() -> Self {
+        Self::unmodeled(
+            crate::service::object_write::ERRORLESS_REFUSAL_CODE,
+            crate::state::NO_SUCH_KEY_STATUS,
+            String::new(),
+        )
+    }
+
     /// The refusal a call presenting a customer-provided key answers when that key is not the
     /// one the object or upload it was presented for was stored with
     /// ([`crate::state::checked_against`] and [`crate::state::customer_key_use_refusal`] decide

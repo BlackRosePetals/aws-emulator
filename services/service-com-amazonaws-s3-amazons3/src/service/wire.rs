@@ -3525,7 +3525,7 @@ fn with_date_time_timestamp_headers(
             .or_else(|| {
                 DateTime::from_str(&rendered, aws_smithy_types::date_time::Format::HttpDate).ok()
             });
-        let Some(published) = instant.and_then(as_millisecond_date_time) else {
+        let Some(published) = instant.and_then(as_date_time_header) else {
             continue;
         };
         let _ = response.headers_mut().try_insert(name, published);
@@ -3533,23 +3533,21 @@ fn with_date_time_timestamp_headers(
     response
 }
 
-/// `instant` rendered the way S3 writes one into a `date-time` header: the whole seconds the
-/// library renders, and the three-digit fraction every instant S3 reports carries.
+/// `instant` rendered the way the model's `date-time` format writes one into a HEADER: the
+/// RFC 3339 spelling the `date-time` trait names, at the ONE-SECOND resolution S3 reports such
+/// an instant at — `YYYY-MM-DDTHH:MM:SSZ`, with no fractional-seconds component at all.
 ///
-/// S3 reports an instant at ONE width wherever it appears — the fixed-width
-/// `YYYY-MM-DDTHH:MM:SS.sssZ` its documents carry too — so a header reporting one carries
-/// three fraction digits as well, and a client that reads S3's fixed-width timestamp (or
-/// compares one by shape) rejects any other width. The framework's own renderer drops
-/// trailing zeros from a fraction, which for a whole second leaves no fraction at all.
-///
-/// The fraction here is the MILLISECONDS of the instant itself, because the instant a
-/// retain-until header reports is the one the caller asked the version to be locked to;
-/// anything finer than a millisecond is resolution no S3 answer carries, so it is dropped
-/// rather than rounded. A document reports the instants it carries at that same width with a
-/// zero fraction ([`as_second_resolution_date_time`] says why), and both go out through
-/// [`as_fixed_width_date_time`], so the width has ONE spelling in this module.
-fn as_millisecond_date_time(instant: DateTime) -> Option<String> {
-    as_fixed_width_date_time(instant, instant.subsec_nanos() / NANOS_PER_MILLISECOND)
+/// A header bound to a `date-time` timestamp states the instant in that format and nothing
+/// else, and the instants these headers report are whole seconds: a retention period runs to a
+/// date a caller stated or to one a default retention measured in days or years lands on, and
+/// neither is a sub-second quantity, so anything finer than a second is resolution no answer
+/// carries and is dropped rather than rendered. A DOCUMENT is another matter: S3 writes the
+/// instants its XML carries at a fixed width with a three-digit fraction
+/// ([`as_second_resolution_date_time`]), which is why the two renderings are separate.
+fn as_date_time_header(instant: DateTime) -> Option<String> {
+    DateTime::from_secs(instant.secs())
+        .fmt(aws_smithy_types::date_time::Format::DateTime)
+        .ok()
 }
 
 /// The instant `instant` names with `milliseconds` as its fraction, in the fixed width S3
@@ -3564,10 +3562,6 @@ fn as_fixed_width_date_time(instant: DateTime, milliseconds: u32) -> Option<Stri
         whole_seconds.strip_suffix('Z')?
     ))
 }
-
-/// How many nanoseconds one millisecond is — the finest resolution S3 reports an instant at
-/// (see [`as_millisecond_date_time`]).
-const NANOS_PER_MILLISECOND: u32 = 1_000_000;
 
 /// The header naming the request a response answers: "`x-amz-request-id`: A value created
 /// by Amazon S3 that uniquely identifies the request" (Amazon S3 API Reference, *Common

@@ -73,6 +73,10 @@ const CREATE_BUCKET_DOCUMENT: DocumentSchema = DocumentSchema {
     required: CREATE_BUCKET_DOCUMENT_REQUIRED_ELEMENTS,
     repeatable: CREATE_BUCKET_DOCUMENT_REPEATABLE_ELEMENTS,
     numeric: &[],
+    // Recorded behaviour SERVES a create whose configuration names one of its members twice
+    // over with ONE value: the codec binds that member once and the document says exactly what
+    // one occurrence says. Occurrences stating two different values still do not validate.
+    repeats_that_agree: true,
 };
 
 /// Whether S3 would refuse the create's configuration `document` for its SHAPE: an element the
@@ -108,8 +112,23 @@ pub fn create_bucket_document_is_malformed(document: &[u8]) -> bool {
 /// either name nested deeper is an element the schema does not declare there, which
 /// [`document_fault`] already reports.
 fn create_bucket_configuration_states_two_locations(document: &[u8]) -> bool {
-    let mut constrained = false;
-    let mut placed_in_a_zone = false;
+    create_bucket_configuration_states(document, b"LocationConstraint")
+        && create_bucket_configuration_states(document, b"Location")
+}
+
+/// Whether the create's configuration `document` states `element` among the ROOT's children.
+///
+/// Read over the root's children alone: every member of the container the payload IS arrives
+/// there, and the same name nested deeper is an element the schema does not declare in that
+/// position, which [`document_fault`] already reports.
+///
+/// `pub`: a create whose `LocationConstraint` names a Region the model publishes no value for has
+/// that value WITHHELD from the codec, and the stand-in document the codec is handed carries none
+/// of the container's members (`crate::service::wire`), so the parsed input cannot say which
+/// members the caller spelled — the bytes are the only place they still exist.
+#[must_use]
+pub fn create_bucket_configuration_states(document: &[u8], element: &[u8]) -> bool {
+    let mut stated = false;
     let mut reader = ::quick_xml::Reader::from_reader(document);
     let mut depth = 0usize;
     loop {
@@ -120,15 +139,11 @@ fn create_bucket_configuration_states_two_locations(document: &[u8]) -> bool {
                 depth = depth.saturating_sub(1);
                 continue;
             }
-            Ok(::quick_xml::events::Event::Eof) | Err(_) => return constrained && placed_in_a_zone,
+            Ok(::quick_xml::events::Event::Eof) | Err(_) => return stated,
             Ok(_) => continue,
         };
-        if depth == 1 {
-            match name.as_slice() {
-                b"LocationConstraint" => constrained = true,
-                b"Location" => placed_in_a_zone = true,
-                _ => {}
-            }
+        if depth == 1 && name.as_slice() == element {
+            stated = true;
         }
         if descends {
             depth += 1;

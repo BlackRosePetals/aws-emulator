@@ -1072,6 +1072,7 @@ const WEBSITE_DOCUMENT: DocumentSchema = DocumentSchema {
     required: WEBSITE_DOCUMENT_REQUIRED_ELEMENTS,
     repeatable: WEBSITE_DOCUMENT_REPEATABLE_ELEMENTS,
     numeric: WEBSITE_DOCUMENT_NUMERIC_ELEMENTS,
+    repeats_that_agree: false,
 };
 
 /// The elements of [`WEBSITE_DOCUMENT_SCHEMA`] the published schema types as a NUMBER: the two

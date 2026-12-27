@@ -1249,7 +1249,7 @@ fn directory_placement(
     // ([`invalid_request`]). Judged after the redundancy, which is the member a request that
     // named no redundancy at all got wrong: the location type is what implied it.
     if location_type != zone_kind {
-        return Err(invalid_request());
+        return Err(invalid_location_type());
     }
 
     Ok(Some(crate::state::DirectoryBucketPlacement {
@@ -1310,21 +1310,18 @@ enum ConfiguredBucketKind {
     Directory,
 }
 
-/// The kind of bucket `configuration` states, by [`ConfiguredBucketKind`]'s reading.
+/// The kind of bucket a create's configuration states, by [`ConfiguredBucketKind`]'s reading:
+/// whether the document places the bucket in a ZONE, whether it states what KIND of bucket it is,
+/// and whether it names the REGION a bucket is created in.
 ///
-/// A `LocationConstraint` whose value the model's own enum does not publish was withheld from
-/// the codec, so the Region the document names is stated whether or not it reached the member
-/// (`rejected_constraint` carries the text the request spelled): the document says the same
-/// thing either way.
-fn configured_bucket_kind(
-    configuration: Option<&CreateBucketConfiguration>,
-    rejected_constraint: Option<&str>,
-) -> ConfiguredBucketKind {
-    let places_in_a_zone = configuration.is_some_and(|configuration| configuration.location.is_some());
-    let states_a_kind = configuration.is_some_and(|configuration| configuration.bucket.is_some());
-    let names_a_region = rejected_constraint.is_some()
-        || configuration.is_some_and(|configuration| configuration.location_constraint.is_some());
-    match (places_in_a_zone, states_a_kind, names_a_region) {
+/// The three are read off the document's own elements ([`configuration_members_stated`]) rather
+/// than off the parsed input, because a `LocationConstraint` whose value the model's own enum
+/// does not publish is withheld from the codec, which is handed a container with NONE of its
+/// members in it (`crate::service::wire`) — so a reading taken from the parsed input would say a
+/// document states no placement whenever the Region it names is one the enum omits, and the kind
+/// a configuration states would depend on which Regions that enum happens to publish.
+fn configured_bucket_kind(stated: ConfigurationMembers) -> ConfiguredBucketKind {
+    match (stated.a_zone, stated.a_kind, stated.a_region) {
         (false, false, false) => ConfiguredBucketKind::Unstated,
         // A `Bucket` beside a `LocationConstraint` and no `Location` at all places the bucket
         // nowhere and names the REGION a bucket is created in, so what it asks for is the
@@ -1335,6 +1332,42 @@ fn configured_bucket_kind(
         (false, true, true) => ConfiguredBucketKind::GeneralPurpose,
         (false, false, true) => ConfiguredBucketKind::GeneralPurpose,
         _ => ConfiguredBucketKind::Directory,
+    }
+}
+
+/// Which of a `CreateBucketConfiguration`'s placement members a create STATED.
+#[derive(Debug, Clone, Copy)]
+struct ConfigurationMembers {
+    /// Whether it states the `Location` that places the bucket in a zone.
+    a_zone: bool,
+    /// Whether it states the `Bucket` container that says what kind of bucket it is.
+    a_kind: bool,
+    /// Whether it names the Region a bucket is created in, in a `LocationConstraint`.
+    a_region: bool,
+}
+
+/// The members the create's configuration states, read off the BYTES the request carried and off
+/// the parsed input together: an element the document spelled counts whether or not the codec
+/// kept it (see [`configured_bucket_kind`]).
+fn configuration_members_stated(
+    configuration: Option<&CreateBucketConfiguration>,
+    rejected_constraint: Option<&str>,
+) -> ConfigurationMembers {
+    let document = crate::service::wire::request_document();
+    let spelled = |element: &[u8]| {
+        document.as_deref().is_some_and(|document| {
+            crate::state::create_bucket_configuration_states(document, element)
+        })
+    };
+    ConfigurationMembers {
+        a_zone: configuration.is_some_and(|configuration| configuration.location.is_some())
+            || spelled(b"Location"),
+        a_kind: configuration.is_some_and(|configuration| configuration.bucket.is_some())
+            || spelled(b"Bucket"),
+        a_region: rejected_constraint.is_some()
+            || configuration
+                .is_some_and(|configuration| configuration.location_constraint.is_some())
+            || spelled(b"LocationConstraint"),
     }
 }
 
@@ -1359,9 +1392,44 @@ fn mismatched_configuration_kind(
         true => ConfiguredBucketKind::Directory,
         false => ConfiguredBucketKind::GeneralPurpose,
     };
-    let stated_kind = configured_bucket_kind(configuration, rejected_constraint);
-    (stated_kind != ConfiguredBucketKind::Unstated && stated_kind != named_kind)
-        .then(malformed_configuration_document)
+    let stated = configuration_members_stated(configuration, rejected_constraint);
+    let stated_kind = configured_bucket_kind(stated);
+    if stated_kind == ConfiguredBucketKind::Unstated || stated_kind == named_kind {
+        return None;
+    }
+    // Under a DIRECTORY bucket's name, a configuration that names the REGION a bucket is created
+    // in while carrying the `Bucket` container that says what KIND of bucket is being created is
+    // refused for that container's `Type`: `BucketType` publishes the one value `Directory`
+    // (`smithy_query(query="shape",shape="BucketType")`), which is not a kind a create placing
+    // its bucket in a Region can make, so S3 answers about that value rather than about the
+    // document's shape ([`invalid_bucket_type`], recorded behaviour). A document that states the
+    // Region and carries no such container says nothing about the kind, so it is the DOCUMENT
+    // that does not validate; one that places the bucket in a ZONE beside the Region states the
+    // DIRECTORY kind by that very `Location` and so never reaches here at all — what it states
+    // is two placements for one bucket, which the document walk judges
+    // (`crate::state::create_bucket_document_is_malformed`).
+    if stated_kind == ConfiguredBucketKind::GeneralPurpose && stated.a_kind {
+        return Some(invalid_bucket_type());
+    }
+    Some(malformed_configuration_document())
+}
+
+/// The refusal S3 answers a create whose `CreateBucketConfiguration$Bucket` states a kind of
+/// bucket that create cannot make: `InvalidRequest` (400) with the sentence that names the
+/// member at fault — the `Bucket` configuration's `Type`.
+///
+/// Recorded behaviour, worded the way the sibling members' refusals are
+/// ([`invalid_location_name`], [`invalid_data_redundancy`] and [`invalid_location_type`]): fixed
+/// text naming the member, with neither the value sent nor the kind the request asked for in it.
+/// `CreateBucket` models only the two name-in-use errors
+/// (`smithy_query(query="operation",operation="CreateBucket")`), so the refusal goes out through
+/// the unmodelled channel.
+fn invalid_bucket_type() -> CreateBucketError {
+    crate::scaffolded::Scaffolded::unmodeled(
+        crate::state::INVALID_REQUEST_CODE,
+        crate::state::INVALID_REQUEST_STATUS,
+        "Invalid Bucket Type value for Bucket configuration.",
+    )
 }
 
 /// The refusal S3 answers a create that asks for a DIRECTORY bucket and states no `Location`
@@ -1451,6 +1519,26 @@ fn invalid_data_redundancy() -> CreateBucketError {
         crate::state::INVALID_REQUEST_CODE,
         crate::state::INVALID_REQUEST_STATUS,
         "Invalid Data Redundancy value for Bucket configuration.",
+    )
+}
+
+/// The refusal S3 answers a create whose `CreateBucketConfiguration$Location` states a location
+/// TYPE the zone it names is not of: `InvalidRequest` (400) with the sentence that names the
+/// member at fault — the `Location` configuration's `Type`.
+///
+/// "The location type is Availability Zone or Local Zone" (`LocationInfo`) is a statement about
+/// the very zone that `Name` names, and a zone id states which kind of zone it is
+/// ([`crate::state::zone_id_kind`]), so a type naming the other kind describes a placement in no
+/// zone at all. Recorded behaviour words it the way the sibling members' refusals are worded
+/// ([`invalid_location_name`] and [`invalid_data_redundancy`]): fixed text naming the member,
+/// with neither the value sent nor the kind the zone is in it. `CreateBucket` models only the two
+/// name-in-use errors (`smithy_query(query="operation",operation="CreateBucket")`), so the
+/// refusal goes out through the unmodelled channel.
+fn invalid_location_type() -> CreateBucketError {
+    crate::scaffolded::Scaffolded::unmodeled(
+        crate::state::INVALID_REQUEST_CODE,
+        crate::state::INVALID_REQUEST_STATUS,
+        "Invalid Type value for Location configuration.",
     )
 }
 

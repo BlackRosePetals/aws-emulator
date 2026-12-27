@@ -164,6 +164,7 @@ const NOTIFICATION_DOCUMENT: DocumentSchema = DocumentSchema {
     required: NOTIFICATION_DOCUMENT_REQUIRED_ELEMENTS,
     repeatable: NOTIFICATION_DOCUMENT_REPEATABLE_ELEMENTS,
     numeric: &[],
+    repeats_that_agree: false,
 };
 
 /// What S3 refuses the notification document `document` for, read from the DOCUMENT rather
