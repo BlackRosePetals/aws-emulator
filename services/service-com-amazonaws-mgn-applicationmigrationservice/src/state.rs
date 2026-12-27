@@ -85,6 +85,19 @@ pub use network_migration_source_export::*;
 mod target_network_cidrs;
 pub use target_network_cidrs::*;
 
+/// The IMPORT FILE ENRICHMENT concern: the job `StartImportFileEnrichment` records and
+/// `ListImportFileEnrichments` reports. Re-exported like every other part of this state.
+mod import_file_enrichments;
+pub use import_file_enrichments::*;
+
+/// The NETWORK IMPORT FILE an enrichment reads and the ENRICHED file it writes, as a module
+/// of its own: a handler reaches it through `crate::state::import_file_enrichment_sheet`.
+pub mod import_file_enrichment_sheet;
+
+/// The SUBNETS an enrichment places a private address in, resolved against Amazon EC2 — the
+/// service that owns them. Re-exported like every other part of this state.
+pub mod ec2_subnets;
+
 /// The CONNECTOR concern: the connectors `CreateConnector` mints and `ListConnectors`
 /// reports. Re-exported like every other part of this state.
 mod connectors;
@@ -579,6 +592,11 @@ pub struct ComAmazonawsMgnApplicationmigrationserviceState {
     /// The `exportID`s in the order the exports were started, so `ListExports` pages in a
     /// stable order and a `nextToken` resumes where the previous page stopped.
     pub export_order: Vec<String>,
+    /// Every import file enrichment job, by `jobID`.
+    pub import_file_enrichments: HashMap<String, ImportFileEnrichmentRecord>,
+    /// The `jobID`s in the order the jobs were started, so `ListImportFileEnrichments` pages
+    /// in a stable order and a `nextToken` resumes where the previous page stopped.
+    pub import_file_enrichment_order: Vec<String>,
 }
 
 impl ComAmazonawsMgnApplicationmigrationserviceState {
