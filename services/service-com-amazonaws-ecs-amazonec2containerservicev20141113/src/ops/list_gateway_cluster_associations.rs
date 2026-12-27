@@ -5,12 +5,11 @@
 //! request asks and paginated. A `gateway` filter naming a gateway this account resolves
 //! none of is refused, as it is everywhere else on this surface, rather than reported as a
 //! gateway holding no associations. A `status` filter names the SET of statuses to report, and
-//! what it SELECTS is read off `GatewayClusterAssociationStatus`: an entry outside that enum
-//! names no status an association is ever in, so it selects none of them and is dropped wherever
-//! the filter still names a status an association can be in — that listing is served, reporting
-//! what the statuses it does name select — while a filter naming no status of that enum at all
-//! leaves this listing nothing to filter by and is refused `ClientException` (400) `Invalid
-//! status filter value: <the first entry it could not read as a status>`.
+//! each VALUE it names is held to `GatewayClusterAssociationStatus`: an entry outside that enum
+//! names no status an association is ever in, so the filter states a set this listing cannot
+//! read and is refused `ClientException` (400) `Invalid status filter value: <the first entry it
+//! could not read as a status>` — whatever else the filter carries, a published status beside it
+//! included.
 //!
 //! ## Shape of an operation
 //!
@@ -173,11 +172,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The association status to filter the results by": a FILTER names the SET of statuses
         // to report, so how MANY entries name them does not matter and neither does a status named
         // twice — a filter naming only statuses no association is in selects nothing and is served
-        // as the empty listing it is. What a value SELECTS is held to the statuses an association
-        // is ever in: one outside that enum selects none of them, and is dropped where the filter
-        // still names a status an association can be in — while a filter that names no such status
-        // at all leaves this listing nothing to filter by, which this surface answers as the
-        // client action it is, naming the first value it could not read as a status
+        // as the empty listing it is. Each VALUE is held to the statuses an association is ever
+        // in: an entry outside that enum names none of them, so the filter states a set this
+        // listing cannot read and is answered as the client action it is, naming the first value
+        // it could not read as a status — whatever else the filter carries
         // ([`crate::state::gateway_status_filter_violation`], the one reading every listing of
         // this surface holds its own filter to).
         let filtered_statuses = input.status.as_deref();

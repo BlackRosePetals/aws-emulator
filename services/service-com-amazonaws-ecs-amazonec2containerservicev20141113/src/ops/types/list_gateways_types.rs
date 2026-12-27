@@ -14,10 +14,9 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-ecs-amazonec2containers
 // `skip_validation = ["status"]`: `status` is a FILTER naming the statuses to report, so the
 // set two entries name is the set one of them names — Amazon ECS serves a request that repeats
 // a status or carries more entries than the modelled list's maximum, which the boundary cannot
-// express. What the VALUES select is still read off the member's own enum, by the handler that
-// reads the filter (`crate::state::gateway_status_filter_violation`): a value outside it selects
-// nothing, and a filter that names no status of the enum at all earns this surface's own
-// sentence.
+// express. Each VALUE is still held to the member's own enum, by the handler that reads the
+// filter (`crate::state::gateway_status_filter_violation`): an entry outside it names no status
+// a gateway is ever in and earns this surface's own sentence.
 #[smithy_macros::smithy(
     shape = "com.amazonaws.ecs#ListGatewaysRequest",
     skip_validation = ["status"]

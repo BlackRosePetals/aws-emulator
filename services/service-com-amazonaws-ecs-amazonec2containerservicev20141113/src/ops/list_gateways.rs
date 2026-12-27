@@ -164,11 +164,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The gateway statuses to filter the results by": a FILTER names the statuses to
         // report, so how MANY entries name them does not matter and neither does a status named
         // twice — the dispatch boundary leaves the member to this reading
-        // ([`crate::ops::types::ListGatewaysInput`]). What it SELECTS is held to the statuses a
-        // gateway is ever in: a value that is no `GatewayStatus` selects none of them, and a
-        // filter that names no such status at all leaves this listing nothing to filter by — the
-        // client action the gateway surface answers for
-        // ([`crate::state::gateway_status_filter_violation`]).
+        // ([`crate::ops::types::ListGatewaysInput`]). Each VALUE is held to the statuses a
+        // gateway is ever in: an entry that is no `GatewayStatus` names a status this listing
+        // cannot filter by, whatever else the filter carries, and is answered as the client
+        // action it is ([`crate::state::gateway_status_filter_violation`]).
         let filtered_statuses = input.status.as_deref();
         if let Some(value) = filtered_statuses.and_then(|statuses| {
             crate::state::gateway_status_filter_violation(statuses, GATEWAY_STATUS_VALUES)

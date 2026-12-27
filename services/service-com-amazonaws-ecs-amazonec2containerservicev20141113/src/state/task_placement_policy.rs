@@ -66,10 +66,6 @@ pub const MAX_PLACEMENT_CONSTRAINTS: usize = 10;
 /// `RunTask$placementStrategy` states the same maximum for one run.
 pub const MAX_PLACEMENT_STRATEGIES: usize = 5;
 
-/// The noun the STRATEGY list is refused by ([`at_most_items_message`], which is the one
-/// sentence this API bounds a caller-sized list with).
-const PLACEMENT_STRATEGY_ENTRIES: &str = "placement strategy rules";
-
 /// `InvalidParameterException$message` for more placement CONSTRAINTS than one placement may be
 /// held to: Amazon ECS states the maximum itself and nothing of the list the request sent — the
 /// caller counts its own entries against the number the sentence names.
@@ -80,6 +76,20 @@ const PLACEMENT_STRATEGY_ENTRIES: &str = "placement strategy rules";
 /// words.
 pub fn maximum_constraints_message(max: usize) -> String {
     format!("Maximum number of constraints is {max}.")
+}
+
+/// `InvalidParameterException$message` for more placement STRATEGY rules than one placement may
+/// state.
+///
+/// The maximum a placement policy member may state is a QUOTA Amazon ECS publishes rather than a
+/// modelled list length, and it states each of them in its own sentence, naming the kind of rule
+/// and the number — the strategy rules here, the constraints in
+/// [`maximum_constraints_message`] — with nothing of the list the request sent, so a caller
+/// counts its own entries against the number the sentence names. The generic list-length
+/// sentence this API bounds a caller-sized list with ([`at_most_items_message`]) is for the
+/// members whose bound the model itself declares.
+pub fn maximum_strategies_message(max: usize) -> String {
+    format!("Maximum number of strategies is {max}.")
 }
 
 /// The refusal a placement earns when the two members that say WHERE it may go state more
@@ -99,10 +109,7 @@ pub fn placement_policy_bound_violation(
         return Some(maximum_constraints_message(MAX_PLACEMENT_CONSTRAINTS));
     }
     if strategies.is_some_and(|stated| stated.len() > MAX_PLACEMENT_STRATEGIES) {
-        return Some(at_most_items_message(
-            PLACEMENT_STRATEGY_ENTRIES,
-            MAX_PLACEMENT_STRATEGIES,
-        ));
+        return Some(maximum_strategies_message(MAX_PLACEMENT_STRATEGIES));
     }
     None
 }

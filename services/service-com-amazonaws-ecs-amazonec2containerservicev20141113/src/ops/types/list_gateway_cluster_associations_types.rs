@@ -14,10 +14,10 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-ecs-amazonec2containers
 // `skip_validation = ["status"]`, for the reason the sibling gateway listings carry it
 // (`ListGatewaysInput` in `list_gateways_types`): the member is a FILTER naming the statuses to
 // report, so repeating one or naming more of them than the modelled list's maximum selects the
-// same associations, and Amazon ECS serves such a request. What the VALUES select is still read
-// off the member's own enum, by the handler that reads the filter
-// (`crate::state::gateway_status_filter_violation`): a value outside it selects nothing, and a
-// filter that names no status of the enum at all earns this surface's own sentence.
+// same associations, and Amazon ECS serves such a request. Each VALUE is still held to the
+// member's own enum by the handler that reads the filter
+// (`crate::state::gateway_status_filter_violation`): an entry outside it names no status an
+// association is ever in and earns this surface's own sentence.
 #[smithy_macros::smithy(
     shape = "com.amazonaws.ecs#ListGatewayClusterAssociationsRequest",
     skip_validation = ["status"]

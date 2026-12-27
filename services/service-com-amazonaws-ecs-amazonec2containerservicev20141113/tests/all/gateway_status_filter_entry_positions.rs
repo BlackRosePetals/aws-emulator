@@ -7,13 +7,12 @@
 //! (`smithy_query(query="operation",operation="ListGateways,ListGatewayRoutes,\
 //! ListGatewayClusterAssociations")`):
 //!
-//! > **A `status` filter names the set of statuses to report, and what it SELECTS is read off
+//! > **A `status` filter names the set of statuses to report, and each VALUE it names is held to
 //! > the listing's own enum.** An entry that is no member of it names no status the resource is
-//! > ever in, so it selects none of them and is dropped wherever the filter still names a status
-//! > the resource can be in — that filter is served, and reports what the statuses it does name
-//! > select. A filter that names NO status of that enum at all leaves the listing nothing to
-//! > filter by, and is refused with `ClientException` (HTTP 400) and `Invalid status filter
-//! > value: <the first entry it could not read as one>`.
+//! > ever in, so the filter states a set the listing cannot read and is refused with
+//! > `ClientException` (HTTP 400) and `Invalid status filter value: <the first entry it could not
+//! > read as one>` — wherever that entry sits and whatever else the filter carries, a published
+//! > status of the resource beside it included.
 //!
 //! The rows differ along what the rule generalises over: WHICH listing is filtered, WHERE the
 //! entry outside the enum sits (alone, ahead of the other entries, after them, between two of
@@ -155,14 +154,14 @@ async fn a_filter_naming_no_status_of_its_own_enum_is_refused_for_its_first_such
 }
 
 #[tokio::test]
-async fn an_entry_outside_the_enum_is_dropped_wherever_a_published_status_travels_beside_it() {
+async fn an_entry_outside_the_enum_is_refused_wherever_a_published_status_travels_beside_it() {
     let case = "entries outside the enum beside a published status";
     let router = gateway_environment(case).await;
 
     for listing in &LISTINGS {
-        // The status the resource is in, and a published status it is not in: a filter naming
-        // either is one the listing can filter by, so the entries outside the enum beside it
-        // select nothing and the listing is SERVED — wherever in the filter they sit.
+        // The status the resource is in, and a published status it is not in: neither saves a
+        // filter that also names a status the listing never reports, so each row is refused for
+        // the FIRST entry outside the enum — wherever in the filter it sits.
         let held = listing.held;
         let other = listing
             .published
@@ -171,22 +170,22 @@ async fn an_entry_outside_the_enum_is_dropped_wherever_a_published_status_travel
             .find(|status| *status != held)
             .expect("every one of these enums publishes more than one status");
         let lower_cased = held.to_lowercase();
-        // (the shape, the filter the row sends, how many resources it must select)
-        let rows: [(&str, Vec<&str>, usize); 6] = [
+        // (the shape, the filter the row sends, the entry the refusal must name)
+        let rows: [(&str, Vec<&str>, &str); 6] = [
             (
                 "an entry outside the enum behind the status the resource is in",
                 vec![held, NO_STATUS_OF_THIS_API],
-                listing.held_count,
+                NO_STATUS_OF_THIS_API,
             ),
             (
                 "an entry outside the enum ahead of it",
                 vec![NO_STATUS_OF_THIS_API, held],
-                listing.held_count,
+                NO_STATUS_OF_THIS_API,
             ),
             (
                 "a sibling listing's status beside it",
                 vec![listing.siblings_own, held],
-                listing.held_count,
+                listing.siblings_own,
             ),
             (
                 "three entries outside the enum around it",
@@ -196,12 +195,12 @@ async fn an_entry_outside_the_enum_is_dropped_wherever_a_published_status_travel
                     NO_STATUS_OF_THIS_API,
                     lower_cased.as_str(),
                 ],
-                listing.held_count,
+                listing.siblings_own,
             ),
             (
                 "entries outside the enum beside a published status the resource is NOT in",
                 vec![NO_STATUS_OF_THIS_API, other, listing.siblings_own],
-                0,
+                NO_STATUS_OF_THIS_API,
             ),
             (
                 "every published status with entries outside the enum behind them, past the \
@@ -212,24 +211,21 @@ async fn an_entry_outside_the_enum_is_dropped_wherever_a_published_status_travel
                     .copied()
                     .chain([listing.siblings_own, NO_STATUS_OF_THIS_API])
                     .collect(),
-                listing.held_count,
+                listing.siblings_own,
             ),
         ];
 
-        for (shape, statuses, expected) in rows {
+        for (shape, statuses, named) in rows {
             let row = format!("{}: {shape}", listing.operation);
+            let (code, message) = refusal(&router, listing.operation, filter(&statuses), &row).await;
             assert_eq!(
-                selected(
-                    &router,
-                    listing.operation,
-                    listing.member,
-                    filter(&statuses),
-                    &row,
-                )
-                .await,
-                expected,
-                "case {row:?}: expected the filter {statuses:?} to be served and to select \
-                 {expected} resource(s)"
+                (code.as_str(), message.as_str()),
+                (
+                    CLIENT_EXCEPTION,
+                    format!("Invalid status filter value: {named}").as_str()
+                ),
+                "case {row:?}: expected the filter {statuses:?} to be refused naming {named:?}, \
+                 got {code} with {message:?}"
             );
         }
     }

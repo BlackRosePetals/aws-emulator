@@ -471,7 +471,8 @@ async fn a_placement_states_at_most_the_published_number_of_constraints_and_stra
     host(&router, cluster, "i-0999999999999999a", json!([]), "bounds").await;
     let revision = definition(&router, "policyboundsfamily", "bounds").await;
 
-    // The documented maximums, and the sentence this API bounds a caller-sized list with.
+    // The documented maximums, and the sentence Amazon ECS states each of them in: the kind of
+    // rule and the number, with nothing of the list the request sent.
     let max_constraints = 10;
     let max_strategies = 5;
     let constraint = json!({ "type": "memberOf", "expression": "attribute:slot == alpha" });
@@ -492,7 +493,7 @@ async fn a_placement_states_at_most_the_published_number_of_constraints_and_stra
             "one strategy rule too many",
             constraints(1),
             strategies(max_strategies + 1),
-            "placement strategy rules can have at most 5 items.",
+            "Maximum number of strategies is 5.",
         ),
     ];
 
