@@ -318,6 +318,8 @@ async fn the_upload_past_the_cap_is_refused() {
                     part_size: state::REPORTED_LAYER_PART_SIZE,
                     started_at: std::time::SystemTime::now(),
                     received_bytes: Vec::new(),
+                    last_part_bytes: None,
+                    undersized_non_final_part: false,
                 },
             );
         }
@@ -522,6 +524,8 @@ async fn the_registry_bounds_the_caller_bytes_it_retains() {
                     part_size: state::REPORTED_LAYER_PART_SIZE,
                     started_at: abandoned_at,
                     received_bytes: Vec::new(),
+                    last_part_bytes: None,
+                    undersized_non_final_part: false,
                 },
             );
         }
