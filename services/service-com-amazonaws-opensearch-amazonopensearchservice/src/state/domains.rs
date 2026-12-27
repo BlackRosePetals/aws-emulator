@@ -531,13 +531,25 @@ impl Domain {
         properties.sort();
         properties.dedup();
         // Whether the service applies this change by DEPLOYING the running cluster anew,
-        // which decides both the stages it publishes and the window it is given: such a
-        // deployment is what a client watches stage by stage, so it is owed the longer span
-        // ([`domain_work_span`]).
+        // which is what decides the stages it publishes: such a deployment is what a client
+        // watches stage by stage.
         let deploys = self.cluster_is_up() && !properties.is_empty();
+        // ... and whether applying it PROVISIONS anything at all, which is what decides the
+        // window it is given ([`domain_status_work_span`]). A change the service can
+        // only apply by bringing a new cluster up is a provisioning whatever it moves
+        // (`DEPLOYMENT_BLUE_GREEN` and the engine version upgrade and cloned deployment that
+        // are applied that way), and so is one that gives the domain new nodes on the
+        // cluster it already runs ([`replaces_the_nodes`]); a change that only moves a
+        // setting of that running cluster leaves every node of it standing — there is
+        // nothing outstanding for it, so it is owed no window ([`DYNAMIC_CHANGE`]).
+        let provisions_nodes = deployment != DEPLOYMENT_DYNAMIC_UPDATE
+            || properties
+                .iter()
+                .any(|option| replaces_the_nodes(option.as_str()));
         self.processing = true;
         self.processing_status = status.to_string();
-        self.processing_until = Some(now + domain_status_work_span(status, deploys));
+        self.processing_until =
+            Some(now + domain_status_work_span(status, deploys, provisions_nodes));
         let completes_at = self.processing_until;
         let stages = match (deploys, completes_at) {
             (true, Some(due)) => stage_plan(&properties, deployment, now, due),
