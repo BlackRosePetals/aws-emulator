@@ -79,3 +79,36 @@ Every value quoted here is this device's published catalog value; no request id,
 5. Diff the two documents starting at the first byte AFTER `"forbiddenArrayOperations": [...]` in the `braket.ir.openqasm.program` entry — everything up to and including that member already agrees. Check, in order: whether the next member of the entry is `supportedResultTypes` or a constraint boolean, and in which order the constraint booleans appear; then the `braket.ir.jaqcd.program` entry; then the `deviceParameters` exported schema (member set, titles and whether each model carries a `description`); then the document-level `braketSchemaHeader`; then the `paradigm` section.
 6. Compare the raw text, not parsed values: member ORDER and the inter-token framing are part of the published document.
 7. Expected after a fix: the body's `deviceCapabilities` text equals the published document for that device byte for byte, and step task#2 passes (39/39 steps, no divergence cluster).
+
+## Resolution (what was fixed, and the residue that was not)
+
+Hypothesis (a) was taken, over EVERY published device and both gate-model program
+languages rather than the cited device: an `action` entry now carries its members in the
+order the device-action schema of THAT action declares them — what the action is
+(`version`, `actionType`), then what a program for it may contain (its operations, and for
+an OpenQASM action the two pragma lists and the array limits that schema defines), then the
+constraint flags a program must respect, and the result types it may ask for LAST. So in an
+OpenQASM entry the flags now follow `forbiddenArrayOperations` with nothing between them,
+in the schema's own order (`requiresAllQubitsMeasurement`, `supportPhysicalQubits`,
+`requiresContiguousQubitIndices`, `supportsPartialVerbatimBox`,
+`supportsUnassignedMeasurements`, `disabledQubitRewiringSupported`), and
+`supportedResultTypes` closes the entry; the composer used to insert the result types before
+the flags and the flags in an order of its own (`src/state.rs`, `action_properties`). The
+legacy `braket.ir.jaqcd.program` entry and the entries of the families that name no gates
+already carried their members in that order, so their text is unchanged.
+
+Pinned by `an_action_entry_carries_its_members_in_its_action_schema_s_order`
+(`tests/all/device_capabilities.rs`), which walks every action entry of every published
+device over HTTP, asserts the entry's whole member list against the published order written
+out per program language, asserts the result types close a gate-model entry, and asserts
+the published order is not the sorted one.
+
+Residue, still diverging on replay (the key
+`braket|GetDevice|2xx->2xx|$.deviceCapabilities`): hypothesis (b), the `description` text an
+exported Braket device-schema carries on the model it describes and on each model it
+defines. That text is documentation of the device-schema PACKAGE, not data of the device
+catalog this emulator holds, and the replay withholds the recorded values while this
+report's printed expected text is clipped at `forbiddenArrayOperations` — so there is
+nothing to reproduce it from, and none was invented to reach equality. A later report that
+carries the recorded tail (the exported schema's descriptions, or the member order after
+`forbiddenArrayOperations` if it is still not the one above) should reopen this one.
