@@ -4537,6 +4537,7 @@ impl ResourceKind {
             Self::Subscription => SUBSCRIPTION_NOT_FOUND_MESSAGE.to_string(),
             Self::SubscriptionRequest => SUBSCRIPTION_REQUEST_NOT_FOUND_MESSAGE.to_string(),
             Self::AssetFilter => ASSET_FILTER_NOT_FOUND_MESSAGE.to_string(),
+            Self::DataProduct => DATA_PRODUCT_NOT_FOUND_MESSAGE.to_string(),
             _ => format!("{} not found", self.as_str()),
         }
     }
