@@ -17,6 +17,39 @@ Issue-Commit: 4006d7dcacfb4ca5e924232fcab17f937b5715f9
 
 # dsql: 2 net-new causes — the ACTIVE cluster's published endpoint answers no PostgreSQL connection on 5432 (7 native/CDC checks killed at connect), and GetVpcEndpointServiceName's clusterVpcEndpoint is the emulator's bare served host instead of a cluster-named VPC connection host
 
+## Resolution
+
+Cause 2 FIXED. `GetVpcEndpointServiceName` now reports a `clusterVpcEndpoint` composed from the
+PERSISTED cluster — its identifier as the leading DNS label, the `dsql-` label carrying the same
+endpoint-service suffix the reply's own `serviceName` carries, and the Region of its ARN — in the
+zone this deployment answers in (`service_common::data_plane_addressing::announced_zone_of_authority`,
+never a zone Amazon Web Services serves). The name is an address this emulator ANSWERS that
+cluster's own PostgreSQL wire at: the cluster's plane records it, completed with the port a
+PostgreSQL client dials, as one more address it serves
+(`service_common::dialable_data_planes`, through the new
+`sql_wire_planes::OpenedSqlPlane::publish_announced`), and the cluster admits a session on an auth
+token presigned against either address it is announced at. One helper renders it
+(`src/state/cluster_addressing.rs`, `cluster_vpc_endpoint`/`vpc_endpoint_host`), so two reads of
+one cluster cannot drift and two clusters are never reported under one host. Pinned by
+`tests/all/cluster_vpc_endpoint_host.rs`, `tests/all/vpc_endpoint_service_name.rs`,
+`tests/all/cluster_lifecycle.rs` and the unit tables in `src/state/cluster_addressing.rs` and
+`src/state/connection_auth.rs`.
+
+Cause 1 NOT FIXED — BLOCKED on the read-only core, as the six related open issues already record.
+A client dials the published host on TCP 5432; the core assigns the port of every listener a
+service opens (`vendor/server/src/listeners.rs`: `Listeners::tcp_plaintext` takes no requested
+port, and `bind_tokio`/`bind_std` use port 0 or walk the operator's `EMULATOR_LISTENER_PORT_RANGE`),
+a service crate may not bind a socket of its own (`vendor/engine/src/lib.rs`), and `Endpoint`'s
+`^[a-zA-Z0-9.-]+$` admits no `:port`, so nothing a service crate may write makes an OUT-OF-PROCESS
+client's connection to port 5432 arrive. Required core change: a `tcp_plaintext`-style opener that
+takes a REQUESTED port (and an optional loopback address, so two clusters can each answer the
+engine's port), reporting whether it was granted. What this change does deliver on that path is
+the in-process half: each cluster's wire now answers at its own announced name on the database
+port, so a client of this emulator that reads the published endpoint and dials the database port
+reaches that cluster and no other. The seven checks of cause 1 stay filed under
+`20261122T190000Z-dsql-the-served-cluster-data-plane-is-not-reachable-on-postgresqls-port.md` and
+its siblings.
+
 > _Note: this issue was identified against the code base at commit `4006d7dcacfb4ca5e924232fcab17f937b5715f9`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
