@@ -136,6 +136,10 @@ pub mod trust_update;
 /// The schema extensions one directory holds, and the phases the clock walks one through.
 /// Re-exported below, so every operation that reaches one does so as `crate::state::<name>`.
 pub mod schema_extensions;
+/// The sentence each completed state change is described with, kept together so the
+/// transition that records one and the projection that reports it cannot disagree.
+/// Re-exported below, so each of them is reached as `crate::state::<name>`.
+mod transition_reasons;
 
 pub use account_credentials::{credential_defect, PasswordVerifier};
 pub use ca_enrollment_policy::{
@@ -194,6 +198,9 @@ pub use radius::{
 pub use schema_extensions::SchemaExtensionRecord;
 pub use subnet_zones::placement_defect;
 pub use trust_update::{cannot_update_trust, update_refusal, UpdateRefusal, UPDATABLE_TRUST_STATES};
+pub use transition_reasons::{
+    CERTIFICATE_REGISTERED_REASON, LDAPS_DISABLED_REASON, LDAPS_ENABLED_REASON,
+};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1376,7 +1383,10 @@ impl IpRouteRecord {
 pub struct LdapsSetting {
     /// One of the modelled `LDAPSStatus` values.
     pub status: String,
-    /// The modelled `LDAPSStatusReason`, "Describes a state change for LDAPS".
+    /// The modelled `LDAPSStatusReason`, "Describes a state change for LDAPS": the
+    /// sentence for the state change that put this setting in the status it carries
+    /// ([`LDAPS_ENABLED_REASON`] for a setting an enable activated,
+    /// [`LDAPS_DISABLED_REASON`] for one a disable deactivated).
     pub status_reason: Option<String>,
     /// When this setting last changed, as `LastUpdatedDateTime` reports it.
     pub last_updated: SystemTime,
@@ -1435,7 +1445,9 @@ pub struct CertificateRecord {
     /// left to make. See [`TRANSITION_SPAN`].
     pub state_due_at: Option<SystemTime>,
     /// The modelled `CertificateStateReason`, "Describes a state change for the
-    /// certificate": absent while nothing has changed the state but the clock.
+    /// certificate": the sentence for the state change that put this registration in the
+    /// state it carries ([`CERTIFICATE_REGISTERED_REASON`] once the registration the
+    /// register owed has been made), and absent while no state change has been made yet.
     pub state_reason: Option<String>,
     /// The certificate's own subject common name, as the modelled `CommonName` reports
     /// it: read out of the registered certificate by [`parse_certificate`], and absent
@@ -1822,8 +1834,8 @@ impl ConditionalForwarderRecord {
     pub fn to_conditional_forwarder(&self) -> ConditionalForwarder {
         ConditionalForwarder {
             remote_domain_name: Some(self.remote_domain_name.clone()),
-            dns_ip_addrs: optional_list(&self.dns_ip_addrs),
-            dns_ipv6_addrs: optional_list(&self.dns_ipv6_addrs),
+            dns_ip_addrs: reported_list(&self.dns_ip_addrs),
+            dns_ipv6_addrs: reported_list(&self.dns_ipv6_addrs),
             replication_scope: Some(self.replication_scope.clone()),
         }
     }
@@ -1865,9 +1877,10 @@ pub struct DomainControllerRecord {
     pub status_last_updated: SystemTime,
     /// Placement rank, from
     /// [`ComAmazonawsDirectoryserviceDirectoryservice20150416State::next_seq`].
-    /// `DescribeDomainControllers` pages over a directory's controllers sorted by this,
-    /// and its opaque `NextToken` carries the rank the next page resumes after, so a page
-    /// boundary survives a controller leaving the directory between pages.
+    /// `DescribeDomainControllers` pages over a directory's controllers ordered by this —
+    /// the newest-placed first ([`Directory::domain_controllers_in_report_order`]) — and its
+    /// opaque `NextToken` carries the rank the next page resumes before, so a page boundary
+    /// survives a controller leaving the directory between pages.
     pub seq: u64,
 }
 
@@ -2845,6 +2858,22 @@ impl Directory {
         ordered
     }
 
+    /// This directory's domain controllers in the order `DescribeDomainControllers` REPORTS
+    /// them: the most recently placed first, the reverse of the order
+    /// [`Self::domain_controllers_in_placement_order`] gives.
+    ///
+    /// Directory Service hands a directory's controllers back newest-first, so the
+    /// controller a placement added last is the first element of the first page and a
+    /// one-item page addresses that one. The placement order itself is what the members
+    /// derived from the controllers keep — the directory's own DNS addresses are reported
+    /// "in placement order" ([`Self::dns_ip_addrs`]) — so this is the listing's order and
+    /// not a reordering of the records themselves.
+    pub fn domain_controllers_in_report_order(&self) -> Vec<&DomainControllerRecord> {
+        let mut ordered = self.domain_controllers_in_placement_order();
+        ordered.reverse();
+        ordered
+    }
+
     /// Whether LDAP secure calls can be activated for this directory's type at all:
     /// whether it is one of [`LDAPS_SUPPORTED_DIRECTORY_TYPES`].
     pub fn supports_ldaps(&self) -> bool {
@@ -3138,8 +3167,8 @@ impl Directory {
             alias: Some(self.effective_alias().to_string()),
             access_url: Some(self.access_url()),
             description: self.description.clone(),
-            dns_ip_addrs: optional_list(&self.dns_ip_addrs()),
-            dns_ipv6_addrs: optional_list(&self.dns_ipv6_addrs()),
+            dns_ip_addrs: reported_list(&self.dns_ip_addrs()),
+            dns_ipv6_addrs: reported_list(&self.dns_ipv6_addrs()),
             os_version: self.os_version(),
             stage: Some(self.stage.clone()),
             launch_time: Some(as_timestamp(self.launch_time)),
@@ -3208,7 +3237,7 @@ impl Directory {
     fn regions_info(&self) -> RegionsInfo {
         RegionsInfo {
             primary_region: Some(self.primary_region.clone()),
-            additional_regions: optional_list(
+            additional_regions: reported_list(
                 &self
                     .additional_regions
                     .values()
@@ -3227,7 +3256,7 @@ impl Directory {
     fn described_vpc_settings(&self) -> Option<DirectoryVpcSettingsDescription> {
         let settings = self.vpc_settings.as_ref()?;
         Some(DirectoryVpcSettingsDescription {
-            availability_zones: optional_list(&self.availability_zones()),
+            availability_zones: reported_list(&self.availability_zones()),
             ..settings.clone()
         })
     }
@@ -3243,8 +3272,8 @@ impl Directory {
     fn described_connect_settings(&self) -> Option<DirectoryConnectSettingsDescription> {
         let settings = self.connect_settings.as_ref()?;
         Some(DirectoryConnectSettingsDescription {
-            availability_zones: optional_list(&self.availability_zones()),
-            connect_ips: optional_list(&self.server_addresses()),
+            availability_zones: reported_list(&self.availability_zones()),
+            connect_ips: reported_list(&self.server_addresses()),
             ..settings.clone()
         })
     }
@@ -3338,11 +3367,11 @@ impl AssessmentRecord {
             status: Some(self.status.clone()),
             status_code: None,
             status_reason: self.status_reason.clone(),
-            customer_dns_ips: optional_list(&self.customer_dns_ips),
+            customer_dns_ips: reported_list(&self.customer_dns_ips),
             vpc_id: self.vpc_id.clone(),
-            subnet_ids: optional_list(&self.subnet_ids),
-            security_group_ids: optional_list(&self.security_group_ids),
-            self_managed_instance_ids: optional_list(&self.self_managed_instance_ids),
+            subnet_ids: reported_list(&self.subnet_ids),
+            security_group_ids: reported_list(&self.security_group_ids),
+            self_managed_instance_ids: reported_list(&self.self_managed_instance_ids),
             report_type: Some(self.report_type.clone()),
             version: None,
         }
@@ -3359,7 +3388,7 @@ impl AssessmentRecord {
             start_time: Some(as_timestamp(self.start_time)),
             last_update_date_time: Some(as_timestamp(self.last_update)),
             status: Some(self.status.clone()),
-            customer_dns_ips: optional_list(&self.customer_dns_ips),
+            customer_dns_ips: reported_list(&self.customer_dns_ips),
             report_type: Some(self.report_type.clone()),
         }
     }
@@ -3568,14 +3597,18 @@ pub fn is_account_id(candidate: &str) -> bool {
     candidate.len() == 12 && candidate.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// A stored list as an optional modelled list: absent when this emulator holds no
-/// entries for it, so an empty list is never reported as though one had been recorded.
-fn optional_list(values: &[String]) -> Option<Vec<String>> {
-    if values.is_empty() {
-        None
-    } else {
-        Some(values.to_vec())
-    }
+/// A stored list as the modelled list member that reports it: the entries this emulator
+/// holds for it, in the order it holds them, and an EMPTY list where it holds none.
+///
+/// None of the list shapes this service reports is modelled `@length(min: 1)`
+/// (`smithy_query(query="shape",shape="DnsIpv6Addrs")`), so an empty list is a legal value
+/// of every one of them and a resource that holds no entry for a member reports that member
+/// empty rather than dropping it: the member is part of the resource's projection, and its
+/// ABSENCE would say the resource has no such collection at all. A client that reads one of
+/// these members unconditionally — as it can against a service that always reports it —
+/// iterates an empty list instead of failing on a key that is not there.
+fn reported_list(values: &[String]) -> Option<Vec<String>> {
+    Some(values.to_vec())
 }
 
 /// Per-service state for com-amazonaws-directoryservice-directoryservice-20150416. A handler reaches it through [`service_state`].
@@ -4028,6 +4061,10 @@ impl ComAmazonawsDirectoryserviceDirectoryservice20150416State {
                 };
                 if now >= due && certificate.state == CERTIFICATE_STATE_REGISTERING {
                     certificate.state = CERTIFICATE_STATE_REGISTERED.to_string();
+                    // The transition itself is the state change `StateReason` describes, so
+                    // the sentence for a completed registration is recorded with the state
+                    // it explains ([`CERTIFICATE_REGISTERED_REASON`]).
+                    certificate.state_reason = Some(CERTIFICATE_REGISTERED_REASON.to_string());
                     certificate.state_due_at = None;
                 }
                 // A certificate being deregistered leaves the store below, so its due
@@ -4542,12 +4579,26 @@ pub fn page_size(limit: Option<i32>) -> usize {
         .unwrap_or(DEFAULT_PAGE_SIZE)
 }
 
-/// A `SystemTime` as the modelled timestamp type.
+/// A `SystemTime` as the modelled timestamp type, at the resolution Directory Service
+/// reports an instant in.
+///
+/// No timestamp member of this service's model carries `@timestampFormat`
+/// (`smithy_query(query="shape",shape="Certificate")`), so every one of them is written in
+/// the `awsJson1_1` default form, epoch seconds — a number whose fraction is the sub-second
+/// part. Directory Service resolves that part no finer than a MILLISECOND, so the wall
+/// clock's remaining nanoseconds are dropped here rather than reported: a read of the
+/// same record answers the same number whatever the host clock's own resolution is, and a
+/// client that round-trips or formats the instant sees the resolution the service emits.
+///
+/// THE one place an instant of this service becomes a wire timestamp, so no operation can
+/// report one at another resolution.
 pub fn as_timestamp(at: SystemTime) -> ::aws_smithy_types::DateTime {
     let since_epoch = at
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    ::aws_smithy_types::DateTime::from_secs_f64(since_epoch.as_secs_f64())
+    ::aws_smithy_types::DateTime::from_millis(
+        i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX),
+    )
 }
 
 /// The source of every request id this service reports.
