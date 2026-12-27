@@ -18,6 +18,12 @@
 //! own reader (`DescribeSlot`, `DescribeSlotType`, `DescribeIntent`), its own listing
 //! projection and its own update operation.
 //!
+//! A listing's per-item projection reports the member its own summary models. A slot
+//! summary's is modelled as the instant the slot was UPDATED, so it is absent until an
+//! update has happened and carries that update's instant afterwards
+//! ([`Row::summary_marks_updates_only`]); the other summaries report their resource's last
+//! write, the same instant their reader does.
+//!
 //! The stored record is AGED in the store between the create and the update
 //! ([`AGE`]), so "the update re-stamped the member" is observable from the two values the
 //! service itself reports rather than from how fast the host ran the test.
@@ -52,12 +58,13 @@ fn utterance() -> Value {
     json!({ "sampleUtterances": [{ "utterance": "I want to order a pizza" }] })
 }
 
-/// Move the stored slot's two timestamps back by [`AGE`], the way the clock would have
-/// moved them if the slot had been created an hour before this call.
+/// Move the stored slot's timestamps back by [`AGE`], the way the clock would have moved
+/// them if the slot had been created an hour before this call. A slot nothing has updated
+/// carries no update instant to move.
 fn age_slot(store: &mut Store, id: &str) {
     for slot in store.slots.values_mut().filter(|slot| slot.slot_id == id) {
         slot.creation_date_time -= AGE;
-        slot.last_updated_date_time -= AGE;
+        slot.updated_date_time = slot.updated_date_time.map(|updated| updated - AGE);
     }
 }
 
@@ -103,6 +110,9 @@ struct Row {
     update_body: Value,
     /// The status that update answers with.
     update_status: u16,
+    /// Does this kind's summary report an UPDATE alone — the member absent until one has
+    /// happened — rather than the instant the definition was last written?
+    summary_marks_updates_only: bool,
     age: fn(&mut Store, &str),
 }
 
@@ -189,6 +199,7 @@ async fn every_read_reports_the_instant_the_definition_was_last_written() {
             id_member: "slotId",
             update_body: slot_body("Size", json!({ "slotTypeId": "AMAZON.Number" })),
             update_status: 200,
+            summary_marks_updates_only: true,
             age: age_slot,
         },
         Row {
@@ -203,6 +214,7 @@ async fn every_read_reports_the_instant_the_definition_was_last_written() {
                 json!({ "valueSelectionSetting": { "resolutionStrategy": "TopResolution" } }),
             ),
             update_status: 202,
+            summary_marks_updates_only: false,
             age: age_slot_type,
         },
         Row {
@@ -214,6 +226,7 @@ async fn every_read_reports_the_instant_the_definition_was_last_written() {
             id_member: "intentId",
             update_body: intent_body("OrderPizzas", utterance()),
             update_status: 200,
+            summary_marks_updates_only: false,
             age: age_intent,
         },
     ];
@@ -262,12 +275,21 @@ async fn every_read_reports_the_instant_the_definition_was_last_written() {
              same, got {aged:?}"
         );
         let listed_entry = listed(&router, row).await;
-        assert_eq!(
-            member(&listed_entry, "lastUpdatedDateTime"),
-            member(&aged, "lastUpdatedDateTime"),
-            "case {case:?}: the listing must report the same instant the read does, got \
-             {listed_entry:?}"
-        );
+        if row.summary_marks_updates_only {
+            assert_eq!(
+                member(&listed_entry, "lastUpdatedDateTime"),
+                Value::Null,
+                "case {case:?}: a summary that marks updates alone must omit the member \
+                 while nothing has updated the resource, got {listed_entry:?}"
+            );
+        } else {
+            assert_eq!(
+                member(&listed_entry, "lastUpdatedDateTime"),
+                member(&aged, "lastUpdatedDateTime"),
+                "case {case:?}: the listing must report the same instant the read does, got \
+                 {listed_entry:?}"
+            );
+        }
 
         // The update REPLACES the definition, so it re-stamps the member, while the
         // instant the resource was created at stays exactly as it was.
