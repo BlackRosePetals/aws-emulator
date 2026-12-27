@@ -5,9 +5,8 @@
 //!
 //! Every create of this service declares `ClientToken` (`@idempotencyToken`, `@length` 1..64,
 //! `@pattern ^[\u{0021}-\u{007E}]+$`), as does the rotation of a webhook credential. The model
-//! does not mark the member `@required`, and the service requires it all the same: recorded on
-//! the wire, a request stating it not at all is refused `400` `InvalidInputException` naming the
-//! member, from the request alone and ahead of every resource the request names
+//! marks the member `@required` on none of them, so a request stating it not at all is a request
+//! the API admits and the call is served — what the absence costs it is replay alone
 //! ([`super::stated_client_token`]). What a STATED value decides — replay — is
 //! `crate::state::idempotency_token_of`, so no two handlers can disagree about either half.
 //!

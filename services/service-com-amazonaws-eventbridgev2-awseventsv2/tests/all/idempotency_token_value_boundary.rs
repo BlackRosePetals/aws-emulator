@@ -9,8 +9,8 @@
 //! the member declares, and refused `400` `InvalidInputException` outside them, in AWS's
 //! constraint envelope naming the member, quoting the value as submitted and stating each
 //! requirement it broke. A request that states the member NOT AT ALL states no value for those
-//! constraints to hold and is refused for the MEMBER instead, in this service's own sentence
-//! naming it (`crate::an_idempotency_token_is_required` spans that half). Every refusal
+//! constraints to hold and is served, the member being one the model leaves optional
+//! (`crate::an_idempotency_token_is_required` spans what its absence does cost). Every refusal
 //! here is decided from the request alone, so a create that earns it mints nothing.**
 //!
 //! The member's constraints are the source of every row:
@@ -42,7 +42,6 @@ use service_com_amazonaws_eventbridgev2_awseventsv2 as eventsv2;
 
 use eventsv2::ops::create_event_bus::CreateEventBus;
 use eventsv2::ops::create_subscriber::CreateSubscriber;
-use eventsv2::service::stated_client_token::CLIENT_TOKEN_REQUIRED_MESSAGE;
 
 use crate::modelled_input_refusal::{
     assert_refused, bus_names, clause, constraint_envelope, create_bus, create_subscriber, encoded,
@@ -63,12 +62,8 @@ const CLIENT_TOKEN_MIN: usize = 1;
 #[derive(Debug, Clone)]
 enum Answer {
     /// The call is served: the request states a value that sits inside every constraint the
-    /// member declares.
+    /// member declares, or states the member not at all, which the model admits.
     Served,
-    /// The member is not stated at all, which this service requires
-    /// (`crate::an_idempotency_token_is_required`): the refusal names the member and quotes no
-    /// value, there being none.
-    MemberRequired,
     /// The value is NOT VALID: AWS's constraint envelope over the clauses it broke.
     NotValid(Vec<String>),
 }
@@ -91,11 +86,11 @@ fn rows() -> Vec<Row> {
     vec![
         Row {
             // The member stated not at all: there is no value for its constraints to hold, and
-            // this service REQUIRES the member, so the call is refused for it
+            // the model requires the member on no call, so the call is served
             // (`crate::an_idempotency_token_is_required`).
             case: "the member omitted",
             token: None,
-            answer: Answer::MemberRequired,
+            answer: Answer::Served,
         },
         Row {
             // A stated value of zero length breaks BOTH constraints the member declares, so
@@ -170,17 +165,6 @@ fn assert_answer(case: &str, status: u16, body: &[u8], answer: &Answer) -> bool 
                 rendered(body)
             );
             true
-        }
-        Answer::MemberRequired => {
-            assert_refused(
-                case,
-                status,
-                body,
-                INVALID_INPUT_STATUS,
-                INVALID_INPUT_EXCEPTION,
-                Some(CLIENT_TOKEN_REQUIRED_MESSAGE),
-            );
-            false
         }
         Answer::NotValid(clauses) => {
             assert_refused(

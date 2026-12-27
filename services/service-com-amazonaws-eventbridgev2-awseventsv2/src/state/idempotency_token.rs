@@ -6,8 +6,8 @@
 //! The member is `ClientToken` (`@idempotencyToken`, `@length` 1..64,
 //! `@pattern ^[\u{0021}-\u{007E}]+$`), declared on the input of the three creates — of an
 //! event bus, of an EventSource and of a subscriber — and of the rotation of a webhook
-//! credential. The model does NOT mark it `@required`; this service REQUIRES it, so a request
-//! stating the member not at all is refused for it before anything else
+//! credential. The model marks it `@required` on none of them, so a request stating the member
+//! not at all is served and what its absence costs is replay alone
 //! (`crate::service::stated_client_token`).
 //!
 //! What a STATED value then decides lives here, so no two handlers can disagree about it:
