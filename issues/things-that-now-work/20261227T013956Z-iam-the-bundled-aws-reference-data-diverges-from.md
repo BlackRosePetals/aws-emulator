@@ -111,3 +111,37 @@ Model citations: Smithy iam#GetPolicy (output Policy; Policy.Description policyD
 5. Cause 3: replay iam-catalog-get-policy-version step task#5 — the same operation answers HTTP 404 NoSuchEntity instead of 200 with a PolicyVersion body.
 6. Cause 4: replay iam-catalog-get-policy-version step task#30 — Document and CreateDate both diverge.
 7. Cause 5: replay iam-service-access-analysis-and-role-template-reports step task#4 — GenerateServiceLastAccessedDetails then GetServiceLastAccessedDetails; walk ServicesLastAccessed from index 54 onward and compare each (ServiceNamespace, ServiceName) pair with the recorded list.
+
+## Resolution
+
+Fixed: every value this report names as AWS's.
+
+Cause 1 — the managed policy the report reads at `task#17` (`AmazonAthenaFullAccess`) now carries
+AWS's own `PolicyId`, the version AWS publishes it at, the instant AWS published it, and the
+description AWS publishes for it, so a read of it reports those four members as AWS does. Replay:
+`task#17` now differs on `Policy.UpdateDate` alone.
+
+Cause 5 — the access-advisor roster now carries the key-value capability published beside
+`cloudfront` and the elastic-cluster prefix published beside `dms`, and enumerates nothing for the
+browser shell (`cloudshell`) or for the prefix the connection service was renamed to
+(`codeconnections`, whose data this report shows under `codestar-connections`). That is every
+position this report pins — members [54], [55], [56] and the count through [67], which the report
+pins to `codepipeline` — and it keeps members [0] through [121] matching.
+
+Still open, each for want of a published value no source in this checkout carries:
+
+- `Policy.UpdateDate` for the policy at `task#17`: the instant AWS published that policy's current
+  version. The report records the member as a mismatch without naming AWS's value, so the entry
+  keeps a revision instant standing for the form AWS publishes one in. Closing it needs that
+  instant.
+- Causes 2, 3 and 4 — `GetPolicyVersion` on AWS-managed policies: the catalog carries one version
+  per policy with the document that version was read at, so a policy whose published version
+  number, version document or version instant has not been read is served from what it carries (or,
+  for a version it does not carry, refused as the operation's modelled missing entity). Nothing was
+  invented for them and no refusal was re-worded. Closing them needs, per policy, the version AWS
+  publishes it at, that version's document as AWS stores it, and that version's `CreateDate`.
+- Cause 5 past member [121]: AWS reports a (ServiceNamespace, ServiceName) pair at member [122]
+  that is none of the catalog's next rows — replaying with `evidently`, with `evs` and with
+  `execute-api` at that position leaves both members mismatched — and the replay withholds the
+  recorded value. Closing it needs the index, the ServiceNamespace AWS reports there and the
+  ServiceName it reports for it.
