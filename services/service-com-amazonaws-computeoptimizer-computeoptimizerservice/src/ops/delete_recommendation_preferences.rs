@@ -4,9 +4,12 @@
 //!
 //! IMPLEMENTED: clears exactly the preference fields `recommendationPreferenceNames`
 //! names from the record stored for the requested (resourceType, scope) key, and drops
-//! the record once it holds no preference at all. An organization-level `scope` is
-//! admitted only from a caller that manages an organization, as the sibling writer
-//! admits it.
+//! the record once it holds no preference at all. A request addressing a preference this
+//! service can hold no record of — a preference named for a `ResourceType` it does not apply
+//! to, or an Auto Scaling group preference at a scope other than the resource level — is
+//! refused by the crate's shared admission rules, as the sibling writer refuses creating it.
+//! An organization-level `scope` is admitted only from a caller that manages an organization,
+//! as the sibling writer admits it.
 //!
 //! ## Shape of an operation
 //!
@@ -190,6 +193,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .into(),
             );
         }
+        // An Auto Scaling group preference exists only at the resource level, so a request
+        // addressing one at any other scope level addresses a record this service can never
+        // hold: refused with the crate's one rule and sentence for the condition
+        // ([`crate::state::auto_scaling_group_scope_rejection`]), exactly as the sibling writer
+        // refuses the creation of the same preference, rather than answered as a deletion that
+        // took something away.
+        if let Some(message) = crate::state::auto_scaling_group_scope_rejection(
+            &input.resource_type,
+            input.scope.as_ref(),
+        ) {
+            return Err(
+                DeleteRecommendationPreferencesErrorModeled::InvalidParameterValueException(
+                    InvalidParameterValueException {
+                        message: Some(message.to_string()),
+                    },
+                )
+                .into(),
+            );
+        }
         if let Some(unknown) = input
             .recommendation_preference_names
             .iter()
@@ -206,6 +228,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 )
                 .into(),
             );
+        }
+        // A preference belongs to the `ResourceType` values that preference APPLIES TO, so a
+        // name this request pairs with any other resource type names a preference no record of
+        // that type can ever carry. Judged by the crate's one rule for it
+        // ([`crate::state::preference_resource_type_rejection`]) and refused with the service's
+        // own sentence for that preference — the same rule and the same sentence the sibling
+        // writer refuses the creation of that pair with, so this operation cannot report the
+        // deletion of a preference the other says can never exist. Judged per NAME, after the
+        // name vocabulary above, because a value that is no recommendation preference at all
+        // has no resource types to be judged against.
+        for name in &input.recommendation_preference_names {
+            if let Some(message) =
+                crate::state::preference_resource_type_rejection(&input.resource_type, name)
+            {
+                return Err(
+                    DeleteRecommendationPreferencesErrorModeled::InvalidParameterValueException(
+                        InvalidParameterValueException {
+                            message: Some(message),
+                        },
+                    )
+                    .into(),
+                );
+            }
         }
 
         // Whether the caller manages an organization is AWS Organizations' own record, read
