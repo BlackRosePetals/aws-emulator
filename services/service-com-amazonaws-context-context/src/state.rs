@@ -889,14 +889,14 @@ const CONNECTION_PAGE_TOKEN_PREFIX: &str = "connections:";
 /// its insertion sequence to break a tie.
 pub type PageCursor = (u128, u64);
 
-/// The cursor of one stored record.
+/// The cursor of one stored record: the instant its own listing orders by — the one
+/// that listing's `items` doc names — and its insertion sequence.
 ///
-/// Every listing of this service orders "most recently updated first", and the
-/// insertion sequence breaks a tie between two records that last changed in the same
-/// instant — which is what makes the order total and so a cursor over it sound.
-pub fn record_cursor(updated_at: SystemTime, seq: u64) -> PageCursor {
+/// The sequence breaks a tie between two records carrying the same instant, which is
+/// what makes the order total and so a cursor over it sound.
+pub fn record_cursor(at: SystemTime, seq: u64) -> PageCursor {
     (
-        updated_at
+        at
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos(),
@@ -969,9 +969,14 @@ fn decode_page_cursor(
 /// a handler runs, so the clamp is defensive: a page size of zero would be a silent
 /// dead end.
 pub fn page_size(requested: Option<i32>) -> usize {
-    let size = requested
-        .unwrap_or(DEFAULT_MAX_RESULTS)
-        .clamp(1, MAX_RESULTS_CEILING);
+    page_size_with_default(requested, DEFAULT_MAX_RESULTS)
+}
+
+/// The same rule for a listing whose own `maxResults` documents a different default
+/// from [`DEFAULT_MAX_RESULTS`]: the default belongs to the member, the clamp and the
+/// conversion to a page size are the same for every listing of this service.
+pub fn page_size_with_default(requested: Option<i32>, default: i32) -> usize {
+    let size = requested.unwrap_or(default).clamp(1, MAX_RESULTS_CEILING);
     usize::try_from(size).unwrap_or(1)
 }
 
