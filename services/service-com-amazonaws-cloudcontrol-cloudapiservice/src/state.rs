@@ -2254,10 +2254,15 @@ fn type_namespace(type_name: &str) -> Option<String> {
 /// under is no type of its own unless the registry publishes that very name, so a resource
 /// segment nothing publishes names nothing.
 ///
-/// Which names those are is the catalogues this emulator already holds, so the registry that
-/// REPORTS a type and the APIs that act on one cannot disagree about which types exist: the
-/// set a template may declare
-/// ([`::service_com_amazonaws_cloudformation_cloudformation::state::resource_types`]), and the
+/// Which names those are is the question THE REGISTRY ITSELF answers, asked here rather than
+/// re-derived, so the registry that REPORTS a type and the APIs that act on one cannot
+/// disagree about which types exist: every resource type that registry holds an
+/// Amazon-Web-Services-published record for
+/// ([`::service_com_amazonaws_cloudformation_cloudformation::state::registry::holds_aws_published_resource_type`])
+/// is a type this API acts on — whether or not a template of this emulator may DECLARE one,
+/// because a registry read creates nothing and a type with no provisioner here is still in
+/// every account's registry. Beside that set: the types a template may declare
+/// ([`::service_com_amazonaws_cloudformation_cloudformation::state::resource_types`]) and the
 /// types a handler block is recorded for
 /// ([`::service_common::cfn_provisioning::handler_catalogued_resource_types`]) — a record
 /// ABOUT a type is a record OF it. The generic custom resource is a record of that registry
@@ -2268,12 +2273,13 @@ fn type_namespace(type_name: &str) -> Option<String> {
 /// Compared byte for byte, as the catalogues themselves are: a `TypeName` is case SENSITIVE,
 /// so `AWS::Logs::Loggroup` is not `AWS::Logs::LogGroup`.
 pub fn type_is_registered(type_name: &str) -> bool {
-    use ::service_com_amazonaws_cloudformation_cloudformation::state::resource_types;
+    use ::service_com_amazonaws_cloudformation_cloudformation::state::{registry, resource_types};
 
     let Some(namespace) = type_namespace(type_name) else {
         return false;
     };
-    resource_types::is_published(type_name)
+    registry::holds_aws_published_resource_type(type_name)
+        || resource_types::is_published(type_name)
         || resource_types::is_custom_resource(type_name)
         || ::service_common::cfn_provisioning::declared_handlers(type_name).is_some()
         || REGISTERED_NAMESPACES_OF_ANOTHER_PUBLISHER.contains(&namespace.as_str())
