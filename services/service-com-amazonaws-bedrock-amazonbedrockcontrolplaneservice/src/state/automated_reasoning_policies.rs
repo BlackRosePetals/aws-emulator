@@ -326,6 +326,18 @@ pub const REQUEST_BUILD_WORKFLOW_NOT_FOUND: &str = "Build workflow not found";
 /// requirement.
 pub const BUILD_WORKFLOW_INVALID_CONTENT: &str = "Invalid content for workflow type.";
 
+/// What `StartAutomatedReasoningPolicyBuildWorkflow` answers as its `ResourceInUseException`
+/// message when the policy a start addresses is already running a build workflow.
+///
+/// RECORDED behaviour: a policy builds one workflow at a time, so a further start while one is
+/// still working is refused as the resource in use it is. The fixed text is
+/// `Existing build workflow in progress for policy arn: ` and the one variable part is the
+/// `policyArn` the request carried, so a caller learns which policy it has to wait on.
+#[must_use]
+pub fn build_workflow_in_progress_message(policy_arn: &str) -> String {
+    format!("Existing build workflow in progress for policy arn: {policy_arn}")
+}
+
 /// What `StartAutomatedReasoningPolicyBuildWorkflow` answers as its
 /// `ServiceQuotaExceededException` message when the policy a start addresses already holds as
 /// many build workflows as it may ([`MAX_BUILD_WORKFLOWS_PER_POLICY`]).
