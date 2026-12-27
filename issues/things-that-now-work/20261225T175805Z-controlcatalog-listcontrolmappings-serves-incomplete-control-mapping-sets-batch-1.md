@@ -117,3 +117,25 @@ Request shape in every step: no MaxResults and no NextToken, Filter.ControlArns 
 2. Replay fixture controlcatalog-catalog-list-control-mappings, steps task#1, task#2, task#3, task#4, task#5, task#7, task#8, task#9, task#10, task#11 (replay_wire_corpus does this).
 3. Each step issues POST /list-control-mappings with body {"Filter":{"ControlArns":["arn:aws:controlcatalog:::control/<id>"]}} for the control named in the matching cause, with no MaxResults and no NextToken.
 4. Compare the returned ControlMappings list element-by-element with the recorded response: the emulator's list is shorter than AWS's (empty for control 84nv76hw5unav96w8dhvnx5pw), omits COMMON_CONTROL and RELATED_CONTROL rows, and reports framework names of the wrong revision ('PCI-DSS-v4.0' / 'PCI-DSS-v3.2.1' where AWS reports 'PCI-DSS-v4.0.1').
+
+## Resolution
+
+The three defects this report names are closed. A COMMON_CONTROL row is now served under the
+identifier the catalog publishes its target under even where this crate holds no entry of the
+published ontology for that common control (`PublishedCommonControlRef`, so a row is no longer
+dropped for want of a local record); a framework edition that restates a requirement is a row of
+its own under its own designator, so a set no longer carries a superseded designator in place of
+the current one; and the published rows the catalog answers for the ten filtered controls — the
+framework items, the COMMON_CONTROL and RELATED_CONTROL rows this report names, and a whole set
+for control 84nv76hw5unav96w8dhvnx5pw, which had none — are recorded in the places the recording
+gives them.
+
+Remaining divergence, carried deliberately: each of these publications also holds further
+FRAMEWORK rows that no source available in this project names (for step task#1, five positions,
+[28] to [32], of a 33-row publication; the other steps' residues are of the same kind). Those rows
+stay absent rather than minted: a framework/item pair the catalog never published for a control is
+invented compliance evidence, which is the one thing this table must not serve. So the issue's
+replay key still reports a divergence on that residue, with no cause of it that the data in reach
+could close; it is a catalog-data gap of the same class as
+20261220T134920Z-controlcatalog-list-apis-serve-a-catalog-with-published.md rather than a defect
+in how a set is projected.
