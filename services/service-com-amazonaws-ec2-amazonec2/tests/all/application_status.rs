@@ -81,8 +81,17 @@ async fn described(router: &MultiServiceRouter, case: &str, params: &[(String, S
 }
 
 /// Launch one instance and report its id.
+///
+/// The launch names a current-generation instance type: a Region's newest zone offers only
+/// those (the `DescribeInstanceTypeOfferings` suite asserts that rule) and these launches
+/// reach every zone, while the type EC2 defaults to is a previous generation.
 async fn launch_one(router: &MultiServiceRouter, extra: &[(String, String)]) -> String {
-    let mut params = vec![p("ImageId", AMI), p("MinCount", "1"), p("MaxCount", "1")];
+    let mut params = vec![
+        p("ImageId", AMI),
+        p("MinCount", "1"),
+        p("MaxCount", "1"),
+        p("InstanceType", "t3.micro"),
+    ];
     params.extend_from_slice(extra);
     let (status, body) = ec2_query::call(router, REGION, "RunInstances", &params).await;
     assert_eq!(

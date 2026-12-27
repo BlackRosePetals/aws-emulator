@@ -2230,15 +2230,14 @@ pub fn region_offers_instance_type(region: &str, instance_type: &str) -> bool {
 /// A type the REGION is not offered at all ([`region_offers_instance_type`]) is offered in
 /// none of its locations, whichever kind the request named.
 ///
-/// WHICH zone of an offered Region lacks which type is per-account, per-Region data neither
-/// the model nor a
-/// request carries, so where the boundary falls is CHOSEN and derived, not invented per
-/// call: a Region's LAST Availability Zone in zone order does not offer the
-/// CURRENT-generation instance types ([`InstanceTypeName::current_generation`], which reads
-/// AWS's own "Previous generation instances" list), while every other zone of the Region
-/// offers the whole catalog. So the offerings of a Region are a strict subset relation
-/// between its zones, the newest families being the ones a zone can lack, and the previous
-/// generations — the ones every zone has had since it was built — are offered everywhere.
+/// WHICH zone of an offered Region lacks which type follows from WHEN that zone was built: a
+/// family AWS has retired — the ones its "Previous generation instances" page lists, which
+/// [`InstanceTypeName::current_generation`] reads — was never installed in a zone AWS added
+/// after retiring it, so a Region's NEWEST Availability Zone (its last published one) offers
+/// only the current generations, while every zone built before them offers the whole catalog
+/// the Region has. So the offerings of a Region are a strict subset relation between its
+/// zones, the retired families being the ones its newest zone lacks, and the current
+/// generations — the ones AWS installs wherever it has capacity — are offered in every zone.
 ///
 /// A whole REGION offers a type whenever any of its zones does, which every type it is
 /// offered satisfies, so a `region` location offers the whole catalog it is offered; a
@@ -2253,18 +2252,18 @@ pub fn location_offers_instance_type(
     if !region_offers_instance_type(region, instance_type) {
         return false;
     }
-    if unoffering_location(region, location_type).as_deref() != Some(location) {
+    if newest_zone_location(region, location_type).as_deref() != Some(location) {
         return true;
     }
-    InstanceTypeName::parse(instance_type).is_none_or(|name| !name.current_generation())
+    InstanceTypeName::parse(instance_type).is_none_or(|name| name.current_generation())
 }
 
-/// The location of `region`'s LAST Availability Zone as `location_type` names it, or `None`
-/// when that kind of location names no single zone.
+/// The location of `region`'s NEWEST Availability Zone — the last one it publishes — as
+/// `location_type` names it, or `None` when that kind of location names no single zone.
 ///
 /// The ONE place the Region's offering boundary is placed, so [`location_offers_instance_type`]
 /// answers the same for a zone whether the request named it by name or by AZ ID.
-fn unoffering_location(region: &str, location_type: &str) -> Option<String> {
+fn newest_zone_location(region: &str, location_type: &str) -> Option<String> {
     let zones = availability_zones_in_region(region);
     let last = zones.last()?;
     match location_type {
