@@ -786,20 +786,18 @@ pub fn service_state<Eng: Send + Sync + 'static>(
         .map(::engine::InMemoryEngine::state::<ComAmazonawsContextContextState>)
 }
 
-/// A stored instant as the modelled `Timestamp`, at the resolution this service
-/// reports an instant in: WHOLE epoch seconds.
+/// A stored instant as the modelled `Timestamp`: the instant the store holds, encoded as
+/// the protocol's own epoch timestamp, sub-second part and all.
 ///
-/// Every `Timestamp` member of this model is a second-resolution instant — the date and
-/// time something happened — so the value a response carries is the whole second it
-/// happened in, encoded as the protocol's epoch timestamp rather than as a number
-/// carrying a sub-second fraction this API publishes no resolution for. A client that
-/// reads the member as an integer epoch, or compares, hashes or round-trips it, then
-/// reads back exactly the instant the store holds.
+/// The instant is reported at the resolution it was TAKEN at rather than rounded down to
+/// the second it fell in, because `updatedAt` is "when the resource last changed" and
+/// "equal to createdAt until the first update": a write that happens in the same second as
+/// the one before it still moves the resource on, so an instant reported without its
+/// sub-second part would report two different changes as one and make the member's own
+/// ordering unreadable. Every reader of a `Timestamp` member decodes it against the
+/// modelled shape, so the resolution is the clock's and not the reader's.
 pub fn timestamp(at: SystemTime) -> ::aws_smithy_types::DateTime {
-    let since_epoch = at
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    ::aws_smithy_types::DateTime::from_secs(i64::try_from(since_epoch.as_secs()).unwrap_or(0))
+    ::aws_smithy_types::DateTime::from(at)
 }
 
 /// The region this request was signed for, defaulting to [`DEFAULT_REGION`].
