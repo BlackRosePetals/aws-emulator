@@ -920,8 +920,9 @@ fn system_attributes(
         }
     }
     // The three a FIFO send records. "The MessageDeduplicationId is available to the
-    // consumer of the message", and a consumer of several interleaved streams needs the
-    // group each message belongs to.
+    // consumer of the message" — the token the send was deduplicated under, whether the
+    // producer named it or the queue derived it from the body — and a consumer of several
+    // interleaved streams needs the group each message belongs to.
     if let Some(group_id) = &message.message_group_id {
         offer("MessageGroupId", group_id.clone());
     }

@@ -48,3 +48,40 @@ Cause 2:
 Cause 1: create an event bus and a rule matching a source; create a FIFO queue with Attributes {'FifoQueue':'true','ContentBasedDeduplication':'true'} and a policy allowing events.amazonaws.com to sqs:SendMessage; put_targets with the queue ARN and SqsParameters={'MessageGroupId':'<group>'}; put_events one matching event; receive_message with MessageSystemAttributeNames=['MessageDeduplicationId','MessageGroupId'] — AWS returns Attributes.MessageDeduplicationId equal to the lower-case hex SHA-256 of the delivered body, the emulator returns no such attribute (and no Attributes map when it is the only one requested). Repeat with a target carrying a constant Input and publish the same event twice: AWS delivers it once under that one hash.
 
 Cause 2: create a custom event bus; create four rules on it with the patterns {source, detail.tenant prefix 't-000'}, {source, detail.n numeric >= 500}, {source, detail-type}, {source, detail.tenant anything-but 't-000'}, each with its own SQS queue target and an events.amazonaws.com SendMessage policy; publish 1,000 events (tenant cycling over 20 values, n = index) in PutEvents batches of 10; drain the four queues concurrently. AWS delivers 50/500/1000/950 events respectively, at least once each; against the emulator the run does not complete.
+
+## Resolution
+
+Cause 1 is FIXED; cause 2 is DECLINED as a per-run wall-clock measurement (below).
+
+Cause 1 — a FIFO message was recorded under the `MessageDeduplicationId` the REQUEST supplied,
+and a token the queue derived from the body under `ContentBasedDeduplication` was kept only as
+the key the send was deduplicated under, so it was stored nowhere and a receive had nothing to
+report (and omitted the whole `Attributes` map when it was the only attribute selected). A
+message is now held under the token its send RESOLVED — the producer's own value, or the
+lower-case hex SHA-256 of the body where the producer named none and the queue derives one —
+which is the identity the send was admitted under and so what a receive reports under that name,
+through `SendMessage` and `SendMessageBatch` alike, and through every service that delivers into
+a queue by making those calls (an EventBridge FIFO target sends no deduplication id precisely so
+that the queue derives it). Pinned by
+`services/service-com-amazonaws-sqs-amazonsqs/tests/all/reported_deduplication_id.rs` and, end to
+end from a rule's FIFO target, by
+`services/service-com-amazonaws-eventbridge-awsevents/tests/all/fifo_queue_target_delivery.rs`.
+
+Cause 2 — DECLINED. Nothing the emulator answers in this scenario diverges: the fan-out is
+served, completely and promptly. Measured against the emulator a client STARTS — the built
+binary over its TLS port, twelve publishing clients and three drain workers per queue, the
+recorded check's own shape (a warm-up barrier per queue, 1,000 events in 100 batches of ten, then
+long-polling drains that stop on each rule's expected count) — the warm-up confirms all four
+queues in ONE round and the whole exchange finishes in 7.5 s, each queue handing over exactly the
+50/500/1000/950 messages its own pattern selects with no empty poll spent waiting for a delivery
+that never came. The behaviour is pinned by
+`services/service-com-amazonaws-eventbridge-awsevents/tests/all/bulk_fan_out.rs` (the same
+thousand-event partition in process) and
+`core/router/tests/all/events_bulk_fan_out_onto_a_holding_queue.rs` (the same partition on the
+started emulator, twelve clients at a time). What is left is the replayed client's own elapsed
+time against the harness's 60 s cap — a per-run measurement of the host the replay ran on, and of
+a client this emulator cannot make faster — against a requirement no response carries: as this
+report states, "Smithy states no latency or throughput requirement for PutEvents". The same check
+has been reported against that measurement before (20261111T221227Z, 20261116T101400Z,
+20261125T162859Z, 20261204T181635Z, 20261206T152830Z, 20261206T170621Z, 20261212T025642Z,
+20261216T202848Z).

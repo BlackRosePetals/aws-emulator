@@ -543,7 +543,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 message_attributes: prepared.attributes,
                 message_system_attributes: prepared.system_attributes,
                 message_group_id: prepared.group_id,
-                message_deduplication_id: prepared.provided_deduplication_id,
+                message_deduplication_id: prepared.deduplication_id.clone(),
                 sequence_number: sequence_number.clone(),
                 sent_at: now,
                 // The queue this send enqueues the entry in is the one it was sent to, so
@@ -757,13 +757,10 @@ struct Prepared {
     md5_of_attributes: Option<String>,
     md5_of_system_attributes: Option<String>,
     group_id: Option<String>,
+    /// The token this entry is HELD under, which is what a receive of its message reports
+    /// under `MessageDeduplicationId`: the value the entry supplied, or the one the queue
+    /// derived from the body where it supplied none.
     deduplication_id: Option<String>,
-    /// The `MessageDeduplicationId` the entry itself SUPPLIED, which is the only value a
-    /// receive of the message reports: "[r]eturns the value provided by the producer that
-    /// calls the SendMessage action"
-    /// (`ReceiveMessageRequest$MessageSystemAttributeNames`), so a token derived from the
-    /// body deduplicates the entry and is reported to nobody.
-    provided_deduplication_id: Option<String>,
     delay: i64,
     bytes: usize,
     /// What this entry's message weighs as Amazon SQS measures a message — its body and its
@@ -969,7 +966,6 @@ fn prepare(
         system_attributes,
         group_id,
         deduplication_id,
-        provided_deduplication_id: entry.message_deduplication_id.clone(),
         delay,
         bytes: retained,
         size: bytes,

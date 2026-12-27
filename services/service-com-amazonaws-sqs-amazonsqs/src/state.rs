@@ -1073,21 +1073,19 @@ pub struct StoredMessage {
     /// queue hands over "one at a time, in strict order". A standard queue stores it
     /// too — the send may carry it there — but does not order by it.
     pub message_group_id: Option<String>,
-    /// The `MessageDeduplicationId` the PRODUCER of this message provided, which is what a
-    /// receive reports under that name: it "[r]eturns the value provided by the producer
-    /// that calls the SendMessage action"
-    /// (`ReceiveMessageRequest$MessageSystemAttributeNames`), so it "is available to the
-    /// consumer of the message" unchanged for as long as the message exists, whichever queue
-    /// holds it.
+    /// The `MessageDeduplicationId` this message is HELD under — the token its send resolved
+    /// to — which is what a receive reports under that name: the value the producer provided,
+    /// or, where the producer provided none and the queue has `ContentBasedDeduplication`
+    /// enabled, the token the queue DERIVED from the body
+    /// ([`content_deduplication_token`]). Either way it "is available to the consumer of the
+    /// message" unchanged for as long as the message exists, whichever queue holds it, because
+    /// it is the identity the send was deduplicated under.
     ///
-    /// `None` for a message whose producer provided none: a standard queue's message, which
-    /// takes no such parameter at all, and a FIFO message whose queue DERIVED a token for it
-    /// from the body under `ContentBasedDeduplication`. That derived token deduplicates the
-    /// send — it is remembered in [`Queue::deduplication`] like every other token — but it is
-    /// nothing a producer provided, so it is not reported as one. A FIFO queue that ENQUEUES
-    /// such a message — a dead-letter target taking in a message whose sender named no id —
-    /// records the identity it took the message in under instead, since no message of a FIFO
-    /// queue is held without a deduplication id
+    /// `None` only for a message that was never deduplicated under a token at all: a standard
+    /// queue's message, which takes no such parameter and derives none. A FIFO queue that
+    /// ENQUEUES such a message — a dead-letter target taking in a message whose sender named no
+    /// id — records the identity it took the message in under instead, since no message of a
+    /// FIFO queue is held without a deduplication id
     /// ([`ComAmazonawsSqsAmazonsqsState::dead_letter_due`]).
     pub message_deduplication_id: Option<String>,
     /// The sequence number a FIFO queue assigned this message; `None` on a standard
@@ -3090,11 +3088,12 @@ impl ComAmazonawsSqsAmazonsqsState {
             for message in moved {
             // What the copy is deduplicated under, on a FIFO target: a FIFO queue ENQUEUES
             // the message it is handed, and no message of such a queue is held without a
-            // deduplication id, so a message whose SENDER provided none — one its own queue
-            // derived a token for from the body — is taken in under the identity of the
-            // message the copy was made from. A sender's own value is what the copy keeps
-            // whenever there is one, whatever the target's type: it "is available to the
-            // consumer of the message", and a dead-letter move does not re-write it.
+            // deduplication id, so a message that was held under none at all — one a
+            // standard queue took in, which deduplicates nothing — is taken in under the
+            // identity of the message the copy was made from. The token the message is held
+            // under is what the copy keeps whenever there is one, whatever the target's
+            // type: it "is available to the consumer of the message", and a dead-letter
+            // move does not re-write it.
             let deduplication_id = message.message_deduplication_id.clone().or_else(|| {
                 target
                     .is_fifo()
