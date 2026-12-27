@@ -1547,6 +1547,27 @@ pub(super) const PUBLISHED_ONTOLOGY: &[DomainSeed] = &[
                     ),
                 ],
             ),
+            // The library publishes the MEASUREMENT of incident management — how long a
+            // response took, how many incidents were resolved and what the root-cause work
+            // found — as a further objective of this domain, under the identifier recorded
+            // in PUBLISHED_CATALOG_IDENTIFIERS below: a recorded `ListObjectives` page
+            // carries that identifier under the name below, with this domain and the
+            // paragraph below, which the page quotes as it ends, without a closing full
+            // stop.
+            //
+            // Its common-control set is left EMPTY: the library publishes records under it,
+            // but no recorded response this project holds names one of them, and `Arn`,
+            // `Name` and `Description` are all `@required` on a common-control summary, so
+            // a record whose published identity and wording are both unknown has nothing to
+            // be served with. The objective itself is served because its own published
+            // identity and wording ARE known, and a client joining on the objective ARN a
+            // recorded page carries needs the objective to resolve.
+            (
+                "incident-metrics-and-continuous-improvement",
+                "Incident metrics and continuous improvement",
+                "This control objective focuses on measuring and tracking incident management performance, such as incident response times, incident resolution rates, and root cause analysis outcomes",
+                &[],
+            ),
         ],
     ),
     // The library's own paragraph for this domain, as a recorded response of `ListDomains`
@@ -2022,6 +2043,14 @@ const PUBLISHED_CATALOG_IDENTIFIERS: &[(&str, &str, &str)] = &[
         OBJECTIVE,
         "incident-reporting-and-communication",
         "a6ihee17qsvu28p9orr72ri00",
+    ),
+    // The fifth objective the library publishes under the incident management domain: the
+    // measurement of incident management performance. A recorded `ListObjectives` page
+    // carries this identifier under that objective's name, with this domain.
+    (
+        OBJECTIVE,
+        "incident-metrics-and-continuous-improvement",
+        "710tiwdcbaqxcewwfhpfu40xx",
     ),
     // The objectives the library publishes under the business continuity and recovery
     // domain.

@@ -19,6 +19,8 @@ use service_com_amazonaws_controlcatalog_controlcatalog::state::ComAmazonawsCont
 use service_com_amazonaws_controlcatalog_controlcatalog::EmulatedService;
 use smithy_server_runtime::MultiServiceRouter;
 
+use crate::controlcatalog_published_asset_library::serves_no_common_control_set;
+
 /// A SigV4 `Authorization` header whose credential scope names this service: that
 /// scope is how the router picks the service which claims a request. The signature
 /// itself is never verified here — [`Emulator`] turns request authentication off.
@@ -542,8 +544,11 @@ async fn common_controls_are_narrowed_to_the_objective_they_belong_to() {
         let body = format!(r#"{{"CommonControlFilter":{{"Objectives":[{{"Arn":"{arn}"}}]}}}}"#);
         let filtered = drain(&emulator, "/common-controls", "CommonControls", Some(2), &body).await;
         assert!(
-            !filtered.is_empty(),
-            "case objective {arn}: every seeded objective has common controls under it"
+            filtered.is_empty() == serves_no_common_control_set(arn),
+            "case objective {arn}: every seeded objective has common controls under it, \
+             except the one `controlcatalog_published_asset_library`'s census names, got {} \
+             rows",
+            filtered.len()
         );
         for common_control in &filtered {
             assert_eq!(
