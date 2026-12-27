@@ -7,13 +7,17 @@
 //!
 //! RULE: encrypting a job's data under the key a start names is a CRYPTOGRAPHIC OPERATION on
 //! that key — the service draws the data key for THAT job, under an encryption context naming
-//! it — so a job is started only where the key service admits that operation: for this service
-//! acting for the job, and for the caller having it do so. A key in a state that admits no
+//! it — so a job is started only where the key service admits every operation the start performs
+//! on the key: for this service acting for the job, and for the caller having it do so. WHOSE
+//! permission is missing is what the answer differs by. A key in a state that admits no
 //! cryptographic operation is refused 400 `ValidationException` naming the key and the state it
-//! is in; a key whose authorities do not reach the operation is refused 403
-//! `AccessDeniedException` naming the key; and a start that names no key at all is held to none
-//! of it. The same question is asked again on the READ of an encrypted job, for the caller
-//! making that read, because reporting it means opening the data key the start drew.
+//! is in, in the sentence the operation answering words that refusal with; a key whose
+//! authorities withhold the encryption from THIS SERVICE is refused 400 `ValidationException`
+//! naming the key and the permission the service needs; a key the CALLER may not have this
+//! service use is refused 403 `AccessDeniedException` naming the key; and a start that names no
+//! key at all is held to none of it. The same question is asked again on the READ of an encrypted
+//! job, for the caller making that read, because reporting it means opening the data key the
+//! start drew.
 //!
 //! The rows span the class rather than one recorded case: they differ along WHERE the key's
 //! authority comes from (a key-policy statement, a KMS grant, nothing at all), along the
@@ -361,9 +365,12 @@ enum Expected {
     Served,
     /// The start is refused, with the sentence naming the key and the state it is in.
     NotEnabled(&'static str),
-    /// The start is refused, with the sentence naming the key the encryption could not be
-    /// performed under.
-    CannotEncrypt,
+    /// The start is refused as an invalid `kmsKeyArn`, with the sentence naming the key whose
+    /// policy withholds the encryption from this SERVICE.
+    ServiceCannotEncrypt,
+    /// The start is refused as an authorization failure, with the sentence naming the key the
+    /// CALLER may not have this service use.
+    CallerCannotUse,
 }
 
 /// What KMS is asked to do to a row's key once it is minted: the operation and the request to
@@ -422,7 +429,7 @@ fn rows() -> Vec<Row> {
             case: "the key policy grants this service nothing",
             policy: |_| key_policy(vec![caller_statement("Allow")]),
             after_minting: None,
-            expected: Expected::CannotEncrypt,
+            expected: Expected::ServiceCannotEncrypt,
         },
         Row {
             case: "the service statement is scoped to another job's encryption context",
@@ -435,7 +442,7 @@ fn rows() -> Vec<Row> {
                 ])
             },
             after_minting: None,
-            expected: Expected::CannotEncrypt,
+            expected: Expected::ServiceCannotEncrypt,
         },
         Row {
             case: "the service statement is scoped to another job's source ARN",
@@ -446,7 +453,7 @@ fn rows() -> Vec<Row> {
                 ])
             },
             after_minting: None,
-            expected: Expected::CannotEncrypt,
+            expected: Expected::ServiceCannotEncrypt,
         },
         Row {
             case: "the key policy denies the caller the operations the start performs for it",
@@ -458,7 +465,7 @@ fn rows() -> Vec<Row> {
                 ])
             },
             after_minting: None,
-            expected: Expected::CannotEncrypt,
+            expected: Expected::CallerCannotUse,
         },
         Row {
             case: "the key is disabled",
@@ -524,8 +531,7 @@ async fn a_start_is_admitted_by_the_keys_own_authorities_for_the_job_it_names() 
                      {answered}"
                 );
                 let expected = format!(
-                    "The KMS key '{key}' is not enabled (current state: {state}). Provide an \
-                     enabled KMS key."
+                    "The KMS key {key} is not in an enabled state (current state: {state})"
                 );
                 assert_eq!(
                     error_message(&answered),
@@ -533,18 +539,36 @@ async fn a_start_is_admitted_by_the_keys_own_authorities_for_the_job_it_names() 
                     "case {case:?}: expected {expected:?}, got {answered}"
                 );
             }
-            Expected::CannotEncrypt => {
+            Expected::ServiceCannotEncrypt => {
                 assert_eq!(
                     (status, error_code(&answered)),
                     VALIDATION_EXCEPTION,
                     "case {case:?}: expected the modelled parameter refusal, got {status} \
                      {answered}"
                 );
-                let message = error_message(&answered);
-                assert!(
-                    message.contains(&key) && message.contains("encryption"),
-                    "case {case:?}: expected the refusal to name the key {key:?} and the \
-                     encryption it could not perform, got {answered}"
+                let expected = format!(
+                    "The KMS key {key} key policy does not grant the service permission to \
+                     encrypt. Add kms:GenerateDataKey permission for the service role."
+                );
+                assert_eq!(
+                    error_message(&answered),
+                    expected,
+                    "case {case:?}: expected {expected:?}, got {answered}"
+                );
+            }
+            Expected::CallerCannotUse => {
+                assert_eq!(
+                    (status, error_code(&answered)),
+                    ACCESS_DENIED_EXCEPTION,
+                    "case {case:?}: expected the modelled authorization refusal, got {status} \
+                     {answered}"
+                );
+                let expected =
+                    format!("The caller does not have permission to use the KMS key: {key}");
+                assert_eq!(
+                    error_message(&answered),
+                    expected,
+                    "case {case:?}: expected {expected:?}, got {answered}"
                 );
             }
         }
@@ -568,6 +592,141 @@ async fn a_start_is_admitted_by_the_keys_own_authorities_for_the_job_it_names() 
         assert!(
             twin.get("kmsKeyArn").is_none(),
             "case {case:?}: a job started under no key reports none, got {twin}"
+        );
+    }
+}
+
+/// A statement DENYING the caller named operations on the key, which is what each row of the
+/// caller table below puts on a key beside the allow every other statement carries.
+fn caller_deny_of(actions: &[&str]) -> Value {
+    json!({
+        "Sid": "Caller use denied",
+        "Effect": "Deny",
+        "Principal": {"AWS": account_principal()},
+        "Action": actions,
+        "Resource": "*",
+    })
+}
+
+/// RULE: a start under a customer managed key is performed ON THE CALLER'S BEHALF, so it is
+/// admitted only where the key's own authorities admit, FOR THE CALLING PRINCIPAL, every operation
+/// the start performs on the key — the read of the key and the draw of the job's data key — and a
+/// caller they do not admit is refused 403 `AccessDeniedException` naming the key, however widely
+/// the key grants this service's own principal. Nothing is stored and no data key is drawn; the
+/// identical start is served once the key admits the caller again.
+///
+/// The rows differ along WHICH of the operations the start performs the key withholds from the
+/// caller, and along whether it is denied outright or simply never granted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_is_refused_where_the_key_withholds_the_callers_own_use_of_it() {
+    let (router, engine) = emulator(true);
+    // What every row's key is moved to at the end: the caller's use restored, with this service's
+    // own grant exactly as it was.
+    let admitting = key_policy(vec![caller_statement("Allow"), service_statement(None)]);
+
+    // Every row's key grants THIS SERVICE the encryption unconditioned, so what each one decides
+    // is the caller's own use of the key and nothing else.
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "the caller's read of the key is denied",
+            key_policy(vec![
+                caller_statement("Allow"),
+                caller_deny_of(&["kms:DescribeKey"]),
+                service_statement(None),
+            ]),
+        ),
+        (
+            "the caller's draw of a data key is denied",
+            key_policy(vec![
+                caller_statement("Allow"),
+                caller_deny_of(&["kms:GenerateDataKey"]),
+                service_statement(None),
+            ]),
+        ),
+        (
+            "both operations the start performs are denied to the caller",
+            key_policy(vec![
+                caller_statement("Allow"),
+                caller_deny_of(&["kms:DescribeKey", "kms:GenerateDataKey"]),
+                service_statement(None),
+            ]),
+        ),
+        (
+            "the caller's use is never granted rather than denied",
+            key_policy(vec![service_statement(None)]),
+        ),
+    ];
+
+    for (index, (case, policy)) in rows.into_iter().enumerate() {
+        let key = given_key(&router, case, &policy).await;
+        let name = format!("caller_denied_{index}");
+        let held_before = batch_evaluation_count(&engine);
+        let drawn_before = data_key_records(&engine).len();
+
+        let (status, answered) = start_batch_evaluation(&router, &name, Some(&key)).await;
+        assert_eq!(
+            (status, error_code(&answered)),
+            ACCESS_DENIED_EXCEPTION,
+            "case {case:?}: expected the modelled authorization refusal, got {status} {answered}"
+        );
+        let expected = format!("The caller does not have permission to use the KMS key: {key}");
+        assert_eq!(
+            error_message(&answered),
+            expected,
+            "case {case:?}: expected {expected:?}, got {answered}"
+        );
+        assert_eq!(
+            batch_evaluation_count(&engine),
+            held_before,
+            "case {case:?}: a refused start must store no job"
+        );
+        assert_eq!(
+            data_key_records(&engine).len(),
+            drawn_before,
+            "case {case:?}: a refused start must draw no data key"
+        );
+
+        // ...and the refusal is about the authority IN FORCE at the instant of the start: restore
+        // the caller's use and the identical start is served, drawing the one data key it needs.
+        kms_ok(
+            &router,
+            case,
+            "PutKeyPolicy",
+            &json!({ "KeyId": &key, "PolicyName": "default", "Policy": &admitting }),
+        )
+        .await;
+        let (status, served) = start_batch_evaluation(&router, &name, Some(&key)).await;
+        assert_eq!(
+            status, 202,
+            "case {case:?}: expected the identical start to be served once the key admits the \
+             caller, got {status} {served}"
+        );
+        assert_eq!(
+            batch_evaluation_count(&engine),
+            held_before + 1,
+            "case {case:?}: expected the served start to hold one more job"
+        );
+        let id = served["batchEvaluationId"].as_str().unwrap_or_default();
+        let job_arn = served["batchEvaluationArn"].as_str().unwrap_or_default();
+        let records = data_key_records(&engine);
+        assert!(
+            records.iter().any(|record| {
+                record["requestParameters"]["keyId"].as_str() == Some(key.as_str())
+                    && record["requestParameters"]["encryptionContext"]
+                        == context_naming(BATCH_EVALUATION_CONTEXT_KEY, job_arn)
+            }),
+            "case {case:?}: expected the served start to draw a data key under {key:?} naming \
+             {job_arn:?}, got {records:?}"
+        );
+        let (read_status, read) = get_batch_evaluation(&router, id).await;
+        assert_eq!(
+            read_status, 200,
+            "case {case:?}: expected the job to read back, got {read_status} {read}"
+        );
+        assert_eq!(
+            read["kmsKeyArn"].as_str(),
+            Some(key.as_str()),
+            "case {case:?}: expected the job to report the key it was started with, got {read}"
         );
     }
 }
@@ -681,9 +840,15 @@ async fn a_read_of_an_encrypted_job_is_decided_by_the_callers_decrypt_on_its_key
                 "case {case:?}: expected the modelled authorization refusal, got {read_status} \
                  {read}"
             );
-            assert!(
-                error_message(&read).contains(&key),
-                "case {case:?}: expected the refusal to name the key {key:?}, got {read}"
+            // The sentence is this service's own, end to end: the key-service layer's account of
+            // the refusal — the principal it refused, the action, the document that withheld it —
+            // is no part of what this service answers.
+            let expected =
+                format!("The caller does not have permission to use the KMS key: {key}");
+            assert_eq!(
+                error_message(&read),
+                expected,
+                "case {case:?}: expected {expected:?}, got {read}"
             );
         }
         // Whatever the read answered, the job is still held: a refused READ changes nothing.
@@ -830,6 +995,8 @@ async fn a_recommendation_is_admitted_by_the_keys_own_authorities_too() {
         VALIDATION_EXCEPTION,
         "case a disabled key: expected the modelled parameter refusal, got {status} {answered}"
     );
+    // `StartRecommendation` words this refusal as the service words THAT operation, which is not
+    // how it words the batch-evaluation plane's.
     let expected = format!(
         "The KMS key '{disabled}' is not enabled (current state: Disabled). Provide an enabled \
          KMS key."
@@ -847,11 +1014,14 @@ async fn a_recommendation_is_admitted_by_the_keys_own_authorities_too() {
         "case a key granting this service nothing: expected the modelled parameter refusal, got \
          {status} {answered}"
     );
-    assert!(
-        error_message(&answered).contains(&withholding)
-            && error_message(&answered).contains("encryption"),
-        "case a key granting this service nothing: expected the refusal to name the key and the \
-         encryption it could not perform, got {answered}"
+    let expected = format!(
+        "The KMS key {withholding} key policy does not grant the service permission to encrypt. \
+         Add kms:GenerateDataKey permission for the service role."
+    );
+    assert_eq!(
+        error_message(&answered),
+        expected,
+        "case a key granting this service nothing: expected {expected:?}, got {answered}"
     );
 
     let (status, answered) = start_recommendation(&router, "no_key_at_all", None).await;
