@@ -279,11 +279,6 @@ impl Emulator {
         let token = cognito::state::open_id_token(
             pool_id,
             identity_id,
-            // The issuer a mint announces is an address the emulator serves
-            // (`cognito::state::minted_token_issuer`); a call that reaches this service at
-            // one of AWS's own hosts, as the calls of this suite do, announces the documented
-            // one.
-            cognito::state::OIDC_TOKEN_ISSUER,
             authenticated_by,
             &[],
             issued_at,

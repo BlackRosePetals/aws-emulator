@@ -2566,15 +2566,15 @@ pub const MAX_OUTSTANDING_OPEN_ID_TOKENS: usize = 10_000;
 /// (`AssumeRoleWithWebIdentity$RoleArn`: "The trust policies of these roles must accept
 /// the cognito-identity.amazonaws.com service principal").
 ///
-/// It is the name every consumer MATCHES such a token by — the `Logins` entry it is redeemed
-/// under, that trust policy's principal, the condition-key prefix it is written against, and
-/// the `Provider` the Security Token Service reports — none of which is an address, so each is
-/// spelled from this. What a minted token ANNOUNCES as its `iss` is the other half: a token's
-/// issuer is the URL its holder DEREFERENCES to find the key that signed it, so the mint
-/// announces an address this emulator serves those documents at ([`minted_token_issuer`]), and
-/// a value naming either spelling is read as this service's own
-/// ([`is_published_token_issuer`]). This emulator serves the documents under this documented
-/// host too ([`issuer_addressed_at`]), for a client that resolves AWS's own hostnames here.
+/// It is the name every consumer MATCHES such a token by — the `iss` claim every mint of this
+/// service announces ([`open_id_token`]), the `Logins` entry it is redeemed under, that trust
+/// policy's principal, the condition-key prefix it is written against, and the `Provider` the
+/// Security Token Service reports — so the whole value is fixed text and no part of it comes
+/// from the request, the pool, the Region or the address the mint was reached at. This emulator
+/// SERVES the two documents a verifier dereferences it for under this documented host, and
+/// under any address of this emulator a client dialled as well ([`issuer_addressed_at`]); a
+/// value naming either spelling is read as this service's own
+/// ([`is_published_token_issuer`]).
 pub const OIDC_TOKEN_ISSUER: &str = "https://cognito-identity.amazonaws.com";
 
 /// The Cognito Identity service principal, which an issued token names among the
@@ -3862,18 +3862,17 @@ pub fn decode_pagination_token(scope: &str, token: &str) -> Option<String> {
     (minted_for == scope).then(|| cursor.to_string())
 }
 
-/// The OpenID Connect token for `identity_id` in `identity_pool_id`, announcing `issuer`,
-/// valid from `issued_at` until `expiration` and authenticated by `authenticated_by` (the
-/// provider names the issuing call presented), carrying `principal_tags` as the tags claim.
+/// The OpenID Connect token for `identity_id` in `identity_pool_id`, valid from `issued_at`
+/// until `expiration` and authenticated by `authenticated_by` (the provider names the issuing
+/// call presented), carrying `principal_tags` as the tags claim.
 ///
 /// The claims are the OIDC registered ones (RFC 7519 §4.1) an Amazon Cognito Identity token
 /// carries, and the ONE non-registered claim such a token states — the principal tags of its
-/// issue — and NOTHING ELSE: as `iss` the issuer the mint announces
-/// ([`minted_token_issuer`], an address this emulator SERVES the discovery document and the key
-/// set under, so the holder of the token can find the key its signature is checked against) —
-/// the identity pool as the audience, the identity as the subject, the `amr`
-/// authentication-methods reference ([`authentication_methods`]) and the validity window
-/// (`iat`, `exp`).
+/// issue — and NOTHING ELSE: as `iss` the fixed identity of the federated provider this service
+/// is ([`OIDC_TOKEN_ISSUER`], which is why no issuer is passed in: a mint announces that one
+/// name whatever request reached it) — the identity pool as the audience, the identity as the
+/// subject, the `amr` authentication-methods reference ([`authentication_methods`]) and the
+/// validity window (`iat`, `exp`).
 ///
 /// The PRINCIPAL TAGS an issue carries are stated under
 /// [`session_tags::PRINCIPAL_TAGS_CLAIM`], as the one
@@ -3900,7 +3899,6 @@ pub fn decode_pagination_token(scope: &str, token: &str) -> Option<String> {
 pub fn open_id_token(
     identity_pool_id: &str,
     identity_id: &str,
-    issuer: &str,
     authenticated_by: &[String],
     principal_tags: &[(String, String)],
     issued_at: SystemTime,
@@ -3911,7 +3909,7 @@ pub fn open_id_token(
         .map(|method| ::serde_json::Value::from(method.as_str()))
         .collect();
     let mut claims = ::serde_json::json!({
-        "iss": issuer,
+        "iss": OIDC_TOKEN_ISSUER,
         "aud": identity_pool_id,
         "sub": identity_id,
         "amr": amr,
@@ -4886,12 +4884,11 @@ pub fn record_issued_web_identity<Eng: Send + Sync + 'static>(
         ::service_common::web_identity_tokens::IssuedWebIdentity {
             // The issuer this record names is the one the REDEEMER resolves a provider for and
             // reports back as the session's `Provider`, and what every account resolves for a
-            // token of an identity pool is this service's own name rather than an address of
-            // this process ([`OIDC_TOKEN_ISSUER`], the service principal a role's trust policy
-            // grants the assume to and the prefix of the condition keys it is written
-            // against). WHERE a verifier dereferences the issuer to find the key that signed
-            // the token is the other half, and that is what the token's own `iss` announces
-            // ([`minted_token_issuer`]) — an address this emulator serves those documents at.
+            // token of an identity pool is this service's own name ([`OIDC_TOKEN_ISSUER`], the
+            // service principal a role's trust policy grants the assume to and the prefix of
+            // the condition keys it is written against) — the very name the token's own `iss`
+            // announces ([`open_id_token`]), so the record and the token agree on who issued
+            // it.
             issuer: OIDC_TOKEN_ISSUER.to_string(),
             audience: issued.identity_pool_id.clone(),
             subject: issued.identity_id.clone(),

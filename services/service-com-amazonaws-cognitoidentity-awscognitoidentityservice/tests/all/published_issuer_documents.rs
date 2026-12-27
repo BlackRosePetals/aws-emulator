@@ -2,31 +2,23 @@
 
 //! WHERE a holder of a token this service minted finds the key that signed it.
 //!
-//! RULE: a minted token's `iss` claim is an issuer THIS emulator SERVES — the address the
-//! minting request reached it at, which is the one address the holder of the token resolves —
-//! and both of that issuer's documents are published directly under it: a GET of
-//! `/.well-known/openid-configuration` answers an OpenID Connect discovery document naming the
-//! issuer it was fetched under and locating its key set at `/.well-known/jwks.json`, and a GET
-//! of that locator answers the JSON Web Key Set holding the public half of the key the token's
-//! own `kid` names — so the RFC 7515 §5.2 signature check every consumer makes (read `iss`,
-//! fetch the discovery document, fetch `jwks_uri`, verify under the key named by `kid`)
-//! completes against this emulator. The documents are served under the issuer AWS DOCUMENTS for
-//! this service as well (`crate::state::OIDC_TOKEN_ISSUER`, the name every consumer matches such
-//! a token by), so a holder that resolves AWS's own hostnames here reads them too. Both
-//! documents are fetched ANONYMOUSLY, as a relying party holding no credential of this service
-//! fetches them.
+//! RULE: a minted token's `iss` claim is the issuer AWS DOCUMENTS for this service
+//! (`crate::state::OIDC_TOKEN_ISSUER`, fixed text that names this federated provider and is the
+//! name every consumer matches such a token by), and both of that issuer's documents are
+//! published by this emulator directly under it: a GET of `/.well-known/openid-configuration`
+//! answers an OpenID Connect discovery document naming the issuer it was fetched under and
+//! locating its key set at `/.well-known/jwks.json`, and a GET of that locator answers the JSON
+//! Web Key Set holding the public half of the key the token's own `kid` names — so the RFC 7515
+//! §5.2 signature check every consumer makes (read `iss`, fetch the discovery document, fetch
+//! `jwks_uri`, verify under the key named by `kid`) completes against this emulator. The same
+//! two documents are served under any ADDRESS of this emulator a holder dialled as well, so a
+//! client configured with this endpoint reaches them too. Both documents are fetched
+//! ANONYMOUSLY, as a relying party holding no credential of this service fetches them.
 //!
 //! Why it matters: verifying the token offline is the whole point of the basic flow. A token
 //! whose `iss` names an address nothing here answers at, or a key set served at no address its
 //! holder can reach, leaves every pool-issued token unverifiable — its `kid` resolves to no key
 //! and a tampered copy cannot be told from a genuine one.
-//!
-//! The rows differ along what the rule generalises over: which mint issued the token
-//! (`GetOpenIdToken` for a guest, `GetOpenIdToken` for a federated login,
-//! `GetOpenIdTokenForDeveloperIdentity`), the address the document request is sent to (this
-//! emulator's own endpoint and the documented issuer's host), and the form that request's
-//! target takes (origin form with a `Host`, and the absolute form a client built from the
-//! issuer URL sends).
 //!
 //! The rows differ along what the rule generalises over: which mint issued the token
 //! (`GetOpenIdToken` for a guest, `GetOpenIdToken` for a federated login,
@@ -183,10 +175,10 @@ async fn a_minted_tokens_issuer_serves_its_discovery_document_and_key_set() {
     // (case, the mint, its request, the address the document requests are sent to, whether
     // they use an absolute target)
     //
-    // Every row's token is minted at this emulator's own endpoint and so announces it as its
-    // issuer; the ADDRESS each row dereferences the documents at differs, because this
-    // emulator answers for them at the endpoint a holder dialled and at the documented host a
-    // holder that resolves AWS's own hostnames reaches it at.
+    // Every row's token announces the DOCUMENTED issuer, whatever address its mint was reached
+    // at; the ADDRESS each row dereferences the documents at differs, because this emulator
+    // answers for them at the documented host a holder that resolves AWS's own hostnames
+    // addresses and at the endpoint a holder dialled.
     let rows: Vec<(&str, &str, Value, String, bool)> = vec![
         (
             "a guest identity's token",
@@ -229,10 +221,8 @@ async fn a_minted_tokens_issuer_serves_its_discovery_document_and_key_set() {
             .unwrap_or_else(|| panic!("case {case:?}: a token names its issuer: {:?}", read.claims))
             .to_string();
         assert_eq!(
-            issuer,
-            format!("https://{AUTHORITY}"),
-            "case {case:?}: expected the address the mint was reached at as the issuer, got \
-             {issuer:?}"
+            issuer, DOCUMENTED_ISSUER,
+            "case {case:?}: expected the documented issuer as the token's own, got {issuer:?}"
         );
 
         // The discovery document, at the well-known path under the address this row's holder
