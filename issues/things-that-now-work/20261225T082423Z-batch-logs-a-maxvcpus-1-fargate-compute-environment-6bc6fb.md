@@ -43,3 +43,32 @@ Actual (emulator): no status assertion was ever reached — the first job never 
 5. While the first is RUNNING, batch.submit_job the same definition with MARKER=SECOND, HOLD=1; poll batch.describe_jobs on both and batch.list_jobs(jobQueue=..., jobStatus='RUNNABLE').
 6. Wait for both jobs to reach a terminal status and read their log streams with logs.get_log_events.
 7. AWS: first RUNNING then SUCCEEDED (exitCode 0); second held in RUNNABLE and listed there, then SUCCEEDED with exactly BEGIN=SECOND/DONE=SECOND in its own stream, starting no earlier than the first stream's DONE=FIRST. Emulator: the first job never reports RUNNING or a terminal status, so none of these is observable.
+
+## What was fixed, and the residual
+
+Fixed: the hold itself. A placed job's RUNNING window is this emulator's bounded reading of the
+seconds its container's program names, and that bound now covers the time a client takes to FIND
+the holder running at its own polling cadence as well as the window it then samples the hold over
+(the Amazon ECS crate's `wait_ceiling` cap, raised from nine spans of a standalone task's work to
+ten). Before, a client that discovered the holder on a ten-second read had exactly one sample too
+few: the holder left RUNNING inside its observation window, so the capacity read as free and the
+second job's RUNNABLE status said nothing about capacity. The whole sequence this report describes
+— the holder reaching RUNNING, the second job held in RUNNABLE and listed by
+`ListJobs(jobQueue, jobStatus="RUNNABLE")` for the whole occupancy, the holder settling SUCCEEDED
+with `container.exitCode` 0, the second job then placed on the freed vCPU and settling the same
+way, each job's own `batch/...` stream holding exactly its own two lines with the second stream's
+first event no earlier than the first stream's last — is driven end to end by
+`services/service-com-amazonaws-batch-awsbatchv20160810/tests/all/capacity_cap_serialises_two_jobs_for_a_watching_client.rs`,
+and the bound itself by `capacity_hold_outlasts_a_polling_clients_discovery.rs` beside it.
+
+RESIDUAL: the recorded check still ends `Check timed out after 60.0s`, now in a later frame. The
+sequence it drives costs, in the CLIENT's own polling and before any span of this emulator, about
+ten seconds to discover the holder running, twenty seconds of sampling, one more poll tick on the
+released job's verdict and one poll tick each for the compute environment and the job queue to
+leave `CREATING` — a transient status a caller reading straight after a create has to be able to
+observe, so it cannot be collapsed. Measured end to end against Batch, Amazon ECS, Amazon EC2,
+CloudWatch Logs and IAM over one engine, the whole sequence including the estate's teardown takes
+about 35 s, of which some 30 s is the holder's own occupancy that the check requires to be there.
+Shortening the emulator's spans below their present values is what re-introduces the divergence
+above, so the remaining distance is the check's wall clock rather than a behaviour this emulator
+does not have.

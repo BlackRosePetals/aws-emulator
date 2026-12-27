@@ -528,22 +528,26 @@ const WAIT_FLOOR_WORK_SPANS: u32 = 1;
 
 /// How many spans of a standalone task's work the longest wait may spend ([`wait_ceiling`]).
 ///
-/// NINE, the fewest whole spans the LOWER of the two bounds it has to sit between allows.
+/// TEN, the fewest whole spans the LOWER of the two bounds it has to sit between allows.
 ///
-/// Below it is the OTHER bound of this emulator a waiting container is read beside. The slowest
-/// verdict a launch of this service reaches is the one a placement with no path to its registry
-/// earns: nothing answers that fetch, so the agent spends
-/// [`super::image_pull::FAILED_IMAGE_FETCH_TIMEOUT`] on it before the task is stopped. A client
+/// Below it is the client that WATCHES what a waiting container holds — the task `RUNNING`, the
+/// AWS Batch job placed as it, the capacity or the quantity that job holds — and then acts on what
+/// it read. Such a client does not learn that the container is up at the instant it is: it finds
+/// that out on a read of its OWN cadence, which is the seconds to tens of seconds a waiter polls
+/// at, and only THEN starts sampling the hold, half a dozen reads a few seconds apart, with a round
+/// trip of its own after them. So the wall clock one wait may spend has to cover the time that
+/// client takes to FIND the hold plus the window it then samples it over — a cap sized for the
+/// window alone runs out one read short of a client that polls at the slower end of that cadence,
+/// and reports the capacity free, and every claimant of it admitted, while the client is still
+/// watching one of them hold the single unit. The same span covers the other bound of this emulator
+/// a waiting container is read beside: the slowest verdict a launch of this service reaches is the
+/// one a placement with no path to its registry earns, so the agent spends
+/// [`super::image_pull::FAILED_IMAGE_FETCH_TIMEOUT`] on it before the task is stopped, and a client
 /// comparing two placements of one revision — a task placed where the registry is reachable beside
-/// one placed where it is not, which is how a client tells a networking failure from an
-/// application exit — has to wait that verdict out before it can read the first of them at all,
-/// and it reads it with round trips of its own on top. A cap at that verdict left the two spans
-/// equal, so which of them the comparison caught was decided by the calls the client happened to
-/// make in between: the waiting task's program would be given up on, its container reported exited
-/// and the task stopped as one whose essential container ended, at about the instant the other leg
-/// reached its own stop. Twice the verdict leaves the waiting container up for the whole of it and
-/// as long again for those reads, which the assertion below holds this constant to — nine spans
-/// being the fewest whole spans that clear it.
+/// one placed where it is not, which is how a client tells a networking failure from an application
+/// exit — has to wait that verdict out before it can read the waiting leg at all. Twice that
+/// verdict leaves the waiting container up for the whole of it and as long again for those reads,
+/// which the assertion below holds this constant to.
 ///
 /// Above it is the client whose work is SERIALISED behind such containers: it pays this cap once
 /// per link and still has to reach the whole chain's last verdict inside a budget of its own, and
@@ -554,7 +558,7 @@ const WAIT_FLOOR_WORK_SPANS: u32 = 1;
 /// get: a cap of a whole minute apiece was spent on that link alone, and each further span is one
 /// the last verdict of a capped pair arrives later by. So the cap sits ON the lower bound rather
 /// than anywhere above it.
-const WAIT_CEILING_WORK_SPANS: u32 = 9;
+const WAIT_CEILING_WORK_SPANS: u32 = 10;
 
 /// The relation the cap above exists to keep: one wait of a long-lived program outlasts the
 /// slowest launch verdict this emulator makes a client wait out, with as much again for the
