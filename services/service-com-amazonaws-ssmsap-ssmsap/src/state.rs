@@ -2489,8 +2489,11 @@ impl RegionState {
     /// This is the scoping every optionally-application-scoped listing of this service
     /// shares — `ListComponents` over the components of those applications and
     /// `ListDatabases` over their SAP HANA databases — so ONE rule decides which
-    /// applications such a listing reaches and how it refuses an id that reaches none,
-    /// and each handler lifts the refusal into its own modelled error variant. The same
+    /// applications such a listing reaches, and the id it narrows to is resolved and
+    /// refused by the one place the 404 family answers that condition from
+    /// ([`Self::existing_application`]), which the calls whose `ApplicationId` is required
+    /// ask directly. Each handler lifts the refusal into its own modelled error variant.
+    /// The same
     /// convention [`validate_filters`] holds for the filter rule,
     /// [`application_control_available`] for the control gate and
     /// [`Self::registered_application`] for the same id rule at the 400 family: the rule
@@ -2505,22 +2508,44 @@ impl RegionState {
         application_id: Option<&str>,
     ) -> Result<Vec<&StoredApplication>, ResourceNotFoundException> {
         match application_id {
-            Some(application_id) => {
-                let application = self
-                    .applications
-                    .get(application_id)
-                    .ok_or_else(|| not_found(application_not_found_message(application_id)))?;
-                Ok(vec![application])
-            }
+            Some(application_id) => Ok(vec![self.existing_application(application_id)?]),
             None => Ok(self.applications.values().collect()),
         }
+    }
+
+    /// The application of this Region an `ApplicationId` names, or the modelled
+    /// `ResourceNotFoundException` (HTTP 404, [`application_not_found_message`]) when the
+    /// id is registered in this Region for no application.
+    ///
+    /// The ONE place the 404 family answers that condition from: the lookup is this
+    /// partition's own `ApplicationId` map and the refusal is worded once, so every call
+    /// whose `ApplicationId` is REQUIRED and that models a `ResourceNotFoundException` —
+    /// the control calls, the settings update, the configuration-check start and the
+    /// application-scoped listings — decides and words it identically, and the
+    /// optionally-scoped listings reach it through [`Self::listed_applications`], which
+    /// scopes with it. Each handler lifts what comes back into the variant its own model
+    /// declares, so the rule lives here and the error channel stays the handler's, exactly
+    /// as [`Self::registered_application`] holds for the 400 family and
+    /// [`application_control_available`] for the control gate.
+    ///
+    /// A caller that only needs to know the id resolves discards the record this hands
+    /// back; one that goes on to change the application clones it rather than looking the
+    /// id up a second time. An application of another Region resolves to nothing here,
+    /// since the lookup is the partition's own map.
+    pub fn existing_application(
+        &self,
+        application_id: &str,
+    ) -> Result<&StoredApplication, ResourceNotFoundException> {
+        self.applications
+            .get(application_id)
+            .ok_or_else(|| not_found(application_not_found_message(application_id)))
     }
 
     /// The application of this Region an `ApplicationId` names, or the modelled
     /// `ValidationException` (HTTP 400, [`no_registered_application`]) when the id is
     /// registered in this Region for no application.
     ///
-    /// The same convention [`Self::listed_applications`] holds for the 404 family: ONE
+    /// The same convention [`Self::existing_application`] holds for the 404 family: ONE
     /// rule decides whether an `ApplicationId` names an application registered here and
     /// ONE place words the refusal, while the error channel stays the handler's — each
     /// call that models no `ResourceNotFoundException` lifts what comes back into its own

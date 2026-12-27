@@ -204,17 +204,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let region_state = state.region(&region);
         // `ApplicationId` is required, so the listing is always scoped to ONE
         // application — which must be registered in this Region, an absent one being the
-        // `ResourceNotFoundException` this operation models.
-        if !region_state.applications.contains_key(&input.application_id) {
-            return Err(
-                ListConfigurationCheckOperationsErrorModeled::ResourceNotFoundException(
-                    crate::state::not_found(crate::state::application_not_found_message(
-                        &input.application_id,
-                    )),
-                )
-                .into(),
-            );
-        }
+        // `ResourceNotFoundException` this operation models, decided and worded in the one
+        // place this service answers that condition from.
+        region_state
+            .existing_application(&input.application_id)
+            .map_err(ListConfigurationCheckOperationsErrorModeled::ResourceNotFoundException)?;
 
         // The records the mode selects, narrowed by every filter the request carries
         // (several filters narrow together), each paired with the key the listing is
