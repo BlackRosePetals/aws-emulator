@@ -228,7 +228,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(remembered) = remembered {
             if remembered.fingerprint != fingerprint {
                 return Err(UpdateCurationPolicyErrorModeled::ValidationException(
-                    crate::state::field_validation("clientToken", CLIENT_TOKEN_REUSED),
+                    crate::state::token_reused_with_other_request(
+                        "make a different change to this curation policy",
+                    ),
                 )
                 .into());
             }
@@ -311,19 +313,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 /// is the wrapper's `ValidationException` rather than a 501, which would claim the
 /// operation is unwritten.
 const STORE_UNAVAILABLE: &str = "The curation policy store is unavailable.";
-
-/// What this operation answers when a remembered `clientToken` arrives carrying a
-/// DIFFERENT request, which `clientToken`'s doc calls out as "a ValidationException whose
-/// message names clientToken, checked first".
-///
-/// The sentence is fixed text: it states which member is at fault, the rule the member
-/// carries and the way out of it. Neither the token the caller sent, nor the policy the
-/// request addressed, nor this operation's name is part of it — a refusal states the rule,
-/// and the rejected value is the caller's own.
-const CLIENT_TOKEN_REUSED: &str =
-    "Invalid value for `clientToken`: the clientToken was already used with a different \
-     request. Reuse a token only to retry an identical request; send a new token to make \
-     a different change to this curation policy.";
 
 /// The fingerprint a `clientToken` retry is compared against: everything the request
 /// would write, so "the same token with the same parameters" can be told from the same

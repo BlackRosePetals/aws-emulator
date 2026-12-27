@@ -604,9 +604,13 @@ impl ComAmazonawsContextContextState {
     /// `connectionMappings`' doc on both the create and the update: "Each … must
     /// exist, be owned by your account, and be ACTIVE", and `ConnectionMapping.type`
     /// is read-only — "AWS Context sets it from the referenced connection's data
-    /// source type when you create or update the mapping." Both answers come from
-    /// the stored connection, so an agent context can only map connections this
-    /// account really holds, and one rule serves both operations.
+    /// source type when you create or update the mapping." `connectionId` names its
+    /// connection "by its ID (which starts with `conn-`) or its full ARN", and "AWS
+    /// Context resolves an ID to an ARN in your account and the current Region", so the
+    /// identifier is NORMALISED to that ARN here, on the one write path, rather than
+    /// stored as sent. All three answers come from the stored connection, so an agent
+    /// context can only map connections this account really holds, and one rule serves
+    /// both operations.
     ///
     /// `region` is the request's, which is the Region a mapped id resolves against
     /// ([`referenced_connection_unavailable`]).
@@ -634,6 +638,11 @@ impl ComAmazonawsContextContextState {
                 )));
             }
             resolved.push(ConnectionMapping {
+                // "AWS Context resolves an ID to an ARN in your account and the current
+                // Region", so what the store holds — and every read serves — is the
+                // resolved reference: the ARN the mapped connection reports as its own,
+                // whichever of the two forms the member accepts the caller sent.
+                connection_id: connection.arn.clone(),
                 r#type: Some(connection.data_source.r#type.clone()),
                 ..mapping.clone()
             });
@@ -1385,6 +1394,29 @@ pub fn field_validation(field: &str, message: impl Into<String>) -> ValidationEx
             message,
         }]),
     }
+}
+
+/// The modelled 400 for an idempotency token presented again with a request that is not
+/// the one it was recorded for.
+///
+/// Every operation of this service that takes a `clientToken` documents the same contract
+/// — a retry with an identical request replays the recorded answer, "a different request
+/// returns `ValidationException`" — so the refusal is one sentence stating the rule, with
+/// the member named and NOTHING of the caller's request in it: the token the caller sent
+/// is a value this service refuses, not part of the sentence that refuses it.
+///
+/// `new_token_does` is the only part that varies: what a NEW token would let this
+/// operation do (create a connection, start a task), which is the operation's own effect
+/// rather than anything the request carries.
+pub fn token_reused_with_other_request(new_token_does: &str) -> ValidationException {
+    field_validation(
+        "clientToken",
+        format!(
+            "Invalid value for `clientToken`: the clientToken was already used with a different \
+             request. Reuse a token only to retry an identical request; send a new token to \
+             {new_token_does}."
+        ),
+    )
 }
 
 /// The modelled 400 for a list member an operation requires entries in, which its own

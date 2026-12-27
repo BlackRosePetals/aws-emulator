@@ -152,7 +152,9 @@ async fn the_lifecycle_round_trips_through_stored_state() {
 
     // `ConnectionMapping.type` is read-only: "AWS Context sets it from the
     // referenced connection's data source type", so it comes from the STORED
-    // connection and not from the request, which left it absent.
+    // connection and not from the request, which left it absent. `connectionId` comes
+    // from the stored connection too: "AWS Context resolves an ID to an ARN in your
+    // account and the current Region", so a mapping sent by id reads back as that ARN.
     let mappings = created
         .connection_mappings
         .clone()
@@ -163,10 +165,11 @@ async fn the_lifecycle_round_trips_through_stored_state() {
             .map(|entry| (entry.connection_id.clone(), entry.r#type.clone()))
             .collect::<Vec<_>>(),
         vec![(
-            connection.id.clone(),
+            connection.arn.clone(),
             Some(GLUE_DATA_CATALOG.to_string())
         )],
-        "case {case:?}: the mapping's type must come from the referenced connection"
+        "case {case:?}: the mapping's type and resolved ARN must come from the referenced \
+         connection"
     );
 
     // The two configs the model gives a documented default read it back.
