@@ -23,11 +23,12 @@
 //! minted (`@idempotencyToken`), and a create asking for a `promptRouterName` another router
 //! of this account and region already holds is refused 400 — the name "must be unique within
 //! your Amazon Web Services account in the current region", so the router holding it is
-//! already there and the create cannot have it. Amazon Bedrock reports that as a fault of the
-//! submitted name, `ValidationException` (400), whatever the rest of the request
+//! already there and the create cannot have it. Amazon Bedrock reports that as the CONFLICT
+//! with the router that holds the name, `ConflictException` (400, "Error occurred because of
+//! a conflict while performing an operation"), whatever the rest of the request
 //! asks for, and
-//! the sentence states that a prompt router of that name already exists
-//! ([`crate::state::prompt_router_already_exists_message`]).
+//! the sentence names the name the request asked for and the id of the router that already
+//! holds it ([`crate::state::prompt_router_already_exists_message`]).
 //!
 //! Shared types live in `super::types`; the error channel in `crate::scaffolded`.
 //!
@@ -233,18 +234,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         let name_key = (region.clone(), input.prompt_router_name.clone());
-        if store.prompt_router_names.contains_key(&name_key) {
+        if let Some(held_by) = store.prompt_router_names.get(&name_key) {
             // The name a create submits "must be unique within your Amazon Web Services
             // account in the current region", so a create under a name another router of this
             // account and region holds cannot have it. Amazon Bedrock reports that collision
-            // as a fault of the submitted name — `ValidationException` — and the sentence
-            // states that the name is taken, naming the name the request asked for and nothing
-            // of the router holding it
+            // as the CONFLICT it is with the router that holds the name — `ConflictException`
+            // — and the sentence names the name the request asked for beside the id of that
+            // router, read out of the ARN the store holds the name under
             // ([`crate::state::prompt_router_already_exists_message`]).
             let message = crate::state::prompt_router_already_exists_message(
                 &input.prompt_router_name,
+                crate::state::prompt_router_id_of(held_by),
             );
-            return Err(validation(message));
+            return Err(CreatePromptRouterErrorModeled::ConflictException(
+                ConflictException {
+                    message: Some(message),
+                },
+            )
+            .into());
         }
 
         // The account's prompt router quota. Enforcing it here is also what bounds this

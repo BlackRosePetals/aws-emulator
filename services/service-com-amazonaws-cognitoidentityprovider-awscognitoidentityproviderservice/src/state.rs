@@ -670,8 +670,14 @@ pub fn completed_challenge_parameters() -> HashMap<String, String> {
 /// values they are reported under — "the possible values in this list are
 /// `SMS_MFA`, `EMAIL_OTP`, and `SOFTWARE_TOKEN_MFA`" (this service's model), which
 /// is the order they are listed in — beside the user the challenge belongs to,
-/// named exactly as every other challenge of these operations names it
-/// ([`new_password_required_challenge_parameters`]).
+/// named under `USER_ID_FOR_SRP` alone.
+///
+/// RECORDED: the parameters of this challenge carry the user under
+/// [`USER_ID_FOR_SRP`] and the methods beside it, and NO `USERNAME` entry: the name the
+/// request resolved is not echoed into the parameters of the challenge it earned, so a
+/// client reading the map as the set of inputs for its next `RespondToAuthChallenge` finds
+/// only what this challenge states. The entry belongs to the challenges whose own
+/// parameters carry it ([`named_user_challenge_parameters`]).
 ///
 /// Both `InitiateAuth` and `AdminInitiateAuth` start this challenge, and both read
 /// its parameters here, so the two cannot report it differently.
@@ -680,7 +686,9 @@ pub fn mfa_setup_challenge_parameters(
     username: &str,
     settings_can_setup: &[String],
 ) -> HashMap<String, String> {
-    challenge_parameters_listing(username, MFAS_CAN_SETUP, settings_can_setup)
+    let mut parameters = challenge_parameters_listing(username, MFAS_CAN_SETUP, settings_can_setup);
+    parameters.remove(CHALLENGE_USERNAME);
+    parameters
 }
 
 /// the user it is for, the attributes the challenge response must supply, and the

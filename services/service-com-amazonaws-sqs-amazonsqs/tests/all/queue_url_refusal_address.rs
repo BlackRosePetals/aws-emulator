@@ -7,14 +7,15 @@
 //! The rule under test: **the one variable part of "The address <address> is not valid for
 //! this endpoint." is the ENDPOINT address the supplied value resolves to, with any queue
 //! path dropped — the value's own authority where it carries one, and the ROOT of the
-//! endpoint the request was RECEIVED on where the value carries a path alone and so names no
-//! endpoint of its own. A value naming neither an authority nor a path points at no endpoint
-//! at all, so the refusal names that value verbatim. The address is never a constant derived
-//! from the region, which names an endpoint this process neither serves nor was reached at.**
+//! endpoint this API PUBLISHES for the region the call was made in where the value carries a
+//! path alone and so names no endpoint of its own. A value naming neither an authority nor a
+//! path points at no endpoint at all, so the refusal names that value verbatim. The address
+//! is the service's own for the call's region, never the socket this process happens to be
+//! reached on.**
 //!
 //! A client reads the address out of the refusal to find out which endpoint its queue address
-//! resolved against, so an address naming an endpoint the request never reached tells the
-//! caller its call went somewhere it did not go.
+//! resolved against, so the address names the endpoint the service answers that region's
+//! queues at.
 //!
 //! The rows span what the rule generalises over: whether the value carries an authority of its
 //! own (the region's published endpoint, another endpoint of this emulator), a PATH alone
@@ -99,12 +100,12 @@ const ROWS: &[Row] = &[
     Row {
         case: "a rooted path whose first segment is a word, not an account id",
         value: rooted_path_naming_no_account,
-        address: receiving_endpoint_root,
+        address: published_endpoint_root,
     },
     Row {
         case: "another account's path with no endpoint before it",
         value: another_accounts_path,
-        address: receiving_endpoint_root,
+        address: published_endpoint_root,
     },
     Row {
         case: "the live queue's own ARN, which points at no endpoint",
@@ -123,16 +124,13 @@ fn published_root(region: &str) -> String {
     format!("https://{}/", host_in(region))
 }
 
-/// The same, as the address a row's refusal names.
+/// The root of the endpoint the region `region` publishes, which is both where a value
+/// carrying that authority points and what a value carrying a path and no authority of its own
+/// resolves against — whatever address the request itself arrived on.
 fn published_endpoint_root(region: &str, _received_on: &str) -> String {
     published_root(region)
 }
 
-/// The root of the endpoint the request was RECEIVED on, which is what a value carrying a
-/// path and no authority of its own resolves against.
-fn receiving_endpoint_root(_region: &str, received_on: &str) -> String {
-    received_on.to_string()
-}
 
 /// Another account's queue url on that published endpoint.
 fn another_accounts_url(region: &str) -> String {

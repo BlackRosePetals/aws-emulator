@@ -4,18 +4,18 @@
 //! actually declared:
 //!
 //! 1. `TaskDefinition$requiresAttributes` ("The container instance attributes required by
-//!    your task") carries one container-agent capability per FEATURE the revision declares,
-//!    the API version the container-create call is made at where a container instance can run
-//!    the revision at all, and the attributes the network stack
+//!    your task") carries one container-agent capability per FEATURE the revision declares
+//!    and the attributes the network stack
 //!    its containers are created on needs (that stack's floor for `host`, the floor and the
 //!    interface capability for `awsvpc`, nothing further for the virtualized stack `bridge`,
 //!    the documented default, and `none` give it) — and NOTHING else, so a revision that
-//!    declares no such feature on the virtualized stack requires that create version alone. A
+//!    declares no such feature on the virtualized stack requires nothing at all. A
 //!    revision
 //!    whose containers accept fault-injection requests
 //!    (`RegisterTaskDefinition$enableFaultInjection`: "Enables fault injection ... and
 //!    allows for fault injection requests to be accepted from the task's containers") needs
-//!    the agent capability that serves them, and a revision that leaves the feature off does
+//!    the agent capability that serves them and the runtime API version that endpoint is
+//!    served at, and a revision that leaves the feature off does
 //!    not.
 //! 2. `Service$availabilityZoneRebalancing` is resolved from the value a request SET
 //!    (`smithy_query(query="doc", shape="Service", member="availabilityZoneRebalancing")`:
@@ -121,7 +121,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: plain,
         execution_role: false,
         fault_injection: false,
-        expected: &[DOCKER_1_21],
+        expected: &[],
     },
     AttributeRow {
         case: "bridge, with no feature declared",
@@ -129,7 +129,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: plain,
         execution_role: false,
         fault_injection: false,
-        expected: &[DOCKER_1_21],
+        expected: &[],
     },
     AttributeRow {
         case: "none, with no feature declared",
@@ -137,7 +137,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: plain,
         execution_role: false,
         fault_injection: false,
-        expected: &[DOCKER_1_21],
+        expected: &[],
     },
     AttributeRow {
         case: "host, whose task is attached to the instance's own network stack",
@@ -145,7 +145,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: plain,
         execution_role: false,
         fault_injection: false,
-        expected: &[DOCKER_1_21, DOCKER_1_18],
+        expected: &[DOCKER_1_18],
     },
     AttributeRow {
         case: "awsvpc, whose task is allocated an interface of its own",
@@ -153,7 +153,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: plain,
         execution_role: false,
         fault_injection: false,
-        expected: &[DOCKER_1_21, DOCKER_1_18, TASK_ENI],
+        expected: &[DOCKER_1_18, TASK_ENI],
     },
     AttributeRow {
         case: "one Secrets Manager secret and nothing else",
@@ -161,7 +161,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: asm_secret,
         execution_role: true,
         fault_injection: false,
-        expected: &[SECRETS_ASM_ENVIRONMENT, DOCKER_1_21],
+        expected: &[SECRETS_ASM_ENVIRONMENT],
     },
     AttributeRow {
         case: "one privileged container and nothing else",
@@ -169,7 +169,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: privileged,
         execution_role: false,
         fault_injection: false,
-        expected: &[PRIVILEGED, DOCKER_1_21],
+        expected: &[PRIVILEGED],
     },
     AttributeRow {
         case: "an image a registry serves only to an authenticated principal",
@@ -177,7 +177,7 @@ const ATTRIBUTE_ROWS: &[AttributeRow] = &[
         declares: ecr_image,
         execution_role: false,
         fault_injection: false,
-        expected: &[ECR_AUTH, DOCKER_1_21],
+        expected: &[ECR_AUTH],
     },
     AttributeRow {
         case: "fault injection on a task attached to the instance's own network stack",

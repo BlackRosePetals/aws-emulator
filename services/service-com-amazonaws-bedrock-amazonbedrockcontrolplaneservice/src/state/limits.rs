@@ -235,27 +235,28 @@ pub const RESPONSE_QUALITY_DIFFERENCE_STEP: f64 = 5.0;
 /// server-side bound no matter how many creates a caller issues.
 pub const MAX_PROMPT_ROUTERS_PER_ACCOUNT: usize = 500;
 
-/// What this service answers as its `ValidationException` message for a `CreatePromptRouter`
+/// What this service answers as its `ConflictException` message for a `CreatePromptRouter`
 /// under a `promptRouterName` another router of this account and region already holds.
 ///
-/// A message built from the REQUEST: the fixed text is `Failed to create the resource because
-/// the prompt router with name `, ` already exists.` and the closing `.`, and the one variable
-/// part is the name the request asked for — what the refusal states is that the name is taken,
-/// so nothing of the router that holds it is part of it.
+/// A message built from the REQUEST and from STATE: the fixed text is `A router named `,
+/// ` already exists: ` and the closing `.`; the variable parts are the name the request asked
+/// for and the id of the router that already holds it, read off the ARN this store holds that
+/// name under ([`prompt_router_id_of`]).
 ///
 /// RECORDED behaviour, both for the wording and for the CLASS: the name "must be unique within
 /// your Amazon Web Services account in the current region"
 /// (`smithy_query(query="doc",shape="CreatePromptRouterRequest",member="promptRouterName")`),
-/// and Amazon Bedrock reports a create under a name that is taken as a fault of the submitted
-/// name — `ValidationException` (HTTP 400,
-/// `smithy_query(query="operation",operation="CreatePromptRouter")`) — rather than as a
-/// resource-state conflict, whatever the rest of the request asks for.
+/// and Amazon Bedrock reports a create under a name that is taken as the conflict with the
+/// router that holds it — `ConflictException` (HTTP 400, "Error occurred because of a conflict
+/// while performing an operation",
+/// `smithy_query(query="operation",operation="CreatePromptRouter")`) — whatever the rest of
+/// the request asks for.
 #[must_use]
-pub fn prompt_router_already_exists_message(prompt_router_name: &str) -> String {
-    format!(
-        "Failed to create the resource because the prompt router with name \
-         {prompt_router_name} already exists."
-    )
+pub fn prompt_router_already_exists_message(
+    prompt_router_name: &str,
+    prompt_router_id: &str,
+) -> String {
+    format!("A router named {prompt_router_name} already exists: {prompt_router_id}.")
 }
 
 /// What this service answers as its `ValidationException` message for a delete addressing a
