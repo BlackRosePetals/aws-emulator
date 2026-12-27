@@ -67,6 +67,45 @@ Cause 3 (GetCatalogItem, outposts-catalog-get-catalog-item#task#2):
 
 Summary line of the replay: trace_set_id simparity-wire-aws-v1, emulator_up true, steps_total 126, steps_passed 115, steps_mismatched 11, score_pct 91.3.
 
+## Resolution
+
+Cause 1 — FIXED for the configuration this report identifies. A `SkuCode` is a
+PUBLISHED, account-independent identity of one hardware configuration, so the catalog
+now publishes OR-P4PM9LO (RACK/AVAILABLE/AC/OUTPOST_RACK/HEIGHT_42U/MULTI_RACK, EBS,
+uplinks [10,40,100], 13.2 kVA, 1430 lb, three whole m7i hosts beside four whole r7i
+ones) and `GetCatalogItem` resolves it with no handler change — its 404 branch was
+always correct, and the catalog table it reads is what did not publish the code. It
+REPLACES the stand-in this service had chosen for the mixed
+general-purpose/memory-optimized multi-rack configuration of that generation
+(OR-M7K2QB9), because the size of the offer is published data too: the catalog still
+publishes 37 configurations (`PUBLISHED_CONFIGURATIONS`). The replayed read of it
+(task#5, this report's bound step) passes.
+
+Cause 2 — FIXED to the same extent and from the same reference data: the newly
+published code is served at the position its own code puts it in, and both reads
+(`ListCatalogItems` and `GetCatalogItem`) project one catalog, so an id discovered
+through the listing resolves through the single read.
+
+Cause 3 — DECLINED, as in this report's two predecessors (20261217T175654Z,
+20261221T084717Z). `CatalogItem$PowerKva` targets `CatalogItemPowerKva`, a `float`, so
+what a read carries is a single-precision value. The two adjacent single-precision
+values around that figure widen to 14.161998748779297 and 14.161999702453613, and the
+decimal this report expects lies strictly between the second and the double below it:
+no value a `float` can hold renders as it, and the number the emulator serves narrows
+back to exactly the same `float` the recorded one does. The rendering itself is
+faithful, which every other published figure in the same fixture shows — 13.2, 13.3,
+13.16 and 14.378 kVA reach the wire as 13.199999809265137, 13.300000190734863,
+13.159999847412109 and 14.378000259399414 — and `tests/all/published_power_draw.rs`
+pins that rule over a table of published figures.
+
+Causes 1 and 2 — residue, unresolvable rather than declined: the published `SkuCode` of
+the catalog's remaining configurations is an opaque identity no rule produces and no
+source in the checkout, the model or this report names. This report identifies ONE
+further entry of the 37, which is published here; a figure guessed under a code AWS
+publishes would be fabricated hardware, worse than no row at all. So a replay of
+`ListCatalogItems` and of the seven remaining single reads still reports them as
+divergent (ten diverged steps before this change, nine after).
+
 ## Steps to Reproduce
 1. Boot the emulator from this checkout and replay the simparity-wire-aws-v1 corpus (replay_wire_corpus).
 2. Cause 1: GET /catalog/item/OR-P4PM9LO against the Outposts endpoint (fixture outposts-catalog-get-catalog-item, step task#5) - the emulator answers 404/NotFoundException where the recording has 200 with a full CatalogItem. Repeats for the SKUs exercised by task#6..task#12.
