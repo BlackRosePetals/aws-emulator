@@ -64,8 +64,9 @@ pub use branches::{
 pub use git_connections::{
     branch_not_found_message, file_not_found_message, file_too_large_message,
     git_blob_object_id, git_connection_disconnected_message, git_connection_key,
-    git_provider_display_name, repository_not_found_message, GitBranch, GitConnection,
-    GitRepository, MAX_FILE_BYTES,
+    git_provider_display_name, repository_clone_url, repository_name, repository_not_found_message,
+    repository_order_key, GitBranch, GitConnection, GitRepository, DEFAULT_BRANCH_NAME,
+    MAX_FILE_BYTES,
 };
 pub use identity_provider::{
     discovered_oidc_endpoints, identity_provider_not_found_message, issuer_not_discoverable_message,
@@ -718,6 +719,17 @@ pub fn access_controls_sequence(app_name: &str) -> String {
 /// over a different collection.
 pub fn environments_sequence(app_name: &str) -> String {
     format!("apps/{app_name}/environments")
+}
+
+/// The sequence `ListRepositories` pages over: the repositories ONE connected Git provider
+/// account exposes.
+///
+/// The provider and the owner are part of the sequence, for the same reason an app's name is
+/// part of [`environments_sequence`]: the repositories of one connected account are a
+/// different listing from those of another, so a token issued while walking one account
+/// names no position in the other and is refused there.
+pub fn repositories_sequence(provider: &str, owner: &str) -> String {
+    format!("git-connections/{provider}/{owner}/repositories")
 }
 
 /// The sequence `ListPlanViolations` pages over: the violations the account's resources
