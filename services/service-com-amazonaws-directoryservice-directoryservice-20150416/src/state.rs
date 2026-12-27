@@ -97,6 +97,11 @@ pub mod client_authentication;
 /// what it hands back is reached as `crate::state::<name>`.
 mod directory_deletion;
 pub mod directory_network;
+/// The network a directory's servers answer on in the services that OWN it, provisioned in the
+/// window the build owes rather than inside the call that starts it, and released again in the
+/// window the teardown reports. Re-exported below, so every create that places servers reaches
+/// one decision as `crate::state::<name>`.
+pub mod directory_network_provisioning;
 pub mod directory_servers;
 /// The stage chain a directory create owes, and the clock that walks it: the one place the
 /// stages of a build, the instant each of them is reached and the steps the clock makes due
@@ -168,6 +173,9 @@ pub use directory_updates::{
 
 pub use directory_network::{
     address_after, server_address, server_address_v6, SubnetNetwork,
+};
+pub use directory_network_provisioning::{
+    start_directory_network_build, start_directory_network_release, DirectoryNetworkBuild,
 };
 pub use directory_servers::{os_version_of, MICROSOFT_AD_OS_VERSION};
 pub use directory_short_name::{default_short_name, invalid_short_name, short_name_defect};
