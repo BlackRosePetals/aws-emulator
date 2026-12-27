@@ -38,3 +38,27 @@ Actual (emulator): the check produced no assertion at all — `Error: Check time
 3. Create the IAM role and the converter Lambda, wait for State Active, call lambda AddPermission granting s3.amazonaws.com invoke, then call s3 PutBucketNotificationConfiguration with a LambdaFunctionConfigurations entry for s3:ObjectCreated:* filtered to prefix raw/.
 4. PutObject a fresh CSV under raw/ and list the output prefix repeatedly.
 5. Observe no new object ever appears under the output prefix — the function is never invoked and no log group is created for it.
+
+## Fix status
+
+Cause 1 (the armed notification producing no converted object) — the delivery it reports as absent is
+present, and what really stopped this check at this commit was one step EARLIER, in the stack that
+creates the ETL bucket.
+
+FIXED: CloudFormation addressed every in-process call it makes for itself (Amazon S3, IAM) at ONE
+fixed Region's endpoint while signing for the stack's own Region, so outside that Region every S3
+call it made was refused `AuthorizationHeaderMalformed` — the `AWS::S3::Bucket` resource failed and
+the stack settled at `ROLLBACK_COMPLETE`, and a `TemplateURL` fetch was refused `ValidationError`
+carrying the same sentence. Both hops are now built by the workspace's single in-process client
+constructions, which address a Region's own endpoint and sign for that same Region.
+
+DECLINED on the residual: with the stack deploying, the replay's frame moves off the deploy-phase
+wait (`_poll#6|Timeout|time.sleep(interval_s)`) and onto `_watch_absent#9`, the leg this check reaches
+only after a conversion has already been observed and which watches the keys its filter excludes for
+an ABSENCE over a window of its own. What differs there is a wall-clock reading under the harness's
+60 s cut, not an answer this emulator computes; every call of the trajectory is served. The same key
+was adjudicated the same way in `20261123T111903Z-…`, `20261126T050240Z-…`, `20261130T221842Z-…`,
+`20261205T200624Z-…`, `20261211T152413Z-…`, `20261213T211944Z-…` and `20261217T035410Z-…`.
+
+The rule is pinned end to end, in three Regions, by
+`core/router/tests/all/s3_notification_pipeline_in_the_requests_region.rs`.
