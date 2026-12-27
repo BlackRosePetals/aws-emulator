@@ -39,9 +39,10 @@
 //! This suite needs CloudWatch Logs, IAM and Kinesis on one engine — CloudWatch Logs reaches IAM
 //! and the destination through the in-process callback, so a single-service router has neither to
 //! ask — which is why it lives here rather than in the CloudWatch Logs crate. The neighbouring
-//! `logs_subscription_filter_refusal_names_the_withheld_write.rs` grades which DOCUMENT the
-//! authorization answer names; this one grades which of the two sentences a configuration earns,
-//! and that a served one delivers.
+//! `logs_subscription_filter_test_delivery_authorization.rs` grades WHICH configurations the rule
+//! serves and refuses and owns the harness and the wordings; this one grades which of the two
+//! sentences a configuration earns, what the authorization answer names, and that a served one
+//! delivers.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

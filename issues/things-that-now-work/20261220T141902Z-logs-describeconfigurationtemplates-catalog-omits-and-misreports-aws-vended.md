@@ -127,3 +127,19 @@ Cause 10 (task#19, +7 affected steps) — $.configurationTemplates[0], [1], [2]:
 4. Repeat with service='config', 'ec2' and 'gamelift': the expected templates are not merely reordered, they are absent — the list has no entry at the recorded indexes at all.
 5. Each call returns HTTP 200 in both AWS and the emulator; only the body diverges, so nothing surfaces as an error.
 6. Re-replay fixture logs-catalog-describe-configuration-templates steps task#1, task#4, task#5, task#6, task#9, task#12, task#14, task#15, task#18 and task#19 to confirm all ten causes are closed.
+
+## Resolution
+
+The catalogue now publishes the Config configuration-recorder, GameLift game-session-queue, EC2
+instance console-log, EventBridge event-source and Bedrock managed-agent project rows it omitted,
+and the AgentCore, AutoLoop data-sync, ALB connection-log and trace-destination record schemas and
+the EKS and EventBridge publishing orders are the recorded ones. Each of the ten `service` filters
+is answered from the corrected table; the rows are asserted whole, over the wire, by
+`configuration_template_catalogue_content.rs` and `vended_log_catalogue_model_named_senders.rs` in
+the CloudWatch Logs crate.
+
+Residual, for whoever holds the recorded bodies: the recording reports 48 `bedrock-agentcore` rows
+and more than 43 `eks` rows, while the model's own `PutDeliverySource$logType` catalogue names 14
+(service, log type) pairings for AgentCore and 11 for EKS — 42 and 33 templates. The remaining rows
+are keyed by log types no published catalogue names, so they could not be derived from this report;
+replaying the fixture still diverges on those two services' row counts.

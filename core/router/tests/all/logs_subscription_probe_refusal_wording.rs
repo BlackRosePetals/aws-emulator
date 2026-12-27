@@ -19,9 +19,9 @@
 //!   attached managed policy, the write on another stream, the batch sibling of the write, an
 //!   action of another service, an explicit deny, the write itself, every action on every
 //!   resource, and a role this service may not assume;
-//! * `logs_subscription_filter_refusal_names_the_withheld_write.rs` grades what the
+//! * `logs_subscription_filter_refusal_separates_grant_from_stream.rs` also grades what the
 //!   authorization answer SAYS — the session, the action, the destination resource and the
-//!   document that withheld it — over both vendors;
+//!   document that withheld it;
 //! * `logs_subscription_filter_test_delivery_authorization.rs` grades WHICH configurations the
 //!   rule serves and refuses, and owns the harness and the wordings all of these read.
 //!
