@@ -1381,6 +1381,18 @@ pub fn iceberg_metadata_not_written(detail: &str) -> String {
 const ICEBERG_METADATA_NOT_WRITTEN_LEAD: &str =
     "Exception occurred while writing metadata file to S3";
 
+/// An open-table-format write whose Iceberg METADATA FILE the object store did not PERMIT: the
+/// file is written with the CALLER's own credentials, so a caller the policies in force do not
+/// permit that write to cannot have it made, and what the catalog write failed on is an
+/// authorization decision rather than anything about the request or the location.
+///
+/// RECORDED constant, and the WHOLE message: no principal, ARN, bucket, key, request id, status
+/// or service name is interpolated into it — the refusal states the authorization failure itself
+/// rather than quoting the store's answer, which is why it is not worded through
+/// [`iceberg_metadata_not_written`].
+pub const ICEBERG_METADATA_ACCESS_DENIED: &str =
+    "Access denied while creating metadata file in s3";
+
 /// The object store's own answer for a bucket it holds none of — what
 /// [`iceberg_metadata_not_written`] quotes as the reason a write could not be made.
 ///
