@@ -123,13 +123,16 @@ impl Route {
 
 /// The emulator under test: ONE shared engine with this service mounted on it, plus the engine
 /// itself so a test can read back how many meetings a refused create left behind.
-struct Emulator {
-    router: MultiServiceRouter,
+///
+/// `pub(crate)` so the sibling suite that pins the ORDER of a mutating call's two verdicts
+/// drives the same request shapes rather than keeping a second copy of them.
+pub(crate) struct Emulator {
+    pub(crate) router: MultiServiceRouter,
     engine: Arc<engine::InMemoryEngine>,
 }
 
 impl Emulator {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
         let mut router = MultiServiceRouter::new();
         router.set_request_authentication(false);
@@ -158,7 +161,7 @@ impl Emulator {
     }
 
     /// Create a meeting carrying `tags` and answer its `MeetingArn`.
-    async fn meeting_arn(&self, token: &str, tags: &[(&str, &str)]) -> String {
+    pub(crate) async fn meeting_arn(&self, token: &str, tags: &[(&str, &str)]) -> String {
         let reply = self.create(Route::CreateMeeting, token, tags).await;
         assert_eq!(
             reply.status, 200,
@@ -174,7 +177,7 @@ impl Emulator {
             .to_string()
     }
 
-    async fn tag(&self, arn: &str, pairs: &[(&str, &str)]) -> Reply {
+    pub(crate) async fn tag(&self, arn: &str, pairs: &[(&str, &str)]) -> Reply {
         call(
             &self.router,
             "POST",
@@ -184,7 +187,7 @@ impl Emulator {
         .await
     }
 
-    async fn untag(&self, arn: &str, keys: &[&str]) -> Reply {
+    pub(crate) async fn untag(&self, arn: &str, keys: &[&str]) -> Reply {
         call(
             &self.router,
             "POST",
@@ -251,7 +254,7 @@ fn expected_map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 /// What a refused call answered, reduced to what a client branches on.
-fn refusal_of(reply: &Reply) -> (u16, Option<&str>, Option<&str>) {
+pub(crate) fn refusal_of(reply: &Reply) -> (u16, Option<&str>, Option<&str>) {
     (
         reply.status,
         reply.body.get("Code").and_then(Value::as_str),
