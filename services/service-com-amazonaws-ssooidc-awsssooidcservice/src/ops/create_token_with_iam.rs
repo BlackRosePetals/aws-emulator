@@ -580,10 +580,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // issued it, so one issued elsewhere is refused with the region
                 // and endpoint the caller may retry against.
                 let issued_elsewhere = store
-                    .refresh_tokens
-                    .get(refresh_token)
-                    .map(|grant| grant.region.clone())
-                    .filter(|issuing_region| issuing_region != &region);
+                    .refresh_grant_issued_elsewhere(refresh_token, &region)
+                    .map(str::to_string);
                 if let Some(issuing_region) = issued_elsewhere {
                     return Err(invalid_request_region(&issuing_region));
                 }
