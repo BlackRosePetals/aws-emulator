@@ -4404,11 +4404,21 @@ pub enum ApplicationControl {
 
 impl ApplicationControl {
     /// How this call states what it could not do while the application is busy.
+    ///
+    /// WHICH of the two wordings a call uses follows from what that call itself does to
+    /// the application's own `Status` ([`ControlRefusal`] states the criterion): a start
+    /// and a stop move it — they are the two calls that ask
+    /// [`application_status_move_available`] — so each of them quotes the status; a
+    /// refresh, a settings update and a configuration-check start all leave the `Status`
+    /// the application is in exactly where it was, so each of them names the operation in
+    /// flight instead. A refresh belongs on that side because it re-runs the
+    /// application's DISCOVERY and reports what that came to in `DiscoveryStatus`, which
+    /// is a different member from the one the transition wording quotes.
     const fn refusal(self) -> ControlRefusal {
         match self {
             Self::Start => ControlRefusal::Transition("started"),
             Self::Stop => ControlRefusal::Transition("stopped"),
-            Self::Refresh => ControlRefusal::Transition("refreshed"),
+            Self::Refresh => ControlRefusal::Outstanding("it cannot be refreshed"),
             Self::SettingsUpdate => ControlRefusal::Outstanding("its settings cannot be updated"),
             Self::ConfigurationChecks => {
                 ControlRefusal::Outstanding("configuration checks cannot be started")
@@ -4423,9 +4433,11 @@ enum ControlRefusal {
     /// action it could not take, because that status is what the work in flight already
     /// reports to every reader.
     Transition(&'static str),
-    /// A call that leaves the `Status` where it is — the settings an update leaves
-    /// outstanding, the runs a check start would file — names the operation in flight
-    /// instead, and the clause that operation blocks.
+    /// A call that leaves the `Status` where it is — the discovery a refresh re-runs, the
+    /// settings an update leaves outstanding, the runs a check start would file — names
+    /// the operation in flight instead, and the clause that operation blocks, because the
+    /// status such an application reports is the settled one it already held and says
+    /// nothing about the work the caller is waiting for.
     Outstanding(&'static str),
 }
 
