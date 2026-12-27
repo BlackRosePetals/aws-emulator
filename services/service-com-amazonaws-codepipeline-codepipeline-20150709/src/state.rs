@@ -3436,16 +3436,38 @@ pub fn caller_identity_arn<Eng: Send + Sync + 'static>(
     resolved.unwrap_or(long_term).arn
 }
 
-/// The endpoint URL an in-process call to another emulated service is addressed at.
+/// The endpoint URL an in-process call to another emulated service is addressed at: the
+/// REGIONAL endpoint of `service` in `region`, the Region that call is signed for.
 ///
-/// The host is built from `service` and the FIXED [`DEFAULT_REGION`] literal, never from
-/// request-derived text: the framework's callback routes such a call in process on the
-/// service label, and the client carries the emulator's own credentials, so no value a
-/// caller sends may reach the host position. A request's own region still decides what
-/// the call is ABOUT (which artifact store, which ARN) and is the client's signing
-/// scope; it is not part of the destination.
-pub fn in_process_endpoint(service: &str) -> String {
-    format!("https://{service}.{DEFAULT_REGION}.amazonaws.com")
+/// A call this service makes is signed for the Region the request it is made for named
+/// ([`request_region`]), and a SigV4 credential scope states which Region's endpoint the
+/// request was built for — so a call addressed at another Region's endpoint presents a scope
+/// that endpoint does not sign under, and a service that holds a request to its scope refuses
+/// it (Amazon S3 answers `AuthorizationHeaderMalformed`). The destination and the signing
+/// scope are therefore the SAME Region, and a resource of that Region is reached at the
+/// endpoint that serves it. The host is the one
+/// `service_common::data_plane_addressing` states for a service in a Region, so the
+/// partition's own DNS zone is not spelled a second time here.
+///
+/// Only `region` reaches the host position, and only while it is a REGION TOKEN
+/// ([`is_region_token`]: lower-case alphanumerics and `-`, which is also all
+/// [`request_region`] admits), so the host can hold nothing but
+/// `<service>.<region token>.<partition zone>` — no other request-derived text, and nothing
+/// that could name another destination. Anything else is addressed at [`DEFAULT_REGION`]'s
+/// endpoint, the Region an unsigned request mints its ARNs in.
+#[must_use]
+pub fn in_process_endpoint(service: &str, region: &str) -> String {
+    let addressed = if is_region_token(region) {
+        region
+    } else {
+        DEFAULT_REGION
+    };
+    format!(
+        "https://{}",
+        ::service_common::data_plane_addressing::partition_service_endpoint_host(
+            service, addressed
+        )
+    )
 }
 
 /// The region to mint a resource's ARN in, and the signing scope of the in-process
@@ -3458,9 +3480,9 @@ pub fn in_process_endpoint(service: &str) -> String {
 /// rather than an assumption: a credential scope naming something that is not a
 /// Region (an upper-case or punctuated string) would otherwise mint an ARN that no
 /// ARN-addressed operation could ever resolve, so the request is answered in the
-/// default Region instead. It is also what keeps this REQUEST-controlled text out of
-/// anything that resolves a destination (see [`in_process_endpoint`], whose host is a
-/// fixed literal).
+/// default Region instead. It is also what keeps this REQUEST-controlled text to the one
+/// shape anything that resolves a destination admits (see [`in_process_endpoint`], whose
+/// host holds a region token and nothing else).
 pub fn request_region(headers: &::http::HeaderMap) -> String {
     ::emulator_server::sigv4_credential_scope(headers)
         .map(|scope| scope.region)
