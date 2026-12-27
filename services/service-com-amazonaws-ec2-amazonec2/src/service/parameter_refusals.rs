@@ -858,6 +858,28 @@ pub(super) fn ec2_value_refusal(violation: &aws_smithy_schema_server::Violation)
                     .unwrap_or_default(),
             })
         }
+        ViolationKind::MaxLength(maximum)
+            if crate::state::list_count_refused_as_limit_exceeded(
+                input_being_read().as_deref(),
+                &violation.path,
+            ) =>
+        {
+            // A LIST given more entries than its own `@length` admits. The entries are not a
+            // value EC2 quotes back: it answers its own `InvalidParameterValue` over the sentence
+            // that states the LIMIT and the parameter
+            // ([`crate::state::list_exceeds_limit_message`]), with the limit read off this
+            // violation — so the bound comes from the model rather than from a number written
+            // here — and the member named as the model declares it. Keyed on the member whose
+            // wording is recorded, because the surfaces of one feature were recorded stating this
+            // class differently from each other.
+            Some(Refused {
+                code: crate::state::INVALID_PARAMETER_VALUE.to_string(),
+                message: crate::state::list_exceeds_limit_message(
+                    &crate::state::declared_member_name(&violation.path),
+                    *maximum,
+                ),
+            })
+        }
         _ => None,
     }
 }

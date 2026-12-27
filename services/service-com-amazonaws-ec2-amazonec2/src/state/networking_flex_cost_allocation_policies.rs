@@ -38,6 +38,7 @@ use super::*;
 
 use crate::ops::types::{
     FlexCostAllocationCidrMapping, FlexCostAllocationCidrRangeSpecifications,
+    FlexCostAllocationOperationFailure, FlexCostAllocationPolicyAssociationDescription,
     FlexCostAllocationPolicyDescription, FlexCostAllocationPolicyVersion,
     InstanceFlexCostAllocationPolicyDocument, NatFlexCostAllocationPolicyDocument,
     PcxFlexCostAllocationPolicyDocument,
@@ -191,6 +192,55 @@ pub const FIRST_FLEX_COST_ALLOCATION_POLICY_VERSION: i32 = 1;
 /// resource. It is never slept for: the create answers the instant and a reader derives nothing
 /// from it.
 pub const FLEX_COST_ALLOCATION_POLICY_EFFECTIVE_DELAY: Duration = TRANSITION_DELAY;
+
+/// The id prefix every flex cost allocation policy ASSOCIATION id carries: `fcapassoc-`, from
+/// `FlexCostAllocationPolicyAssociationId`'s own `@pattern` (`^fcapassoc-[a-f0-9]{17}$`,
+/// `smithy_query(query="shape",shape="FlexCostAllocationPolicyAssociationId")`).
+pub const FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_PREFIX: &str = "fcapassoc";
+
+/// The `FailureCode` a batch item of this feature carries for a resource the call cannot act on:
+/// "`InvalidResource` - ... (`DisassociateNetworkingFlexCostAllocationPolicy`) The association
+/// doesn't exist or was already removed"
+/// (`FlexCostAllocationOperationFailure$FailureCode`).
+pub const FLEX_COST_ALLOCATION_FAILURE_INVALID_RESOURCE: &str = "InvalidResource";
+
+/// "`direct` - The policy is associated with specific resources by resource ID"
+/// (`FlexCostAllocationPolicyAssociationDescription$AssociationMode`); the whole modelled catalog
+/// is [`crate::ops::types::FLEX_COST_ALLOCATION_ASSOCIATION_MODE_VALUES`], so neither word is
+/// spelled twice.
+pub const FLEX_COST_ALLOCATION_ASSOCIATION_MODE_DIRECT: &str = "direct";
+
+/// "`scope` - The policy is associated with a scope of resources in an account, Amazon VPC, or
+/// subnet" (the same member).
+pub const FLEX_COST_ALLOCATION_ASSOCIATION_MODE_SCOPE: &str = "scope";
+
+/// How long after a policy association is made it is expected to apply to network traffic:
+/// "the date and time when the association is expected to apply to network traffic"
+/// (`FlexCostAllocationPolicyAssociationDescription$ExpectedEffectiveAt`) — the association
+/// counterpart of [`FLEX_COST_ALLOCATION_POLICY_EFFECTIVE_DELAY`], and CHOSEN for the same
+/// reason: AWS publishes no span for it, so it is this emulator's one span for something the
+/// clock still owes ([`TRANSITION_DELAY`]). It is never slept for.
+pub const FLEX_COST_ALLOCATION_ASSOCIATION_EFFECTIVE_DELAY: Duration = TRANSITION_DELAY;
+
+/// The batch item one requested association id the account holds no association under is
+/// reported as: "`InvalidResource` ... The association doesn't exist or was already removed"
+/// (`FlexCostAllocationOperationFailure$FailureCode`), in the sentence AWS answers for one —
+/// `The association <id> does not exist or is not accessible to the caller.`
+///
+/// The ONE place that item is built, so every operation of this feature that reports a batch
+/// item for an association it could not resolve words it the same way.
+pub fn flex_cost_allocation_association_not_found(
+    fca_policy_association_id: &str,
+) -> FlexCostAllocationOperationFailure {
+    FlexCostAllocationOperationFailure {
+        resource_id: Some(fca_policy_association_id.to_string()),
+        failure_code: Some(FLEX_COST_ALLOCATION_FAILURE_INVALID_RESOURCE.to_string()),
+        failure_reason: Some(format!(
+            "The association {fca_policy_association_id} does not exist or is not accessible to \
+             the caller."
+        )),
+    }
+}
 
 /// Whether `id` is a well-formed flex cost allocation policy id — one EC2 could have ISSUED.
 ///
@@ -749,5 +799,76 @@ impl ComAmazonawsEc2Amazonec2State {
         fca_policy_id: &str,
     ) -> Option<&FlexCostAllocationPolicyRecord> {
         self.flex_cost_allocation_policies.get(fca_policy_id)
+    }
+
+    /// Store one association between the policy `fca_policy_id` and the network resource
+    /// `network_resource_id`, made at `associated_at`, and answer the `FcaPolicyAssociationId` it
+    /// was minted with.
+    ///
+    /// The id is ALLOTTED out of the id space ([`Self::mint_allotted_long_id`]), which is the
+    /// `fcapassoc-` plus 17 lowercase hexadecimal digits form
+    /// `FlexCostAllocationPolicyAssociationId`'s own pattern publishes; the owner is the account
+    /// this emulator answers for; the association is `account`-managed ([`MANAGED_BY_ACCOUNT`])
+    /// because the account's own call is what made it — the enum's other member names an
+    /// association an Organizations declarative policy created, which no operation of this API
+    /// can make and which, per that member's own documentation, cannot be removed. The instant
+    /// it is expected to apply to traffic is one span later
+    /// ([`FLEX_COST_ALLOCATION_ASSOCIATION_EFFECTIVE_DELAY`]).
+    ///
+    /// `association_mode` is the mode the association was made in,
+    /// [`FLEX_COST_ALLOCATION_ASSOCIATION_MODE_DIRECT`] for one the request named the resource of
+    /// and [`FLEX_COST_ALLOCATION_ASSOCIATION_MODE_SCOPE`] for one a scope covers.
+    pub fn insert_flex_cost_allocation_policy_association(
+        &mut self,
+        fca_policy_id: &str,
+        network_resource_id: &str,
+        association_mode: &str,
+        associated_at: SystemTime,
+    ) -> String {
+        let fca_policy_association_id =
+            self.mint_allotted_long_id(FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_PREFIX);
+        let associated = system_time_to_date_time(associated_at);
+        let effective = associated_at
+            .checked_add(FLEX_COST_ALLOCATION_ASSOCIATION_EFFECTIVE_DELAY)
+            .map(system_time_to_date_time);
+        self.flex_cost_allocation_policy_associations.insert(
+            fca_policy_association_id.clone(),
+            FlexCostAllocationPolicyAssociationDescription {
+                fca_policy_association_id: Some(fca_policy_association_id.clone()),
+                fca_policy_id: Some(fca_policy_id.to_string()),
+                network_resource_id: Some(network_resource_id.to_string()),
+                owner_account: Some(::engine::emulator_account_id().to_string()),
+                associated_at: Some(associated),
+                expected_effective_at: effective,
+                association_mode: Some(association_mode.to_string()),
+                managed_by: Some(MANAGED_BY_ACCOUNT.to_string()),
+            },
+        );
+        fca_policy_association_id
+    }
+
+    /// The policy association `fca_policy_association_id` names, or `None` when the account holds
+    /// none under that id.
+    ///
+    /// The ONE lookup of an association, so every operation that acts on one resolves it the same
+    /// way.
+    pub fn flex_cost_allocation_policy_association(
+        &self,
+        fca_policy_association_id: &str,
+    ) -> Option<&FlexCostAllocationPolicyAssociationDescription> {
+        self.flex_cost_allocation_policy_associations
+            .get(fca_policy_association_id)
+    }
+
+    /// Remove the policy association `fca_policy_association_id` names, answering it, or `None`
+    /// when the account holds none under that id — which is what makes a second removal of one id
+    /// report that it "was already removed"
+    /// (`FlexCostAllocationOperationFailure$FailureCode`) rather than succeed twice.
+    pub fn remove_flex_cost_allocation_policy_association(
+        &mut self,
+        fca_policy_association_id: &str,
+    ) -> Option<FlexCostAllocationPolicyAssociationDescription> {
+        self.flex_cost_allocation_policy_associations
+            .remove(fca_policy_association_id)
     }
 }

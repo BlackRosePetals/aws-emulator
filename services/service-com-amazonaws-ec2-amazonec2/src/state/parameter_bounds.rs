@@ -1924,3 +1924,48 @@ pub fn rule_number_out_of_range_message(number: i32, first: i32, last: i32) -> S
          {first}..{last}"
     )
 }
+
+/// One LIST member whose count bound AWS was recorded refusing in the words
+/// [`list_exceeds_limit_message`] states: the input shape the member belongs to, and the path the
+/// constraint walk reports the member itself under (its own name in lowerCamel, the spelling
+/// `aws_smithy_schema_server::constraints::path` gives a member).
+///
+/// Keyed per member rather than per violation class because EC2 does not word this class one way:
+/// the surfaces of one feature were recorded stating the limit differently from each other, so a
+/// member whose wording is not recorded here keeps the framework's own clause rather than being
+/// given another member's sentence.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordedListCountRefusal {
+    /// The input shape as the model names it, e.g. `DisassociateNetworkingFlexCostAllocationPolicyRequest`.
+    pub input_shape: &'static str,
+    /// The violation path of the list member itself, e.g. `fcaPolicyAssociationIds`.
+    pub member_path: &'static str,
+}
+
+/// Every list member recorded being refused in those words.
+pub const RECORDED_LIST_COUNT_REFUSALS: &[RecordedListCountRefusal] = &[RecordedListCountRefusal {
+    input_shape: "DisassociateNetworkingFlexCostAllocationPolicyRequest",
+    member_path: "fcaPolicyAssociationIds",
+}];
+
+/// Whether the member `path` names, of the input shape being read, is one of them.
+pub fn list_count_refused_as_limit_exceeded(input_shape: Option<&str>, path: &str) -> bool {
+    let Some(input_shape) = input_shape else {
+        return false;
+    };
+    RECORDED_LIST_COUNT_REFUSALS.iter().any(|recorded| {
+        recorded.input_shape == input_shape && recorded.member_path == path
+    })
+}
+
+/// How EC2 refuses a list member given more entries than its own `@length` admits: `Value (list
+/// exceeds limit. Max limit: <maximum>.) for parameter <Member> is invalid.`
+///
+/// Fixed text apart from two variable parts — the limit, which is the maximum the member's own
+/// `@length` publishes, and the member as the model declares it ([`declared_member_name`]) — so a
+/// member with another bound is refused with its own, and nothing of one run's request is written
+/// into the template. The count the request sent is not part of the sentence: EC2 states the
+/// limit rather than what was sent.
+pub fn list_exceeds_limit_message(member: &str, maximum: i64) -> String {
+    format!("Value (list exceeds limit. Max limit: {maximum}.) for parameter {member} is invalid.")
+}
