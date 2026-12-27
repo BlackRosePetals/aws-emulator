@@ -22,17 +22,28 @@
 //! health checks `ListAssociatedRoute53HealthChecks` reports. Those are resources of
 //! Route 53, so they are built through that service's own API over the same shared engine,
 //! and read back here.
+//!
+//! The suite at the end is about the one projection all four list operations of this
+//! service page through — the records a parent scopes, in the order they were created —
+//! so its rows are the operations themselves, over a store whose own key order is the
+//! reverse of the creation order.
 
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use service_com_amazonaws_route53recoverycontrolconfig_route53recoverycontrolconfig::ops::types::RuleConfig;
+use service_com_amazonaws_route53recoverycontrolconfig_route53recoverycontrolconfig::state;
 use service_com_amazonaws_route53recoverycontrolconfig_route53recoverycontrolconfig::state::cluster_endpoint_path;
+use service_com_amazonaws_route53recoverycontrolconfig_route53recoverycontrolconfig::state::{
+    ClusterRecord, ControlPanelRecord, RoutingControlRecord, SafetyRuleControls, SafetyRuleRecord,
+};
 use smithy_server_runtime::MultiServiceRouter;
 
 // The HTTP harness every suite in this target shares.
 use super::common::{
     call, create_cluster, create_control_panel, create_routing_control, default_control_panel_arn,
-    enc, error_code, panel_with_controls, router, REGION,
+    enc, error_code, panel_with_controls, router, router_with_engine, REGION,
 };
 
 /// The account id every emulated ARN carries.
@@ -2671,4 +2682,368 @@ async fn a_client_token_covers_the_sibling_creates_defaulted_members() {
          after {:?}",
         empty_tags["ControlPanelArn"], untagged["ControlPanelArn"]
     );
+}
+
+// ---------------------------------------------------------------------------
+// The one projection every list operation of this service pages through: the records a
+// parent scopes, in the order they were created.
+// ---------------------------------------------------------------------------
+
+/// Ids whose ALPHABETICAL order is the REVERSE of the order the fixture below stores them
+/// in.
+///
+/// A record is held in the store keyed by its ARN, and an ARN carries an opaque minted id
+/// that says nothing about when the resource was created — so ids chosen this way make the
+/// store's own key order the reverse of the creation order, and a page that came back in
+/// key order could not be mistaken for a page in creation order.
+const REVERSED_IDS: [&str; 3] = ["zulu", "yankee", "x-ray"];
+
+/// One list operation, with the page it must publish.
+struct OrderedList {
+    /// The operation this row drives.
+    label: &'static str,
+    /// Its request path, the parent it is scoped by included.
+    path: String,
+    /// The output member its page arrives under.
+    member: &'static str,
+    /// How an entry of that page names the resource it projects.
+    arn_of: fn(&Value) -> String,
+    /// The ARNs the operation must publish, in the order it must publish them.
+    expected: Vec<String>,
+}
+
+/// The `ClusterArn` of a listed cluster.
+fn listed_cluster_arn(entry: &Value) -> String {
+    entry["ClusterArn"].as_str().unwrap_or_default().to_string()
+}
+
+/// The `ControlPanelArn` of a listed control panel.
+fn listed_control_panel_arn(entry: &Value) -> String {
+    entry["ControlPanelArn"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The `RoutingControlArn` of a listed routing control.
+fn listed_routing_control_arn(entry: &Value) -> String {
+    entry["RoutingControlArn"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The `SafetyRuleArn` of a listed safety rule, read from whichever of the two members its
+/// own kind fills.
+fn listed_safety_rule_arn(entry: &Value) -> String {
+    ["ASSERTION", "GATING"]
+        .into_iter()
+        .find_map(|kind| entry[kind]["SafetyRuleArn"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Store every kind of record this service holds — three clusters, each with the default
+/// control panel its create would have made, three more control panels under the first of
+/// those clusters, and three routing controls and three safety rules under the first panel
+/// the fixture creates — and answer the list operations each of them has to be published
+/// by, with the page each must publish.
+///
+/// Written straight to the store rather than created over the API because the ARNs are the
+/// point: a created resource's id is minted and carries no order, so only a fixture that
+/// decides the ids can tell a page in creation order apart from a page in the store's own
+/// key order. The order itself is the store's: each record takes the next number
+/// `Store::next_seq` hands out, exactly as a create does.
+///
+/// Each nested kind also gets ONE record under a SIBLING parent, with an id that sorts
+/// before every record above, so a page that lost its parent scope would publish that one
+/// first.
+fn creation_order_rows(engine: &engine::InMemoryEngine) -> Vec<OrderedList> {
+    let store =
+        state::service_state(engine).expect("the test engine carries this service's state");
+    let mut guard = store.lock();
+
+    let mut clusters: Vec<String> = Vec::new();
+    let mut every_panel: Vec<String> = Vec::new();
+    let mut first_cluster_panels: Vec<String> = Vec::new();
+    for id in REVERSED_IDS {
+        let cluster_arn = format!("{ARN_PREFIX}cluster/{id}");
+        let default_panel_arn = format!("{ARN_PREFIX}controlpanel/default-{id}");
+        let seq = guard.next_seq();
+        guard.clusters.insert(
+            cluster_arn.clone(),
+            ClusterRecord {
+                seq,
+                arn: cluster_arn.clone(),
+                name: format!("cluster-{id}"),
+                owner: ACCOUNT.to_string(),
+                network_type: "IPV4".to_string(),
+                home_region: REGION.to_string(),
+                tags: BTreeMap::new(),
+                default_control_panel_arn: default_panel_arn.clone(),
+                deploy_due: Instant::now(),
+            },
+        );
+        let seq = guard.next_seq();
+        guard.control_panels.insert(
+            default_panel_arn.clone(),
+            ControlPanelRecord {
+                seq,
+                arn: default_panel_arn.clone(),
+                cluster_arn: cluster_arn.clone(),
+                name: format!("default-{id}"),
+                owner: ACCOUNT.to_string(),
+                default_control_panel: true,
+                tags: BTreeMap::new(),
+                deploy_due: Instant::now(),
+            },
+        );
+        if clusters.is_empty() {
+            first_cluster_panels.push(default_panel_arn.clone());
+        }
+        every_panel.push(default_panel_arn);
+        clusters.push(cluster_arn);
+    }
+
+    let cluster_arn = clusters[0].clone();
+    let mut created_panels: Vec<String> = Vec::new();
+    for id in REVERSED_IDS {
+        let panel_arn = format!("{ARN_PREFIX}controlpanel/{id}");
+        let seq = guard.next_seq();
+        guard.control_panels.insert(
+            panel_arn.clone(),
+            ControlPanelRecord {
+                seq,
+                arn: panel_arn.clone(),
+                cluster_arn: cluster_arn.clone(),
+                name: format!("panel-{id}"),
+                owner: ACCOUNT.to_string(),
+                default_control_panel: false,
+                tags: BTreeMap::new(),
+                deploy_due: Instant::now(),
+            },
+        );
+        created_panels.push(panel_arn.clone());
+        first_cluster_panels.push(panel_arn.clone());
+        every_panel.push(panel_arn);
+    }
+
+    // The panel the nested records hang off, and the sibling panel each of them gets one
+    // out-of-scope record under.
+    let panel_arn = created_panels[0].clone();
+    let sibling_panel_arn = created_panels[1].clone();
+
+    let mut controls: Vec<String> = Vec::new();
+    for id in REVERSED_IDS {
+        let control_arn = format!("{panel_arn}/routingcontrol/{id}");
+        let seq = guard.next_seq();
+        guard.routing_controls.insert(
+            control_arn.clone(),
+            RoutingControlRecord {
+                seq,
+                arn: control_arn.clone(),
+                control_panel_arn: panel_arn.clone(),
+                cluster_arn: cluster_arn.clone(),
+                name: format!("control-{id}"),
+                owner: ACCOUNT.to_string(),
+                tags: BTreeMap::new(),
+                deploy_due: Instant::now(),
+                health_check_sequence_number: state::FIRST_HEALTH_CHECK_SEQUENCE_NUMBER,
+            },
+        );
+        controls.push(control_arn);
+    }
+    let sibling_control_arn = format!("{sibling_panel_arn}/routingcontrol/alfa");
+    let seq = guard.next_seq();
+    guard.routing_controls.insert(
+        sibling_control_arn.clone(),
+        RoutingControlRecord {
+            seq,
+            arn: sibling_control_arn.clone(),
+            control_panel_arn: sibling_panel_arn.clone(),
+            cluster_arn: cluster_arn.clone(),
+            name: "control-alfa".to_string(),
+            owner: ACCOUNT.to_string(),
+            tags: BTreeMap::new(),
+            deploy_due: Instant::now(),
+            health_check_sequence_number: state::FIRST_HEALTH_CHECK_SEQUENCE_NUMBER,
+        },
+    );
+
+    let rule_config = RuleConfig {
+        inverted: false,
+        threshold: 1,
+        r#type: "ATLEAST".to_string(),
+    };
+    let mut rules: Vec<String> = Vec::new();
+    for id in REVERSED_IDS {
+        let rule_arn = format!("{panel_arn}/safetyrule/{id}");
+        let seq = guard.next_seq();
+        guard.safety_rules.insert(
+            rule_arn.clone(),
+            SafetyRuleRecord {
+                seq,
+                arn: rule_arn.clone(),
+                control_panel_arn: panel_arn.clone(),
+                name: format!("rule-{id}"),
+                owner: ACCOUNT.to_string(),
+                wait_period_ms: 5_000,
+                rule_config: rule_config.clone(),
+                controls: SafetyRuleControls::Assertion {
+                    asserted_controls: controls.clone(),
+                },
+                tags: BTreeMap::new(),
+                deploy_due: Instant::now(),
+            },
+        );
+        rules.push(rule_arn);
+    }
+    let sibling_rule_arn = format!("{sibling_panel_arn}/safetyrule/alfa");
+    let seq = guard.next_seq();
+    guard.safety_rules.insert(
+        sibling_rule_arn.clone(),
+        SafetyRuleRecord {
+            seq,
+            arn: sibling_rule_arn.clone(),
+            control_panel_arn: sibling_panel_arn.clone(),
+            name: "rule-alfa".to_string(),
+            owner: ACCOUNT.to_string(),
+            wait_period_ms: 5_000,
+            rule_config,
+            controls: SafetyRuleControls::Assertion {
+                asserted_controls: vec![sibling_control_arn],
+            },
+            tags: BTreeMap::new(),
+            deploy_due: Instant::now(),
+        },
+    );
+    drop(guard);
+
+    vec![
+        OrderedList {
+            label: "ListClusters",
+            path: "/cluster".to_string(),
+            member: "Clusters",
+            arn_of: listed_cluster_arn,
+            expected: clusters,
+        },
+        OrderedList {
+            label: "ListControlPanels scoped to one cluster",
+            path: format!("/controlpanels?ClusterArn={}", enc(&cluster_arn)),
+            member: "ControlPanels",
+            arn_of: listed_control_panel_arn,
+            expected: first_cluster_panels,
+        },
+        OrderedList {
+            label: "ListControlPanels across the account",
+            path: "/controlpanels".to_string(),
+            member: "ControlPanels",
+            arn_of: listed_control_panel_arn,
+            expected: every_panel,
+        },
+        OrderedList {
+            label: "ListRoutingControls",
+            path: format!("/controlpanel/{}/routingcontrols", enc(&panel_arn)),
+            member: "RoutingControls",
+            arn_of: listed_routing_control_arn,
+            expected: controls,
+        },
+        OrderedList {
+            label: "ListSafetyRules",
+            path: format!("/controlpanel/{}/safetyrules", enc(&panel_arn)),
+            member: "SafetyRules",
+            arn_of: listed_safety_rule_arn,
+            expected: rules,
+        },
+    ]
+}
+
+/// Every ARN `case` publishes, reached by paging it from the start `max_results` at a time.
+async fn walk_ordered_list(
+    router: &MultiServiceRouter,
+    case: &OrderedList,
+    max_results: Option<i32>,
+) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query: Vec<String> = Vec::new();
+        if let Some(max) = max_results {
+            query.push(format!("MaxResults={max}"));
+        }
+        if let Some(token) = &cursor {
+            query.push(format!("NextToken={}", enc(token)));
+        }
+        let mut path = case.path.clone();
+        if !query.is_empty() {
+            path.push(if path.contains('?') { '&' } else { '?' });
+            path.push_str(&query.join("&"));
+        }
+
+        let (status, body) = call(router, "GET", &path, None).await;
+        assert_eq!(
+            status, 200,
+            "case {} with MaxResults={max_results:?} ({path}): expected 200, got {status} \
+             {body:?}",
+            case.label
+        );
+        let page = body[case.member].as_array().cloned().unwrap_or_default();
+        assert!(
+            max_results.is_none_or(|max| page.len() <= max as usize),
+            "case {} with MaxResults={max_results:?}: a page holds at most that many, got {}",
+            case.label,
+            page.len()
+        );
+        seen.extend(page.iter().map(case.arn_of));
+        assert!(
+            seen.len() <= case.expected.len(),
+            "case {} with MaxResults={max_results:?}: paging must terminate, got {} items \
+             for {} stored",
+            case.label,
+            seen.len(),
+            case.expected.len()
+        );
+
+        cursor = body["NextToken"].as_str().map(str::to_string);
+        if cursor.is_none() {
+            return seen;
+        }
+    }
+}
+
+/// RULE: a list operation of this service publishes the records its parent scopes — every
+/// record of the account for an account-wide one — in the order those records were
+/// created, whatever order the store holds them in and however the page is cut.
+///
+/// One rule shared by all four list operations, so the table's rows are the operations:
+/// clusters in the account, a cluster's control panels, the account's control panels, a
+/// control panel's routing controls and its safety rules. Each row is walked whole and one
+/// item at a time, so the cursor walks the same projection the page does.
+#[tokio::test]
+async fn every_list_operation_publishes_its_parents_records_in_creation_order() {
+    let (router, engine) = router_with_engine();
+
+    for case in creation_order_rows(&engine) {
+        // A row only proves anything while the order it expects is one the store's own key
+        // order does not already hand out.
+        let mut by_key = case.expected.clone();
+        by_key.sort();
+        assert_ne!(
+            case.expected, by_key,
+            "case {}: the fixture must expect an order that differs from the store's key \
+             order, got {:?}",
+            case.label, case.expected
+        );
+
+        // Page sizes spanning the class: the whole list in one page, one item at a time,
+        // and a size that does not divide any row's item count.
+        for max_results in [None, Some(1), Some(2)] {
+            let walked = walk_ordered_list(&router, &case, max_results).await;
+            assert_eq!(
+                walked, case.expected,
+                "case {} with MaxResults={max_results:?}: expected {:?}, got {walked:?}",
+                case.label, case.expected
+            );
+        }
+    }
 }
