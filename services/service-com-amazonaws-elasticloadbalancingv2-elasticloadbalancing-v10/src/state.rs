@@ -478,8 +478,12 @@ use crate::ops::types::{
     TargetGroup, TargetGroupAttribute, TargetGroupTuple, TrustStore,
 };
 
-/// How long after the call that starts it a load balancer owes its move out of
-/// `provisioning`, and a freshly registered target its move out of `initial`.
+/// How long after the call that starts it a freshly registered target owes its move out of
+/// `initial`.
+///
+/// A load balancer's own move out of `provisioning` is NOT this span: everything that sets
+/// one up happens inside the call that creates it, so that move is owed from the create
+/// itself ([`load_balancer_active_at`]).
 ///
 /// A chosen span (AWS takes minutes): the emulator only has to make the transient
 /// state observable to a caller acting straight after the call, so it is inside the
@@ -4518,9 +4522,9 @@ impl ComAmazonawsElasticloadbalancingv2ElasticloadbalancingV10State {
     /// Materialize the state moves the clock already made due.
     ///
     /// A reporting operation calls this before it reads: a load balancer's move from
-    /// `provisioning` to `active`, and a trust store's from `CREATING` to `ACTIVE`,
-    /// were owed at [`SETTLE_AFTER`] past the create, even if nobody had called
-    /// since.
+    /// `provisioning` to `active` ([`load_balancer_active_at`]) and a trust store's from
+    /// `CREATING` to `ACTIVE` ([`trust_store_active_at`]) were each owed at their own due
+    /// instant, even if nobody had called since.
     pub fn settle(&mut self, now: SystemTime) {
         for lb in self.load_balancers.values_mut() {
             if lb.state_code == "provisioning" && now >= lb.active_at {
