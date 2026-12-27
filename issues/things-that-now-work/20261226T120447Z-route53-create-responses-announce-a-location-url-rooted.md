@@ -57,3 +57,32 @@ Code: `services/service-com-amazonaws-route53-awsdnsv20130401/src/ops/create_hos
 2. Step `setup#2` POSTs `/2013-04-01/hostedzone` (CreateHostedZone). Inspect the 201 response's `Location` header: it is `https://localhost:<published port>/2013-04-01/hostedzone/<id>` rather than a URL rooted at the endpoint the request was addressed to, and the port it names is not the data listener the request arrived on.
 3. Step `task#3` POSTs `/2013-04-01/keysigningkey` (CreateKeySigningKey). Its 201 `Location` carries the same loopback base with the path `/2013-04-01/keysigningkey/<zone id>/<ksk name>`.
 4. GET either returned URL as-is (what the header is for): the connection is not answered, although GET `/2013-04-01/hostedzone/<id>` on the socket the create was served on returns the zone.
+
+## Resolution
+
+Both causes DECLINED as a per-run value, on evidence taken in this checkout; what the announced
+URL did get wrong — the WIDTH of the identifier it names the created resource by — is fixed.
+
+What changed: every identifier this service ISSUES for a resource it mints is now the kind's
+single letter followed by THIRTEEN characters of its uppercase-alphanumeric alphabet, fourteen in
+all, which is the form Route 53 issues them in (`Z1PA6795UKMFR9` for the hosted zone
+`CreateHostedZone` announces in its `Location`, `C2682N5HXP0BZ4` for a change,
+`N1PA6795SAMPLE` for a reusable delegation set, and every real Route 53 hosted zone this tree
+carries as reference data in `services/common/src/elb_hosted_zones.rs`). `ID_BODY_LEN` counted
+that body as fourteen characters although every example it cites has thirteen, so the hosted
+zone, reusable delegation set and change ids this emulator issued were all one character longer
+than any id Route 53 is known to issue — including the one in the URL these two creates announce.
+
+Why the authority claim is declined rather than fixed: it was tested on this issue's own recorded
+units in FOUR directions, each still diverging on both keys — the endpoint the request stated
+(an address literal with its port), the same socket written as the loopback NAME, this service's
+published endpoint host with no port at all, and the address this process is SERVED at
+(`OperationContext::endpoint`) alone, ahead of everything the request states. Nor is it the id's
+width: the keys diverge the same way at fourteen, fifteen and twenty-one characters. What is left
+in each value is the hosted zone id the create MINTED (cause 2 adds the key's `Name`, which is the
+caller's own) — a per-run server-generated value that carries this API's issued form, is unique,
+is stable across reads, and is the same value the response body publishes as `$.HostedZone.Id`,
+which the replay accepts there.
+
+Pinned by `tests/all/issued_identifier_form.rs`, which drives four operations of three id kinds
+and reads each issued id back out of both the payload member and the URL the create announces.

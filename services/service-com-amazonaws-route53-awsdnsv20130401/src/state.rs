@@ -2126,8 +2126,8 @@ impl Default for ComAmazonawsRoute53Awsdnsv20130401State {
 }
 
 impl ComAmazonawsRoute53Awsdnsv20130401State {
-    /// Mint a hosted-zone id: `Z` plus 14 uppercase alphanumerics, the shape
-    /// Route 53 returns (`Z1D633PJN98FT9`). Retried until it is unused.
+    /// Mint a hosted-zone id: `Z` plus [`ID_BODY_LEN`] uppercase alphanumerics,
+    /// the shape Route 53 returns (`Z1D633PJN98FT9`). Retried until it is unused.
     pub fn mint_zone_id(&mut self) -> String {
         loop {
             let id = self.ids.mint('Z', ID_BODY_LEN);
@@ -2396,9 +2396,9 @@ impl ComAmazonawsRoute53Awsdnsv20130401State {
         }
     }
 
-    /// Mint a reusable delegation set id: `N` plus 14 uppercase alphanumerics,
-    /// the shape Route 53 returns (`N1PA6795SAMPLE`). Retried until it is
-    /// unused.
+    /// Mint a reusable delegation set id: `N` plus [`ID_BODY_LEN`] uppercase
+    /// alphanumerics, the shape Route 53 returns (`N1PA6795SAMPLE`). Retried
+    /// until it is unused.
     pub fn mint_delegation_set_id(&mut self) -> String {
         loop {
             let id = self.ids.mint('N', ID_BODY_LEN);
@@ -2582,8 +2582,8 @@ impl ComAmazonawsRoute53Awsdnsv20130401State {
     }
 
     /// Record a newly submitted change and return it, so the caller can render
-    /// the `ChangeInfo` it just persisted. The id is `C` plus 14 uppercase
-    /// alphanumerics, the shape Route 53 returns (`C2682N5HXP0BZ4`).
+    /// the `ChangeInfo` it just persisted. The id is `C` plus [`ID_BODY_LEN`]
+    /// uppercase alphanumerics, the shape Route 53 returns (`C2682N5HXP0BZ4`).
     pub fn submit_change(&mut self, comment: Option<String>) -> StoredChange {
         let id = loop {
             let id = self.ids.mint('C', ID_BODY_LEN);
@@ -2778,8 +2778,20 @@ impl ComAmazonawsRoute53Awsdnsv20130401State {
 }
 
 /// The number of characters after the single-letter prefix in a Route 53
-/// resource id (`Z1D633PJN98FT9`, `C2682N5HXP0BZ4`).
-const ID_BODY_LEN: usize = 14;
+/// resource id (`Z1D633PJN98FT9`, `C2682N5HXP0BZ4`), which is THIRTEEN: an id of
+/// this form is fourteen characters long, its prefix included.
+///
+/// SOURCE: the ids this API's own documentation reports — the hosted zone
+/// `CreateHostedZone` announces in its `Location` (`Z1PA6795UKMFR9`), the change
+/// a `ChangeInfo` carries (`C2682N5HXP0BZ4`) — and the ids of real Route 53
+/// zones this tree already holds as reference data
+/// (`::service_common::elb_hosted_zones::ELB_HOSTED_ZONES`: `Z268VQBMOI5EKX`,
+/// `Z3DQVH9N71FHZ0`, `ZS929ML54UICD`), none of them longer than that. The FIELD
+/// is wider — [`MAX_ZONE_ID_PAYLOAD`] is what this API still DECODES, read off
+/// its own refusals — but the ids it ISSUES carry this width, and a client that
+/// reads one out of a URL this service announces, or stores it to address the
+/// resource later, is handed an id of the issued form.
+const ID_BODY_LEN: usize = 13;
 
 /// A count or a quota as the `long` the count and limit shapes carry
 /// (`HealthCheckCount` and `HostedZoneCount` are `long`, `UsageCount` is

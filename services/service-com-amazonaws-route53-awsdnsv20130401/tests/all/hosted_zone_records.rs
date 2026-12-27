@@ -497,22 +497,23 @@ async fn list_records(router: &MultiServiceRouter, zone_id: &str, query: &str) -
 // CreateHostedZone / GetHostedZone
 // ---------------------------------------------------------------------------
 
-/// A minted zone id is `Z` plus 14 uppercase alphanumerics.
+/// A minted zone id is `Z` plus 13 uppercase alphanumerics, the form Route 53
+/// issues (`Z1PA6795UKMFR9`).
 fn is_zone_id(id: &str) -> bool {
     let mut chars = id.chars();
     chars.next() == Some('Z')
-        && id.len() == 15
+        && id.len() == 14
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
-/// A minted change id is `C` plus 14 uppercase alphanumerics, behind `/change/`.
+/// A minted change id is `C` plus 13 uppercase alphanumerics, behind `/change/`.
 fn is_change_id(id: &str) -> bool {
     let Some(bare) = id.strip_prefix("/change/") else {
         return false;
     };
     let mut chars = bare.chars();
     chars.next() == Some('C')
-        && bare.len() == 15
+        && bare.len() == 14
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
