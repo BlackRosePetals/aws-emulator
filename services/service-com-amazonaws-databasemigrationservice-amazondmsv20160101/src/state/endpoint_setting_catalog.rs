@@ -41,9 +41,15 @@
 //!   direction ([`EngineSettingsFamily::applicability`]). A setting valid on every endpoint
 //!   its engine runs is restricted to nothing and carries no `Applicability` at all.
 //!
-//! `Units` and `DefaultValue` are reported for no setting: the model publishes a unit and a
-//! default for none of these members in any form this report can read, and a value invented
-//! here would be a claim about DMS the service makes nowhere.
+//! * `DefaultValue` is "the default value of the endpoint setting if no value is specified
+//!   using CreateEndpoint or ModifyEndpoint", which the catalog publishes for the settings it
+//!   states one for and for no other setting: the value is carried per engine and per setting
+//!   ([`EngineSettingsFamily::defaults`]), and the member is absent only where that engine's
+//!   catalog publishes no default.
+//!
+//! `Units` is reported for no setting: the model publishes a unit of measure for none of these
+//! members in any form this report can read, and a value invented here would be a claim about
+//! DMS the service makes nowhere.
 
 use aws_smithy_schema::{Schema, ShapeType};
 use aws_smithy_schema_server::constraints::{EnumTrait, RangeTrait};
@@ -286,6 +292,15 @@ pub struct EngineSettingsFamily {
     /// only what the model's own member documentation states, and the quote grounding each
     /// entry is written beside it.
     pub applicability: &'static [(&'static str, &'static str)],
+    /// The settings of this family the catalog publishes a DEFAULT for, each paired with the
+    /// value DMS applies when a create or a modify names none.
+    ///
+    /// A setting absent from this list is reported with no `DefaultValue`: DMS publishes a
+    /// default for the settings its catalog states one for rather than for every setting a
+    /// value could be guessed for, so an entry stands here only where the setting's own
+    /// documentation states the value DMS applies, or where the published catalog carries
+    /// that value for the engine; which of the two grounds an entry is written beside it.
+    pub defaults: &'static [(&'static str, &'static str)],
 }
 
 /// Every engine an endpoint can be created for, paired with the settings structure whose
@@ -298,6 +313,11 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["mysql", "mariadb", "aurora", "aurora-serverless"],
         settings: &MySQLSettings::SCHEMA,
+        defaults: &[
+            // "Specifies how many threads to use to load the data into the MySQL-compatible
+            // target database... The default is one."
+            ("ParallelLoadThreads", "1"),
+        ],
         // `MariaDbDataProviderSettings` declares the same members as the MySQL one, so one
         // shape reads the whole family.
         data_provider: Some(&MySqlDataProviderSettings::SCHEMA),
@@ -324,6 +344,11 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["gcp-mysql"],
         settings: &GcpMySQLSettings::SCHEMA,
+        defaults: &[
+            // "Specifies how many threads to use to load the data into the MySQL-compatible
+            // target database... The default is one."
+            ("ParallelLoadThreads", "1"),
+        ],
         // A MySQL data provider is a MySQL-compatible server wherever it runs.
         data_provider: Some(&MySqlDataProviderSettings::SCHEMA),
         serverless: &[],
@@ -345,13 +370,9 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
         ],
     },
     EngineSettingsFamily {
-        engines: &[
-            "postgres",
-            "aurora-postgresql",
-            "aurora-postgresql-serverless",
-            "babelfish",
-        ],
+        engines: &["postgres", "aurora-postgresql", "aurora-postgresql-serverless"],
         settings: &PostgreSQLSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&PostgreSqlDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -387,6 +408,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["oracle"],
         settings: &OracleSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&OracleDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -426,8 +448,18 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
         ],
     },
     EngineSettingsFamily {
-        engines: &["sqlserver", "azuredb", "azure-sql-managed-instance"],
+        // Babelfish answers on the SQL Server wire protocol, so DMS reaches a Babelfish
+        // endpoint with its SQL Server client and the endpoint carries that client's settings
+        // (`SqlServerAuthenticationMethod` is the authentication it offers), not those of the
+        // PostgreSQL server underneath it.
+        engines: &[
+            "sqlserver",
+            "azuredb",
+            "azure-sql-managed-instance",
+            "babelfish",
+        ],
         settings: &MicrosoftSQLServerSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&MicrosoftSqlServerDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -444,6 +476,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["sybase"],
         settings: &SybaseSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&SybaseAseDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -454,6 +487,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["db2", "db2-zos"],
         settings: &IBMDb2Settings::SCHEMA,
+        defaults: &[],
         // `IbmDb2zOsDataProviderSettings` declares the same connection members as the LUW one
         // beside the two Db2 LUW adds, so one shape reads both spellings.
         data_provider: Some(&IbmDb2LuwDataProviderSettings::SCHEMA),
@@ -478,6 +512,18 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["mongodb"],
         settings: &MongoDbSettings::SCHEMA,
+        defaults: &[
+            // "The authentication type you use to access the MongoDB source endpoint. When
+            // when set to "no", user name and password parameters are not used and can be
+            // empty": the catalog publishes the other value `AuthTypeValue` carries, the
+            // login an endpoint's user name and password name, as the applied default.
+            ("AuthType", "password"),
+            // "For the default value, in MongoDB version 2.x, "default" is "mongodb_cr". For
+            // MongoDB version 3.x or later, "default" is "scram_sha_1"": the default is the
+            // value `AuthMechanismValue` spells `default`, whichever mechanism the server
+            // resolves it to.
+            ("AuthMechanism", "default"),
+        ],
         data_provider: Some(&MongoDbDataProviderSettings::SCHEMA),
         serverless: &[
             // The document-reading settings of a MongoDB source: DMS Serverless configures
@@ -495,6 +541,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["docdb", "documentdb"],
         settings: &DocDbSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&DocDbDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -512,6 +559,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["s3"],
         settings: &S3Settings::SCHEMA,
+        defaults: &[],
         // `DataProviderSettings` names no data provider for Amazon S3.
         data_provider: None,
         serverless: &[],
@@ -556,6 +604,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["dynamodb"],
         settings: &DynamoDbSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -565,6 +614,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["kinesis"],
         settings: &KinesisSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -574,6 +624,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["kafka"],
         settings: &KafkaSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -583,6 +634,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["elasticsearch", "opensearch"],
         settings: &ElasticsearchSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -592,6 +644,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["neptune"],
         settings: &NeptuneSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -601,6 +654,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["redshift", "redshift-serverless"],
         settings: &RedshiftSettings::SCHEMA,
+        defaults: &[],
         data_provider: Some(&RedshiftDataProviderSettings::SCHEMA),
         serverless: &[],
         serverless_replication: true,
@@ -610,6 +664,18 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["redis"],
         settings: &RedisSettings::SCHEMA,
+        defaults: &[
+            // "The type of authentication to perform when connecting to a Redis target.
+            // Options include none, auth-token, and auth-role... The auth-role option
+            // requires AuthUserName and AuthPassword values to be provided": the member's own
+            // documentation states the option set rather than a default, and the catalog
+            // publishes the login its user name and password name as the applied one.
+            ("AuthType", "auth-role"),
+            // "The connection to a Redis target endpoint using Transport Layer Security (TLS).
+            // Valid values include plaintext and ssl-encryption. The default is
+            // ssl-encryption."
+            ("SslSecurityProtocol", "ssl-encryption"),
+        ],
         data_provider: None,
         serverless: &[],
         // DMS Serverless runs no replication to a Redis target, so every setting a Redis
@@ -621,6 +687,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["timestream"],
         settings: &TimestreamSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[],
         serverless_replication: true,
@@ -630,6 +697,7 @@ const ENGINE_ENDPOINT_SETTINGS: &[EngineSettingsFamily] = &[
     EngineSettingsFamily {
         engines: &["dms-transfer"],
         settings: &DmsTransferSettings::SCHEMA,
+        defaults: &[],
         data_provider: None,
         serverless: &[
             // "The name of the S3 bucket to use" of a DMS transfer endpoint, which moves a
@@ -690,6 +758,9 @@ pub struct EndpointSettingRecord {
     pub int_value_min: Option<i32>,
     /// The greatest value the model admits for an integer setting.
     pub int_value_max: Option<i32>,
+    /// The value DMS applies to this setting when a create or a modify names none, for a
+    /// setting the engine's catalog publishes a default for.
+    pub default_value: Option<&'static str>,
 }
 
 impl EndpointSettingRecord {
@@ -713,7 +784,10 @@ impl EndpointSettingRecord {
             applicability: self.applicability.map(str::to_string),
             int_value_min: self.int_value_min,
             int_value_max: self.int_value_max,
-            default_value: None,
+            // Carried only for a setting the engine's catalog publishes a default for: the
+            // member is "the default value of the endpoint setting if no value is specified",
+            // which a setting DMS applies no value of its own to has none of.
+            default_value: self.default_value.map(str::to_string),
         }
     }
 }
@@ -833,6 +907,11 @@ fn setting_of(
             .filter(|applicability| *applicability != APPLICABILITY_BOTH),
         int_value_min,
         int_value_max,
+        default_value: family
+            .defaults
+            .iter()
+            .find(|(setting, _)| *setting == name)
+            .map(|(_, default_value)| *default_value),
     })
 }
 
@@ -1101,6 +1180,100 @@ mod tests {
                     record.name, record.serverless_object
                 );
             }
+        }
+    }
+
+    /// Every default a family publishes names a setting that family carries, and where that
+    /// setting is one the model constrains to a value set the default is one of those values:
+    /// a default a caller could not have sent is no default of the setting.
+    #[test]
+    fn every_default_names_a_setting_the_family_publishes_and_a_value_it_admits() {
+        for family in ENGINE_ENDPOINT_SETTINGS {
+            let catalog = endpoint_setting_catalog(family.engines[0]);
+            for (setting, default_value) in family.defaults {
+                let record = catalog.iter().find(|record| record.name == *setting);
+                let Some(record) = record else {
+                    panic!(
+                        "case {:?}/{setting:?}: expected a setting the family publishes, got \
+                         none",
+                        family.engines
+                    );
+                };
+                assert_eq!(
+                    record.default_value,
+                    Some(*default_value),
+                    "case {:?}/{setting:?}: expected the documented default to be reported, got \
+                     {:?}",
+                    family.engines,
+                    record.default_value
+                );
+                assert!(
+                    record
+                        .enum_values
+                        .is_none_or(|values| values.contains(default_value)),
+                    "case {:?}/{setting:?}: expected a default the setting admits, got \
+                     {default_value:?} outside {:?}",
+                    family.engines,
+                    record.enum_values
+                );
+            }
+        }
+    }
+
+    /// A setting the engine's catalog publishes no default for carries none: the member
+    /// reports the value DMS applies when a create names none, which most settings have none
+    /// of.
+    #[test]
+    fn a_setting_the_catalog_publishes_no_default_for_carries_none() {
+        for engine in super::super::ENDPOINT_ENGINES {
+            let family = family_of(engine.engine_name).expect("the engine's settings family");
+            for record in endpoint_setting_catalog(engine.engine_name) {
+                let published = family
+                    .defaults
+                    .iter()
+                    .find(|(setting, _)| *setting == record.name)
+                    .map(|(_, default_value)| *default_value);
+                assert_eq!(
+                    record.default_value, published,
+                    "case {:?}/{:?}: expected the catalog's own default, got {:?}",
+                    engine.engine_name, record.name, record.default_value
+                );
+            }
+        }
+    }
+
+    /// An engine that answers on another database's wire protocol publishes the settings of
+    /// the client DMS reaches it with, not of the server underneath it.
+    #[test]
+    fn a_protocol_compatible_engine_reads_the_settings_of_the_protocol_it_answers_on() {
+        // Each row is an engine, a setting the structure DMS connects to it with declares, and
+        // one declared only by the structure of the store it is built on or compatible with.
+        let cases: &[(&str, &str, &str)] = &[
+            // Babelfish answers on the SQL Server protocol over a PostgreSQL server.
+            ("babelfish", "BcpPacketSize", "BabelfishDatabaseName"),
+            // Aurora MySQL and Aurora PostgreSQL answer on their own engines' protocols.
+            ("aurora", "ServerTimezone", "SlotName"),
+            ("aurora-postgresql", "SlotName", "ServerTimezone"),
+            // Azure SQL answers on the SQL Server protocol.
+            ("azuredb", "TlogAccessMode", "SlotName"),
+            // Amazon DocumentDB is MongoDB-compatible and has its own settings structure.
+            ("docdb", "ReplicateShardCollections", "AuthSource"),
+        ];
+        for (engine_name, published, foreign) in cases {
+            let names: Vec<&str> = endpoint_setting_catalog(engine_name)
+                .iter()
+                .map(|record| record.name)
+                .collect();
+            assert!(
+                names.contains(published),
+                "case {engine_name:?}/{published:?}: expected the engine's own setting to be \
+                 published, got {names:?}"
+            );
+            assert!(
+                !names.contains(foreign),
+                "case {engine_name:?}/{foreign:?}: expected another engine's setting to be \
+                 absent, got {names:?}"
+            );
         }
     }
 

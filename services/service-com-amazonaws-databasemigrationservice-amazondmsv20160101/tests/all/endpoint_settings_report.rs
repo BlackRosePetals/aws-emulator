@@ -37,7 +37,7 @@ use serde_json::{json, Value};
 use crate::migration_task_slice::{error_code, text, Emulator};
 
 /// The error code a value this service will not accept is refused with.
-const INVALID_PARAMETER_VALUE: &str = "InvalidParameterValueException";
+pub(crate) const INVALID_PARAMETER_VALUE: &str = "InvalidParameterValueException";
 
 /// The value set of `EndpointSettingTypeValue`, as
 /// `smithy_query(query="shape",shape="EndpointSettingTypeValue")` publishes it.
@@ -59,7 +59,7 @@ const SERVERLESS_OBJECTS: &[&str] = &[
 ];
 
 /// The settings `DescribeEndpointSettings` publishes for `engine_name`, asserting a 200.
-async fn settings_of(emulator: &Emulator, case: &str, engine_name: &str) -> Vec<Value> {
+pub(crate) async fn settings_of(emulator: &Emulator, case: &str, engine_name: &str) -> Vec<Value> {
     emulator
         .ok(
             case,
@@ -75,7 +75,7 @@ async fn settings_of(emulator: &Emulator, case: &str, engine_name: &str) -> Vec<
 
 /// The entry named `name` among `settings`, or `None` where the report carries no such
 /// setting.
-fn setting_named(settings: &[Value], name: &str) -> Option<Value> {
+pub(crate) fn setting_named(settings: &[Value], name: &str) -> Option<Value> {
     settings
         .iter()
         .find(|entry| text(entry, "/Name") == name)
@@ -83,7 +83,7 @@ fn setting_named(settings: &[Value], name: &str) -> Option<Value> {
 }
 
 /// The `Name` of every entry, in report order.
-fn names(settings: &[Value]) -> Vec<String> {
+pub(crate) fn names(settings: &[Value]) -> Vec<String> {
     settings
         .iter()
         .map(|entry| text(entry, "/Name"))

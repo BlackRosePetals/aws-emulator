@@ -1816,7 +1816,7 @@ const INVALID_INPUT_EXCEPTION_STATUS: u16 = 400;
 
 /// The status the constraint validator's refusal carries, which this file renders itself
 /// for a wrapped operation — the same 400 the framework's own boundary answers with
-/// (`crate::scaffolded::Scaffolded::ValidationException`).
+/// (`crate::scaffolded::SyntheticFault::ValidationException`).
 const VALIDATION_EXCEPTION_STATUS: u16 = 400;
 
 /// The operations whose own input validation Glue words itself, each wrapped so a member
