@@ -872,9 +872,11 @@ fn prepare(
     // "When you set FifoQueue, you can't set DelaySeconds per message. You can set this
     // parameter only on a queue level." What a FIFO queue cannot honour is a message held
     // back from its group, so a POSITIVE per-message delay is a parameter that queue type
-    // does not take; a delay of zero asks for nothing the queue does not already do. The
-    // queue's own value applies when the entry names none; either way the value must be
-    // inside the range the model documents for the attribute.
+    // does not take; a delay of zero asks for nothing, so it is accepted and then counts for
+    // exactly as much as leaving the member out — the QUEUE's own delay still holds the
+    // message back, since a FIFO queue takes no per-message delay at all. A standard queue
+    // does take one, so there a zero is the delay the message gets. Either way the value must
+    // be inside the range the model documents for the attribute.
     let (min_delay, max_delay) = sqs::integer_bounds(sqs::DELAY_SECONDS);
     if let Some(requested) = entry.delay_seconds.filter(|delay| fifo && *delay > 0) {
         return Err(refused_parameter_verbatim(
@@ -884,7 +886,7 @@ fn prepare(
             sqs::QUEUE_TYPE_PARAMETER_REASON,
         ));
     }
-    let delay = match entry.delay_seconds {
+    let delay = match entry.delay_seconds.filter(|_| !fifo) {
         Some(requested) => i64::from(requested),
         None => queue.integer(sqs::DELAY_SECONDS),
     };

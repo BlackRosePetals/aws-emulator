@@ -4,8 +4,9 @@
 //! IMPLEMENTED: this operation hands out the queue's currently visible messages from
 //! [`crate::state`], makes each one invisible for the effective visibility timeout and
 //! mints a receipt handle per delivery. On a FIFO queue it hands a message group's
-//! messages over in strict send order, one group member in flight at a time, and a
-//! receive carrying a `ReceiveRequestAttemptId` is idempotent: a retry under the same
+//! messages over in strict send order, as one contiguous run per group, and serves nothing
+//! of a group while one of its messages is in flight; a receive carrying a
+//! `ReceiveRequestAttemptId` is idempotent: a retry under the same
 //! token hands the identical batch and receipt handles back. It is the ONLY file to
 //! touch for `ReceiveMessage`.
 //!
