@@ -109,9 +109,10 @@ pub const AWS_ENDPOINT_SUFFIX: &str = "amazonaws.com";
 pub const DEFAULT_IP_ADDRESS_TYPE: &str = "IPv4";
 
 /// `LicenseType$ENTERPRISE_FREE_TRIAL` ("Grafana Enterprise Free Trial License"):
-/// the one of the two values that enum admits whose licence is a FREE TRIAL, so a
-/// workspace holding it is the workspace currently IN the one trial it gets
-/// ([`Workspace::holds_free_trial`]).
+/// the one of the two values that enum admits whose licence is a FREE TRIAL. Amazon
+/// Managed Grafana workspaces no longer support Grafana Enterprise free trials, so it
+/// is the value `AssociateLicense` refuses rather than a licence any workspace holds
+/// ([`FREE_TRIAL_UNSUPPORTED`]).
 pub const LICENSE_ENTERPRISE_FREE_TRIAL: &str = "ENTERPRISE_FREE_TRIAL";
 
 /// `LicenseType$ENTERPRISE` ("Grafana Enterprise License"): the FULL Grafana
@@ -121,17 +122,13 @@ pub const LICENSE_ENTERPRISE_FREE_TRIAL: &str = "ENTERPRISE_FREE_TRIAL";
 /// association requires a Grafana Labs token.
 pub const LICENSE_ENTERPRISE: &str = "ENTERPRISE";
 
-/// How long a workspace that has just been given a free-trial licence stays in
-/// that trial.
-///
-/// Neither the model nor any request member carries a trial length, so the span is
-/// this emulator's OWN choice — 30 days — and it is what makes
-/// `WorkspaceDescription$freeTrialExpiration` ("when that free trial ends") an
-/// instant a caller can read rather than a member nothing ever fills. The instant
-/// is stored on the record and materialised by whichever later call reads it
-/// ([`Workspace::settle`]) — nothing sleeps — and a trial that has run out stays
-/// consumed.
-pub const FREE_TRIAL_PERIOD: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Why a request naming [`LICENSE_ENTERPRISE_FREE_TRIAL`] is refused, in the words the
+/// model states the fact in: the note `AssociateLicenseRequest$licenseType` carries, which
+/// every member a workspace would report such a licence through
+/// (`WorkspaceDescription$licenseType`, `$freeTrialConsumed`, `$freeTrialExpiration` and
+/// `WorkspaceSummary$licenseType`) repeats.
+pub const FREE_TRIAL_UNSUPPORTED: &str =
+    "Amazon Managed Grafana workspaces no longer support Grafana Enterprise free trials.";
 
 /// The `AuthenticationProviderTypes` value naming SAML 2.0 authentication, one
 /// of the two that enum admits (`AWS_SSO`, `SAML`).
@@ -485,14 +482,13 @@ pub struct Workspace {
     /// it holds one: set by `AssociateLicense` and removed by
     /// `DisassociateLicense` ([`Workspace::remove_license`]).
     pub license_type: Option<String>,
-    /// Whether the one Grafana Enterprise free trial this workspace gets has been
-    /// used up: it is spent once the trial can no longer run — the clock reached the
-    /// instant it ended ([`Workspace::settle`]), or the workspace gave it up by
-    /// having it removed or replaced — and it is never handed back after that.
+    /// Whether this workspace has already fully used a Grafana Enterprise free
+    /// trial: the persisted fact `WorkspaceDescription$freeTrialConsumed` reports.
     ///
-    /// This is the persisted fact `WorkspaceDescription$freeTrialConsumed` reports
-    /// and the one `AssociateLicense` gates a further trial on, so a workspace that
-    /// is still IN its trial answers both of them `false`.
+    /// Workspaces no longer support Grafana Enterprise free trials
+    /// ([`FREE_TRIAL_UNSUPPORTED`]), so no call puts one on a workspace and nothing
+    /// spends one: a workspace is created having used none and reports that for as
+    /// long as it exists.
     pub free_trial_consumed: bool,
     /// The Grafana Labs token `AssociateLicense` tied this workspace to a Grafana
     /// Labs account with, when the licence it holds carries one: what
@@ -502,10 +498,10 @@ pub struct Workspace {
     /// ([`Workspace::associate_license`]) and goes with it
     /// ([`Workspace::remove_license`]).
     pub grafana_token: Option<String>,
-    /// When the free trial this workspace is CURRENTLY in ends, if it is in one:
-    /// `WorkspaceDescription$freeTrialExpiration`. Past that instant the trial is
-    /// over and the workspace holds no licence, which [`Workspace::settle`]
-    /// materialises.
+    /// When the Grafana Enterprise free trial this workspace is in ends, if it is in
+    /// one: `WorkspaceDescription$freeTrialExpiration`. Workspaces no longer support
+    /// those trials ([`FREE_TRIAL_UNSUPPORTED`]), so no call starts one and no read
+    /// of a workspace reports that instant.
     pub free_trial_expiration: Option<SystemTime>,
     /// This workspace's Grafana API keys, keyed by their name: what
     /// `CreateWorkspaceApiKey` mints and `DeleteWorkspaceApiKey` removes. They
@@ -575,45 +571,6 @@ impl Workspace {
         // `secondsToLive` ran out is when it stopped being a key of this
         // workspace.
         self.api_keys.retain(|_, key| now < key.expires);
-        // A free trial is over at the instant it ends, whether or not anybody
-        // called: from then on the workspace holds no licence, and the trial it
-        // has now fully used stays consumed. This is the one way a trial is used
-        // up by being USED: the span ran out.
-        if self
-            .free_trial_expiration
-            .is_some_and(|expiration| now >= expiration)
-        {
-            self.free_trial_consumed = true;
-            self.license_type = None;
-            self.grafana_token = None;
-            self.free_trial_expiration = None;
-        }
-    }
-
-    /// Whether this workspace is CURRENTLY in its Grafana Enterprise free trial,
-    /// which is what holding a free-trial licence is: the state
-    /// `WorkspaceDescription$freeTrialExpiration` ("If this workspace is currently
-    /// in the free trial period for Grafana Enterprise, this value specifies when
-    /// that free trial ends") is reported for.
-    ///
-    /// A trial being used is not a trial used UP, so this is not what
-    /// `WorkspaceDescription$freeTrialConsumed` ("whether this workspace has already
-    /// fully used its free trial") reports — that is the persisted
-    /// [`Workspace::free_trial_consumed`], which only
-    /// [`Workspace::spend_free_trial`] and the clock set.
-    pub fn holds_free_trial(&self) -> bool {
-        self.license_type.as_deref() == Some(LICENSE_ENTERPRISE_FREE_TRIAL)
-    }
-
-    /// Record that the free trial this workspace was in is used up, because it is
-    /// giving that trial up here.
-    ///
-    /// A workspace gets ONE free trial and does not get it back by handing it in:
-    /// the trial a removal takes off the workspace, or a further licence writes over,
-    /// is spent from that call on, even though its span had not run out. A workspace
-    /// that was in no trial has none to spend, so nothing is recorded for it.
-    fn spend_free_trial(&mut self) {
-        self.free_trial_consumed |= self.holds_free_trial();
     }
 
     /// Put the Grafana Enterprise licence `license_type` on this workspace, tied to
@@ -621,61 +578,18 @@ impl Workspace {
     /// the stored record CHANGED.
     ///
     /// A workspace holds at most one licence, so associating one replaces whatever it
-    /// held: the licence, the token that ties it to a Grafana Labs account and — for a
-    /// free trial — the instant that trial ends ([`FREE_TRIAL_PERIOD`]) are one
+    /// held: the licence and the token that ties it to a Grafana Labs account are one
     /// record, written whole. Associating exactly what the workspace already holds
-    /// changes nothing, so a repeated association neither restarts the upgrade the
-    /// first one began nor gives a free trial a second span; and a free trial the
-    /// workspace was in stays consumed once something replaces it.
-    ///
-    /// A workspace gets ONE free trial, so the trial's end instant belongs to the
-    /// trial that STARTED, not to each call that names it: naming the free trial a
-    /// workspace is already in writes the licence record again but leaves that
-    /// instant exactly where the call that began the trial put it, whatever token
-    /// the repeat carries, and the trial still running is not yet a trial the
-    /// workspace has fully used.
-    pub fn associate_license(
-        &mut self,
-        license_type: &str,
-        grafana_token: Option<String>,
-        now: SystemTime,
-    ) -> bool {
+    /// changes nothing, so a repeated association does not restart the upgrade the
+    /// first one began.
+    pub fn associate_license(&mut self, license_type: &str, grafana_token: Option<String>) -> bool {
         if self.license_type.as_deref() == Some(license_type)
             && self.grafana_token == grafana_token
         {
             return false;
         }
-        // Whether this call names the free trial the workspace is ALREADY in: then the
-        // trial the earlier call started simply carries on under the licence record
-        // this call writes, rather than a second trial beginning here.
-        let continues_free_trial = license_type == LICENSE_ENTERPRISE_FREE_TRIAL
-            && self.license_type.as_deref() == Some(LICENSE_ENTERPRISE_FREE_TRIAL);
-        // A free trial this workspace was IN is given up by what replaces it, no
-        // less than by a removal ([`Workspace::spend_free_trial`]): the consumption
-        // is recorded before the new licence is written over it. A trial that carries
-        // on is not a trial anything replaced, so it is not recorded as used up while
-        // it still has a span left to run.
-        if !continues_free_trial {
-            self.spend_free_trial();
-        }
         self.license_type = Some(license_type.to_string());
         self.grafana_token = grafana_token;
-        // Only a free trial ENDS on its own: a licence held through a Grafana Labs
-        // account is "valid until the license is removed"
-        // (`WorkspaceDescription$licenseExpiration`). A trial that carries on keeps
-        // the instant it was already due to end; one that STARTS here ends a trial
-        // period from this call.
-        self.free_trial_expiration = if license_type != LICENSE_ENTERPRISE_FREE_TRIAL {
-            None
-        } else if continues_free_trial {
-            // The licence and its end instant are written, removed and ended
-            // together, so a workspace holding a free trial always carries the
-            // instant that trial ends: the fallback is what a record without one
-            // would get, never a span this call takes off a trial already running.
-            self.free_trial_expiration.or(Some(now + FREE_TRIAL_PERIOD))
-        } else {
-            Some(now + FREE_TRIAL_PERIOD)
-        };
         true
     }
 
@@ -685,17 +599,13 @@ impl Workspace {
     /// A workspace holds at most one licence, so the type the request NAMES is removed
     /// only when it is the one stored; for any other type the record keeps every member
     /// it had, there being no licence of that type on it to remove. Everything that
-    /// licence carried goes with it — the Grafana Labs token it was tied to, and the
-    /// trial span a free trial was running — while a removed free trial is given up
-    /// rather than handed back ([`Workspace::spend_free_trial`]).
+    /// licence carried goes with it — the Grafana Labs token it was tied to.
     pub fn remove_license(&mut self, license_type: &str) -> bool {
         if self.license_type.as_deref() != Some(license_type) {
             return false;
         }
-        self.spend_free_trial();
         self.license_type = None;
         self.grafana_token = None;
-        self.free_trial_expiration = None;
         true
     }
 
@@ -1031,10 +941,9 @@ impl Workspace {
             workspace_role_arn: self.workspace_role_arn.clone(),
             license_type: self.license_type.clone(),
             // "Whether this workspace has already fully used its free trial": the
-            // persisted fact that the one trial this workspace gets can no longer
-            // run, which is also what a further trial is gated on. A workspace still
-            // IN its trial has not fully used it, and reports the instant that trial
-            // ends instead.
+            // persisted fact, which stays `false` because workspaces no longer
+            // support Grafana Enterprise free trials and so none is ever spent
+            // ([`FREE_TRIAL_UNSUPPORTED`]).
             free_trial_consumed: Some(self.free_trial_consumed),
             // `licenseExpiration` is when a licence "purchased through Amazon Web
             // Services Marketplace ... ends and will need to be renewed", and this
@@ -1043,8 +952,9 @@ impl Workspace {
             // "does not have an expiration. It is valid until the license is
             // removed."
             license_expiration: None,
-            // Reported for a workspace that is currently IN a free trial, which is
-            // what holding a free-trial licence is ([`Workspace::holds_free_trial`]).
+            // Reported for a workspace that is currently IN a free trial. No call
+            // puts such a trial on a workspace, so no record carries that instant and
+            // no read reports one ([`FREE_TRIAL_UNSUPPORTED`]).
             free_trial_expiration: self
                 .free_trial_expiration
                 .map(::aws_smithy_types::DateTime::from),
