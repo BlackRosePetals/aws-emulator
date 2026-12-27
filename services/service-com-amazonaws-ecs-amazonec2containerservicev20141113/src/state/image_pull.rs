@@ -14,8 +14,11 @@
 //! Two things have to hold for the fetch, and each is answered by the service that owns the
 //! facts:
 //!
-//! 1. **a path to the registry**, which is Amazon VPC's and is read off the placement's own
-//!    subnet:
+//! 1. **a path to the registry**, which is Amazon VPC's and is read off the subnet the task's
+//!    own interface was created in — for a task on capacity AWS owns, which is the only one
+//!    whose own interface the fetch travels: a task placed on a container instance has its
+//!    images fetched by the AGENT on that machine, over that machine's interface
+//!    ([`unfetchable_image`]):
 //!
 //!    * a subnet whose route table sends `0.0.0.0/0` to a PUBLIC NAT gateway reaches the
 //!      internet — "with a public NAT gateway, internet-bound traffic from a private subnet
@@ -282,6 +285,11 @@ pub struct TaskLaunch {
     /// The task's CONTAINERS, each with the image it runs and the program its launch names for
     /// it — what the runtime is to create the container out of ([`LaunchedContainer`]).
     pub containers: Vec<LaunchedContainer>,
+    /// Whether the task was placed ON a CONTAINER INSTANCE of its cluster, whose Amazon ECS
+    /// container agent is what fetches the images of the containers it creates there: the pull
+    /// then travels that MACHINE's own network interface rather than the interface an `awsvpc`
+    /// task was allocated, which carries the task's own traffic ([`unfetchable_image`]).
+    pub hosted_on_container_instance: bool,
 }
 
 /// ONE container of a launched task, as the step that CREATES the containers reads it: the
@@ -1409,11 +1417,24 @@ fn reference_into_this_registry<'image, Eng: Send + Sync + 'static>(
 /// Why the containers of `launch` cannot be launched where the task is placed — the first
 /// image no path reaches and the `stoppedReason` that earns — or `None` when every image can
 /// be fetched, or when this emulator holds no network facts about the placement at all.
+///
+/// A task placed on a CONTAINER INSTANCE of the cluster is answered by nothing here: the fetch
+/// is made by the Amazon ECS container agent running on that machine — "the EC2 launch type
+/// runs your tasks on Amazon EC2 instances registered to your cluster", and the agent is what
+/// creates the containers on it — so the interface it travels is the MACHINE's own, not the one
+/// an `awsvpc` task of it was allocated, which carries the task's own traffic. This emulator
+/// holds that machine as one whose agent reached Amazon ECS, because that registration is what
+/// made it capacity at all and what keeps `ContainerInstance$agentConnected` true
+/// ([`super::ec2_capacity`]) — so its pull is not refused for want of a path, and what the
+/// registry answers about each image is decided for such a task exactly as for any other.
 fn unfetchable_image(
     store: &ComAmazonawsEc2Amazonec2State,
     launch: &TaskLaunch,
     registry_regions: &[Option<String>],
 ) -> Option<(String, String)> {
+    if launch.hosted_on_container_instance {
+        return None;
+    }
     // The subnet the task's elastic network interface was given, which is the one the
     // launch named first
     // ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::mint_task_attachments`]).
@@ -1768,9 +1789,11 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
     /// ([`TaskRecord::launch_steps_taken`]).
     ///
     /// A task that shares the networking of the host that runs it carries no placement of
-    /// its own, so the PATH half decides nothing for it: the path it fetches an image over
-    /// is that host's. The registry half is decided for it like any other task — the image
-    /// a reference names is the same image whichever networking the task runs with.
+    /// its own, and a task placed on a container instance has its images fetched by the AGENT
+    /// on that machine either way, over that machine's own interface: the PATH half decides
+    /// nothing for either ([`unfetchable_image`]). The registry half is decided for them like
+    /// any other task — the image a reference names is the same image whichever networking the
+    /// task runs with.
     pub fn launches_awaiting_image_pull(&self) -> Vec<TaskLaunch> {
         self.tasks
             .values()
@@ -1801,6 +1824,10 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
                 secrets: self.launched_task_secrets(task),
                 log_targets: self.launched_task_log_targets(task),
                 containers: self.launched_containers(task),
+                // Whether the task was placed on a CONTAINER INSTANCE of the cluster, whose own
+                // agent is what fetches the images of the containers it creates
+                // ([`unfetchable_image`]).
+                hosted_on_container_instance: task.container_instance_arn.is_some(),
             })
             .collect()
     }
