@@ -84,8 +84,12 @@ pub mod configuration_id;
 // `service/subresource_addressing.rs`.
 pub mod subresource_addressing;
 // The refusal a request earns for the REGION its SigV4 credential scope names, when that is
-// not the Region of the bucket it addressed — see `service/credential_scope_region.rs`.
+// not the Region whose endpoint the request reached — see
+// `service/credential_scope_region.rs`.
 pub mod credential_scope_region;
+// The redirect a request earns for addressing a bucket that ANOTHER Region's endpoint serves —
+// see `service/bucket_region_redirect.rs`.
+pub mod bucket_region_redirect;
 // How the body of a write ARRIVED — the `aws-chunked` framing an SDK streams an object's
 // bytes in, and the checksum trailer it declares — see `service/chunked_upload.rs`.
 pub mod chunked_upload;
@@ -2482,13 +2486,20 @@ fn front_door<Eng: Send + Sync + 'static>(
         Box::new(expected_bucket_owner::RefuseExpectedBucketOwner::new()),
     );
     // And the refusal a request earns for the REGION its credential scope names, when that is
-    // not the Region whose endpoint serves the bucket it addressed
-    // ([`credential_scope_region`]): held here for the same reason and under a key of the same
-    // kind, because the scope stands in front of every operation of this service that addresses
-    // a bucket.
+    // not the Region whose endpoint it reached ([`credential_scope_region`]): held here for the
+    // same reason and under a key of the same kind, because the scope stands in front of every
+    // operation of this service that addresses a bucket.
     table.add_operation(
         credential_scope_region::REFUSE_CREDENTIAL_SCOPE_REGION,
         Box::new(credential_scope_region::RefuseCredentialScopeRegion::new()),
+    );
+    // And the REDIRECT it earns for addressing a bucket that another Region's endpoint serves
+    // ([`bucket_region_redirect`]): held here for the same reason and under a key of the same
+    // kind, because where a bucket is served stands in front of every operation of this service
+    // that addresses one.
+    table.add_operation(
+        bucket_region_redirect::REDIRECT_TO_BUCKET_REGION,
+        Box::new(bucket_region_redirect::RedirectToBucketRegion::new()),
     );
     // And the refusal it earns when that value is a well-formed account id that is not the
     // owner of the bucket it addressed ([`expected_bucket_owner::RefuseForeignBucketOwner`]):
@@ -2724,17 +2735,32 @@ impl EmulatedService<::engine::InMemoryEngine> {
         })
     }
 
-    /// The refusal `req` earns for the REGION its SigV4 credential scope names, served as the
-    /// operation that answers it ([`credential_scope_region`]), or `None` for a request this
-    /// rule has nothing to say about.
+    /// What `req` earns for the REGION it names against the Region whose endpoint it reached
+    /// and the Region of the bucket it addressed, served as the operation that answers it, or
+    /// `None` for a request this rule has nothing to say about.
     ///
-    /// A bucket is served at the endpoint of the Region it was created in, and a credential
-    /// scope names the Region its signature was derived for — so a scope naming another Region
-    /// than the addressed bucket's is a request built for an endpoint that is not this one, and
-    /// S3 refuses it for the authorization header. The bucket is read in the PATH-STYLE form
-    /// every route of this service is bound in ([`Self::path_style_path`]), so a
-    /// virtual-hosted-style request and an access point's address are judged about the bucket
-    /// they reach.
+    /// Two different answers, because two different things can be wrong with where a call was
+    /// made, and a client acts on each differently:
+    ///
+    /// * its credential scope names another Region than the endpoint it REACHED — the scope is
+    ///   part of the signing key, so such a request was built for another endpoint and S3
+    ///   refuses it for the authorization header ([`credential_scope_region`]). Judged first,
+    ///   because a request S3 cannot have signed at this endpoint is answered about its head
+    ///   before anything it addressed;
+    /// * the endpoint it reached is not the one that serves the bucket it addressed — a bucket
+    ///   is served only at the endpoint of the Region it was created in, so such a request is
+    ///   REDIRECTED to that Region ([`bucket_region_redirect`]), with nothing wrong about its
+    ///   authorization header at all.
+    ///
+    /// WHICH Region's endpoint the request reached is its host's where that host names one
+    /// ([`bucket_region_redirect::endpoint_region`]), and otherwise the one its own credential
+    /// scope names, which is this service's reading of the endpoint a client addressed
+    /// ([`crate::state::request_region`]) — so a client reaching this emulator under a local
+    /// name is judged on the endpoint its scope says it built the call for.
+    ///
+    /// The bucket is read in the PATH-STYLE form every route of this service is bound in
+    /// ([`Self::path_style_path`]), so a virtual-hosted-style request and an access point's
+    /// address are judged about the bucket they reach.
     ///
     /// Four requests are not judged: one presenting no credential scope this emulator can read
     /// (the ANONYMOUS caller, which names no Region at all), one addressing no bucket this
@@ -2746,10 +2772,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// reproduce, for the reason the body states.
     ///
     /// Read-only: the guard is taken, the bucket's Region is read, and nothing is written.
-    fn refuses_the_credential_scope_region(
-        &self,
-        req: &RtRequest,
-    ) -> Option<&dyn ErasedOperation> {
+    fn refuses_the_addressed_region(&self, req: &RtRequest) -> Option<&dyn ErasedOperation> {
         // A credential that travels in the QUERY is a PRESIGNED URL, which is handed to a
         // caller already built and which that caller cannot re-sign: the Region in it is the
         // Region of the call that MINTED it, and the holder of the URL has no scope of its own
@@ -2766,7 +2789,9 @@ impl EmulatedService<::engine::InMemoryEngine> {
         // process cannot reproduce is one it cannot establish is the sender's, and with request
         // authentication off no key pair is published at all, so no request is judged here and
         // this rule never demands of a request a signature the rest of the emulator does not
-        // verify.
+        // verify. The scope is what BOTH answers below rest on — it decides the header refusal,
+        // and it names the endpoint of the redirect for a request whose host names no Region —
+        // so the whole seam is behind that one narrowing rather than half of it.
         let scope = sigv4::request_credential_scope(req)?;
         ::service_common::sigv4_sent_bytes::published_secret(&scope.access_key_id)?;
         let signed_for = scope.region;
@@ -2775,18 +2800,29 @@ impl EmulatedService<::engine::InMemoryEngine> {
         }
         // The GLOBAL endpoint is "not an endpoint for any one Region", so it expects no Region
         // of its own and a request addressed to it is left alone.
-        if crate::state::host_addresses_global_endpoint(request_host_of(req).unwrap_or_default()) {
+        let host = request_host_of(req).unwrap_or_default();
+        if crate::state::host_addresses_global_endpoint(host) {
             return None;
         }
         let path = self.path_style_path(req);
         let bucket = first_path_segment(&path)?;
-        let expected = self.addressed_bucket_region(bucket)?;
-        if signed_for == expected {
+        let held = self.addressed_bucket_region(bucket)?;
+        // WHICH Region's endpoint this request reached: the one its host names where it names
+        // one, and otherwise the one its own scope names — the reading this service takes of
+        // the endpoint a client addressed.
+        let reached = bucket_region_redirect::endpoint_region(host).unwrap_or(&signed_for);
+        if reached != signed_for {
+            credential_scope_region::remember(&signed_for, reached);
+            return self
+                .door
+                .get(credential_scope_region::REFUSE_CREDENTIAL_SCOPE_REGION);
+        }
+        if reached == held {
             return None;
         }
-        credential_scope_region::remember(&signed_for, &expected);
+        bucket_region_redirect::remember(&held);
         self.door
-            .get(credential_scope_region::REFUSE_CREDENTIAL_SCOPE_REGION)
+            .get(bucket_region_redirect::REDIRECT_TO_BUCKET_REGION)
     }
 
     /// The Region the bucket `name` was created in, as this store holds it, or `None` for a
@@ -3776,13 +3812,14 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
                 return Some(refusal);
             }
         }
-        // A request signed for another REGION than the one whose endpoint serves the bucket it
-        // addressed is refused for its authorization header, whichever operation its address
-        // names and before any policy is read: the Region is part of the signing key, so a
-        // scope naming another one was built for another endpoint. After the bucket NAME, which
-        // is part of the address, and before anything about the caller's session. See
-        // [`credential_scope_region`].
-        if let Some(refusal) = self.refuses_the_credential_scope_region(req) {
+        // Where a request was MADE, against where the bucket it addressed is served: a request
+        // whose credential scope names another Region than the endpoint it reached is refused
+        // for its authorization header, and one that reached an endpoint other than the
+        // bucket's own is redirected to the Region the bucket is in — whichever operation its
+        // address names and before any policy is read. After the bucket NAME, which is part of
+        // the address, and before anything about the caller's session. See
+        // [`credential_scope_region`] and [`bucket_region_redirect`].
+        if let Some(refusal) = self.refuses_the_addressed_region(req) {
             unsigned_request::remember(unsigned_request::Admission::RefusedByThisService);
             return Some(refusal);
         }
