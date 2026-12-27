@@ -343,6 +343,10 @@ pub const IDENTITY_CENTER_INSTANCE_NOT_IN_ACCOUNT: &str =
 /// which is "a version range … of the format: a single version number, 5 a range, 5-8" and so
 /// carries numbers and the range separator alone ([`super::parse_version_span`]).
 ///
+/// This is the sentence for the CHARACTERS a value carries. A value made of the characters the
+/// member admits that spells a number the service cannot count with is a different fault and
+/// carries a different sentence ([`invalid_number`]).
+///
 /// RECORDED template: fixed text plus ONE variable part, the MEMBER's name as the model
 /// spells it. The value the caller sent is withheld, so the refusal discloses nothing of
 /// the request back to it.
@@ -351,6 +355,20 @@ pub fn parameter_value_not_valid(parameter: &str) -> String {
         "The parameter value contains one or more characters that are not valid. \
              Parameter Name: {parameter}"
     )
+}
+
+/// Any operation refusing a request member that must spell a NUMBER whose value is made of
+/// the digits that member's form admits yet names a number outside the range this service
+/// numbers the resource with — the `Versions` of `DeleteSchemaVersions` at an end past the
+/// highest number a schema version is numbered with
+/// ([`super::MAX_SCHEMA_VERSION_NUMBER`], the `@range` the modelled version number declares).
+///
+/// RECORDED template: fixed text plus ONE variable part, the MEMBER's name as the model
+/// spells it, exactly as the character-set refusal beside it names the member
+/// ([`parameter_value_not_valid`]) — the two faults are told apart by the SENTENCE rather
+/// than by the member it names. The value the caller sent is withheld.
+pub fn invalid_number(parameter: &str) -> String {
+    format!("Invalid Number. Parameter Name: {parameter}")
 }
 
 /// Any schema-registry operation refusing a member whose value is outside the `@length`
