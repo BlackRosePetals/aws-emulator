@@ -231,6 +231,54 @@ pub fn unusable_customization_certificate<
         .then_some(UNUSABLE_VIEWER_CERTIFICATE_MESSAGE)
 }
 
+/// Whether `customizations` NAME a certificate at all — the member carrying a value, whatever
+/// the service that would hold it knows about the certificate behind it.
+///
+/// The question is about the REQUEST rather than about the certificate: a write that names one
+/// has brought a certificate for CloudFront to judge, and a write that names none has brought
+/// nothing for the names it claims ([`unproven_domain_refusal`]). Read the same way the
+/// resolution above reads the member, so a value that names no certificate there names none
+/// here either.
+pub fn customizations_name_a_certificate(customizations: Option<&Customizations>) -> bool {
+    customizations
+        .and_then(|customizations| customizations.certificate.as_ref())
+        .and_then(|certificate| named_member(Some(&certificate.arn)))
+        .is_some()
+}
+
+/// WHICH refusal a distribution tenant write that claims a domain nothing it brings proves the
+/// account's control of is answered with — one `InvalidArgument` (HTTP 400) in three wordings,
+/// each stating what the call did bring for the name.
+///
+/// * nothing at all — neither a certificate on the tenant nor one on its distribution, and no
+///   `ManagedCertificateRequest` to mint one: what the refusal states is the REQUIREMENT the
+///   caller has to satisfy, which is the sentence the domain-conflict listing states for the
+///   same want ([`MISSING_CERTIFICATE_FOR_DOMAIN_MESSAGE`]);
+/// * a certificate CloudFront CAN present for the name, which leaves the certificate usable and
+///   the DOMAIN unproven: the sentence about a domain "that was previously validated"
+///   ([`UNVALIDATED_DOMAIN_MESSAGE`]);
+/// * otherwise — something was named, and nothing it named can serve the name: the refusal
+///   states that the request's domain name is not one ([`INVALID_DOMAIN_NAME_MESSAGE`]).
+///
+/// `brings_a_certificate` is whether the write brings a certificate for the names it claims at
+/// all ([`customizations_name_a_certificate`], [`names_custom_certificate`] for the
+/// distribution's own), and `presented` what the holding service said about the one it named.
+///
+/// One copy, shared by the create and the update of a tenant, so the two cannot word the one
+/// condition differently.
+pub fn unproven_domain_refusal(
+    presented: PresentedCertificate,
+    brings_a_certificate: bool,
+) -> crate::ops::types::InvalidArgument {
+    if !brings_a_certificate {
+        return missing_certificate_for_domain();
+    }
+    if presented.is_presentable() {
+        return unvalidated_domain();
+    }
+    invalid_domain_name()
+}
+
 /// The value a certificate member NAMES, or `None` for one left empty — the same reading
 /// [`super::custom_certificate_members`] makes of the pair, so a member that counts as naming
 /// no certificate there is not resolved here either.
