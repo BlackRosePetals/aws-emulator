@@ -1430,6 +1430,28 @@ pub fn catalog_version_order(token: &str) -> Option<Vec<u64>> {
         .then(|| version_order(token))
 }
 
+/// The position a listing of catalogue versions resumes at, or the modelled refusal
+/// of a `nextToken` of some other form.
+///
+/// The counterpart of [`decimal_id_resume`] for the listing whose tokens are
+/// versions: `None` resumes nothing (the first page), a catalogue version orders
+/// the resume by [`catalog_version_order`], and anything else is a member value the
+/// read cannot honour, which [`not_a_pagination_token`] reports as the modelled
+/// `ValidationException` naming the operation asked. Like its decimal counterpart it
+/// reads the REQUEST alone, so a handler can take this decision before it reads the
+/// store.
+pub fn catalog_version_resume(
+    operation: &str,
+    next_token: Option<&str>,
+) -> Result<Option<Vec<u64>>, ValidationException> {
+    match next_token {
+        None => Ok(None),
+        Some(token) => catalog_version_order(token)
+            .map(Some)
+            .ok_or_else(|| not_a_pagination_token(operation, token)),
+    }
+}
+
 /// The digest a bearer token is recognised by: the SHA-256 of the token, in
 /// lowercase hex.
 ///
