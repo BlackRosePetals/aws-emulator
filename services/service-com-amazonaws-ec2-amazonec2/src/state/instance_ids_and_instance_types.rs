@@ -1350,9 +1350,12 @@ pub const PUBLIC_DNS_ZONE: &str = ::service_common::data_plane_addressing::LOOPB
 /// The ONE place that choice is made, so every report of such a name — an instance's own
 /// `dnsName`, an interface's `publicDnsName`, the public-hostname options naming it and the
 /// association on the interface and on the private address the public one is bound to — carries
-/// the same name for one address. [`held_public_hostname`] is this beside the other kind of
-/// address, and [`ComAmazonawsEc2Amazonec2State::public_dns_name_of_held_address`] is that
-/// applied to one VPC's own attribute, which is how a caller asks for it.
+/// the same name for one address. WHOSE address it is makes no difference to it: "this name is
+/// only available if you've enabled DNS hostnames for your VPC" (`Instance$PublicDnsName`) states
+/// the one condition, and states no exception for an Elastic IP the account allocated, so every
+/// public IPv4 address a resource holds is named — or left unnamed — by the VPC holding it.
+/// [`ComAmazonawsEc2Amazonec2State::public_dns_name_of_held_address`] is this applied to one
+/// VPC's own attribute, which is how a caller asks for it.
 ///
 /// WHAT the name is, is `announced_host`: the host THIS EMULATOR IS REACHED AT
 /// ([`ComAmazonawsEc2Amazonec2State::announced_public_host`], the one reading of it).
@@ -1375,32 +1378,6 @@ pub fn public_hostname(hands_out: bool, announced_host: &str) -> String {
     } else {
         String::new()
     }
-}
-
-/// The public DNS name the resource HOLDING a public IPv4 address reports for it: `elastic`
-/// says the address is an Elastic IP the ACCOUNT allocated, and `hands_out` whether the VPC the
-/// resource is in hands out public hostnames.
-///
-/// The ONE place the two kinds of address are told apart, read by every writer and every
-/// report of such a name:
-///
-/// * an address AWS itself ASSIGNED the resource is given its hostname by the VPC —
-///   `enableDnsHostnames` "indicates whether the instances launched in the VPC get public DNS
-///   hostnames" — so a VPC that hands none out gives it the EMPTY name ([`public_hostname`]);
-/// * an ELASTIC IP is not a hostname the VPC gives a resource in it: the name belongs to the
-///   ADDRESS, which the account holds whichever resource it is associated with and wherever
-///   that resource runs, so it is named whatever that attribute says.
-///
-/// The name itself is the host this emulator is reached at, for the reason
-/// [`public_hostname`] states.
-///
-/// [`ComAmazonawsEc2Amazonec2State::public_dns_name_of_held_address`] is this applied to one
-/// address of one VPC, which is how a reader that holds the store asks for it.
-pub fn held_public_hostname(elastic: bool, hands_out: bool, announced_host: &str) -> String {
-    if elastic {
-        return announced_host.to_string();
-    }
-    public_hostname(hands_out, announced_host)
 }
 
 /// `PublicIpDnsOption`'s `public-ipv4-dns-name` member — the public hostname type of an
