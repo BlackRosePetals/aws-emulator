@@ -66,6 +66,12 @@ pub use shield_attack_log::*;
 #[cfg(test)]
 mod admin_scope_creation_gate_tests;
 
+/// The store's own tests for the statuses the administrator role holds while a
+/// requested tear-down is in flight, held beside the derivation they are
+/// asserted against.
+#[cfg(test)]
+mod admin_role_teardown_sequence_tests;
+
 use crate::ops::types::{
     AccountScope, AdminAccountSummary, AdminScope, AppsListData, AppsListDataSummary,
     ComplianceViolator,
@@ -144,7 +150,10 @@ pub fn settle_pending_transition(
 ///
 /// `removal_due` is the instant a requested disassociation completes — see
 /// [`ComAmazonawsFmsAwsfms20180101State::settle_admin_account`]. It is `None`
-/// for an association no caller has asked to tear down.
+/// for an association no caller has asked to tear down. It is the ONE instant a
+/// tear-down stores: every status the role holds on its way out follows from it
+/// ([`Self::role_status_at`]), so no two readers can place the same tear-down at
+/// different points of its sequence.
 #[derive(Debug, Clone)]
 pub struct AdminAccountRecord {
     pub account_id: String,
@@ -175,6 +184,42 @@ impl AdminAccountRecord {
         self.role_status != ROLE_STATUS_DELETED && self.removal_due.is_none_or(|due| now < due)
     }
 
+    /// The `AccountRoleStatus` this association holds AT `now`.
+    ///
+    /// A tear-down is a SEQUENCE, not a single step: the role a caller asked to
+    /// delete holds each non-terminal status the model carries for a deletion in
+    /// flight, in order, before the terminal one, and each of those transitions
+    /// is owed at its own instant whether or not anybody has materialised it. So
+    /// the role is `PENDING_DELETION` while the deletion has only been recorded,
+    /// `DELETING` for the last [`ROLE_DELETING_SPAN`] before the completion
+    /// instant ([`Self::removal_due`]), and `DELETED` from that instant onwards.
+    /// A role that is already `DELETED` is terminal, so no derivation puts a
+    /// non-terminal status back on it.
+    ///
+    /// It takes `now` for the reason [`Self::is_active_at`] does, and it is the
+    /// status
+    /// [`ComAmazonawsFmsAwsfms20180101State::settle_admin_account_at`] persists,
+    /// so a reader that settles the record and one that only derives from it
+    /// cannot disagree about where in the sequence a tear-down has got to.
+    pub fn role_status_at(&self, now: SystemTime) -> &str {
+        if self.role_status == ROLE_STATUS_DELETED {
+            return ROLE_STATUS_DELETED;
+        }
+        let Some(due) = self.removal_due else {
+            return self.role_status.as_str();
+        };
+        if now >= due {
+            ROLE_STATUS_DELETED
+        } else if due
+            .checked_sub(ROLE_DELETING_SPAN)
+            .is_some_and(|deleting_from| now >= deleting_from)
+        {
+            ROLE_STATUS_DELETING
+        } else {
+            self.role_status.as_str()
+        }
+    }
+
     /// Whether a disassociation of this association has been requested and has
     /// not completed yet.
     pub fn removal_pending(&self) -> bool {
@@ -201,17 +246,33 @@ pub const ROLE_STATUS_DELETING: &str = "DELETING";
 /// [`crate::ops::types::ACCOUNT_ROLE_STATUS_VALUES`].
 pub const ROLE_STATUS_DELETED: &str = "DELETED";
 
-/// How long a requested disassociation stays `PENDING_DELETION` before the role
-/// is `DELETED`.
+/// How long a requested disassociation takes IN WHOLE: the role is
+/// `PENDING_DELETION` when the request is recorded, `DELETING` for the last
+/// [`ROLE_DELETING_SPAN`] of this span, and `DELETED` once it has passed.
 ///
 /// A CHOSEN span, not a documented one: neither the model nor the Firewall
 /// Manager documentation states how long tearing the administrator role down
 /// takes, only that the role passes through the non-terminal
 /// `PENDING_DELETION` / `DELETING` statuses of `AccountRoleStatus` on the way.
-/// It is deliberately non-zero, so a caller reading the association straight
-/// after asking for the disassociation still observes that transient status,
-/// and short enough that a caller that waits does not wait long.
-pub const DISASSOCIATION_SPAN: Duration = Duration::from_millis(500);
+/// Each leg of it is deliberately non-zero, so a caller polling the association
+/// observes BOTH of those statuses, and the whole tear-down is short enough that
+/// a caller that waits does not wait long.
+pub const DISASSOCIATION_SPAN: Duration = Duration::from_millis(1_000);
+
+/// How long the administrator role stays `DELETING` — the LAST leg of the
+/// tear-down [`DISASSOCIATION_SPAN`] covers — before it is `DELETED`.
+///
+/// A CHOSEN span for the same reason [`DISASSOCIATION_SPAN`] is one, and one leg
+/// long: nothing published says how long the role spends being deleted, only
+/// that `DELETING` is a status it passes through, so it is the same 250-750 ms
+/// leg every other chosen span of this crate is, and the tear-down the two legs
+/// make up is twice one. It is
+/// deliberately non-zero and the tail of the tear-down, so the second
+/// non-terminal status of a deletion in flight is one a caller polling
+/// `GetAdminAccount` really observes rather than one only the store could show.
+/// The instant it starts at is derived from the stored completion instant
+/// ([`AdminAccountRecord::role_status_at`]); nothing sleeps for it.
+pub const ROLE_DELETING_SPAN: Duration = Duration::from_millis(500);
 
 /// `OrganizationStatus` of an administrator account the service is onboarding
 /// as a Firewall Manager administrator ("the account is onboarding to Firewall
@@ -1300,11 +1361,12 @@ pub struct ComAmazonawsFmsAwsfms20180101State {
 /// The administrator gate every organisation-scoped Firewall Manager operation
 /// runs FIRST lives beside the state it reads: see [`require_administrator`].
 impl ComAmazonawsFmsAwsfms20180101State {
-    /// Materialise, as of `now`, the disassociation the CLOCK has already made
-    /// due: once [`AdminAccountRecord::removal_due`] has passed the administrator
-    /// role IS `DELETED` ([`AdminAccountRecord::is_active_at`] already reads it
-    /// that way), and this writes that status into the record so a reader reports
-    /// it.
+    /// Materialise, as of `now`, the step of a disassociation the CLOCK has
+    /// already made due: the role status that holds at this instant is
+    /// [`AdminAccountRecord::role_status_at`] — `DELETING` once the tear-down has
+    /// reached its last leg, `DELETED` once its completion instant has passed
+    /// ([`AdminAccountRecord::is_active_at`] already reads that one that way) —
+    /// and this writes it into the record so a reader reports it.
     ///
     /// It is the one write a reporting operation (`GetAdminAccount`) may make:
     /// the transition was owed at this instant whether or not anybody called, so
@@ -1316,8 +1378,13 @@ impl ComAmazonawsFmsAwsfms20180101State {
         let Some(admin) = self.admin_account.as_mut() else {
             return;
         };
-        if !admin.is_active_at(now) && admin.role_status != ROLE_STATUS_DELETED {
-            admin.role_status = ROLE_STATUS_DELETED.to_string();
+        let due_status = admin.role_status_at(now).to_string();
+        if due_status == admin.role_status {
+            return;
+        }
+        admin.role_status = due_status;
+        if admin.role_status == ROLE_STATUS_DELETED {
+            // The tear-down has completed, so nothing is owed on it any more.
             admin.removal_due = None;
         }
     }
@@ -1585,13 +1652,9 @@ impl ComAmazonawsFmsAwsfms20180101State {
             })
             .collect();
         if let Some(admin) = self.admin_account.as_ref() {
-            // A tear-down the clock has already completed IS a deleted role,
-            // whether or not it has been written yet.
-            let role_status = if admin.is_active_at(now) {
-                admin.role_status.as_str()
-            } else {
-                ROLE_STATUS_DELETED
-            };
+            // Whichever step of a tear-down the clock has already made due IS the
+            // role's status, whether or not it has been written yet.
+            let role_status = admin.role_status_at(now);
             summaries.insert(
                 admin.account_id.clone(),
                 AdminAccountSummary {
