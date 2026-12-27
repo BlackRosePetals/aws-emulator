@@ -106,8 +106,14 @@ fn build_router() -> MultiServiceRouter {
             &engine,
         )),
     );
+    // Mounted through the entry point the service crate compiles for the shared engine, not
+    // through its engine-generic constructor: that constructor is instantiated by whichever
+    // crate names a concrete engine for it, so calling it here would compile this service's
+    // whole operation set a second time inside this test target, which stands at its link
+    // ceiling. See
+    // `every_service_is_mounted_through_a_constructor_its_own_crate_compiles.rs`.
     router.register_service(
-        service_com_amazonaws_backupgateway_backuponpremises_v20210101::EmulatedService::new(
+        service_com_amazonaws_backupgateway_backuponpremises_v20210101::service::emulated_service(
             engine,
         ),
     );

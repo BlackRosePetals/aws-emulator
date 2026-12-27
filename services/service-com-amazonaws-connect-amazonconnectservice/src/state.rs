@@ -410,8 +410,8 @@ pub use security_profiles::{
 mod users;
 pub use users::{
     identity_member_refusal, IdentityMemberRefusal, UserRecord,
-    IDENTITY_MANAGEMENT_CONNECT_MANAGED, IDENTITY_MANAGEMENT_SAML, USERS_PER_INSTANCE_QUOTA,
-    USER_SEGMENT,
+    IDENTITY_MANAGEMENT_CONNECT_MANAGED, IDENTITY_MANAGEMENT_SAML,
+    LIST_USERS_DEFAULT_PAGE_SIZE, USERS_PER_INSTANCE_QUOTA, USER_SEGMENT,
 };
 
 /// The contacts at an agent's Contact Control Panel and the dismissal that clears one of
