@@ -76,7 +76,10 @@ pub(crate) async fn given_image(
             "digest": config_digest.clone(),
             "size": config.len(),
         },
-        "layers": [],
+        // An image has to have at least one layer, and this one's is that same blob: a
+        // manifest naming one blob as its configuration and as its only layer is what the
+        // recorded probe images push.
+        "layers": [{"digest": config_digest.clone(), "size": config.len()}],
     })
     .to_string();
     ok(

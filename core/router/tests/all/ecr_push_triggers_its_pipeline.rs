@@ -614,7 +614,7 @@ fn manifest_digest(manifest: &str) -> String {
 
 /// A manifest whose bytes — and so whose digest — are the row's own.
 fn manifest_of(marker: &str) -> String {
-    json!({"schemaVersion": 2, "marker": marker}).to_string()
+    json!({"schemaVersion": 2, "layers": [{"size": 1}], "marker": marker}).to_string()
 }
 
 /// The source revision the execution recorded for its `Image` action, as the execution's

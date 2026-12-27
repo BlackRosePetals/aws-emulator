@@ -60,7 +60,8 @@ use crate::nodegroup_node_pulls_its_cached_image::{
 /// pull the image and WHICH tag the registry holds, not which layers an image is built from.
 const MANIFEST: &str = concat!(
     r#"{"schemaVersion":2,"#,
-    r#""mediaType":"application/vnd.docker.distribution.manifest.v2+json"}"#
+    r#""mediaType":"application/vnd.docker.distribution.manifest.v2+json","#,
+    r#""layers":[{"size":1}]}"#
 );
 
 /// The repositories the client pushes into its own registry, as `(repository, tag)`: one

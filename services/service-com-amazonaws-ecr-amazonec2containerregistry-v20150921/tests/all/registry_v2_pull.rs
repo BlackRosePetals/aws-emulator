@@ -1091,7 +1091,9 @@ async fn a_media_type_no_header_may_carry_is_not_stated_as_one() {
     ];
 
     for (case, stated, tag) in &rows {
-        let mut document = json!({"schemaVersion": 2});
+        // The document declares the layer an image has to have, with a descriptor naming no
+        // blob, so nothing has to be uploaded before the push.
+        let mut document = json!({"schemaVersion": 2, "layers": [{"size": 1}]});
         if let Some(stated) = stated {
             document["mediaType"] = json!(stated);
         }

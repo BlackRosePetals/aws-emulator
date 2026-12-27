@@ -4540,6 +4540,11 @@ pub use replication_filter::*;
 /// `crate::state::…` like every other part of this store.
 mod repository_name;
 pub use repository_name::*;
+/// What this registry requires of the DOCUMENT a push hands it as an `imageManifest`, in
+/// `state/image_manifest_contract.rs`. Declared and re-exported here, so a handler reaches it
+/// as `crate::state::…` like every other part of this store.
+mod image_manifest_contract;
+pub use image_manifest_contract::*;
 /// The endpoint this service ANNOUNCES its registry at, and the repository URI
 /// and `docker login` URL built on it, in `state/registry_address.rs`. Declared and
 /// re-exported here, so a handler reaches it as `crate::state::…` like every other part
