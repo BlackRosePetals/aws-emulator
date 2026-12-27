@@ -1387,8 +1387,8 @@ fn admit_write(
         .map_err(|throttle| {
             ExecuteStatementErrorModeled::ProvisionedThroughputExceededException(
                 crate::state::throughput_exceeded(
-                    &crate::state::table_arn(region, name),
-                    throttle,
+                    &crate::state::write_throttled_resource(region, name, &throttle),
+                    &throttle,
                 ),
             )
             .into()

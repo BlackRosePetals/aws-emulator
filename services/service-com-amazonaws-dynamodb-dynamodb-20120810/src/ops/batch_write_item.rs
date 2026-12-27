@@ -60,8 +60,9 @@
 //! cannot cover gets nothing done and is refused with
 //! `ProvisionedThroughputExceededException`, as is one none of whose requests the
 //! ceilings could ever cover. The refusal carries the
-//! `ThrottlingReasons` entry for the ceiling that bound and the ARN of the table it
-//! bound on. `ReturnConsumedCapacity`
+//! `ThrottlingReasons` entry for the ceiling that bound and the ARN of the resource it
+//! bound on — the table, or the global secondary index whose own provisioning ran out
+//! ([`crate::state::write_throttled_resource`]). `ReturnConsumedCapacity`
 //! reports one `ConsumedCapacity` per table written and `ReturnItemCollectionMetrics=SIZE`
 //! one `ItemCollectionMetrics` list per table, both totalled from stored state by
 //! [`crate::state::WriteLedger`].
@@ -666,8 +667,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 return Err(
                     BatchWriteItemErrorModeled::ProvisionedThroughputExceededException(
                         crate::state::throughput_exceeded(
-                            &crate::state::table_arn(&region, &name),
-                            throttle,
+                            &crate::state::write_throttled_resource(&region, &name, &throttle),
+                            &throttle,
                         ),
                     )
                     .into(),

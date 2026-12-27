@@ -2331,11 +2331,12 @@ enum Shortfall {
 /// secondary index (GSI) in on-demand mode to exceed the per-table account-level service
 /// quotas for read/write throughput in the current Amazon Web Services Region"
 /// (`ThrottlingReason$reason`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteThrottle {
     /// The write capacity the TABLE is provisioned for was exhausted.
     TableProvisioned,
-    /// The write capacity ONE GLOBAL SECONDARY INDEX is provisioned for was exhausted.
+    /// The write capacity ONE GLOBAL SECONDARY INDEX is provisioned for was exhausted —
+    /// the index being the one it NAMES.
     ///
     /// The write counterpart of [`ReadThrottle::IndexProvisioned`], for the same documented
     /// reason: a global secondary index "has its own provisioned throughput settings for read
@@ -2343,7 +2344,13 @@ pub enum WriteThrottle {
     /// (`GlobalSecondaryIndex$ProvisionedThroughput`), so the entries a write projects into
     /// such an index are bounded by the index's own capacity and reported against the index
     /// dimension rather than the table's ([`INDEX_THROUGHPUT_EXCEEDED_MESSAGE`]).
-    IndexProvisioned,
+    ///
+    /// WHICH index that was travels with the refusal, because the reason entry beside the
+    /// sentence carries "the Amazon Resource Name (ARN) of the DynamoDB table or index that
+    /// experienced the throttling event" (`ThrottlingReason$resource`): one write fans out to
+    /// every index that covers it, each provisioned separately, so the one whose capacity
+    /// bound is the one the refusal has to name ([`write_throttled_resource`]).
+    IndexProvisioned(String),
     /// An ON-DEMAND table's own configured maximum was exceeded: the
     /// `OnDemandThroughput$MaxWriteRequestUnits` it carries.
     TableMaxOnDemand,
@@ -2360,10 +2367,10 @@ impl WriteThrottle {
     /// The `ThrottlingReason$reason`: "The throttling reason follows a specific format:
     /// `ResourceType+OperationType+LimitType`" with the resource `Table`, the operation
     /// `Write` and the limit type of the ceiling that bound (that member's doc).
-    pub fn reason(self) -> &'static str {
+    pub fn reason(&self) -> &'static str {
         match self {
             Self::TableProvisioned => "TableWriteProvisionedThroughputExceeded",
-            Self::IndexProvisioned => "IndexWriteProvisionedThroughputExceeded",
+            Self::IndexProvisioned(_) => "IndexWriteProvisionedThroughputExceeded",
             Self::TableMaxOnDemand => "TableWriteMaxOnDemandThroughputExceeded",
             Self::TableAccountQuota => "TableWriteAccountLimitExceeded",
             Self::KeyRange => "TableWriteKeyRangeThroughputExceeded",
@@ -2375,10 +2382,10 @@ impl WriteThrottle {
     /// nothing was provisioned away from — a single partition key value past the internal
     /// ceiling, or an on-demand table offered more than the maximum throughput in force
     /// for it ([`CURRENT_CAPACITY_EXCEEDED_MESSAGE`]).
-    pub fn message(self) -> &'static str {
+    pub fn message(&self) -> &'static str {
         match self {
             Self::TableProvisioned => THROUGHPUT_EXCEEDED_MESSAGE,
-            Self::IndexProvisioned => INDEX_THROUGHPUT_EXCEEDED_MESSAGE,
+            Self::IndexProvisioned(_) => INDEX_THROUGHPUT_EXCEEDED_MESSAGE,
             Self::TableMaxOnDemand | Self::TableAccountQuota | Self::KeyRange => {
                 CURRENT_CAPACITY_EXCEEDED_MESSAGE
             }
@@ -2390,9 +2397,9 @@ impl WriteThrottle {
     /// is held to, and for an on-demand table the code of the limit that bound — the
     /// account-level quota is a request limit (`RequestLimitExceeded`), a configured
     /// maximum is throttling (`ThrottlingError`).
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::TableProvisioned | Self::IndexProvisioned | Self::KeyRange => {
+            Self::TableProvisioned | Self::IndexProvisioned(_) | Self::KeyRange => {
                 "ProvisionedThroughputExceeded"
             }
             Self::TableMaxOnDemand => "ThrottlingError",
@@ -3842,11 +3849,15 @@ pub fn table_arn(region: &str, name: &str) -> String {
 /// or index that experienced the throttling event" (`ThrottlingReason$resource`) — which
 /// is how a caller tells a table that needs more capacity from a key design that needs
 /// fixing.
+///
+/// `resource` is that ARN, which the ceiling that bound decides
+/// ([`write_throttled_resource`]) exactly as it does for a refused read
+/// ([`read_throttled_resource`]).
 pub fn throughput_exceeded(
-    table_arn: &str,
-    throttle: WriteThrottle,
+    resource: &str,
+    throttle: &WriteThrottle,
 ) -> ProvisionedThroughputExceededException {
-    exceeded(table_arn, throttle.reason(), throttle.message())
+    exceeded(resource, throttle.reason(), throttle.message())
 }
 
 /// The modelled `ProvisionedThroughputExceededException` one refused READ earns, built
@@ -3856,6 +3867,24 @@ pub fn read_throughput_exceeded(
     throttle: ReadThrottle,
 ) -> ProvisionedThroughputExceededException {
     exceeded(table_arn, throttle.reason(), throttle.message())
+}
+
+/// The resource a refused WRITE names, by the rule [`read_throttled_resource`] states for a
+/// refused read: "the Amazon Resource Name (ARN) of the DynamoDB table or index that
+/// experienced the throttling event" (`ThrottlingReason$resource`).
+///
+/// A write fans out to the table's own partitions and to every global secondary index that
+/// covers it, and each of those indexes "has its own provisioned throughput settings for read
+/// and write activity that are separate from those of the table"
+/// (`GlobalSecondaryIndex$ProvisionedThroughput`) — so a write ONE index's own capacity turned
+/// down experienced that event on the index and names the index's ARN, while every ceiling of
+/// the table itself (the capacity it is provisioned for, the maximum in force for it
+/// on-demand, and the per-partition-key ceiling beneath them) names the table's.
+pub fn write_throttled_resource(region: &str, table: &str, throttle: &WriteThrottle) -> String {
+    match throttle {
+        WriteThrottle::IndexProvisioned(index) => index_arn(region, table, index),
+        _ => table_arn(region, table),
+    }
 }
 
 /// The resource a refused read NAMES: "the Amazon Resource Name (ARN) of the DynamoDB table
@@ -3879,7 +3908,7 @@ pub fn read_throttled_resource(
 /// The one `ProvisionedThroughputExceededException` builder both kinds of throttle are
 /// reported through, so a refused read and a refused write are worded alike.
 fn exceeded(
-    table_arn: &str,
+    resource: &str,
     reason: &str,
     message: &str,
 ) -> ProvisionedThroughputExceededException {
@@ -3887,7 +3916,7 @@ fn exceeded(
         message: Some(message.to_string()),
         throttling_reasons: Some(vec![ThrottlingReason {
             reason: Some(reason.to_string()),
-            resource: Some(table_arn.to_string()),
+            resource: Some(resource.to_string()),
         }]),
     }
 }
