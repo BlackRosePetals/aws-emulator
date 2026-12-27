@@ -64,6 +64,15 @@ use serde_json::{json, Value};
 use crate::harness::{given_manifest_blobs, image_manifest};
 use crate::repository_image_lifecycle::{call, ok, service};
 
+/// WHICH parameter a refusal of the tag an identifier LIST entry carried names, and when
+/// that refusal is decided: the same template read over the one carrier whose attribution a
+/// walk's own path would spell with a position and a `member` step. A child module of this
+/// suite because it states that template's member half over that carrier and reuses the
+/// clause builders below; the `#[path]` names its file because this suite's own module path
+/// is set by one (see `tests/all.rs`).
+#[path = "invalid_parameter_template/identifier_list_tag_refusal.rs"]
+mod identifier_list_tag_refusal;
+
 /// The clause ECR Public states for one refused member.
 fn clause(path: &str, requirement: &str) -> String {
     format!("Invalid parameter at '{path}' failed to satisfy constraint: '{requirement}'")
