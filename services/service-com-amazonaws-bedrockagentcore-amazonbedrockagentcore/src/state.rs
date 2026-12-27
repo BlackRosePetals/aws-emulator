@@ -324,6 +324,12 @@ pub use browser::*;
 mod browser_actions;
 pub use browser_actions::*;
 
+/// The other half of the two addresses a started browser session announces: what a request to
+/// one of them names ([`addressed_browser_stream`]) and what a connection to the live view
+/// receives ([`browser_live_view_frame`]).
+mod browser_streams;
+pub use browser_streams::*;
+
 /// The recording a terminated browser session leaves behind, delivered into the Amazon S3
 /// destination the browser is configured with, under the permissions in force on its
 /// execution role.

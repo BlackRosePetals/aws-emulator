@@ -53,3 +53,32 @@ Comparator verdict for both members: resource_not_identified. The host/port of t
 3. Read the 200 response's streams.automationStream.streamEndpoint and streams.liveViewStream.streamEndpoint.
 4. Observe the announced authority is 127.0.0.1:<other-port>, not the host:port the request was just served on, so opening the WebSocket at the automation endpoint (or fetching the live-view endpoint) from the same client fails to connect.
 5. Fixture bedrock-agentcore-error-double-stop-and-invoke-terminated#setup#1 reproduces the identical divergence.
+
+## Resolution
+
+Both halves of the announcement were corrected where the rule lives rather than in the handler:
+
+1. WHICH ADDRESS THE CLIENT REACHED. `services/common/src/data_plane_addressing.rs` now ranks
+   every statement a forwarding front end makes about where the client dialled above what the
+   request states about itself: a front end that re-addresses a request to the socket this
+   process is served on replaces the client's `Host` with its own upstream, so the front door's
+   PORT, stated by that front end on a host of AWS's own, is read before the upstream `Host`.
+   Previously the upstream `Host` won and the announcement carried this process's own port
+   instead of the port the client reached — the ":34965 announced, :37453 reached" above. The
+   correction is in the one reading every service announces an address of its own through, so it
+   holds for every announced endpoint of this emulator and not only for these two members.
+2. THE ANNOUNCED ADDRESS IS ANSWERED. The live view address this service announces is now claimed
+   and served by this service (`src/service/browser_live_view.rs`): a `GET`/`HEAD` of it answers
+   the addressed session's own screen as a PNG while the session is `READY`, and names no session
+   otherwise. Before, nothing answered at the address the start handed out.
+
+NOT fixed, and recorded here rather than left implicit: the AUTOMATION stream keeps the authority
+the request reached (what this issue requires), and that address still answers no WebSocket
+upgrade. The emulator's front door cannot carry one — `vendor/server/src/listeners.rs:548` refuses
+an upgrade on a core HTTP listener, and the front-door seam hands a service one buffered request
+and takes one buffered response — so no address announced on the authority the client reached can
+complete an RFC 6455 handshake. Serving it would mean announcing a core-owned socket of its own
+(the pattern the AppSync real-time and Kinesis Video signalling planes use), which carries a port
+other than the one the request reached and is what this issue reports as the defect; that trade is
+left to a change that owns it.
+
