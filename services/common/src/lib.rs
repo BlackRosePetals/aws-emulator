@@ -758,6 +758,11 @@ pub mod native_plane;
 /// the entry schemas both carry, so no two writers or readers of such a container state an
 /// entry's members differently.
 pub mod iceberg_manifest;
+/// WHICH PARTITION of an Apache Iceberg table a row belongs to — the value each field of the
+/// table's partition spec gives that row — and what a reader reports about that partition, so
+/// no two writers of such a table place the same row differently and no reader of one disagrees
+/// with them about a partition's type or its value.
+pub mod iceberg_partitioning;
 pub mod iam_authorization;
 /// The ONE reading of whether a value supplied for a condition context key is a value of the
 /// data type its supplier declared for it — the same reading [`iam_authorization`] compares a

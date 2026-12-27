@@ -26571,6 +26571,7 @@ dependencies = [
  "mime_guess",
  "mp4",
  "mqttbytes",
+ "murmur3",
  "num2words",
  "oxrdf",
  "oxttl",
