@@ -715,10 +715,22 @@ pub fn api_key_not_found_message(credential_provider_arn: &str) -> String {
     )
 }
 
-/// How a consent session this store does not hold is reported.
+/// How a consent session this store does not hold is reported to the caller that STARTED one:
+/// the token request names a session of its own, so what it is told is that the session it
+/// named is not there.
 pub fn session_not_found_message(session_uri: &str) -> String {
     format!("OAuth session {session_uri} does not exist.")
 }
+
+/// How a session handle this store holds no consent session for is refused when the handle is
+/// presented to be BOUND: fixed text, with no part of it taken from the request.
+///
+/// The binding call is made by the handler at the session-binding URL, over a handle relayed
+/// from the end user's browser, so the handle is a bearer-grade value carried by a party this
+/// service cannot identify. A handle it holds no session for is therefore refused as a handle
+/// that cannot be used — neither reporting whether a session under it exists nor repeating the
+/// submitted handle into an error body or a log.
+pub const MALFORMED_SESSION_HANDLE: &str = "Malformed session handle";
 
 /// How a session that cannot be bound again is reported: the `SESSION_STATE_CONFLICT` the
 /// model documents — "the user consent session is already bound, has expired, or is not
