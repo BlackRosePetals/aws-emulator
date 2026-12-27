@@ -621,7 +621,7 @@ pub mod durable_run;
 /// [`durable_steps`], beside the run that writes them: the journal a run reports each
 /// operation through, and the history events it appends.
 pub mod durable_steps;
-pub use durable_steps::DurableStepJournal;
+pub use durable_steps::{ChainedInvokeOrigin, DurableStepJournal};
 
 /// The CHECKPOINT TOKEN one durable execution's next checkpoint must carry lives in
 /// [`durable_checkpoint`], beside the execution it belongs to: what a `CheckpointDurableExecution`

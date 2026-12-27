@@ -3501,6 +3501,35 @@ fn host_module(vm: &VirtualMachine, session: &Arc<Session>) -> PyResult<PyRef<Py
             Ok(vm.ctx.new_str(journal.invoked(&execution_arn)).into())
         },
     );
+    // THE NAME THE CHILD OF ONE CHAINED INVOCATION OF THIS RUN WILL BE REGISTERED UNDER: a
+    // chained invocation of a durable function is one execution of that function, and the
+    // model names that execution on the operation's own start event, so the name the
+    // invocation is about to start its child under is reserved here and the registration itself
+    // names the child on this execution's event
+    // ([`DurableStepJournal::chained_child`]). Nothing is dispatched and no service answers, so
+    // this spends neither the call count nor the deadline; the bound on the document is the one
+    // a checkpoint carries, held where no guest code can reach it.
+    let chaining = Arc::clone(session);
+    set_function(
+        vm,
+        &module,
+        "durable_chained_child",
+        move |args: FuncArgs, vm: &VirtualMachine| {
+            let document: String = args.bind(vm)?;
+            if document.len() > super::super::durable_steps::MAX_CHECKPOINT_BYTES {
+                return Err(vm.new_runtime_error(format!(
+                    "a durable execution's checkpoint may carry at most {} bytes",
+                    super::super::durable_steps::MAX_CHECKPOINT_BYTES
+                )));
+            }
+            let Some(journal) = chaining.durable() else {
+                // An invocation that is no durable execution's run took no chained invocation
+                // of one either, so it has no operation to name a child on.
+                return Ok(vm.ctx.new_str(String::from("{}")).into());
+            };
+            Ok(vm.ctx.new_str(journal.chained_child(&document)).into())
+        },
+    );
     // ONE CALLBACK of that same durable execution: the wait the handler takes for something
     // OUTSIDE the execution to finish ([`super::super::durable_callbacks`]). The run MINTS the
     // callback through here — which is what appends the `CallbackStarted` event the id travels
@@ -3840,6 +3869,7 @@ const HOST_MODULE_FUNCTIONS: &[&str] = &[
     "durable",
     "durable_callback",
     "durable_invoked",
+    "durable_chained_child",
     "ephemeral",
     "files",
     "library_source",

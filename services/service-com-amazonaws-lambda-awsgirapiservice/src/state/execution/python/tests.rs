@@ -1543,6 +1543,7 @@ fn no_guest_code_can_begin_its_own_invoke_phase() {
         "deadline_epoch_ms",
         "durable",
         "durable_callback",
+        "durable_chained_child",
         "durable_invoked",
         "ephemeral",
         "error_shapes",

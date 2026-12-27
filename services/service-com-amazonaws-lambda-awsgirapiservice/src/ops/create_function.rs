@@ -1205,6 +1205,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             request_chains: ::std::collections::VecDeque::new(),
             // ... and no durable execution until an invocation starts one.
             durable_executions: ::std::collections::BTreeMap::new(),
+            // ... and no chained invocation of another execution waiting to start one of
+            // this function either.
+            chained_invoke_origins: ::std::collections::BTreeMap::new(),
             // ... and no durable execution job until `StopDurableExecutionsByFunction`
             // starts one over those executions.
             durable_execution_jobs: ::std::collections::BTreeMap::new(),
