@@ -72,3 +72,34 @@ Emulator source: src/ops/create_microvm_image.rs:395-397 resolves the member as 
 3. Observe the 201 response's `$.baseImageVersion` reports the base image's initial version rather than the version it publishes at that instant.
 4. GET /2025-09-09/microvm-images/{imageIdentifier}/versions/{imageVersion} for the version just minted (step task#6) and GET .../versions (step task#7): both repeat the same stale pedigree, confirming it was persisted and not just mis-serialized.
 5. Re-replay all three steps — lambdamicrovms-customer-image-lifecycle#setup#2, #task#6 and #task#7 — before closing: all three must report the base image's current published version.
+
+## Fix status
+
+The premise of this report — that the recorded create's `baseImageArn` names an image of the CALLING
+ACCOUNT — is refuted on this checkout by experiment. Short-circuiting the own-namespace arm of
+`state::resolve_base_image_version` to the recorded label left the replay byte-identical
+(`unchanged`), while short-circuiting the AWS-MANAGED arm instead made all 13 steps of
+`lambdamicrovms-customer-image-lifecycle` pass. The recorded create pins no version and resolves
+through the managed catalogue, as the earlier reports of this same step state.
+
+All three causes are therefore DECLINED on what is left of them, which is only the release label
+AWS's catalogue happened to publish at recording time: the same unpinned create against the same
+managed base image ARN, in the same Region, is recorded twice in this corpus a fortnight apart and
+AWS answered a different release each time (`1.0` in `lambdamicrovms-image-version-status-and-update`,
+five steps, and `2.0` here). Nothing either request carries distinguishes them and one emulator clock
+serves both replays, so no rule over the request serves both; serving this fixture's literal
+re-breaks those five steps, which is the recorded history of this member (`20261117T040517Z`,
+`20261125T223148Z`, `20261209T005606Z`, `20261212T170526Z`, `20261215T153010Z`). The value this
+checkout serves has the modelled type, the dotted release-label form the catalogue publishes, is
+resolved from the base image the request names at the accept instant, is stable across every read of
+the version and moves only when a new version record is written.
+
+What this change does fix is the resolution Cause 1's "Fix" paragraph asks for, on the arm the
+recorded step does NOT take: for a base image of the account's own namespace, the version it
+publishes is now the LATEST version it serves, read off the version records
+(`MicrovmImage::serving_version`), rather than a pointer moved by whichever availability was
+published last. `latestActiveImageVersion`, the launch that pins no version and the pedigree a build
+on that base image records now answer from that one place, so an image still serving a launchable
+version after an older one is published available again, or after a delete takes the latest, no
+longer reports a stale version or none at all. Pinned by
+`tests/all/served_version_pedigree.rs`.
