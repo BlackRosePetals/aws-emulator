@@ -222,9 +222,9 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 /// placed and runs reads at — and a WHOLE LADDER no longer than one such gap is a ladder that
 /// client can still read nothing of, because its second read lands on the terminal status
 /// whatever the statuses in between were. The ladder a job walks is a handful of these moves,
-/// so a span of a whole second puts the walk at several times that gap and leaves every status
-/// the ladder divides on the reading side of it, whichever instant inside the walk a client
-/// happens to look.
+/// so a span of a second and a third puts the whole walk at several times that gap and leaves
+/// every status the ladder divides on the reading side of it, whichever instant inside the walk
+/// a client happens to look.
 ///
 /// It is held BELOW the span the service that runs a job's container keeps a standalone task
 /// whose container has finished running for (the Amazon ECS crate's `CONTAINER_WORK_SPAN`, a
