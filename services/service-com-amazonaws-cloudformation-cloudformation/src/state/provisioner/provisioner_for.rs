@@ -200,6 +200,14 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         redshift_event_subscriptions::REDSHIFT_EVENT_SUBSCRIPTION => {
             Some(Provisioner::RedshiftEventSubscription)
         }
+        redshift_snapshot_schedules::REDSHIFT_SNAPSHOT_SCHEDULE => {
+            Some(Provisioner::RedshiftSnapshotSchedule)
+        }
+        redshift_usage_limits::REDSHIFT_USAGE_LIMIT => Some(Provisioner::RedshiftUsageLimit),
+        redshift_scheduled_actions::REDSHIFT_SCHEDULED_ACTION => {
+            Some(Provisioner::RedshiftScheduledAction)
+        }
+        redshift_cluster_snapshots::REDSHIFT_SNAPSHOT => Some(Provisioner::RedshiftSnapshot),
         EVENTS_RULE => Some(Provisioner::EventsRule),
         EVENTS_EVENT_BUS => Some(Provisioner::EventsEventBus),
         EVENTS_EVENT_BUS_POLICY => Some(Provisioner::EventsEventBusPolicy),

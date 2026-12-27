@@ -1186,6 +1186,21 @@ impl Provisioner {
             Self::RedshiftEventSubscription => {
                 describe_event_subscription(ctx, region, physical_resource_id).await
             }
+            // The same service's own reads of the snapshot schedule, the usage limit, the
+            // scheduled action and the manual snapshot the stack created, each by the
+            // identifier it is held under.
+            Self::RedshiftSnapshotSchedule => {
+                describe_snapshot_schedule(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftUsageLimit => {
+                describe_usage_limit(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftScheduledAction => {
+                describe_redshift_scheduled_action(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftSnapshot => {
+                describe_cluster_snapshot(ctx, region, physical_resource_id).await
+            }
             // The AgentCore control plane's own read of the identity, by the name it was
             // created under.
             Self::BedrockAgentCoreWorkloadIdentity => {

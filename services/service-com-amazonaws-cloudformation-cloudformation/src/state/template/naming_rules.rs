@@ -559,9 +559,10 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         REDSHIFT_CLUSTER => rules(63, Characters::LowercaseAlphanumeric),
         // Amazon Redshift `CreateClusterSubnetGroup.ClusterSubnetGroupName`: "Must contain
         // no more than 255 alphanumeric characters or hyphens" (that member's own doc) —
-        // Redshift's model carries no `@length` for it. Mixed case is accepted and folded
-        // ("Amazon Redshift stores the value as a lowercase string"), so only the LENGTH is
-        // a bound a generated name could break.
+        // Redshift's model carries no `@length` for it. Mixed case is accepted and the group
+        // keeps the spelling it was created with — only the RESOLUTION of one is case-blind —
+        // so a generated name is held as generated and only the LENGTH is a bound one could
+        // break.
         REDSHIFT_CLUSTER_SUBNET_GROUP => rules(255, Characters::AsGenerated),
         // Amazon Redshift `CreateClusterParameterGroup.ParameterGroupName`: "Must be 1 to 255
         // alphanumeric characters or hyphens", "First character must be a letter", "Cannot end
@@ -594,6 +595,25 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         // member states no case folding, so a generated name is held as generated and only the
         // LENGTH is a bound one could break, for the reason the grant's entry above records.
         crate::state::provisioner::redshift_event_subscriptions::REDSHIFT_EVENT_SUBSCRIPTION => {
+            rules(255, Characters::AsGenerated)
+        }
+        // Amazon Redshift `CreateSnapshotSchedule.ScheduleIdentifier`: "A unique identifier for a
+        // snapshot schedule. Only alphanumeric characters are allowed for the identifier" (that
+        // member's own doc) — Redshift's model carries no `@length` for it, and that service's
+        // own schedule identifiers carry hyphens, which a generated name is otherwise built from.
+        // No case folding is documented, so a generated name is held as generated and only the
+        // LENGTH is a bound one could break, at the length every named resource of this service
+        // is bounded at.
+        crate::state::provisioner::redshift_snapshot_schedules::REDSHIFT_SNAPSHOT_SCHEDULE => {
+            rules(255, Characters::AsGenerated)
+        }
+        // Amazon Redshift `CreateClusterSnapshot.SnapshotIdentifier`: "Must contain from 1 to 255
+        // alphanumeric characters or hyphens", "First character must be a letter", "Cannot end
+        // with a hyphen or contain two consecutive hyphens" (that member's own doc) — Redshift's
+        // model carries no `@length` for it. That member states no case folding, so a generated
+        // name is held as generated and only the LENGTH is a bound one could break, for the
+        // reason the snapshot copy grant's entry above records.
+        crate::state::provisioner::redshift_cluster_snapshots::REDSHIFT_SNAPSHOT => {
             rules(255, Characters::AsGenerated)
         }
         // Amazon EC2 `CreateSecurityGroup.GroupName`: "Up to 255 characters in length"
@@ -1999,6 +2019,20 @@ pub(super) fn declared_name_property(resource_type: &str) -> Option<&'static str
         // so neither `EventSubscriptionName` nor `Name` finds it.
         crate::state::provisioner::redshift_event_subscriptions::REDSHIFT_EVENT_SUBSCRIPTION => {
             Some("SubscriptionName")
+        }
+        // The same service's `CreateSnapshotSchedule` takes a `ScheduleIdentifier` — "a unique
+        // identifier for a snapshot schedule" — and the type publishes it, so the identifier the
+        // template states is the schedule's. The type's last segment is `SnapshotSchedule`, so
+        // neither `SnapshotScheduleName` nor `Name` finds it.
+        crate::state::provisioner::redshift_snapshot_schedules::REDSHIFT_SNAPSHOT_SCHEDULE => {
+            Some(crate::state::provisioner::redshift_snapshot_schedules::SCHEDULE_IDENTIFIER_PROPERTY)
+        }
+        // The same service's `CreateClusterSnapshot` takes a `SnapshotIdentifier` — "the snapshot
+        // identifier that is provided in the request", which every call on a manual snapshot
+        // addresses it by — and the type publishes it. The type's last segment is `Snapshot`, so
+        // neither `SnapshotName` nor `Name` finds it.
+        crate::state::provisioner::redshift_cluster_snapshots::REDSHIFT_SNAPSHOT => {
+            Some(crate::state::provisioner::redshift_cluster_snapshots::SNAPSHOT_IDENTIFIER_PROPERTY)
         }
         // Amazon ElastiCache's `CreateCacheCluster` takes a `CacheClusterId`, and the type
         // publishes it as `ClusterName` — "Ref returns the name of the cache cluster" — so

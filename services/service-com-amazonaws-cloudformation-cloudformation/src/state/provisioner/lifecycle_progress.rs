@@ -253,6 +253,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // An Amazon Redshift manual snapshot is in exactly that position: its create
+            // answers the snapshot `creating`, in which nothing can be restored from it, so
+            // the resource's creation is finished once that service reports it `available`
+            // ([`redshift_cluster_snapshots`]).
+            Self::RedshiftSnapshot => {
+                Box::pin(redshift_cluster_snapshots::cluster_snapshot_readiness(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // `CreateDBClusterEndpoint` answers the endpoint `creating`, in which it resolves
             // to nothing and serves no connection, so the resource's creation is finished once
             // Amazon RDS reports it `available`.
@@ -1049,6 +1061,19 @@ impl Provisioner {
             Self::RedshiftServerlessSnapshot => {
                 redshift_serverless_snapshot_ready_attributes(ctx, region, physical_resource_id)
                     .await
+            }
+            // A manual snapshot of a provisioned cluster is in exactly that position: the create
+            // answers a snapshot still `creating`, whose status, elapsed time and transferred
+            // size are each true for an instant only, so what that service decided about the
+            // snapshot is read off it again once it reports it `available`
+            // ([`redshift_cluster_snapshots::cluster_snapshot_ready_attributes`]).
+            Self::RedshiftSnapshot => {
+                Box::pin(redshift_cluster_snapshots::cluster_snapshot_ready_attributes(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
             }
             // A cache cluster has no endpoint while it is `creating`: the address a client
             // connects to is one Amazon ElastiCache fills in as it provisions the cluster,

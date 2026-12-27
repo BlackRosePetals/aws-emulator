@@ -525,6 +525,24 @@ impl Provisioner {
             Self::RedshiftEventSubscription => {
                 Box::pin(update_event_subscription(ctx, region, resource, declared)).await
             }
+            // `ModifySnapshotSchedule` replaces a schedule's definitions, `ModifyUsageLimit`
+            // carries the amount a limit bounds and its breach action, `ModifyScheduledAction`
+            // carries everything an action holds beside its name, and `ModifyClusterSnapshot`
+            // re-dates a manual snapshot — so a changed declaration of each reaches the
+            // resource the stack created rather than replacing it, and a change the call cannot
+            // carry is that arm's own refusal.
+            Self::RedshiftSnapshotSchedule => {
+                Box::pin(update_snapshot_schedule(ctx, region, resource, declared)).await
+            }
+            Self::RedshiftUsageLimit => {
+                Box::pin(update_usage_limit(ctx, region, resource, declared)).await
+            }
+            Self::RedshiftScheduledAction => {
+                Box::pin(update_redshift_scheduled_action(ctx, region, resource, declared)).await
+            }
+            Self::RedshiftSnapshot => {
+                Box::pin(update_cluster_snapshot(ctx, region, resource, declared)).await
+            }
             // Every member of a health check's configuration that can change on a live one
             // is a member of `UpdateHealthCheck`, so a changed declaration is applied to the
             // health check the stack created — under the id its `Ref` resolves to — rather

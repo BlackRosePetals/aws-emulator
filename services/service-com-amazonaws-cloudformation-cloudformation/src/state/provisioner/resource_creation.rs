@@ -559,6 +559,27 @@ impl Provisioner {
             Self::RedshiftEventSubscription => {
                 Box::pin(create_event_subscription(ctx, region, resource, propagated)).await
             }
+            // `AWS::Redshift::SnapshotSchedule` publishes `Tags` as the `{Key, Value}` list
+            // `CreateSnapshotSchedule`'s own `Tags` member takes, so a schedule a stack creates
+            // carries the tags CloudFormation gives it beside the declared ones.
+            Self::RedshiftSnapshotSchedule => {
+                Box::pin(create_snapshot_schedule(ctx, region, resource, propagated)).await
+            }
+            // `AWS::Redshift::UsageLimit` publishes `Tags` as that same list, which
+            // `CreateUsageLimit` takes as its own `Tags` member.
+            Self::RedshiftUsageLimit => {
+                Box::pin(create_usage_limit(ctx, region, resource, propagated)).await
+            }
+            // `AWS::Redshift::ScheduledAction` carries no tag list at all — Amazon Redshift
+            // holds no tags on a scheduled action — so the arm takes none.
+            Self::RedshiftScheduledAction => {
+                Box::pin(create_redshift_scheduled_action(ctx, region, resource)).await
+            }
+            // `AWS::Redshift::Snapshot` publishes `Tags` as that same list, which
+            // `CreateClusterSnapshot` takes as its own `Tags` member.
+            Self::RedshiftSnapshot => {
+                Box::pin(create_cluster_snapshot(ctx, region, resource, propagated)).await
+            }
             Self::RdsDbSubnetGroup => {
                 create_db_subnet_group(
                     ctx,
@@ -2556,6 +2577,13 @@ impl Provisioner {
                 // The same check guards `CreateEventSubscription`'s own `Tags` member, so an
                 // event subscription carries the stack's own tags without the three.
                 | Self::RedshiftEventSubscription
+                // The same check guards `CreateSnapshotSchedule`'s, `CreateUsageLimit`'s and
+                // `CreateClusterSnapshot`'s own `Tags` members, so a snapshot schedule, a usage
+                // limit and a manual cluster snapshot each carry the stack's own tags without
+                // the three.
+                | Self::RedshiftSnapshotSchedule
+                | Self::RedshiftUsageLimit
+                | Self::RedshiftSnapshot
                 // Amazon MemoryDB refuses a tag key in the reserved namespace on every call
                 // that takes tags — the `Tags` member of each group create and `TagResource`
                 // alike, in the one check its own crate's tag validation makes — so a

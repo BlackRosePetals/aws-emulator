@@ -1386,6 +1386,42 @@ pub(super) enum Provisioner {
     /// SNS before it holds one, so a declaration naming an ARN that service holds no topic
     /// under is that service's own refusal on this resource.
     RedshiftEventSubscription,
+    /// `AWS::Redshift::SnapshotSchedule`: the "regular interval for creating snapshots of a
+    /// cluster" that `CreateSnapshotSchedule` creates under the identifier the declaration
+    /// states — the identifier this type's `Ref` returns — `DescribeSnapshotSchedules`
+    /// reports, `ModifySnapshotSchedule` changes and `DeleteSnapshotSchedule` removes
+    /// ([`redshift_snapshot_schedules`]).
+    ///
+    /// Each `ScheduleDefinitions` entry is read by Amazon Redshift itself, so a definition
+    /// that states no schedule is that service's own refusal on this resource.
+    RedshiftSnapshotSchedule,
+    /// `AWS::Redshift::UsageLimit`: the limit on one feature of one cluster that
+    /// `CreateUsageLimit` creates under an identifier Amazon Redshift MINTS — the identifier
+    /// this type's `Ref` returns — `DescribeUsageLimits` reports, `ModifyUsageLimit` changes
+    /// and `DeleteUsageLimit` removes ([`redshift_usage_limits`]).
+    ///
+    /// The cluster the limit is on is resolved by Amazon Redshift before it holds one, so a
+    /// declaration naming a cluster that service does not hold is its own refusal on this
+    /// resource.
+    RedshiftUsageLimit,
+    /// `AWS::Redshift::ScheduledAction`: the registration that triggers one Amazon Redshift
+    /// API operation on a schedule, which `CreateScheduledAction` creates under the name the
+    /// declaration states — the name this type's `Ref` returns — `DescribeScheduledActions`
+    /// reports, `ModifyScheduledAction` changes and `DeleteScheduledAction` removes
+    /// ([`redshift_scheduled_actions`]).
+    ///
+    /// The IAM role the action assumes is resolved by Amazon Redshift against IAM before it
+    /// holds one, so a declaration naming a role that service cannot assume is its own refusal
+    /// on this resource.
+    RedshiftScheduledAction,
+    /// `AWS::Redshift::Snapshot`: the manual snapshot of a cluster that `CreateClusterSnapshot`
+    /// takes under the identifier the declaration states — the identifier this type's `Ref`
+    /// returns — `DescribeClusterSnapshots` reports, `ModifyClusterSnapshot` re-dates and
+    /// `DeleteClusterSnapshot` removes ([`redshift_cluster_snapshots`]).
+    ///
+    /// That create answers the snapshot `creating`, in which nothing can be restored from it,
+    /// so the resource's creation is held open until Amazon Redshift reports it `available`.
+    RedshiftSnapshot,
     EventsRule,
     /// `AWS::Pipes::Pipe`: a pipe of Amazon EventBridge Pipes, which `CreatePipe` creates
     /// under the name the template states, `UpdatePipe` changes and `DeletePipe` deletes.
@@ -3531,6 +3567,27 @@ pub(super) mod redshift_snapshot_copy_grants;
 /// that provision it, and the catalogue of declarable types and the naming rules key their
 /// entries for it by that name.
 pub(in crate::state) mod redshift_event_subscriptions;
+/// The Amazon Redshift SNAPSHOT SCHEDULE arm: the schedule an
+/// `AWS::Redshift::SnapshotSchedule` declares, created in the service that owns it so a
+/// client's own `DescribeSnapshotSchedules` resolves the identifier the stack publishes.
+/// Visible to the rest of this service's state because the type's own NAME lives here, beside
+/// the arms that provision it, and the catalogue of declarable types and the naming rules key
+/// their entries for it by that name.
+pub(in crate::state) mod redshift_snapshot_schedules;
+/// The Amazon Redshift USAGE LIMIT arm: the limit an `AWS::Redshift::UsageLimit` declares on
+/// one feature of one cluster, created in the service that owns it so a client's own
+/// `DescribeUsageLimits` resolves the identifier the stack publishes. Visible for the reason
+/// the schedule's module is.
+pub(in crate::state) mod redshift_usage_limits;
+/// The Amazon Redshift SCHEDULED ACTION arm: the action an `AWS::Redshift::ScheduledAction`
+/// declares, created in the service that owns it so a client's own `DescribeScheduledActions`
+/// resolves the name the stack publishes. Visible for the reason the schedule's module is.
+pub(in crate::state) mod redshift_scheduled_actions;
+/// The Amazon Redshift manual CLUSTER SNAPSHOT arm: the snapshot an `AWS::Redshift::Snapshot`
+/// declares of a cluster, taken in the service that owns it so a client's own
+/// `DescribeClusterSnapshots` resolves the identifier the stack publishes. Visible for the
+/// reason the schedule's module is.
+pub(in crate::state) mod redshift_cluster_snapshots;
 /// The Amazon MemoryDB group arms: the parameter group and the subnet group a cluster's
 /// configuration is declared with, created in the service that owns them so a client's own
 /// read of that service resolves the names and ARNs the stack publishes.
@@ -3619,6 +3676,10 @@ use rds_tags::*;
 use redshift_parameter_groups::*;
 use redshift_snapshot_copy_grants::*;
 use redshift_event_subscriptions::*;
+use redshift_snapshot_schedules::*;
+use redshift_usage_limits::*;
+use redshift_scheduled_actions::*;
+use redshift_cluster_snapshots::*;
 use ssm_associations::*;
 use ssm_maintenance_windows::*;
 use ssm_documents::*;

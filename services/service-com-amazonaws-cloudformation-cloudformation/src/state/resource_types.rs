@@ -124,6 +124,10 @@ use super::provisioner::appstream_resources::{
     APPSTREAM_STACK_FLEET_ASSOCIATION,
 };
 use super::provisioner::redshift_event_subscriptions::REDSHIFT_EVENT_SUBSCRIPTION;
+use super::provisioner::redshift_cluster_snapshots::REDSHIFT_SNAPSHOT;
+use super::provisioner::redshift_scheduled_actions::REDSHIFT_SCHEDULED_ACTION;
+use super::provisioner::redshift_snapshot_schedules::REDSHIFT_SNAPSHOT_SCHEDULE;
+use super::provisioner::redshift_usage_limits::REDSHIFT_USAGE_LIMIT;
 use super::provisioner::redshift_snapshot_copy_grants::REDSHIFT_SNAPSHOT_COPY_GRANT;
 use super::provisioner::redshift_serverless::{
     REDSHIFT_SERVERLESS_NAMESPACE, REDSHIFT_SERVERLESS_SNAPSHOT, REDSHIFT_SERVERLESS_WORKGROUP,
@@ -1510,15 +1514,21 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     // Recycle Bin. The retention rule is created in the owning service
     // (`super::provisioner`), through that service's own `CreateRule`.
     RBIN_RULE,
-    // Amazon Redshift. The snapshot copy grant and the event notification subscription are
-    // created in the owning service (`super::provisioner`), through that service's own
-    // `CreateSnapshotCopyGrant` and `CreateEventSubscription`.
+    // Amazon Redshift. The snapshot copy grant, the event notification subscription, the
+    // snapshot schedule, the usage limit, the scheduled action and the manual cluster snapshot
+    // are created in the owning service (`super::provisioner`), through that service's own
+    // `CreateSnapshotCopyGrant`, `CreateEventSubscription`, `CreateSnapshotSchedule`,
+    // `CreateUsageLimit`, `CreateScheduledAction` and `CreateClusterSnapshot`.
     "AWS::Redshift::Cluster",
     "AWS::Redshift::ClusterParameterGroup",
     "AWS::Redshift::ClusterSecurityGroup",
     "AWS::Redshift::ClusterSubnetGroup",
     REDSHIFT_EVENT_SUBSCRIPTION,
+    REDSHIFT_SCHEDULED_ACTION,
+    REDSHIFT_SNAPSHOT,
     REDSHIFT_SNAPSHOT_COPY_GRANT,
+    REDSHIFT_SNAPSHOT_SCHEDULE,
+    REDSHIFT_USAGE_LIMIT,
     // Amazon Redshift Serverless — a different service from Amazon Redshift above, reached by
     // the `redshift-serverless` signing name. All three types are created in the owning
     // service (`super::provisioner`), through that service's own `CreateNamespace`,

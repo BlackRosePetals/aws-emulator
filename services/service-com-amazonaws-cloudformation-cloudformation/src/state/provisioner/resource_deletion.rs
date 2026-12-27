@@ -446,6 +446,21 @@ impl Provisioner {
             Self::RedshiftEventSubscription => {
                 delete_event_subscription(ctx, region, physical_resource_id).await
             }
+            // A snapshot schedule, a scheduled action and a manual snapshot are each addressed
+            // by the identifier they were created under, which is this resource's physical id;
+            // a usage limit by the id Amazon Redshift minted for it, which is the same thing.
+            Self::RedshiftSnapshotSchedule => {
+                delete_snapshot_schedule(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftUsageLimit => {
+                delete_usage_limit(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftScheduledAction => {
+                delete_redshift_scheduled_action(ctx, region, physical_resource_id).await
+            }
+            Self::RedshiftSnapshot => {
+                Box::pin(delete_cluster_snapshot(ctx, region, physical_resource_id)).await
+            }
             Self::RdsDbSubnetGroup => {
                 delete_db_subnet_group(ctx, region, physical_resource_id, RDS_SDK_SERVICE).await
             }
