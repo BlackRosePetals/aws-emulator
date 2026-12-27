@@ -2956,12 +2956,14 @@ pub const INVALID_CONFIG_ID_PATTERN_MESSAGE: &str =
 /// the wire refusal states it, and [`configuration_id_fault`] is the one reading of it.
 pub const CONFIGURATION_ID_PATTERN: &str = r"^[a-zA-Z0-9\-_.]+$";
 
-/// The code S3 answers a call on a bucket configuration that states NO id it could identify
-/// one by: `InvalidConfigurationId`, under HTTP 400.
+/// The code S3 answers a call on a bucket configuration whose id it could identify none by:
+/// `InvalidConfigurationId`, under HTTP 400.
 ///
-/// Distinct from [`INVALID_CONFIG_ID_CODE`], which reports an id that WAS stated and broke a
-/// rule about its spelling: with no id at all there is no configuration to report a rule
-/// against, so S3 names the id itself as the thing that is not one.
+/// Distinct from [`INVALID_CONFIG_ID_CODE`], which is what a PUT of such a configuration reports
+/// an id that WAS stated and broke a rule about its spelling against: a put states the id a
+/// configuration is RECORDED under, so S3 names the rule that id broke, where a call that
+/// ADDRESSES one by an id outside the rule names no configuration at all and is told the id
+/// itself is not one (`crate::service::configuration_id` is where that reading lives).
 pub const INVALID_CONFIGURATION_ID_CODE: &str = "InvalidConfigurationId";
 
 /// See [`INVALID_CONFIGURATION_ID_CODE`] — the fixed text S3 sends for that condition,

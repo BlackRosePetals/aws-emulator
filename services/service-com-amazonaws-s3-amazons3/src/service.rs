@@ -321,20 +321,28 @@ const ADDRESSABLE_BUCKET_NAME_CHARS: ::std::ops::RangeInclusive<usize> = 3..=255
 
 /// Whether `name` is a name Amazon S3 can ADDRESS a bucket by at all.
 ///
-/// The syntax a bucket name has to have for a request to be ABOUT a bucket: between
-/// [`ADDRESSABLE_BUCKET_NAME_CHARS`] characters, made of "uppercase letters, lowercase
-/// letters, numbers, periods (.), hyphens (-), and underscores (_)", and starting with a
-/// letter or a number — the legacy US East (N. Virginia) naming rules, which are the WIDER
-/// set: a bucket created under them still exists and only a path-style request can address
-/// it, so S3 cannot refuse the name a request addresses it by. A name outside that set names
-/// no bucket in any account, so a request carrying one is refused for the NAME
+/// The syntax a bucket name has to have for a request to be ABOUT a bucket — the two sentences
+/// of the legacy US East (N. Virginia) naming rules that are about the TEXT of a name: between
+/// [`ADDRESSABLE_BUCKET_NAME_CHARS`] characters and made of "uppercase letters, lowercase
+/// letters, numbers, periods (.), hyphens (-), and underscores (_)". Those rules are the WIDER
+/// set: a bucket created under them still exists and only a path-style request can address it,
+/// so S3 cannot refuse the name a request addresses it by. A name outside that set names no
+/// bucket in any account, so a request carrying one is refused for the NAME
 /// ([`wire::UnwrappedXmlRestXml::invalid_bucket_name_violation`]) rather than answered about
 /// a bucket that is merely absent.
 ///
-/// NOT the rules a bucket may be CREATED under today, which are narrower in every direction
-/// — lowercase only, at most 63 characters, no underscore, no reserved prefix or suffix, not
-/// an IP address: `CreateBucket` applies those to the name it is asked to mint, through the
-/// one reading every service in this workspace judges a caller-supplied bucket name by
+/// Every OTHER sentence of the naming rules is about the name a bucket may be CREATED under and
+/// is NOT read here — which character a name may begin and end with, two adjacent periods, a
+/// name formatted as an IP address, the reserved prefixes and suffixes: recorded behaviour
+/// answers a configuration read of such a name about the BUCKET, which is not there, and only a
+/// name outside the two sentences above about the NAME. A name is addressed as a host name only
+/// where it is DNS-compliant, and the path-style form addresses the rest.
+///
+/// The rules a bucket may be CREATED under today are narrower in every direction — lowercase
+/// only, between 3 and 63 characters, no underscore, each label beginning and ending with a
+/// letter or a number, no IP-address form, no reserved prefix or suffix: `CreateBucket` applies
+/// those to the name it is asked to mint, through the one reading every service in this
+/// workspace judges a caller-supplied bucket name by
 /// (`service_common::s3_bucket_name::is_well_formed`). A name no new bucket may carry is
 /// still a name an existing bucket can be addressed by, so a read of it is answered about
 /// the bucket rather than about the name.
@@ -346,10 +354,20 @@ pub fn names_a_bucket(name: &str) -> bool {
     name.bytes().all(|byte| {
         byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-' || byte == b'_'
     }) && ADDRESSABLE_BUCKET_NAME_CHARS.contains(&name.len())
-        && name
-            .bytes()
-            .next()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// Whether `segment` is the namespace THIS EMULATOR addresses its own data planes under rather
+/// than a bucket of this service (`service_common::data_plane_addressing::EMULATOR_PATH_NAMESPACE`,
+/// which is the marker a bucket's website surface is served behind on this emulator's own
+/// endpoint — see [`website_endpoint::website_plane_prefix`]).
+///
+/// The syntax S3 can address a bucket by admits the segment ([`names_a_bucket`]), because a
+/// bucket name may carry an underscore; what it does not admit is this emulator's own reserved
+/// namespace, which no bucket of any account is reached under. It is read where an UNSIGNED
+/// request's claim is decided, which is the one place an address alone says whose request it is:
+/// everything under that namespace belongs to the plane it names.
+fn addresses_this_emulators_own_namespace(segment: &str) -> bool {
+    segment == ::service_common::data_plane_addressing::EMULATOR_PATH_NAMESPACE
 }
 
 /// The bucket a request names in the `{Bucket}` label of `path`, as the request spelled it —
@@ -1058,6 +1076,13 @@ fn element_of(member_path_segment: &str) -> String {
     }
 }
 
+/// The violation PATH of the `Type` a create's `CreateBucketConfiguration$Bucket` states, as the
+/// constraint walk spells a member path: the member names of the containers it travelled
+/// through, each with its first character lower-cased ([`element_of`] recovers the element from
+/// one). It is the SUFFIX of that path, so the input member the value arrived on is matched
+/// separately, the way every other row of [`published_refusal`] matches one.
+const CREATE_BUCKET_CONFIGURATION_BUCKET_TYPE_PATH: &str = "bucket.type";
+
 /// The refusal S3 publishes for the request field `violation` names, or `None` for a field
 /// it publishes none for.
 ///
@@ -1229,6 +1254,28 @@ fn published_refusal(violation: &Violation) -> Option<Refused> {
             crate::state::INVALID_ARGUMENT_CODE,
             crate::state::INVALID_LEGAL_HOLD_STATUS_MESSAGE.to_string(),
         ),
+        // The `Type` a create's `CreateBucketConfiguration$Bucket` states — "the type of bucket
+        // that will be created" (`BucketInfo$Type`, an enum publishing the one value
+        // `Directory`): a value outside that set names no kind of bucket S3 can create, which S3
+        // reports against that member in the fixed sentence it publishes for it rather than as a
+        // document that does not validate — a caller told its XML is malformed re-sends the same
+        // value forever, where this sentence names the element to change. Recorded behaviour, and
+        // the sentence is fixed text with nothing of the request in it.
+        //
+        // Matched on the whole PATH rather than on the input member alone, because the create's
+        // configuration carries a `Type` in each of its two placement containers and this is the
+        // one S3 words this way; the `Location` container's own is judged beside the zone it
+        // names, where what it disagrees with is known (`crate::ops::create_bucket`).
+        "createBucketConfiguration"
+            if violation
+                .path
+                .ends_with(CREATE_BUCKET_CONFIGURATION_BUCKET_TYPE_PATH) =>
+        {
+            (
+                crate::state::INVALID_REQUEST_CODE,
+                "Invalid Bucket Type value for Bucket configuration.".to_string(),
+            )
+        }
         // The CONTINUATION TOKEN a paged listing resumes at, refused for its LENGTH: the one
         // token shape of this model that publishes bounds on one is the DIRECTORY-BUCKET
         // listing's (`smithy_query(query="shape",shape="Token,DirectoryBucketToken")` reports
@@ -1847,6 +1894,70 @@ fn addresses_object(path: &str) -> bool {
         None => false,
     }
 }
+
+/// The suffix an ACCESS POINT's ALIAS ends in: "bucket names must not end with the suffix
+/// `-s3alias`. This suffix is reserved for access point alias names" (Amazon S3 User Guide,
+/// *General purpose bucket naming rules*).
+///
+/// It is the one reserved suffix the API documents as standing IN PLACE OF a bucket name:
+/// "access points - when you use this action with an access point for general purpose buckets,
+/// you must provide the alias of the access point in place of the bucket name"
+/// (`HeadBucketRequest$Bucket`, and the same sentence on every bucket-scoped request of this
+/// model). So S3 reads a name of this form as the ADDRESS of an access point rather than as a
+/// bucket's name, which is what [`crate::ops::head_bucket`] answers such a request about.
+///
+/// Held against the published catalog it belongs to
+/// (`service_common::s3_bucket_name::RESERVED_SUFFIXES`) by
+/// `tests/all/bucket_scoped_refusal_verdicts.rs`, so the two cannot drift.
+pub(crate) const ACCESS_POINT_ALIAS_SUFFIX: &str = "-s3alias";
+
+/// Whether `name` is spelled as an ACCESS POINT's ALIAS ([`ACCESS_POINT_ALIAS_SUFFIX`]).
+///
+/// `pub(crate)`: `HeadBucket` answers a request naming one that reaches no access point about
+/// the address rather than about a bucket, and the access-point addresses this emulator DOES
+/// hold are resolved before any seam asks this ([`addressed_bucket_in`]), so a name reaching
+/// this reached no access point.
+pub(crate) fn names_an_access_point_alias(name: &str) -> bool {
+    name.ends_with(ACCESS_POINT_ALIAS_SUFFIX)
+}
+
+/// Whether `name` is a name the published naming rules RESERVE to another S3 resource kind: an
+/// access point alias, an Object Lambda Access Point alias or a Multi-Region Access Point alias.
+///
+/// Each of those kinds is addressed by a name ending in the suffix reserved to it
+/// (`service_common::s3_bucket_name::RESERVED_SUFFIXES` is the published catalog, which is also
+/// what `CreateBucket` refuses such a name by), so an address carrying one names that kind of
+/// resource and not a general purpose bucket. None of them carries a general purpose bucket's
+/// SUB-RESOURCES, which is what the seam that reads this answers such a request about
+/// ([`subresource_addressing::unserved_subresource_fault`]); the bucket-scoped calls that are
+/// NOT sub-resource calls are answered about the address as before.
+///
+/// The two reserved suffixes this does NOT read are the ones that name a BUCKET this emulator
+/// serves rather than another kind of resource: the DIRECTORY bucket's
+/// ([`crate::state::DIRECTORY_BUCKET_SUFFIX`]), created by this model's own `CreateBucket` and
+/// addressed by its own sub-resources — the session among them — and the TABLE bucket's, whose
+/// warehouse this service serves objects out of
+/// (`tests/all/table_bucket_object_writes.rs`). WHICH sub-resources a directory bucket serves is
+/// the catalog [`directory_bucket`] holds, judged against the bucket this emulator actually
+/// holds.
+pub(crate) fn names_another_resource_kind(name: &str) -> bool {
+    ::service_common::s3_bucket_name::RESERVED_SUFFIXES
+        .iter()
+        .filter(|suffix| !SUFFIXES_OF_A_BUCKET_THIS_SERVICE_SERVES.contains(*suffix))
+        .any(|suffix| name.ends_with(suffix))
+}
+
+/// The reserved suffixes that name a BUCKET this service serves rather than a resource of
+/// another kind — see [`names_another_resource_kind`].
+const SUFFIXES_OF_A_BUCKET_THIS_SERVICE_SERVES: [&str; 2] = [
+    crate::state::DIRECTORY_BUCKET_SUFFIX,
+    TABLE_BUCKET_SUFFIX,
+];
+
+/// The suffix a TABLE bucket's name ends in: "bucket names must not end with the suffix
+/// `--table-s3`" (Amazon S3 User Guide, *General purpose bucket naming rules*), the namespace
+/// reserved to the table buckets this emulator serves a warehouse of.
+const TABLE_BUCKET_SUFFIX: &str = "--table-s3";
 
 /// Whether the `{Key+}` `path` carries below its bucket segment is made ONLY of path
 /// separators (`/`, `//`, …) — a key that is nothing but slashes.
@@ -3638,6 +3749,7 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
                         && first_path_segment(parts.uri.path()).is_some_and(|segment| {
                             let bucket = sigv4::percent_decoded(segment);
                             names_a_bucket(&bucket)
+                                && !addresses_this_emulators_own_namespace(&bucket)
                                 && (self.addresses_a_bucket(&bucket)
                                     || unattributed_claim::selects_a_readable_subresource(
                                         parts.method.as_str(),
@@ -3861,11 +3973,32 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
         // model's routing table, which would otherwise match such a request to whichever route
         // shares its method and bare path. After the conflict above, which is what leaves ONE
         // sub-resource to judge. See [`subresource_addressing`].
+        //
+        // A request that addresses a bucket whose NAME the published rules RESERVE to another
+        // S3 resource kind selects a sub-resource of a bucket at an address that names no
+        // bucket: an access point alias and the two other alias forms name that kind of
+        // resource, and none of them carries a general purpose bucket's sub-resources, so no
+        // method serves any operation on one there
+        // ([`subresource_addressing::unserved_subresource_fault`], and
+        // [`names_another_resource_kind`] carries which names those are). The address is read
+        // in the PATH-STYLE form every route of this service is bound in
+        // ([`Self::path_style_path`]), so a virtual-hosted-style request — whose bucket is the
+        // first label of its host — addresses the same resource a path-style one does.
+        let path_style = self.path_style_path(req);
+        let addressed_subresource_fault = addressed_bucket_name(&path_style)
+            .filter(|name| names_another_resource_kind(name))
+            .and_then(|_| {
+                subresource_addressing::unserved_subresource_fault(
+                    req.method(),
+                    wire::request_query(req.uri()),
+                )
+            });
         if subresource_addressing::addressing_fault(
             req.method(),
             wire::request_query(req.uri()),
         )
         .is_some()
+            || addressed_subresource_fault.is_some()
         {
             if let Some(refusal) = self
                 .door
