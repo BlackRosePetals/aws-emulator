@@ -340,7 +340,7 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
                 HANDLE_NOT_VALID.to_string(),
             ))
             .collect::<Vec<_>>(),
-        "case {case:?}: expected each forged entry in the sentence its own value earns, got \
+        "case {case:?}: expected each forged entry in the one sentence the surface states, got \
          {answered}"
     );
 }

@@ -73,11 +73,11 @@ fn entry(operation: &str, handle: &str) -> Value {
 }
 
 /// The values a drawn batch is composed of: every one of them a value the queue below holds no
-/// record under and never issued a handle for, spanning the two WRITTEN forms this surface tells
-/// apart and the bounds its own member publishes — each published length bound, values carrying each
+/// record under and never issued a handle for, spanning the written forms a caller can send and the
+/// bounds its own member publishes — each published length bound, values carrying each
 /// character no encoded token does (a hyphen, a dot, a space, an underscore), a complete encoded
 /// token, an unterminated group of the same alphabet, a token of the very form a receive mints, and
-/// a value that is ITSELF one of the sentences, so a drawn case covers a value whose own text could
+/// a value that is ITSELF the sentence, so a drawn case covers a value whose own text could
 /// be mistaken for the template.
 fn drawn_value_pool() -> Vec<String> {
     vec![

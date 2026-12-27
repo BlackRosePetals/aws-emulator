@@ -29,12 +29,12 @@
 //! [`crate::public_key_id_form_boundary`]) is the boundary itself, read over ONE value whose
 //! characters never change while the records this account holds of another kind do: the id of a
 //! key group is drawn as a UUID, which claims no namespace of the letter mint a key is issued
-//! from — so what settles the sentence is the RECORD. While this
-//! account really holds that group the value names it and earns the identifier the route cannot
-//! read; once the group is deleted the identical value earns the key that is ABSENT. A value
+//! from — so the value is the KEY STORE's to answer for and earns the key that is ABSENT, while
+//! this account really holds that group and once the group has been deleted alike: what the
+//! records of the other mint hold is no part of what a public key route reads. A value
 //! written as
 //! another kind of the letter mint issues its identifiers earns the identifier the route cannot
-//! read in both states, because its own characters settle it just as surely.
+//! read in both states, because its own characters settle it.
 //!
 //! The rows of the absent half span what the rule generalises over — how a value that could have
 //! been issued as a public key's and names no record can be written: the public key's own
@@ -303,13 +303,11 @@ async fn a_value_naming_no_record_is_the_key_that_is_absent() {
 
 /// RULE, read over values whose characters never change while the records this account holds of
 /// another kind do: WHICH sentence the one not-found code carries is settled by the submitted
-/// VALUE and by the record this account really HOLDS under it. A key group's id is drawn as the
+/// VALUE alone. A key group's id is drawn as the
 /// UUID this service's other mint keys its records by, which claims no namespace of the letter
-/// mint, so while this account HOLDS that group the value names that group and the route reports
-/// the identifier it cannot read; once the group is deleted the identical value names no record of
-/// any kind and is the key reported ABSENT. The identifier AWS PUBLISHES for a managed cache
-/// policy is of that same form and is a record this account holds none of, so it is the absent key
-/// in both states;
+/// mint, so the value is the key store's to answer for and is the key reported ABSENT — while this
+/// account HOLDS that group and once the group has been deleted alike. The identifier AWS PUBLISHES
+/// for a managed cache policy is of that same form and is the absent key too;
 /// a value written exactly as another kind of this service's letter mint issues its
 /// identifiers is the identifier the route cannot read in both states, its own characters settling
 /// it.
@@ -370,7 +368,7 @@ async fn the_sentence_follows_the_value_rather_than_another_mints_record() {
         (
             "the id of a key group of this account",
             crossed.as_str(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
             NO_SUCH_PUBLIC_KEY,
         ),
         (
@@ -411,8 +409,8 @@ async fn the_sentence_follows_the_value_rather_than_another_mints_record() {
     );
 
     // The identical values, now naming no record of any kind: each earns the sentence its own
-    // characters and the records this account holds leave it with — the key group's id among them,
-    // which names nothing once the group is gone and is the key store's to answer for.
+    // characters settle, which is the one it earned while the group stood — what another mint's
+    // records hold was never part of the answer.
     for (case, id, _, expected) in &rows {
         for (operation, answer) in address(&router, id, &held).await {
             assert_refusal(

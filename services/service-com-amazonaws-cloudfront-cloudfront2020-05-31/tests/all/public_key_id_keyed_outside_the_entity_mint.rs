@@ -11,20 +11,17 @@
 //! service-com-amazonaws-cloudfront-cloudfront2020-05-31/smithy-model/\
 //! com-amazonaws-cloudfront-cloudfront2020-05-31.json")`), so ONE code and ONE status cover two
 //! condition and the MESSAGE is what tells them apart. Which sentence that code carries is
-//! settled by the FORM the SUBMITTED VALUE is written in and by the RECORD it names:
+//! settled by the FORM the SUBMITTED VALUE is written in, and by nothing else:
 //! the identifier the route
 //! reports it cannot READ is the answer to a value written exactly as another kind of this service
-//! has an ENTITY identifier ISSUED — that kind's namespace letter over a body of the issued width
-//! — and to a value this account really HOLDS another kind's record under, whichever mint that
-//! kind's identifiers are drawn from, because
-//! an identifier this service issued names exactly one resource and no public key was ever issued
-//! one of those. EVERY other value is resolved against the public key store, where the key the
+//! has an ENTITY identifier ISSUED — that kind's namespace letter over a body of the issued width.
+//! EVERY other value is resolved against the public key store, where the key the
 //! account
 //! holds none under is the key reported ABSENT — a value written in the UUID form the kinds keyed
-//! OUTSIDE that mint have their identifiers issued in while this account holds no record under it
-//! among them, since it claims no namespace of
-//! the entity mint for these routes to read, and the id of a policy AWS PUBLISHES, which is a
-//! record no account holds.
+//! OUTSIDE that mint have their identifiers issued in among them, whether or not this account
+//! holds such a record under it, since it claims no namespace of
+//! the entity mint for these routes to read: these routes resolve a value in the public key
+//! namespace and nowhere else.
 //!
 //! The rows span what the rule generalises over:
 //!
@@ -237,17 +234,17 @@ async fn an_identifier_keyed_outside_the_entity_mint_is_the_key_stores_to_answer
         );
     }
 
-    // (case, the `Id` submitted, the sentence its characters and the record it names earn).
+    // (case, the `Id` submitted, the sentence its characters earn).
     let rows: Vec<(String, String, &str)> = vec![
         (
             "a key group id this account really holds".to_string(),
             group_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "a response headers policy id this account really holds".to_string(),
             headers_policy_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "the id of a cache policy AWS publishes to every account".to_string(),

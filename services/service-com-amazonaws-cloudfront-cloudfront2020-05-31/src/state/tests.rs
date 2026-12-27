@@ -33,9 +33,8 @@ fn id_format_invalid_message_matches_the_constant_form() {
 /// so nothing about its FORM says a key could not have answered to it — WHICH identifier of a form
 /// a key is issued in was ever issued is a property of the store — and a route addressed by a
 /// public key `Id` resolves such a value against the store, reporting the key that is ABSENT. The
-/// one thing the store adds is the RECORD the account holds under it: a value that really names a
-/// record of another kind was issued for that record, so no public key ever was, and the route
-/// reports the identifier it cannot READ.
+/// store adds only whether a PUBLIC KEY answers to the value: these routes resolve it in that one
+/// namespace, so a record of another kind the account happens to hold under it changes nothing.
 ///
 /// The rows span what the rule generalises over — the PROVENANCE of the UUID (one a key group of
 /// this account really holds, the id of a cache policy AWS publishes to every account, which this
@@ -88,7 +87,7 @@ fn a_public_key_route_resolves_a_uuid_against_the_key_store() {
             "a key group id this account really holds, of the mint a public key is not drawn from"
                 .to_string(),
             held_group_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            ABSENT_KEY,
         ),
         (
             "the id of a cache policy AWS publishes".to_string(),
@@ -290,17 +289,15 @@ fn an_id_predicate_admits_only_the_shape_its_mint_renders() {
 /// status cover two conditions and the MESSAGE separates them. This kind is issued its
 /// identifiers under a namespace letter of its OWN over a body of the issued width, so the FORM
 /// the submitted value is written in settles whether a public key could ever have answered to
-/// it: the identifier the route reports it cannot READ is the answer to a value that claims a
-/// namespace this kind does not own — another kind's namespace letter, or this kind's own letter
-/// over a body of any other width, or a value this account really holds a record of another kind
-/// under, whichever mint that kind's identifiers are drawn from. EVERY other value is carried
+/// it, and it settles it ALONE: the identifier the route reports it cannot READ is the answer to
+/// a value that claims a namespace this kind does not own — another kind's namespace letter, or
+/// this kind's own letter over a body of any other width. EVERY other value is carried
 /// through to the store, where the key the account holds none under is the key reported ABSENT: a
 /// value written outside the identifier alphabet, under a letter no kind of this service issues
 /// an identifier under, or drawn as the UUID the kinds keyed OUTSIDE that letter mint carry their
-/// identifier in while this account holds no record under it — which claims no namespace of this
-/// mint for a route to read —
-/// says nothing about which kind could have answered to it, so it is the
-/// store's to answer for. Both sentences are fixed text, so
+/// identifier in — which claims no namespace of this mint for a route to read — whether or not
+/// this account holds a record of such a kind under it, because these routes resolve the value
+/// in the PUBLIC KEY namespace and nowhere else. Both sentences are fixed text, so
 /// neither echoes the submitted value.
 ///
 /// The rows span what the rule generalises over — which kind, if any, the value was written as the
@@ -308,7 +305,8 @@ fn an_id_predicate_admits_only_the_shape_its_mint_renders() {
 /// written out, so the table follows the mint instead of restating it: each kind of the shared
 /// `prefix` + body mint, whose form alone says it was issued for that kind, and a kind keyed
 /// OUTSIDE that mint (by a UUID), both as a record this account really holds and as a value nobody
-/// was issued, since neither is written as an identifier of this mint at all. The
+/// was issued, since neither is written as an identifier of this mint at all — so both are the
+/// store's to answer for. The
 /// hand-written rows span the public key's own namespace letter at the issued width and at widths
 /// either side of it, a letter no kind of this service issues an identifier under at three
 /// widths, and values outside the identifier alphabet altogether.
@@ -360,10 +358,10 @@ fn a_public_key_path_identifier_decides_which_sentence_the_one_code_carries() {
         ),
     ];
     // A kind keyed OUTSIDE the letter mint: a key group's id is a UUID, which claims no namespace
-    // of this mint for a route to read — so the VALUE says nothing about which kind could have
-    // answered to it, and what settles the sentence is the RECORD this account holds under it: a
-    // group it really holds names that group, so no public key was ever issued the value, while
-    // the same form naming no record is the key store's to answer for.
+    // of this mint for a route to read — so a public key route resolves it in its OWN namespace and
+    // reports the key that is absent, whether or not this account holds a group under it. The row
+    // below holds one, so the case says that the record of another kind does not change the
+    // sentence.
     let held_group_id = state.allocate_key_group_id();
     let group_etag = state.next_etag();
     state.key_groups.insert(
@@ -451,7 +449,7 @@ fn a_public_key_path_identifier_decides_which_sentence_the_one_code_carries() {
         (
             "a key group id this account really holds, drawn as a UUID".to_string(),
             held_group_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            ABSENT_KEY,
         ),
         (
             "a UUID of that same form this account holds no record under".to_string(),

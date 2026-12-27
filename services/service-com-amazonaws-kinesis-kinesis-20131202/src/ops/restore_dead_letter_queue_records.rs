@@ -245,8 +245,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     }
                     // The sentences the record surface states an unusable handle in, one place
                     // for the whole surface
-                    // ([`crate::state::record_entry_failure_message`]): a value this queue never
-                    // issued a handle under, and a handle whose
+                    // ([`crate::state::record_entry_failure_message`]): the one fixed sentence a
+                    // value this queue never issued a handle under earns, and a handle whose
                     // record is not a dead-letter record at all — which this call leaves exactly
                     // as it was. The entry reports the handle it carried beside the sentence.
                     failure => {

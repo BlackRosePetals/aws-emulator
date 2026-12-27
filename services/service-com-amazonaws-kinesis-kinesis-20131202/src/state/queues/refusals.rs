@@ -173,20 +173,18 @@ pub fn stream_has_queues_for_mode_change_message(stream_name: &str) -> String {
 }
 
 /// The sentence a BATCH entry of the record surface states for a receipt handle the addressed
-/// queue holds no record under — one the service never minted, one a caller mangled and one
-/// another queue minted, a sibling queue of the same stream included, since a handle is issued
-/// per delivery out of the queue that delivered.
+/// queue holds no record under — one the service never minted, one a caller mangled, one whose
+/// delivery is over and one another queue minted, a sibling queue of the same stream included,
+/// since a handle is issued per delivery out of the queue that delivered.
 ///
 /// RECORDED: ONE sentence for that whole class, on either record path and however the value is
 /// written — a value in the alphabet a receive hands a handle out in, a word that is no such
 /// token, one character and a value at the longest the member admits are all refused in these
-/// same words.
-///
-/// FIXED text, quoting nothing of the request back and carrying no part of this emulator's
-/// state: the sentence states the CLASS of the fault, which a client reads off it and the
-/// `ErrorCode` beside it ([`ENTRY_ERROR_CODE_INVALID_ARGUMENT`]). The `ReceiptHandle` the entry
+/// same words. It carries no variable part at all: not the value the entry held, not the record
+/// path the operation addresses and not what the queue holds. The `ReceiptHandle` the entry
 /// reports beside the message is where a batching client reads WHICH entry was rejected
-/// ([`MAX_RECEIPT_HANDLE_LENGTH`] bounds that value ahead of any handler).
+/// ([`MAX_RECEIPT_HANDLE_LENGTH`] bounds that value ahead of any handler), and the `ErrorCode`
+/// beside it ([`ENTRY_ERROR_CODE_INVALID_ARGUMENT`]) is what a client reads the class off.
 ///
 /// THE one sentence for every batch operation of the surface — the two acknowledgements, the two
 /// visibility updates and the restore — so none of them ever words this fault differently from
@@ -231,6 +229,10 @@ pub fn receipt_handle_of_the_other_path_message(path: QueueRecordPath) -> String
 /// could not act on: the one sentence a handle the addressed queue holds no record under earns
 /// ([`RECEIPT_HANDLE_NOT_VALID_MESSAGE`]), and the other-path sentence for one whose record the
 /// other operation of the pair addresses.
+///
+/// `failure` is how the entry ended, and it is the WHOLE of what the sentence is selected by:
+/// neither the value the entry carried nor the record path the operation addresses reaches the
+/// wording.
 ///
 /// THE one owner of the entry message for all five batch operations — the two acknowledgements,
 /// the two visibility updates and the restore — so no two of them word one entry failure

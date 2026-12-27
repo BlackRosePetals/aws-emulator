@@ -20,8 +20,8 @@
 //! identifier of a form this kind IS issued in was ever issued is a property of the store, and the
 //! key the account holds none
 //! under is the key reported ABSENT — the UUID the kinds keyed OUTSIDE that letter mint carry their
-//! identifier in while this account holds no record under it among them, since it claims no
-//! namespace of this mint for these routes to read.
+//! identifier in among them, whether or not this account holds a record of such a kind under it,
+//! since it claims no namespace of this mint for these routes to read.
 //! Both sentences are
 //! fixed text: neither echoes the submitted value.
 //!
@@ -32,9 +32,9 @@
 //!   read back through its own reader in this test, across the forms this service issues an
 //!   identifier in: a distribution's entity id and a field-level encryption profile's namespaced
 //!   token, each written as its own kind has an identifier issued, and so the identifier the route
-//!   cannot read — beside a key group's UUID, written in no form this kind's own mint issues and
-//!   naming a record this account really holds, which is the identifier the route cannot read for
-//!   that reason instead;
+//!   cannot read — beside a key group's UUID, written in no form of the letter mint at all and so
+//!   carried through to the key store, where it is the key reported ABSENT however this account's
+//!   other mint resolves it;
 //! * values nobody was ever issued, in every form a caller can write: the public key's own
 //!   namespace letter over bodies narrower and wider than the one this test saw minted — neither
 //!   a width a key is issued at — that letter at the issued width, a namespace letter no kind of
@@ -216,7 +216,7 @@ async fn the_form_of_an_unresolved_identifier_decides_the_sentence() {
         (
             "a key group id this account really holds, drawn as a UUID".to_string(),
             group_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "a distribution id this account really holds".to_string(),

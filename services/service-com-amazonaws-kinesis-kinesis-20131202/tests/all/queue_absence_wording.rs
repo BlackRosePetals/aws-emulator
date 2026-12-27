@@ -23,9 +23,9 @@
 //!   quoting no part of the value;
 //! * a batch entry whose receipt handle is not one the queue holds a record under is reported
 //!   inside a 200 under `Failed`, with the `ErrorCode` of the four its own member documents that
-//!   is about the value the entry carried (`InvalidArgumentException`) and the sentence that
-//!   surface words the fault with — selected by how the value is WRITTEN and by which record path
-//!   the operation addresses, the same way for every batch of the surface, with the handle the
+//!   is about the value the entry carried (`InvalidArgumentException`) and the ONE fixed sentence
+//!   that surface words the fault with — the same for every batch of the surface, whatever the
+//!   value is written as and whichever record path the operation addresses, with the handle the
 //!   entry carried reported beside the message in its own member.
 //!
 //! The rows differ along what the rules generalise over: which operation the request reached
@@ -495,7 +495,7 @@ async fn a_malformed_queue_arn_is_refused_on_its_form() {
 ///
 /// One batch therefore carries several spellings of each form beside each other, so no slot's report
 /// can turn on the spelling it carried, on the form a SIBLING slot carried, or on where in the batch
-/// it sat: each slot is reported for its own value ([`unissued_handle_message`]).
+/// it sat: each slot is reported for its own value ([`UNISSUED_HANDLE_MESSAGE`]).
 fn unissued_slot_handle(position: usize) -> String {
     match position % 6 {
         0 => format!("unissued-handle-{position:02}"),
@@ -585,11 +585,10 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
 /// every batch operation of the surface, every way a handle names no record, and every way a
 /// handle can be written.
 ///
-/// WHICH sentence depends on the operation family: the two acknowledgements word the whole class in
-/// one fixed sentence, while the visibility updates and the restore quote a value written as one of
-/// the opaque tokens a receive hands a handle out as and state the fixed sentence of the record path
-/// they address for any other value. Which of several handles was rejected is read off the
-/// `ReceiptHandle` the entry reports beside it either way.
+/// That sentence is ONE fixed sentence for the whole surface: neither the operation family, nor the
+/// record path it addresses, nor the form of the value changes it, and the value is never quoted
+/// back. Which of several handles was rejected is read off the `ReceiptHandle` the entry reports
+/// beside it.
 #[tokio::test]
 async fn a_receipt_handle_the_queue_never_issued_fails_its_entry_rather_than_the_request() {
     let emulator = Emulator::new();
