@@ -71,6 +71,7 @@ const RESULT_ELEMENT: &[(&str, &str)] = &[
         "DescribeNetworkingFlexCostAllocationPolicies",
         "flexCostAllocationPolicies",
     ),
+    ("GetManagedPrefixListEntries", "entrySet"),
 ];
 
 /// The result element `operation` carries its page in.
@@ -92,8 +93,37 @@ async fn page_of(
     operation: &str,
     max_results: i64,
 ) -> (u16, String) {
-    let params = vec![("MaxResults".to_string(), max_results.to_string())];
+    let mut params = extra_params(router, operation).await;
+    params.push(("MaxResults".to_string(), max_results.to_string()));
     call(router, REGION, operation, &params).await
+}
+
+/// The fields a read needs BESIDE its page size to get as far as the page size it was asked for,
+/// each created in the account the call is answered for.
+///
+/// A read that resolves a resource is refused for the resource before its page size is looked at,
+/// so the page-size rule is only observable for such a read once the request names one the account
+/// holds. Every other read here carries nothing but its page size.
+async fn extra_params(router: &MultiServiceRouter, operation: &str) -> Vec<(String, String)> {
+    if operation != "GetManagedPrefixListEntries" {
+        return Vec::new();
+    }
+    let params = vec![
+        (
+            "PrefixListName".to_string(),
+            "served-page-sizes".to_string(),
+        ),
+        ("AddressFamily".to_string(), "IPv4".to_string()),
+        ("MaxEntries".to_string(), "5".to_string()),
+    ];
+    let (status, body) = call(router, REGION, "CreateManagedPrefixList", &params).await;
+    assert_eq!(
+        status, 200,
+        "the fixture prefix list must be created, got {status} with body {body}"
+    );
+    let prefix_list_id = element(&body, "prefixListId")
+        .unwrap_or_else(|| panic!("the create must report a prefixListId: {body}"));
+    vec![("PrefixListId".to_string(), prefix_list_id)]
 }
 
 #[tokio::test]
