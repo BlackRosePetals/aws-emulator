@@ -36,6 +36,12 @@ mod change_sets;
 
 pub use change_sets::*;
 
+/// The items a change set carries: the entity one operation names, and the rules
+/// every item of a write has to satisfy.
+mod change_set_operations;
+
+pub use change_set_operations::*;
+
 /// The task resource: the asynchronous import an agent context runs, the change sets
 /// it creates, and the derivations every read of one projects.
 mod tasks;
