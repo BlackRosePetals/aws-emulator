@@ -2792,8 +2792,9 @@ const READ_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
         &["ConfigurationProfileId", "KmsKeyArn"],
     ),
     // `AWS::AppConfig::Deployment`: the number AWS AppConfig ALLOCATES for one rollout, which
-    // `StartDeployment` answers and no caller supplies.
-    ("AWS::AppConfig::Deployment", &["DeploymentNumber"]),
+    // `StartDeployment` answers and no caller supplies, and the lifecycle `State` that service
+    // reports the rollout in, which it computes as the rollout progresses.
+    ("AWS::AppConfig::Deployment", &["DeploymentNumber", "State"]),
     // `AWS::AppConfig::DeploymentStrategy`: the id AWS AppConfig mints for a rollout schedule,
     // which `CreateDeploymentStrategy` answers and every `DeploymentStrategyId` takes back.
     ("AWS::AppConfig::DeploymentStrategy", &["Id"]),
