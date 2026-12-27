@@ -71,6 +71,8 @@ const RESULT_ELEMENT: &[(&str, &str)] = &[
         "DescribeNetworkingFlexCostAllocationPolicies",
         "flexCostAllocationPolicies",
     ),
+    ("DescribeDeclarativePoliciesReports", "reportSet"),
+    ("GetImageFindings", "imageFindingSet"),
     ("GetManagedPrefixListEntries", "entrySet"),
 ];
 
@@ -105,6 +107,20 @@ async fn page_of(
 /// so the page-size rule is only observable for such a read once the request names one the account
 /// holds. Every other read here carries nothing but its page size.
 async fn extra_params(router: &MultiServiceRouter, operation: &str) -> Vec<(String, String)> {
+    // The report of an AMI's Inspector findings resolves the AMI first, so it is given one the
+    // account can see — read off the catalogue rather than written here.
+    if operation == "GetImageFindings" {
+        let (status, body) = call(router, REGION, "DescribeImages", &[]).await;
+        assert_eq!(
+            status, 200,
+            "the account's images must be readable, got {status} with body {body}"
+        );
+        let image_id = elements(&body, "imageId")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("the account must hold an AMI: {body}"));
+        return vec![("ImageId".to_string(), image_id)];
+    }
     if operation != "GetManagedPrefixListEntries" {
         return Vec::new();
     }

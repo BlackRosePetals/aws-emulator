@@ -192,6 +192,28 @@ pub const PAGE_SIZES_SERVED_OUTSIDE_THE_MODELLED_RANGE: &[ServedPageSize] = &[
         published: 1000,
         served_to: None,
     },
+    // `DeclarativePoliciesMaxResults` publishes 1..1000
+    // (`smithy_query(query="operation",operation="DescribeDeclarativePoliciesReports")`); a page
+    // above 1000 is served. Its FLOOR is enforced, and the only sentence recorded for this read
+    // is the one it answers BELOW that floor, naming the parameter, the value and the smallest
+    // page it serves (`crate::state::RECORDED_PAGE_SIZE_WORDINGS`).
+    ServedPageSize {
+        operation: "DescribeDeclarativePoliciesReports",
+        bound: PageSizeBound::Largest,
+        published: 1000,
+        served_to: None,
+    },
+    // `GetImageFindingsMaxResults` publishes 1..1000
+    // (`smithy_query(query="operation",operation="GetImageFindings")`); a page above 1000 is
+    // served. Its FLOOR is enforced, and the only sentence recorded for this read is the one it
+    // answers BELOW that floor, which states the smallest page it serves and names no ceiling
+    // (`crate::state::RECORDED_PAGE_SIZE_WORDINGS`).
+    ServedPageSize {
+        operation: "GetImageFindings",
+        bound: PageSizeBound::Largest,
+        published: 1000,
+        served_to: None,
+    },
     // `PrefixListMaxResults` publishes 1..100
     // (`smithy_query(query="operation",operation="GetManagedPrefixListEntries")`) while this
     // read's own refusal states the limit the service behind it holds a page size to

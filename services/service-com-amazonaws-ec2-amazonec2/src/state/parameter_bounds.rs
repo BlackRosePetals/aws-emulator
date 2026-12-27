@@ -619,6 +619,25 @@ pub enum PageSizeWording {
     /// largest page the surface serves, and nothing of the request at all. Recorded for the
     /// CEILING alone ([`PageSizeWording::recorded_above_largest_only`]).
     ParameterNotMoreThanBound,
+    /// `Invalid value '<value>' for parameter <parameter>. <parameter> must be between
+    /// <minimum> and <maximum>.` — the sentence that quotes the value the request sent and then
+    /// states the whole window of page sizes the read serves, naming the member twice. It states
+    /// BOTH bounds, so it is the surface's answer whichever end the value fell outside.
+    InvalidValueWithinRange {
+        /// How this surface spells the member.
+        parameter: &'static str,
+        /// The `(minimum, maximum)` of the member's own `@range`, which the sentence states in
+        /// full where the constraint walk reports only the bound that was missed.
+        published: (i32, i32),
+    },
+    /// `The value of <parameter> exceeds the maximum of <bound>.` — the sentence that names the
+    /// member and the largest page the read serves, and states the relation rather than the
+    /// value the request sent. Recorded for the CEILING alone
+    /// ([`PageSizeWording::recorded_above_largest_only`]).
+    ValueExceedsMaximum {
+        /// How this surface spells the member.
+        parameter: &'static str,
+    },
     /// `Value (<value>) for parameter <parameter> is invalid. Value must be between [<minimum>,
     /// <maximum>].` — the sentence that states the value in UNSPACED parentheses and then the
     /// whole legal interval, whichever end the value fell outside.
@@ -716,7 +735,10 @@ impl PageSizeWording {
     /// ([`DEFAULT_PAGE_SIZE_WORDING`]) rather than a floor sentence this service has not
     /// recorded.
     fn recorded_above_largest_only(self) -> bool {
-        matches!(self, Self::ParameterNotMoreThanBound)
+        matches!(
+            self,
+            Self::ParameterNotMoreThanBound | Self::ValueExceedsMaximum { .. }
+        )
     }
 
     /// This surface's sentence for `value`, refused against `bound` — the bound the constraint
@@ -806,6 +828,16 @@ impl PageSizeWording {
             ),
             Self::ParameterNotMoreThanBound => {
                 format!("MaxResults may not be more than {bound}.")
+            }
+            Self::InvalidValueWithinRange {
+                parameter,
+                published: (minimum, maximum),
+            } => format!(
+                "Invalid value '{value}' for parameter {parameter}. {parameter} must be between \
+                 {minimum} and {maximum}."
+            ),
+            Self::ValueExceedsMaximum { parameter } => {
+                format!("The value of {parameter} exceeds the maximum of {bound}.")
             }
             Self::ValueWithinStatedInterval {
                 parameter,
@@ -1132,6 +1164,33 @@ pub const RECORDED_PAGE_SIZE_WORDINGS: &[RecordedPageSizeRefusal] = &[
         above_largest_code: INVALID_MAX_RESULTS,
         wording: PageSizeWording::AgainstValidBound {
             parameter: "MaxResults",
+        },
+    },
+    // The application-status check ASSOCIATION read quotes the value and states the whole window
+    // of page sizes it serves, under the code EC2 answers for a parameter value it cannot use
+    // (`smithy_query(query="operation",operation="DescribeApplicationStatusCheckAssociations")`
+    // reports `DescribeApplicationStatusCheckAssociationsMaxResults`, `@range` 5..1000, so the
+    // bounds the sentence states are its own). The sentence names both bounds, so it is this
+    // surface's answer on either one.
+    RecordedPageSizeRefusal {
+        input_shape: "DescribeApplicationStatusCheckAssociationsRequest",
+        below_smallest_code: INVALID_PARAMETER_VALUE,
+        above_largest_code: INVALID_PARAMETER_VALUE,
+        wording: PageSizeWording::InvalidValueWithinRange {
+            parameter: "MaxResults",
+            published: APPLICATION_STATUS_CHECK_ASSOCIATIONS_PAGE_SIZE_RANGE,
+        },
+    },
+    // The aggregated application-status read states the member in the lowerCamel the wire spells
+    // it and the largest page it serves, under the parameter-value code
+    // (`smithy_query(query="operation",operation="DescribeApplicationStatus")` reports
+    // `DescribeApplicationStatusMaxResults`, `@range` 1..100, so the bound it states is its own).
+    RecordedPageSizeRefusal {
+        input_shape: "DescribeApplicationStatusRequest",
+        below_smallest_code: INVALID_MAX_RESULTS,
+        above_largest_code: INVALID_PARAMETER_VALUE,
+        wording: PageSizeWording::ValueExceedsMaximum {
+            parameter: DEFAULT_PAGE_SIZE_WORDING.0,
         },
     },
     // The Capacity Manager data-export read states the member and nothing else, under the code
@@ -1507,6 +1566,16 @@ pub const STORE_IMAGE_TASK_PAGE_SIZE_PARAMETER: &str = "max-results";
 /// (`smithy_query(query="operation",operation="DescribeStoreImageTasks")`), which its own refusal
 /// states in full. Named beside the wording that states it, for the same reason.
 pub const STORE_IMAGE_TASK_PAGE_SIZE_RANGE: (i32, i32) = (1, 200);
+
+/// The `(minimum, maximum)` page size the read of an application status check's ASSOCIATIONS
+/// publishes: the `@range` of `DescribeApplicationStatusCheckAssociationsMaxResults`, the shape
+/// its `MaxResults` targets
+/// (`smithy_query(query="operation",operation="DescribeApplicationStatusCheckAssociations")`).
+///
+/// Named beside the wording that STATES it, because that sentence carries the whole interval
+/// while the constraint walk reports only the bound a value missed — so the bound enforced and
+/// the bounds stated cannot drift apart.
+pub const APPLICATION_STATUS_CHECK_ASSOCIATIONS_PAGE_SIZE_RANGE: (i32, i32) = (5, 1000);
 
 /// The `(minimum, maximum)` page size the read of a VPC's block-public-access EXCLUSIONS
 /// publishes: the `@range` of `DescribeVpcBlockPublicAccessExclusionsMaxResults`, the shape its
