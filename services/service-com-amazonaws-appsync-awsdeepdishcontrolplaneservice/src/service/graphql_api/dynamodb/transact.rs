@@ -19,12 +19,13 @@
 //!
 //! A transaction DynamoDB cancelled is reported as that service's own
 //! `TransactionCanceledException`, whose sentence lists one reason code per entry in the same
-//! order; the reasons themselves are carried on to the resolver's response half beside the
-//! keys, each as the SAME three members — the code, the sentence and the item that caused it,
-//! which holds nothing where the called service answered no item ([`reasons`]). An action
-//! stating a condition asks for that item by default, which is what lets a response half report
-//! the row that already stood where a write was refused; a read is weighed against no item at
-//! all, so its reasons hold nothing there.
+//! order; the reasons themselves are carried on to the resolver's response half beside the keys
+//! ([`reasons`]). EVERY reason states the code the entry was cancelled under and the sentence
+//! stating it. A reason of a WRITE transaction carries the item member beside those two — the row
+//! the entry's condition was weighed against, holding nothing where the called service answered
+//! none — because an action stating a condition asks for that row by default, which is what lets
+//! a response half report what already stood where a write was refused. A READ transaction never
+//! answers item attributes with a cancellation, so a reason of one carries NO item member at all.
 //!
 //! Nothing is read or written here: this module turns one request object into one call and one
 //! answer into one result.
@@ -162,11 +163,11 @@ pub(super) fn write_result(requested: &Json) -> Json {
 /// and read nothing.
 ///
 /// The reasons are the called service's own `CancellationReasons`, read in the order it
-/// answered them: the `Code` an entry was cancelled under, the sentence stating it, and the item
-/// that caused it — unmarshalled, as every other value a resolver is handed is, and holding
-/// nothing where the called service answered no item ([`reasons`]).
+/// answered them: the `Code` an entry was cancelled under, the sentence stating it, and — for a
+/// WRITE transaction alone — the item that caused it, unmarshalled as every other value a
+/// resolver is handed is ([`reasons`]).
 pub(super) fn cancelled(call: Call, document: &Json) -> Option<Json> {
-    let reasons = reasons(document)?;
+    let reasons = reasons(call, document)?;
     let mut result = JsonMap::new();
     let addressed = if call == Call::TransactGetItems {
         ITEMS_MEMBER
@@ -181,26 +182,29 @@ pub(super) fn cancelled(call: Call, document: &Json) -> Option<Json> {
 /// The reasons the called service answered, or `None` for a refusal that named none — which is
 /// every refusal that is not a cancellation.
 ///
-/// EVERY entry of the transaction has a reason, and EVERY reason carries the same three members,
-/// whatever the called service answered a value for:
+/// EVERY entry of the transaction has a reason, and every reason of one KIND of transaction
+/// carries the same members, whatever the called service answered a value for:
 ///
 /// * `type` — the `Code` the entry was cancelled under;
 /// * `message` — the sentence stating it;
-/// * `item` — the item the entry's condition was weighed against, where the called service
-///   answered one ("use `ReturnValuesOnConditionCheckFailure` to get the item attributes if the
-///   condition fails"), and NOTHING where it answered none: an entry nothing was wrong with, one
-///   whose action asked for no returned item, and every entry of a READ, which is weighed against
-///   no item in the first place. The member is there either way, so a response half reading
-///   `item` to tell "the condition failed and here is the row" from "the condition failed and the
-///   row was withheld" is handed an explicit nothing rather than an unresolved member, and a half
-///   that carries the reasons on keeps the one shape every reason has.
+/// * `item` — the item the entry's condition was weighed against, carried by the reasons of a
+///   WRITE transaction alone. It holds the row where the called service answered one ("use
+///   `ReturnValuesOnConditionCheckFailure` to get the item attributes if the condition fails")
+///   and NOTHING where it answered none — an entry nothing was wrong with, and one whose action
+///   asked for no returned item — so a response half reading `item` to tell "the condition failed
+///   and here is the row" from "the condition failed and the row was withheld" is handed an
+///   explicit nothing rather than an unresolved member. A READ transaction returns no item
+///   attributes with a cancellation at all, so a reason of one leaves the member out rather than
+///   stating an item payload that call has no notion of.
 ///
 /// An entry nothing was wrong with is answered no sentence of its own and the code that says
 /// exactly that — "if no error occurred for the associated item an error with a Null code and
 /// Null message will be present" — so BOTH of its first two members state that code
 /// ([`NO_CANCELLATION_REASON`]): a slot stating nothing at all could not be told from one no
 /// reason was reported for.
-fn reasons(document: &Json) -> Option<Json> {
+fn reasons(call: Call, document: &Json) -> Option<Json> {
+    // Only a WRITE transaction's reasons have a per-entry item payload to report.
+    let carries_the_item = call != Call::TransactGetItems;
     let answered = document
         .get(CANCELLATION_REASONS_OUTPUT)
         .and_then(Json::as_array)?;
@@ -223,13 +227,15 @@ fn reasons(document: &Json) -> Option<Json> {
                 CANCELLATION_MESSAGE_MEMBER.to_string(),
                 stated(CANCELLATION_MESSAGE_OUTPUT),
             );
-            carried.insert(
-                CANCELLATION_ITEM_MEMBER.to_string(),
-                reason
-                    .get(ITEM_OUTPUT)
-                    .filter(|held| !held.is_null())
-                    .map_or(Json::Null, plain_value),
-            );
+            if carries_the_item {
+                carried.insert(
+                    CANCELLATION_ITEM_MEMBER.to_string(),
+                    reason
+                        .get(ITEM_OUTPUT)
+                        .filter(|held| !held.is_null())
+                        .map_or(Json::Null, plain_value),
+                );
+            }
             Json::Object(carried)
         })
         .collect();
@@ -744,8 +750,9 @@ mod tests {
             cancelled(Call::TransactWriteItems, &json!({"message": "no"})).is_none(),
             "case \"a refusal that named no reason\": expected nothing carried"
         );
-        // A cancelled READ carries the same reasons and no items at all: no entry of a read is
-        // weighed against an item, so every reason of one holds nothing in that member.
+        // A cancelled READ carries the same reasons and no item member at all: no entry of a
+        // read is weighed against an item, and such a call never answers item attributes with a
+        // cancellation, so every reason of one is its code and its sentence alone.
         let read = cancelled(
             Call::TransactGetItems,
             &json!({
@@ -765,11 +772,10 @@ mod tests {
             json!({
                 "items": Json::Null,
                 "cancellationReasons": [
-                    {"type": "None", "message": "None", "item": Json::Null},
+                    {"type": "None", "message": "None"},
                     {
                         "type": "ValidationError",
                         "message": "The provided key element does not match the schema",
-                        "item": Json::Null,
                     },
                 ],
             }),
@@ -777,22 +783,23 @@ mod tests {
         );
     }
 
-    /// RULE: EVERY reason of a cancelled transaction is carried on as the SAME three members —
-    /// `type`, `message` and `item` — so a reason the called service answered no item for holds
-    /// an explicit nothing there rather than leaving the member out: that is every reason of a
-    /// transactional READ, whose entries are weighed against no item in the first place, every
-    /// reason of a write whose action asked for none ("use
-    /// `ReturnValuesOnConditionCheckFailure` to get the item attributes if the condition fails"),
-    /// and every entry nothing was wrong with — which states the "no reason" code for both of its
-    /// other members, "if no error occurred for the associated item an error with a Null code and
-    /// Null message will be present".
+    /// RULE: every reason of a cancelled transaction states the code the entry was cancelled
+    /// under and the sentence stating it, and carries the per-entry `item` payload for the kind of
+    /// transaction that HAS one — a WRITE, whose action asks for the row its condition was weighed
+    /// against ("use `ReturnValuesOnConditionCheckFailure` to get the item attributes if the
+    /// condition fails"), where the member is present and holds an explicit nothing when the
+    /// called service answered no row. A READ answers no item attributes with a cancellation, so
+    /// its reasons carry the code and the sentence alone and no `item` member at all. An entry
+    /// nothing was wrong with states the "no reason" code for both of its stated members, "if no
+    /// error occurred for the associated item an error with a Null code and Null message will be
+    /// present".
     ///
     /// The rows span what the rule generalises over: the code an entry was cancelled under,
     /// whether the answered reason carried an item at all, the item's own shape (a row, a row of
     /// nested values, an empty one, an explicit nothing), whether the service stated a sentence of
     /// its own, and both kinds of transaction.
     #[test]
-    fn every_cancellation_reason_carries_the_same_three_members() {
+    fn a_cancellation_reason_carries_the_members_its_transaction_kind_has() {
         let rows: &[(&str, Call, Json, Json)] = &[
             (
                 "an entry nothing was wrong with",
@@ -875,7 +882,6 @@ mod tests {
                 json!({
                     "type": "ValidationError",
                     "message": "The provided key element does not match the schema",
-                    "item": Json::Null,
                 }),
             ),
             (
@@ -888,7 +894,21 @@ mod tests {
                 json!({
                     "type": "ThrottlingError",
                     "message": "Throughput exceeds the current capacity of your table or index.",
-                    "item": Json::Null,
+                }),
+            ),
+            (
+                // A row the called service answered an item for on a READ: there is no item
+                // member on a read's reason, so nothing of it is carried on.
+                "an entry of a read answered an item all the same",
+                Call::TransactGetItems,
+                json!({
+                    "Code": "ValidationError",
+                    "Message": "The provided key element does not match the schema",
+                    "Item": {"pk": {"S": "doc-d"}},
+                }),
+                json!({
+                    "type": "ValidationError",
+                    "message": "The provided key element does not match the schema",
                 }),
             ),
         ];
@@ -919,16 +939,36 @@ mod tests {
                 "case {case:?}: expected {expected}, got {}",
                 reported[1]
             );
-            // And the entry nothing was wrong with states that code for both of its first two
-            // members and holds nothing in its item.
+            // And the entry nothing was wrong with states that code for both of its stated
+            // members, beside the item member its own kind of transaction carries.
+            let passing = if *call == Call::TransactGetItems {
+                json!({"type": "None", "message": "None"})
+            } else {
+                json!({"type": "None", "message": "None", "item": Json::Null})
+            };
             assert_eq!(
-                reported[0],
-                json!({"type": "None", "message": "None", "item": Json::Null}),
-                "case {case:?}: expected the passing entry to carry the same three members, got {}",
+                reported[0], passing,
+                "case {case:?}: expected the passing entry to carry {passing}, got {}",
                 reported[0]
             );
-            // Every reason, whatever was answered for it, carries the SAME three members: a
-            // response half reading one never meets a member that is not there.
+            // Every reason of one transaction carries the same members, whatever was answered for
+            // it: a response half reading one of a write never meets a member that is not there,
+            // and one reading a read's reasons is never handed a payload that call has no notion
+            // of.
+            let expected_members: ::std::collections::BTreeSet<&str> =
+                if *call == Call::TransactGetItems {
+                    [CANCELLATION_TYPE_MEMBER, CANCELLATION_MESSAGE_MEMBER]
+                        .into_iter()
+                        .collect()
+                } else {
+                    [
+                        CANCELLATION_TYPE_MEMBER,
+                        CANCELLATION_MESSAGE_MEMBER,
+                        CANCELLATION_ITEM_MEMBER,
+                    ]
+                    .into_iter()
+                    .collect()
+                };
             for (at, reason) in reported.iter().enumerate() {
                 let members: ::std::collections::BTreeSet<&str> = reason
                     .as_object()
@@ -936,17 +976,10 @@ mod tests {
                     .keys()
                     .map(String::as_str)
                     .collect();
-                let expected_members: ::std::collections::BTreeSet<&str> = [
-                    CANCELLATION_TYPE_MEMBER,
-                    CANCELLATION_MESSAGE_MEMBER,
-                    CANCELLATION_ITEM_MEMBER,
-                ]
-                .into_iter()
-                .collect();
                 assert_eq!(
                     members, expected_members,
-                    "case {case:?}: expected reason {at} to carry exactly the three members, got \
-                     {reason}"
+                    "case {case:?}: expected reason {at} to carry exactly {expected_members:?}, \
+                     got {reason}"
                 );
             }
         }
