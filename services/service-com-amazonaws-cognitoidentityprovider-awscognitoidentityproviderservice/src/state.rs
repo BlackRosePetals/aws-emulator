@@ -113,6 +113,10 @@ mod session_tracking;
 /// sign-in lineages of the tokens this service still holds for that user, and the
 /// browser sessions its hosted sign-ins established.
 mod user_sessions;
+/// What the request behind a session's most recent activity was made from: the
+/// device it names, the address it came from and the place that address resolves
+/// to, which a session listing reports beside the session's own ids.
+mod session_activity;
 /// Answering the `NEW_PASSWORD_REQUIRED` challenge: the password a user chooses
 /// for it and the attributes it asked for, checked and stored in one place for
 /// both of the operations that carry such a response.
@@ -244,6 +248,7 @@ pub use ses_sender_gate::*;
 pub use sessions::*;
 pub use session_tracking::*;
 pub use user_sessions::*;
+pub use session_activity::*;
 pub use software_tokens::*;
 pub use token_exchange::*;
 pub use token_validity::*;
@@ -278,7 +283,7 @@ use crate::ops::types::{
     RefreshTokenRotationType,
     ResourceServerScopeType, ResourceServerType, RiskConfigurationType,
     RiskExceptionConfigurationType, RoutingType,
-    SchemaAttributeType, SessionDescriptionType,
+    SchemaAttributeType, SessionDescriptionType, SessionLocationType,
     SignInPolicyType, SmsConfigurationType, SmsMfaConfigType,
     SoftwareTokenMfaConfigType, StringAttributeConstraintsType,
     TermsDescriptionType, TermsType, TokenValidityUnitsType, UserAttributeUpdateSettingsType,
@@ -2952,6 +2957,14 @@ pub struct TokenRecord {
     /// replaced token is answered as the reuse it is
     /// ([`ComAmazonawsCognitoidentityproviderAwscognitoidentityproviderserviceState::rotate_out_refresh_token`]).
     pub rotated_out_at: Option<SystemTime>,
+    /// What the request that minted this token was made from ([`SessionActivity`]): the
+    /// device it names and the address it came from. The token session this token belongs
+    /// to reports the activity of its LATEST generation, so a sign-in, a refresh and a
+    /// rotation each overwrite what the session is reported as last active from, which is
+    /// what `SessionDescriptionType`'s device, address and location members carry. A token
+    /// issued to an app client belongs to no session and observed nothing
+    /// ([`SessionActivity::unobserved`]).
+    pub activity: SessionActivity,
 }
 
 impl TokenRecord {
