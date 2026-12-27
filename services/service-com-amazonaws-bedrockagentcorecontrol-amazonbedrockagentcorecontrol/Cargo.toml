@@ -136,6 +136,13 @@ yaml-rust2 = { version = "0.10", default-features = false }
 # Only its `state` accessors are used.
 service-com-amazonaws-ec2-amazonec2 = { workspace = true }
 
+# Amazon S3 Files, whose store OWNS the file systems and the mount targets a sandbox's
+# `s3FilesConfiguration` names: whether the file system an access point belongs to has a
+# mount target at all — the prerequisite for mounting it — is that service's fact, read
+# in process out of its own store (src/state/sandbox_s3_files_mounts.rs). Only its
+# `state` accessors are used.
+service-com-amazonaws-s3files-s3files = { workspace = true }
+
 [build-dependencies]
 emulator-core-build-support = { workspace = true }
 # Writes that compressed copy of the model out of the shipped file.

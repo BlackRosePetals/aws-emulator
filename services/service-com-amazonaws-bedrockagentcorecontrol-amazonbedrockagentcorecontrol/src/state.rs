@@ -1359,6 +1359,11 @@ pub mod gateway_rules;
 /// handler names `crate::state::…` for it exactly as it does for the rule record it is
 /// about.
 pub mod gateway_rule_fallbacks;
+/// Which of a gateway's targets a rule's route may carry a model or a fallback for:
+/// the inference targets alone, as both members' own documentation states.
+/// Re-exported, so a handler names `crate::state::…` for it exactly as it does for the
+/// rule record it is about.
+pub mod gateway_rule_inference_routes;
 /// The evaluation dataset: the record a create persists, the examples its
 /// source yields into the DRAFT working copy, the versions published from it,
 /// the schema check its examples pass, and the ARN and statuses it carries.
@@ -1593,6 +1598,11 @@ mod harnesses;
 /// handler names `crate::state::…` for it exactly as it does for the records
 /// themselves.
 pub mod sandbox_filesystems;
+/// Whether the Amazon S3 Files file system a sandbox is asked to mount HAS a mount
+/// target, resolved out of that service's own store on the shared engine. Re-exported,
+/// so a handler names `crate::state::…` for it exactly as it does for the count rule
+/// beside it.
+pub mod sandbox_s3_files_mounts;
 /// The tags a resource of this service carries: where the tag plane reads and
 /// writes them — the `tags` map on the resource's own record — and the
 /// resolution of the ARN a tag request addresses a resource by. Re-exported, so
@@ -1705,6 +1715,7 @@ pub use dataset_downloads::*;
 pub use gateway_rate_limits::*;
 pub use gateway_rules::*;
 pub use gateway_rule_fallbacks::*;
+pub use gateway_rule_inference_routes::*;
 pub use gateway_target_credentials::*;
 pub use gateway_target_synchronization::*;
 pub use gateway_target_tool_discovery::*;
@@ -1728,6 +1739,7 @@ pub use resource_policies::*;
 pub use runtime_logs::*;
 pub use tags::*;
 pub use sandbox_filesystems::*;
+pub use sandbox_s3_files_mounts::*;
 pub use token_vaults::*;
 
 /// `arn:aws:bedrock-agentcore:{region}:{account}:harness/{harnessId}` —
