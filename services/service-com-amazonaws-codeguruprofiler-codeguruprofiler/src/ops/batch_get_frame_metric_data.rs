@@ -950,3 +950,202 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The step walk this module owns ([`time_steps`]), over a SET of periods rather than
+    //! one recorded case: a series holds every aggregation window the requested period
+    //! TOUCHES, the window that OPENS on the period's end instant included, so a period
+    //! whose bounds are aligned to the reported resolution holds its length over the
+    //! resolution AND ONE MORE and its last instant is the requested end. The same rule is
+    //! pinned on the wire, through real requests, in `tests/all/frame_metric_series_grid.rs`.
+
+    use super::*;
+
+    /// 2020-06-01T00:00:00Z. A whole number of days past the epoch, so an aggregation
+    /// window aligned to UTC opens here at every resolution this service reports at.
+    const DAY_START: i64 = 1_590_969_600;
+
+    /// The lengths of the three values the model's `AggregationPeriod` declares, in whole
+    /// seconds — `PT5M`, `PT1H` and `P1D`, read from this service's one table of them
+    /// ([`crate::state::AGGREGATION_PERIODS`]).
+    const FIVE_MINUTES: i64 = 5 * 60;
+    const ONE_HOUR: i64 = 60 * 60;
+    const ONE_DAY: i64 = 24 * 60 * 60;
+
+    /// One row of the step-walk table: a period, and the resolution its series is reported
+    /// at.
+    struct StepCase {
+        label: &'static str,
+        /// The period's start, as epoch seconds.
+        start: i64,
+        /// The period's end, as epoch seconds.
+        end: i64,
+        /// The reported resolution's length in seconds.
+        resolution: i64,
+    }
+
+    /// The step-walk table. Rows differ along what the rule generalises over: the
+    /// resolution (each of the three the model declares), where the period's bounds sit
+    /// relative to the aligned grid (both on it, the start past it, the end past it), and
+    /// how long the period is (shorter than one step, one step, several, a length that is
+    /// not a whole number of steps, and the longest period this operation reports over).
+    fn step_cases() -> Vec<StepCase> {
+        vec![
+            StepCase {
+                label: "an aligned twenty minutes at the finest resolution",
+                start: DAY_START,
+                end: DAY_START + 20 * 60,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "an aligned hour at the finest resolution",
+                start: DAY_START,
+                end: DAY_START + ONE_HOUR,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "an hour at the finest resolution opening part-way through a window",
+                start: DAY_START + 100,
+                end: DAY_START + 100 + ONE_HOUR,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "a period opening in one window and closing inside the next",
+                start: DAY_START + 30,
+                end: DAY_START + FIVE_MINUTES + 90,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "a period that opens and closes inside one window",
+                start: DAY_START + 10,
+                end: DAY_START + 200,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "an aligned period of exactly one window",
+                start: DAY_START,
+                end: DAY_START + FIVE_MINUTES,
+                resolution: FIVE_MINUTES,
+            },
+            StepCase {
+                label: "two aligned hours at the hourly resolution",
+                start: DAY_START,
+                end: DAY_START + 2 * ONE_HOUR,
+                resolution: ONE_HOUR,
+            },
+            StepCase {
+                label: "a period of hours that is not a whole number of hourly steps",
+                start: DAY_START + 1_234,
+                end: DAY_START + 3 * ONE_HOUR + 10 * 60,
+                resolution: ONE_HOUR,
+            },
+            StepCase {
+                label: "an aligned day at the daily resolution",
+                start: DAY_START,
+                end: DAY_START + ONE_DAY,
+                resolution: ONE_DAY,
+            },
+            StepCase {
+                label: "a day starting part-way through a daily window",
+                start: DAY_START + ONE_HOUR + 1,
+                end: DAY_START + ONE_HOUR + 1 + ONE_DAY,
+                resolution: ONE_DAY,
+            },
+            StepCase {
+                label: "the longest period this operation reports over, at the finest \
+                        resolution",
+                start: DAY_START,
+                end: DAY_START + ONE_DAY,
+                resolution: FIVE_MINUTES,
+            },
+        ]
+    }
+
+    /// RULE: the series holds one step per aggregation window of the reported resolution
+    /// the period TOUCHES — from the window its start sits in through the window its end
+    /// falls in, consecutive steps one resolution apart — so its length is
+    /// `(end - window_start(start)) / resolution + 1` and the window OPENING on the
+    /// period's end instant is always its last step.
+    #[test]
+    fn a_series_holds_every_window_the_period_touches() {
+        for case in step_cases() {
+            let label = case.label;
+            let steps = time_steps(
+                DateTime::from_secs(case.start),
+                DateTime::from_secs(case.end),
+                case.resolution,
+            );
+            let starts: Vec<i64> = steps.iter().map(|(start, _)| start.secs()).collect();
+
+            // The windows the period touches, counted from the one its start sits in.
+            let first = case.start.div_euclid(case.resolution) * case.resolution;
+            let touched = (case.end - first).div_euclid(case.resolution);
+            let expected: Vec<i64> = (0..=touched)
+                .map(|index| first + index * case.resolution)
+                .collect();
+            assert_eq!(
+                starts, expected,
+                "case {label:?}: expected the windows {expected:?}, got {starts:?}"
+            );
+
+            // Each step is one whole window, and the next opens where it closed.
+            for (index, (step_start, step_end)) in steps.iter().enumerate() {
+                assert_eq!(
+                    step_end.secs() - step_start.secs(),
+                    case.resolution,
+                    "case {label:?}: step {index} must be one resolution long, got {} to {}",
+                    step_start.secs(),
+                    step_end.secs()
+                );
+            }
+
+            // The period's own end instant falls in the LAST step, so no window the period
+            // reaches is left out of the series.
+            assert_eq!(
+                step_of(&steps, DateTime::from_secs(case.end)),
+                Some(steps.len() - 1),
+                "case {label:?}: the period's end must fall in the last step, got {starts:?}"
+            );
+        }
+    }
+
+    /// RULE, as the COUNT it fixes for the class of periods whose bounds are both aligned
+    /// to the reported resolution: such a period holds its length over the resolution and
+    /// one more — the step its end bound opens — and its first and last instants are the
+    /// requested start and end themselves.
+    #[test]
+    fn an_aligned_period_holds_its_length_over_the_resolution_and_one_more() {
+        for case in step_cases() {
+            let label = case.label;
+            if case.start % case.resolution != 0 || (case.end - case.start) % case.resolution != 0 {
+                continue;
+            }
+            let steps = time_steps(
+                DateTime::from_secs(case.start),
+                DateTime::from_secs(case.end),
+                case.resolution,
+            );
+            let starts: Vec<i64> = steps.iter().map(|(start, _)| start.secs()).collect();
+            let expected =
+                usize::try_from((case.end - case.start) / case.resolution + 1).expect("a count");
+            assert_eq!(
+                starts.len(),
+                expected,
+                "case {label:?}: an aligned period holds its length over the resolution and \
+                 one more, expected {expected} steps, got {}: {starts:?}",
+                starts.len()
+            );
+            assert_eq!(
+                starts.first().copied(),
+                Some(case.start),
+                "case {label:?}: the first instant must be the requested start, got {starts:?}"
+            );
+            assert_eq!(
+                starts.last().copied(),
+                Some(case.end),
+                "case {label:?}: the last instant must be the requested end, got {starts:?}"
+            );
+        }
+    }
+}
