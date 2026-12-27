@@ -218,13 +218,11 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 /// same way.
 ///
 /// It is that gap with ROOM OVER IT, not that gap exactly: a client polling a job of its own
-/// leaves SECONDS between two reads — that is the cadence a waiter on a job which queues, is
-/// placed and runs reads at — and a WHOLE LADDER no longer than one such gap is a ladder that
-/// client can still read nothing of, because its second read lands on the terminal status
-/// whatever the statuses in between were. The ladder a job walks is a handful of these moves,
-/// so a span of a second and a third puts the whole walk at several times that gap and leaves
-/// every status the ladder divides on the reading side of it, whichever instant inside the walk
-/// a client happens to look.
+/// leaves SECONDS between two reads, and a WHOLE LADDER no longer than one such gap is a ladder
+/// that client can still read nothing of, because its second read lands on the terminal status
+/// whatever the statuses in between were. The ladder a job walks is a handful of these moves, so
+/// a span of a second puts the whole walk at several times that gap and leaves every status the
+/// ladder divides on the reading side of it, whichever instant inside the walk a client looks.
 ///
 /// It is held BELOW the span the service that runs a job's container keeps a standalone task
 /// whose container has finished running for (the Amazon ECS crate's `CONTAINER_WORK_SPAN`, a
