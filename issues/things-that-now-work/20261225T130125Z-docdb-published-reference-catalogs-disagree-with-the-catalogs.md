@@ -14,6 +14,39 @@ Issue-Commit: 0f5da7afafcc38d1be0e4a229b2b631fd978c1e8
 
 # DocDB published reference catalogs disagree with the catalogs AWS serves
 
+## Resolution
+
+Both reports are served by the Amazon RDS view of the shared `rds` front door: a DocumentDB SDK
+client signs `rds`, so the resolved routing key is `rds`
+(`services/service-com-amazonaws-rds-amazonrdsv19/src/service.rs`), and the DocumentDB view's own
+handlers — which the causes below name — answer a `docdb`-keyed request. The catalogs are shared by
+both views (`services/common/src/docdb_engine_catalog.rs`,
+`services/common/src/rds_cluster_parameters.rs`), so the fixes below change what BOTH views publish.
+
+* Cause 2 (the cluster parameter catalog): the two entries this report names are now published —
+  `default_collection_compression` (from the 8.0 line) and `global_db_rpo` (from `8.0.1`), each with
+  the columns the recorded report carries, the latter under the engine's own source and with no
+  `ParameterValue`, since the published list pins none — and a family now lists only the entries its
+  own release line carries, in `ParameterName` order. Replay confirms the first FOUR entries of the
+  recorded `docdb8.0` report ([0]..[3]) now match element for element, where [2] onward diverged
+  before. RESIDUAL, and the replay key stays red: the report publishes one more entry between
+  `global_db_rpo` and `profiler` whose name and columns the replay withholds and no source in this
+  repository names. Publishing an invented parameter name and domain to close the index would be
+  worse than a short catalog.
+* Cause 1 (the engine-version catalog): the catalog now publishes `8.0.1` — the release the recorded
+  upgrade-target list of the oldest record names beside `8.0.0`, and the release the published
+  `global_db_rpo` record applies from — in place of `4.0.3`, which no published statement names and
+  which an earlier reading derived from a record COUNT alone. RESIDUAL, and the replay key stays
+  red: every element the replay discloses for the first record is served with the recorded value
+  (the record's own members and values, its nine-element upgrade targets, the log types, the
+  certificate authorities and the capability flags), the report answers 200 with the nine records
+  the recording carries, and what still differs cannot be located from the evidence available — the
+  replay withholds every other recorded value, and the two disclosures this issue and its lineage
+  carry are each abridged (one omits `Status` and `ExportableLogTypes`, the other omits the `8.0.1`
+  upgrade target), so neither states the recorded element in full.
+
+> _Note: the sections below are the issue as filed._
+
 > _Note: this issue was identified against the code base at commit `0f5da7afafcc38d1be0e4a229b2b631fd978c1e8`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
