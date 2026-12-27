@@ -2802,6 +2802,10 @@ pub struct CapacityProviderRecord {
     pub propagate_tags: Option<PropagateTags>,
     /// `TelemetryConfig`, when the request stated one.
     pub telemetry_config: Option<CapacityProviderTelemetryConfig>,
+    /// The Amazon EC2 instances this provider's compute IS, as that service minted them —
+    /// launched into the account's own inventory when the provider was created and released
+    /// when it is deleted (see [`capacity_provider::instances`]).
+    pub managed_instance_ids: Vec<String>,
     /// The provider's `State`, one of the model's `CapacityProviderState` values.
     pub state: String,
     /// When the move from `Pending` to `Active` becomes due; see

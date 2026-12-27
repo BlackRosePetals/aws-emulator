@@ -2454,6 +2454,14 @@ pub use snapshot_create_volume_permissions::*;
 pub mod acm_certificates;
 pub use acm_certificates::*;
 
+/// The Lambda functions the account holds, as the EC2 operations that take a function ARN
+/// resolve one — the Client VPN client connect handler. A function is Lambda's resource, so
+/// this ASKS that service over the emulator's in-process callback instead of keeping a second
+/// copy of which functions exist. In a module of its own, re-exported so a handler reaches it
+/// as `crate::state::<item>` like every other primitive here.
+pub mod lambda_functions;
+pub use lambda_functions::*;
+
 /// The VM Import/Export service role an import or export task runs under, as the operations
 /// that take a `RoleName` resolve it: a role is IAM's resource, so this ASKS that service over
 /// the emulator's in-process callback instead of keeping a second copy of which roles exist. In

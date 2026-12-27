@@ -16835,6 +16835,7 @@ dependencies = [
  "aws-sdk-acm",
  "aws-sdk-eventbridge",
  "aws-sdk-kms",
+ "aws-sdk-lambda",
  "aws-sdk-resourcegroups",
  "aws-sdk-s3",
  "aws-sdk-ssm",
