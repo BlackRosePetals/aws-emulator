@@ -1261,15 +1261,30 @@ pub struct BenefitApplication {
     pub applied_writes: Vec<AppliedWrite>,
 }
 
+/// The modelled `Revision` string for the revision number `revision`.
+///
+/// This crate's ONE rendering of that wire value, whichever shape carries the number: a
+/// stored application ([`BenefitApplication::revision_text`],
+/// [`BenefitApplication::created_revision_text`]) and a replayed write
+/// ([`ReplayedWrite::revision`]) both report the member through this, and
+/// [`revision_conflict_refusal`] compares the revision a request names against it. So the
+/// revision a write hands back and the revision the optimistic-concurrency gate accepts
+/// when the client echoes it on the next write are produced by one piece of code, and
+/// cannot drift apart.
+pub fn revision_text(revision: u64) -> String {
+    revision.to_string()
+}
+
 impl BenefitApplication {
-    /// The current revision as the modelled `Revision` string.
+    /// The current revision as the modelled `Revision` string, rendered by [`revision_text`].
     pub fn revision_text(&self) -> String {
-        self.revision.to_string()
+        revision_text(self.revision)
     }
 
-    /// The revision the create returned, as the modelled `Revision` string.
+    /// The revision the create returned, as the modelled `Revision` string, rendered by
+    /// [`revision_text`].
     pub fn created_revision_text(&self) -> String {
-        self.created_revision.to_string()
+        revision_text(self.created_revision)
     }
 
     /// Advance `UpdatedAt` past the previous write.
@@ -1476,8 +1491,10 @@ pub struct ReplayedWrite {
     pub id: String,
     /// That application's ARN.
     pub arn: String,
-    /// The revision the write produced — the `Revision` a replay reports.
-    pub revision: u64,
+    /// The revision the write produced, already rendered as the modelled `Revision` the
+    /// replay reports — see [`revision_text`], so a replayed write reports that member
+    /// through the same rendering a read of the stored application does.
+    pub revision: String,
 }
 
 /// One benefit catalog: its seeded benefits and allocations, and the applications created
@@ -1903,7 +1920,7 @@ impl ComAmazonawsPartnercentralbenefitsPartnercentralbenefitsserviceState {
         Ok(Some(ReplayedWrite {
             id: application.id.clone(),
             arn: application.arn.clone(),
-            revision: applied.revision,
+            revision: revision_text(applied.revision),
         }))
     }
 
