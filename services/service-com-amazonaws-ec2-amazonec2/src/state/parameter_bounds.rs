@@ -2158,22 +2158,93 @@ pub struct RecordedListCountRefusal {
     pub input_shape: &'static str,
     /// The violation path of the list member itself, e.g. `fcaPolicyAssociationIds`.
     pub member_path: &'static str,
+    /// Which of the two recorded sentences EC2 states this member's bound in.
+    pub wording: ListCountWording,
+}
+
+/// The sentences EC2 was recorded stating a list's count bound in.
+///
+/// TWO of them, because the surfaces of one feature state the same class differently from each
+/// other, so the wording is a fact of the MEMBER rather than of the violation class and a member
+/// cannot be given another member's sentence.
+#[derive(Debug, Clone, Copy)]
+pub enum ListCountWording {
+    /// `Value (list exceeds limit. Max limit: <maximum>.) for parameter <Member> is invalid.`
+    MaxLimit,
+    /// `Value (list size <count> exceeds maximum of <maximum>) for parameter <Member> is invalid.`
+    ListSize,
 }
 
 /// Every list member recorded being refused in those words.
-pub const RECORDED_LIST_COUNT_REFUSALS: &[RecordedListCountRefusal] = &[RecordedListCountRefusal {
-    input_shape: "DisassociateNetworkingFlexCostAllocationPolicyRequest",
-    member_path: "fcaPolicyAssociationIds",
-}];
+pub const RECORDED_LIST_COUNT_REFUSALS: &[RecordedListCountRefusal] = &[
+    RecordedListCountRefusal {
+        input_shape: "DisassociateNetworkingFlexCostAllocationPolicyRequest",
+        member_path: "fcaPolicyAssociationIds",
+        wording: ListCountWording::MaxLimit,
+    },
+    // The association call of the same feature, whose two resource lists carry the same class of
+    // bound ("A request can associate up to 20 resources",
+    // `AssociateNetworkingFlexCostAllocationPolicy`): the resources it names directly, and the
+    // ones the scope it names is defined by. This surface states the bound in the other recorded
+    // sentence, the one naming the SIZE the request sent beside the maximum.
+    RecordedListCountRefusal {
+        input_shape: "AssociateNetworkingFlexCostAllocationPolicyRequest",
+        member_path: "networkResourceIds",
+        wording: ListCountWording::ListSize,
+    },
+    RecordedListCountRefusal {
+        input_shape: "AssociateNetworkingFlexCostAllocationPolicyRequest",
+        member_path: "networkResourceScope.resourceIds",
+        wording: ListCountWording::ListSize,
+    },
+];
+
+/// The member `path` names, of the input shape being read, when its count bound is one of them.
+fn recorded_list_count_refusal(
+    input_shape: Option<&str>,
+    path: &str,
+) -> Option<RecordedListCountRefusal> {
+    let input_shape = input_shape?;
+    RECORDED_LIST_COUNT_REFUSALS
+        .iter()
+        .find(|recorded| recorded.input_shape == input_shape && recorded.member_path == path)
+        .copied()
+}
 
 /// Whether the member `path` names, of the input shape being read, is one of them.
 pub fn list_count_refused_as_limit_exceeded(input_shape: Option<&str>, path: &str) -> bool {
-    let Some(input_shape) = input_shape else {
-        return false;
-    };
-    RECORDED_LIST_COUNT_REFUSALS.iter().any(|recorded| {
-        recorded.input_shape == input_shape && recorded.member_path == path
-    })
+    recorded_list_count_refusal(input_shape, path).is_some()
+}
+
+/// The sentence EC2 refuses the member `path` names with, for a list given `value` entries where
+/// its own `@length` admits `maximum` — the wording recorded for THAT member
+/// ([`RECORDED_LIST_COUNT_REFUSALS`]), or the first of the two for a member none is recorded for.
+///
+/// `value` is the list as the constraint walk displays it (`<count> items`), which is where the
+/// count the request sent comes from for the sentence that states it.
+pub fn list_count_refusal_message(
+    input_shape: Option<&str>,
+    path: &str,
+    maximum: i64,
+    value: Option<&str>,
+) -> String {
+    let member = list_count_refused_member_name(path);
+    match recorded_list_count_refusal(input_shape, path).map(|recorded| recorded.wording) {
+        Some(ListCountWording::ListSize) => {
+            list_size_exceeds_maximum_message(&member, stated_list_size(value), maximum)
+        }
+        _ => list_exceeds_limit_message(&member, maximum),
+    }
+}
+
+/// How many entries the list the constraint walk displayed as `value` held: the count in front of
+/// the word the walk writes a collection's size as (`101 items`), or the maximum-plus-one a
+/// refused list holds at least, for a display this reading does not recognise.
+fn stated_list_size(value: Option<&str>) -> Option<u64> {
+    value?
+        .split_whitespace()
+        .next()
+        .and_then(|count| count.parse::<u64>().ok())
 }
 
 /// How EC2 refuses a list member given more entries than its own `@length` admits: `Value (list
@@ -2186,4 +2257,40 @@ pub fn list_count_refused_as_limit_exceeded(input_shape: Option<&str>, path: &st
 /// limit rather than what was sent.
 pub fn list_exceeds_limit_message(member: &str, maximum: i64) -> String {
     format!("Value (list exceeds limit. Max limit: {maximum}.) for parameter {member} is invalid.")
+}
+
+/// The OTHER sentence EC2 was recorded refusing an over-long list with: `Value (list size <count>
+/// exceeds maximum of <maximum>) for parameter <Member> is invalid.`
+///
+/// Fixed text apart from three variable parts — the count the request sent, the maximum the
+/// member's own `@length` publishes, and the member as the model declares it. A request whose
+/// count this surface could not read states the maximum alone, there being nothing of the request
+/// to put in its place.
+pub fn list_size_exceeds_maximum_message(
+    member: &str,
+    count: Option<u64>,
+    maximum: i64,
+) -> String {
+    match count {
+        Some(count) => format!(
+            "Value (list size {count} exceeds maximum of {maximum}) for parameter {member} is \
+             invalid."
+        ),
+        None => format!(
+            "Value (list size exceeds maximum of {maximum}) for parameter {member} is invalid."
+        ),
+    }
+}
+
+/// The member a list-count refusal NAMES, out of the path the constraint walk reports: the member
+/// ITSELF, as the model declares it ([`declared_member_name`]), rather than the path from the
+/// request's root to it.
+///
+/// A list nested inside a structure member is reported by the walk as `<structure>.<list>`, while
+/// EC2 names the parameter at fault on its own — the way every other sentence of this surface
+/// names one ([`rule_number_out_of_range_message`] naming `ruleNumber`, not the entry it belongs
+/// to). So only the last segment of the path is the member, and a member at the request's own
+/// root is unaffected.
+pub fn list_count_refused_member_name(path: &str) -> String {
+    declared_member_name(path.rsplit('.').next().unwrap_or(path))
 }

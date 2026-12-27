@@ -3607,6 +3607,12 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// minted, so a repeat of the same request answers with that policy instead of creating a
     /// second one — the policy counterpart of [`Self::image_usage_report_client_tokens`].
     pub flex_cost_allocation_policy_client_tokens: HashMap<String, String>,
+    /// A `ClientToken` an `AssociateNetworkingFlexCostAllocationPolicy` call was made under and
+    /// the REQUEST it was made with ([`FlexCostAllocationPolicyAssociationClaim`]), so a repeat of
+    /// that request answers with the associations it made instead of making a second set, and a
+    /// repeat of any OTHER request under the same token is refused rather than answered.
+    pub flex_cost_allocation_policy_association_client_tokens:
+        HashMap<String, FlexCostAllocationPolicyAssociationClaim>,
     /// Every Networking Flexible Cost Allocation policy ASSOCIATION the account holds, by
     /// `FcaPolicyAssociationId`, as the modelled `FlexCostAllocationPolicyAssociationDescription`
     /// shape `DescribeNetworkingFlexCostAllocationPolicyAssociations` reports — see

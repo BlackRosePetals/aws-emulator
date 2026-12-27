@@ -334,6 +334,7 @@ impl Default for ComAmazonawsEc2Amazonec2State {
             // one either, and nothing is associated with one.
             flex_cost_allocation_policies: BTreeMap::new(),
             flex_cost_allocation_policy_client_tokens: HashMap::new(),
+            flex_cost_allocation_policy_association_client_tokens: HashMap::new(),
             flex_cost_allocation_policy_associations: BTreeMap::new(),
             export_tasks: BTreeMap::new(),
             bundle_tasks: BTreeMap::new(),

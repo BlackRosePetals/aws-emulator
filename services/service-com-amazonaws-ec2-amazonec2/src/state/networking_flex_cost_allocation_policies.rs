@@ -222,6 +222,39 @@ pub const FLEX_COST_ALLOCATION_ASSOCIATION_MODE_SCOPE: &str = "scope";
 /// clock still owes ([`TRANSITION_DELAY`]). It is never slept for.
 pub const FLEX_COST_ALLOCATION_ASSOCIATION_EFFECTIVE_DELAY: Duration = TRANSITION_DELAY;
 
+/// The `FailureCode` a batch item carries for a network resource that already answers to a
+/// policy: "`ResourceAlreadyAssociated` - (`AssociateNetworkingFlexCostAllocationPolicy`) The
+/// resource already has an active association"
+/// (`FlexCostAllocationOperationFailure$FailureCode`).
+pub const FLEX_COST_ALLOCATION_FAILURE_RESOURCE_ALREADY_ASSOCIATED: &str =
+    "ResourceAlreadyAssociated";
+
+/// How many network resources ONE association request may name: "A request can associate up to
+/// 20 resources" (`AssociateNetworkingFlexCostAllocationPolicy`), counted over the resources
+/// both of its members name together — "A request can include at most 20 distinct resources in
+/// total" (`AssociateNetworkingFlexCostAllocationPolicyRequest$NetworkResourceIds`). Each member
+/// carries at most 20 entries by its own `@length`, so this is the bound a request naming the
+/// resource ids AND a scope is held to.
+pub const MAX_FLEX_COST_ALLOCATION_ASSOCIATION_RESOURCES: usize = 20;
+
+/// How many active associations ONE policy holds before a further association is refused: "A
+/// policy can have up to 100 active associations"
+/// (`AssociateNetworkingFlexCostAllocationPolicy`).
+pub const MAX_FLEX_COST_ALLOCATION_POLICY_ASSOCIATIONS: usize = 100;
+
+/// "`account`" — the `FlexCostAllocationNetworkResourceScopeType` member whose scope is defined
+/// by account ids ("Valid values are `account`, `vpc`, and `subnet`",
+/// `FlexCostAllocationNetworkResourceScope$ResourceType`); the whole modelled catalog is
+/// [`crate::ops::types::FLEX_COST_ALLOCATION_NETWORK_RESOURCE_SCOPE_TYPE_VALUES`], so no word is
+/// spelled twice.
+pub const FLEX_COST_ALLOCATION_SCOPE_TYPE_ACCOUNT: &str = "account";
+
+/// "`vpc`" — the same catalog's member whose scope is defined by Amazon VPC ids.
+pub const FLEX_COST_ALLOCATION_SCOPE_TYPE_VPC: &str = "vpc";
+
+/// "`subnet`" — the same catalog's member whose scope is defined by subnet ids.
+pub const FLEX_COST_ALLOCATION_SCOPE_TYPE_SUBNET: &str = "subnet";
+
 /// The batch item one requested association id the account holds no association under is
 /// reported as: "`InvalidResource` ... The association doesn't exist or was already removed"
 /// (`FlexCostAllocationOperationFailure$FailureCode`), in the sentence AWS answers for one —
@@ -240,6 +273,154 @@ pub fn flex_cost_allocation_association_not_found(
              the caller."
         )),
     }
+}
+
+/// The batch item one network resource THIS call cannot act on is reported as: "`InvalidResource`
+/// - (`AssociateNetworkingFlexCostAllocationPolicy`) The resource ID is malformed, the resource
+/// type doesn't match the policy, or the scope is an account other than yours"
+/// (`FlexCostAllocationOperationFailure$FailureCode`).
+///
+/// `reason` names which of those it was, so "the reason for the failure"
+/// (`$FailureReason`) tells the caller what to fix. The ONE place that item is built.
+pub fn flex_cost_allocation_invalid_resource(
+    network_resource_id: &str,
+    reason: impl ::std::fmt::Display,
+) -> FlexCostAllocationOperationFailure {
+    FlexCostAllocationOperationFailure {
+        resource_id: Some(network_resource_id.to_string()),
+        failure_code: Some(FLEX_COST_ALLOCATION_FAILURE_INVALID_RESOURCE.to_string()),
+        failure_reason: Some(reason.to_string()),
+    }
+}
+
+/// The batch item one network resource that already answers to a policy is reported as: "A network
+/// resource can have only one active association, across all policies. If a resource is already
+/// associated, the response includes it in the failures with the code
+/// `ResourceAlreadyAssociated`" (`AssociateNetworkingFlexCostAllocationPolicy`).
+///
+/// The policy the resource is already associated with is named in the reason, because that is what
+/// a caller has to disassociate before this request can be made again.
+pub fn flex_cost_allocation_resource_already_associated(
+    network_resource_id: &str,
+    fca_policy_id: &str,
+) -> FlexCostAllocationOperationFailure {
+    FlexCostAllocationOperationFailure {
+        resource_id: Some(network_resource_id.to_string()),
+        failure_code: Some(FLEX_COST_ALLOCATION_FAILURE_RESOURCE_ALREADY_ASSOCIATED.to_string()),
+        failure_reason: Some(format!(
+            "The resource {network_resource_id} already has an active association with policy \
+             {fca_policy_id}."
+        )),
+    }
+}
+
+/// The id prefix a network resource of `network_resource_type` carries: a NAT gateway's
+/// ([`NAT_GATEWAY_ID_PREFIX`]), a peering connection's ([`VPC_PEERING_CONNECTION_ID_PREFIX`]) or
+/// an instance's ([`INSTANCE_ID_PREFIX`]), for the three types a policy may apply to ("Valid
+/// values are `natgw` (NAT gateway), `pcx` (Amazon VPC peering connection), and `ec2` (EC2
+/// instance)", `FlexCostAllocationNetworkResourceType`).
+///
+/// `None` for a word outside that catalog, which no stored policy carries.
+pub fn flex_cost_allocation_network_resource_id_prefix(
+    network_resource_type: &str,
+) -> Option<&'static str> {
+    match network_resource_type {
+        FLEX_COST_ALLOCATION_RESOURCE_TYPE_NATGW => Some(NAT_GATEWAY_ID_PREFIX),
+        FLEX_COST_ALLOCATION_RESOURCE_TYPE_PCX => Some(VPC_PEERING_CONNECTION_ID_PREFIX),
+        FLEX_COST_ALLOCATION_RESOURCE_TYPE_EC2 => Some(INSTANCE_ID_PREFIX),
+        _ => None,
+    }
+}
+
+/// Whether `network_resource_id` is an id of the kind a policy applying to
+/// `network_resource_type` allocates the costs of — the one reading of "the resource ID is
+/// malformed, the resource type doesn't match the policy"
+/// (`FlexCostAllocationOperationFailure$FailureCode`), which are the two halves of this one
+/// question: a value outside the EC2 id form ([`prefixed_id_is_well_formed`]) names no resource at
+/// all, and one carrying another kind's prefix names a resource of a type this policy says
+/// nothing about.
+pub fn flex_cost_allocation_network_resource_matches(
+    network_resource_type: &str,
+    network_resource_id: &str,
+) -> bool {
+    flex_cost_allocation_network_resource_id_prefix(network_resource_type)
+        .is_some_and(|prefix| prefixed_id_is_well_formed(prefix, network_resource_id))
+}
+
+/// Whether `resource_id` is one of "the IDs of the resources owned by you that define the scope"
+/// of `scope_type` (`FlexCostAllocationNetworkResourceScope$ResourceIds`): this account's own id
+/// for an `account` scope — the other half of "the scope is an account other than yours"
+/// (`FlexCostAllocationOperationFailure$FailureCode`) — and an id of the named kind for an Amazon
+/// VPC or a subnet scope.
+pub fn flex_cost_allocation_scope_resource_is_own(scope_type: &str, resource_id: &str) -> bool {
+    match scope_type {
+        FLEX_COST_ALLOCATION_SCOPE_TYPE_ACCOUNT => resource_id == ::engine::emulator_account_id(),
+        FLEX_COST_ALLOCATION_SCOPE_TYPE_VPC => prefixed_id_is_well_formed(VPC_ID_PREFIX, resource_id),
+        FLEX_COST_ALLOCATION_SCOPE_TYPE_SUBNET => {
+            prefixed_id_is_well_formed(SUBNET_ID_PREFIX, resource_id)
+        }
+        _ => false,
+    }
+}
+
+/// Refuse a request naming more network resources than one call may associate
+/// ([`MAX_FLEX_COST_ALLOCATION_ASSOCIATION_RESOURCES`]): HTTP 400 `InvalidParameterCombination`,
+/// the code EC2 answers where no single parameter is wrong but the parameters cannot hold
+/// together — each list is inside its own `@length` here, and it is the resources they name
+/// TOGETHER that are too many.
+pub fn too_many_flex_cost_allocation_resources<E>(named: usize) -> Scaffolded<E> {
+    Scaffolded::invalid_parameter_combination(format!(
+        "The request names {named} distinct network resources, above the maximum of \
+         {MAX_FLEX_COST_ALLOCATION_ASSOCIATION_RESOURCES} a single request can associate"
+    ))
+}
+
+/// Refuse a request that would take one policy past the associations it may hold
+/// ([`MAX_FLEX_COST_ALLOCATION_POLICY_ASSOCIATIONS`]): HTTP 400 [`RESOURCE_LIMIT_EXCEEDED`], the
+/// code this service answers for a ceiling with no code of its own — the association counterpart
+/// of [`flex_cost_allocation_policy_limit_exceeded`].
+///
+/// A ceiling is a fact of the POLICY rather than of one resource, so it refuses the whole call
+/// instead of being reported per item: the published failure codes name no such cause
+/// (`FlexCostAllocationOperationFailure$FailureCode`).
+pub fn flex_cost_allocation_policy_association_limit_exceeded<E>(
+    fca_policy_id: &str,
+    held: usize,
+    wanted: usize,
+) -> Scaffolded<E> {
+    resource_limit_exceeded(format!(
+        "Flex cost allocation policy {fca_policy_id} holds {held} of at most \
+         {MAX_FLEX_COST_ALLOCATION_POLICY_ASSOCIATIONS} active associations, so it cannot be \
+         associated with {wanted} more network resources"
+    ))
+}
+
+/// What one `ClientToken` of an association request names: the REQUEST it was first given with —
+/// the policy and the distinct network resources it asked for — and the associations that request
+/// made.
+///
+/// "Unique, case-sensitive identifier that you provide to ensure the idempotency of the request"
+/// (`AssociateNetworkingFlexCostAllocationPolicyRequest$ClientToken`) holds for a RETRY of the same
+/// request, so the request itself is what a replay is judged against: a token replayed with any
+/// other request — another policy, another set of resources, a wider or a narrower one, or the same
+/// resources named another way — names associations the caller did not ask for, which EC2 refuses
+/// instead of answering. The resources are held in the order the request named them, that order
+/// being the order the answer reports them in, the way every other sequence a caller gives is part
+/// of what was asked.
+#[derive(Debug, Clone)]
+pub struct FlexCostAllocationPolicyAssociationClaim {
+    /// The `FcaPolicyId` the request associated the resources with.
+    pub fca_policy_id: String,
+    /// "The type of scope" (`FlexCostAllocationNetworkResourceScope$ResourceType`) the request
+    /// named, and `None` for one naming no scope at all: the same ids define a different set of
+    /// resources under a different scope type, so it is part of what was asked.
+    pub network_resource_scope_type: Option<String>,
+    /// The distinct network resources the request named, each with the mode it was named in, in the
+    /// order it named them — a resource named directly and the same id defining a scope are two
+    /// different requests.
+    pub network_resources: Vec<(String, String)>,
+    /// The `FcaPolicyAssociationId`s that request minted, in the order it made them.
+    pub fca_policy_association_ids: Vec<String>,
 }
 
 /// Whether `id` is a well-formed flex cost allocation policy id — one EC2 could have ISSUED.
@@ -858,6 +1039,33 @@ impl ComAmazonawsEc2Amazonec2State {
     ) -> Option<&FlexCostAllocationPolicyAssociationDescription> {
         self.flex_cost_allocation_policy_associations
             .get(fca_policy_association_id)
+    }
+
+    /// The ACTIVE association the network resource `network_resource_id` already answers to, under
+    /// ANY policy, or `None` when it answers to none.
+    ///
+    /// "A network resource can have only one active association, across all policies"
+    /// (`AssociateNetworkingFlexCostAllocationPolicy`), so the question is asked of the whole
+    /// association slice rather than of one policy's share of it.
+    pub fn flex_cost_allocation_resource_association(
+        &self,
+        network_resource_id: &str,
+    ) -> Option<&FlexCostAllocationPolicyAssociationDescription> {
+        self.flex_cost_allocation_policy_associations
+            .values()
+            .find(|association| {
+                association.network_resource_id.as_deref() == Some(network_resource_id)
+            })
+    }
+
+    /// How many active associations the policy `fca_policy_id` holds — what
+    /// [`MAX_FLEX_COST_ALLOCATION_POLICY_ASSOCIATIONS`] is asked against before a further
+    /// association is stored.
+    pub fn flex_cost_allocation_policy_association_count(&self, fca_policy_id: &str) -> usize {
+        self.flex_cost_allocation_policy_associations
+            .values()
+            .filter(|association| association.fca_policy_id.as_deref() == Some(fca_policy_id))
+            .count()
     }
 
     /// Remove the policy association `fca_policy_association_id` names, answering it, or `None`

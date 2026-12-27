@@ -874,9 +874,11 @@ pub(super) fn ec2_value_refusal(violation: &aws_smithy_schema_server::Violation)
             // class differently from each other.
             Some(Refused {
                 code: crate::state::INVALID_PARAMETER_VALUE.to_string(),
-                message: crate::state::list_exceeds_limit_message(
-                    &crate::state::declared_member_name(&violation.path),
+                message: crate::state::list_count_refusal_message(
+                    input_being_read().as_deref(),
+                    &violation.path,
                     *maximum,
+                    violation.value.as_deref(),
                 ),
             })
         }
