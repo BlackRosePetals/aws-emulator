@@ -6,8 +6,8 @@
 //! it.
 //!
 //! RULE: which sentence a HyperPod cluster refusal carries is decided by WHICH lookup answered
-//! — the lookup for a cluster addressed by its minted ARN states its own class in front of the
-//! condition (`ClusterNotExistsException: Specified cluster not found`), the control plane's
+//! — the lookup for a cluster addressed by its minted ARN states the condition alone
+//! (`Specified cluster not found`), the control plane's
 //! directory names the identifier a NAME carried, the node lookup states the node sentence, and
 //! a cluster that is merely a request PARAMETER is refused the condition alone — and by nothing
 //! else. How

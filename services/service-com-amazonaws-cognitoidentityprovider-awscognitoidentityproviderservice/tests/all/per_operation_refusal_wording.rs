@@ -60,7 +60,7 @@ const DOMAIN_NOT_CONFIGURED: &str = "The domain is not configured for this user 
 
 /// The sentence `CreateUserPoolDomain` answers for a name that is already in use, whichever
 /// pool holds it.
-const DOMAIN_ALREADY_EXISTS: &str = "Domain already exists.";
+const DOMAIN_ALREADY_EXISTS: &str = "Domain already associated with another user pool.";
 
 /// The sentence `DeleteUserPoolDomain` answers for every pair that resolves to no
 /// LIVE domain at all.

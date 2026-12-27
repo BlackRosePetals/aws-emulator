@@ -724,7 +724,7 @@ const POOL_ALREADY_HAS_A_DOMAIN: &str = "User pool already has a domain configur
 /// again on the pool that holds it, or a name another pool holds. It reports that the NAME
 /// exists, whichever pool's configuration holds it, and is answered ahead of the pool's own
 /// one-domain-per-kind refusal.
-const DOMAIN_ALREADY_EXISTS: &str = "Domain already exists.";
+const DOMAIN_ALREADY_EXISTS: &str = "Domain already associated with another user pool.";
 
 #[tokio::test]
 async fn a_taken_name_is_refused_as_a_name_that_exists_whichever_pool_holds_it() {

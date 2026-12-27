@@ -764,7 +764,7 @@ async fn an_unknown_cluster_is_refused_naming_the_requested_identifier() {
         (
             // The ARN form echoes no identifier back — a cluster's ARN carries the minted
             // cluster id rather than a name anyone chose — so the ARN lookup's own sentence
-            // answers it: its class, then the condition's fixed text.
+            // answers it: the condition's fixed text, with no class in front of it.
             "an ARN whose id nothing holds",
             sagemaker_arn(region, "cluster", "0123456789ab"),
         ),
@@ -777,7 +777,7 @@ async fn an_unknown_cluster_is_refused_naming_the_requested_identifier() {
             let expected = if !identifier.starts_with("arn:") {
                 format!("Cluster with name {identifier} not found")
             } else {
-                "ClusterNotExistsException: Specified cluster not found".to_string()
+                "Specified cluster not found".to_string()
             };
             assert_refusal(&case, status, &refused, "ResourceNotFound", &expected);
             assert!(

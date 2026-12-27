@@ -18,7 +18,10 @@
 //! cannot both succeed: whichever arrives first replaces the revision, and the other is
 //! refused with the modelled `PreconditionFailedException` (412). That is what makes an
 //! alias safe to retarget concurrently, and it is the ONLY failure that error is
-//! modelled for.
+//! modelled for. The precondition is decided as soon as the alias it is a conditional
+//! over has been resolved, ahead of every judgement of what the request itself carries:
+//! a caller whose view of the alias is stale is told so rather than told about a value
+//! it derived from that stale view.
 //!
 //! ## Shape of an operation
 //!
@@ -282,6 +285,33 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )));
         }
 
+        // "Only update the alias if the revision ID matches the ID that's specified": the
+        // precondition is a conditional over the ALIAS, so it is decided as soon as that
+        // alias has been resolved and before any value the request carries is judged — a
+        // caller holding a revision the alias has already moved past is told its view is
+        // stale rather than told about a value it derived from that stale view. It is also
+        // what makes one of two conflicting writes the winner. The refusal is the one
+        // sentence every operation taking a `RevisionId` precondition on a function or an
+        // alias states (`state::CONFIGURATION_REVISION_PRECONDITION_MESSAGE`).
+        if let Some(expected) = input.revision_id.as_deref() {
+            let held = record
+                .aliases
+                .get(&input.name)
+                .map(|alias| alias.revision_id.clone())
+                .unwrap_or_default();
+            if expected != held {
+                return Err(UpdateAliasErrorModeled::PreconditionFailedException(
+                    PreconditionFailedException {
+                        r#type: None,
+                        message: Some(
+                            crate::state::CONFIGURATION_REVISION_PRECONDITION_MESSAGE.to_string(),
+                        ),
+                    },
+                )
+                .into());
+            }
+        }
+
         // "The function version that the alias invokes" has to be one the function has:
         // its unpublished version, or one it published.
         if let Some(requested) = input.function_version.as_deref() {
@@ -380,29 +410,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 "Lambda lost the alias record between resolving it and updating it",
             ));
         };
-
-        // "Only update the alias if the revision ID matches the ID that's specified": the
-        // precondition is checked against the revision the alias HOLDS, and is what makes
-        // one of two conflicting writes the winner. Checked last, so a request that is
-        // invalid on its own terms is refused as invalid whichever revision it carried.
-        // The refusal is the one sentence every operation taking a `RevisionId`
-        // precondition on a function or an alias states
-        // (`state::CONFIGURATION_REVISION_PRECONDITION_MESSAGE`).
-        if input
-            .revision_id
-            .as_deref()
-            .is_some_and(|expected| expected != alias.revision_id)
-        {
-            return Err(UpdateAliasErrorModeled::PreconditionFailedException(
-                PreconditionFailedException {
-                    r#type: None,
-                    message: Some(
-                        crate::state::CONFIGURATION_REVISION_PRECONDITION_MESSAGE.to_string(),
-                    ),
-                },
-            )
-            .into());
-        }
 
         // Every member the request states replaces the stored value; every member it
         // omits leaves the stored value alone.

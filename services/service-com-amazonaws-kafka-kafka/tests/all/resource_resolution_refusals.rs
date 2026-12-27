@@ -494,33 +494,41 @@ async fn a_scram_batch_answers_an_unreadable_secret_before_the_cluster_miss() {
             .await;
         assert_not_found(&reply, &case, "clusterArn", &ghost);
 
-        // The ASSOCIATION reads every entry before it resolves anything: the
-        // unreadable entry answers whichever cluster the batch names, the one this
-        // endpoint holds no record of included.
-        for (cluster_case, cluster) in [("an absent", &ghost), ("a live", &live)] {
-            let case =
-                format!("BatchAssociateScramSecret with {list_case} against {cluster_case} cluster");
-            let reply = emulator
-                .call(
-                    "POST",
-                    &format!("/v1/clusters/{}/scram-secrets", pct(cluster)),
-                    Some(json!({ "secretArnList": secrets })),
-                )
-                .await;
-            assert_eq!(
-                (reply.status, reply.error_code()),
-                (400, "BadRequestException"),
-                "case {case}: expected the parameter refusal of an unreadable entry, got {} {}",
-                reply.status,
-                reply.body
-            );
-            assert_eq!(
-                reply.at("/invalidParameter").as_str(),
-                Some("secretArnList"),
-                "case {case}: expected the refusal to name secretArnList, got {}",
-                reply.body
-            );
-        }
+        // The ASSOCIATION resolves the cluster before it reads any entry: the
+        // absence answers a batch addressed to a cluster this endpoint holds no
+        // record of, and the unreadable entry answers on the cluster it does hold.
+        let case =
+            format!("BatchAssociateScramSecret with {list_case} against an absent cluster");
+        let reply = emulator
+            .call(
+                "POST",
+                &format!("/v1/clusters/{}/scram-secrets", pct(&ghost)),
+                Some(json!({ "secretArnList": secrets })),
+            )
+            .await;
+        assert_not_found(&reply, &case, "clusterArn", &ghost);
+
+        let case = format!("BatchAssociateScramSecret with {list_case} against a live cluster");
+        let reply = emulator
+            .call(
+                "POST",
+                &format!("/v1/clusters/{}/scram-secrets", pct(&live)),
+                Some(json!({ "secretArnList": secrets })),
+            )
+            .await;
+        assert_eq!(
+            (reply.status, reply.error_code()),
+            (400, "BadRequestException"),
+            "case {case}: expected the parameter refusal of an unreadable entry, got {} {}",
+            reply.status,
+            reply.body
+        );
+        assert_eq!(
+            reply.at("/invalidParameter").as_str(),
+            Some("secretArnList"),
+            "case {case}: expected the refusal to name secretArnList, got {}",
+            reply.body
+        );
     }
 
     // The other side of the rule, so the rows above are not a blanket answer: a

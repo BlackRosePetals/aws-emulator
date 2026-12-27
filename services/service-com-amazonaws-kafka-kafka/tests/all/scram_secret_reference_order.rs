@@ -8,20 +8,20 @@
 //! RULE under test, for `BatchAssociateScramSecret` (POST
 //! `/v1/clusters/{ClusterArn}/scram-secrets`, `ClusterArn` an `@httpLabel`,
 //! `SecretArnList` a body member, both `@required`, binding BadRequestException
-//! 400 and NotFoundException 404): what the REQUEST ALONE decides — the FORM of
-//! every reference it carries, which names no resource to resolve — is settled
-//! before any resource is resolved, so
+//! 400 and NotFoundException 404): the CLUSTER the batch is addressed to is
+//! resolved before the batch's own entries are judged, so
 //!
-//! * a batch carrying an entry this call cannot read as a Secrets Manager secret
-//!   reference — one that is no ARN at all, and one that is an ARN of no Secrets
-//!   Manager secret — is refused 400 `BadRequestException` with the service's
-//!   fixed secret-ARN sentence, naming `secretArnList`, whatever cluster it is
-//!   addressed to: a cluster that was never created, one that was deleted and one
-//!   of another region are answered about the entry too, because no cluster the
-//!   caller could provision would make that entry readable; while
-//! * a batch that IS readable end to end and names a cluster this endpoint holds
-//!   no record of is refused 404 `NotFoundException` naming `clusterArn`, with
-//!   the service's one fixed not-found sentence.
+//! * a batch addressed to a cluster this endpoint holds no record of is refused
+//!   404 `NotFoundException` naming `clusterArn`, with the service's one fixed
+//!   not-found sentence, whatever its entries carry: a cluster that was never
+//!   created, one that was deleted and one of another region are answered about
+//!   the absent cluster even when the batch also carries an entry this call
+//!   cannot read; while
+//! * a batch addressed to a cluster this endpoint DOES hold, carrying an entry
+//!   this call cannot read as a Secrets Manager secret reference — one that is no
+//!   ARN at all, and one that is an ARN of no Secrets Manager secret — is refused
+//!   400 `BadRequestException` with the service's fixed secret-ARN sentence,
+//!   naming `secretArnList`.
 //!
 //! The rows differ along what the rule generalises over: what makes the entry
 //! unreadable (free text, an empty entry, a secret NAME rather than an ARN, a
@@ -165,13 +165,13 @@ fn assert_cluster_not_found(reply: &Reply, case: &str) {
     );
 }
 
-/// RULE: the batch's own entries are read before the cluster it addresses is
-/// resolved, so either kind of unreadable entry earns the one fixed secret-ARN
-/// sentence whatever that cluster is — and a batch that is readable end to end
-/// earns the one fixed not-found sentence when the endpoint holds no record of
-/// that cluster.
+/// RULE: the cluster a batch is addressed to is resolved before its entries are
+/// read, so a cluster this endpoint holds no record of earns the one fixed
+/// not-found sentence whatever the batch carries — and a batch addressed to a
+/// cluster the endpoint does hold earns the one fixed secret-ARN sentence for
+/// either kind of unreadable entry.
 #[tokio::test]
-async fn the_batchs_entries_are_read_before_the_addressed_cluster_is_resolved() {
+async fn the_addressed_cluster_is_resolved_before_the_batchs_entries_are_read() {
     let emulator = Emulator::new();
 
     // The cluster every "resolves" half runs against: live and SASL/SCRAM
@@ -215,19 +215,21 @@ async fn the_batchs_entries_are_read_before_the_addressed_cluster_is_resolved() 
         ("another-region", elsewhere.as_str()),
     ];
 
-    // Both kinds of unreadable entry, judged the same way whatever cluster the
-    // batch is addressed to: reading the entry is a function of the request
-    // alone, so it is settled before the cluster is resolved at all.
+    // Both kinds of unreadable entry, judged only once the cluster the batch is
+    // addressed to has been resolved: the absence of that cluster is what answers
+    // while it resolves to nothing, and the entry is what answers on a cluster the
+    // endpoint holds.
     let mut unreadable = entries_that_are_no_arn();
     unreadable.extend(entries_that_are_arns_of_no_secret());
     for (entry_case, entry) in unreadable {
         for (position_case, batch) in positions(&entry) {
-            // The entry is what answers while the cluster resolves to nothing: no
-            // cluster the caller could provision would make it readable.
+            // The absent cluster is what answers, whatever the batch carries: the
+            // call is an association ON that cluster, so there is nothing for its
+            // entries to be judged against.
             for (cluster_case, cluster) in unresolvable {
                 let case = format!("{entry_case} {position_case} against a {cluster_case} cluster");
                 let reply = associate(&emulator, cluster, &batch).await;
-                assert_secret_arn_invalid(&reply, &case);
+                assert_cluster_not_found(&reply, &case);
                 for leaked in [cluster, REGION, ACCOUNT] {
                     assert!(
                         !reply.error_message().contains(leaked),
@@ -253,8 +255,9 @@ async fn the_batchs_entries_are_read_before_the_addressed_cluster_is_resolved() 
     }
 
     // The other side of the rule, which is what makes the rows above the ORDER
-    // rather than a blanket 400: a batch whose entries are ALL readable reaches
-    // the cluster, and the absence is what answers it there.
+    // rather than a blanket 404: a batch whose entries are ALL readable is
+    // answered the same absence, so the 404 above is the cluster gate and not the
+    // entry.
     let readable = [secret_arn("orders-1a2b3c")];
     for (cluster_case, cluster) in unresolvable {
         let case = format!("a readable batch against a {cluster_case} cluster");
@@ -306,13 +309,14 @@ async fn the_batchs_entries_are_read_before_the_addressed_cluster_is_resolved() 
 }
 
 /// RULE: the readability of the BODY is settled ahead of every gate this
-/// operation takes off the cluster — whether the record exists at all, the state
-/// it is in and the client authentication it serves — so an unreadable
-/// `SecretArnList` entry earns the one fixed secret-ARN refusal at each of those
-/// gates; the same batch with a readable entry reaches each gate and is answered
-/// by that gate instead.
+/// operation takes off the cluster RECORD — the state it is in and the client
+/// authentication it serves — so an unreadable `SecretArnList` entry earns the
+/// one fixed secret-ARN refusal at each of those gates; the cluster's own
+/// EXISTENCE is settled ahead of the body, so an absent cluster earns the
+/// not-found refusal instead. The same batch with a readable entry reaches each
+/// gate and is answered by that gate.
 #[tokio::test]
-async fn an_unreadable_entry_is_refused_ahead_of_every_gate_off_the_cluster() {
+async fn an_unreadable_entry_is_refused_ahead_of_every_gate_off_the_cluster_record() {
     let emulator = Emulator::new();
 
     // One cluster per gate the association takes off the cluster record, plus the
@@ -374,9 +378,14 @@ async fn an_unreadable_entry_is_refused_ahead_of_every_gate_off_the_cluster() {
         for (entry_case, entry) in &unreadable {
             let case = format!("{entry_case} against a cluster {cluster_case}");
             let reply = associate(&emulator, cluster, std::slice::from_ref(entry)).await;
-            // Every one of these gates is about a resource; reading the entry is
-            // about the request alone, so it is settled first and answers.
-            assert_secret_arn_invalid(&reply, &case);
+            // The gates taken off the cluster RECORD come after the body is read,
+            // so the entry answers at each of them; the cluster's existence comes
+            // before it, so a cluster the endpoint holds no record of answers
+            // instead.
+            match cluster_case {
+                "absent" => assert_cluster_not_found(&reply, &case),
+                _ => assert_secret_arn_invalid(&reply, &case),
+            }
         }
         // The control, which is what makes each row above a refusal of the entry
         // rather than of the cluster: with every entry readable, the batch reaches

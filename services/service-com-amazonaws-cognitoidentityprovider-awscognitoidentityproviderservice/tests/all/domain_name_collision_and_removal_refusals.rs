@@ -7,7 +7,8 @@
 //! The two rules under test, each one level above the case it was reported for:
 //!
 //! > 1. `CreateUserPoolDomain` refuses a `Domain` that is ALREADY IN USE with one fixed
-//! >    sentence — `Domain already exists.` — whichever pool holds the name (the pool the
+//! >    sentence — `Domain already associated with another user pool.` — whichever pool holds
+//! >    the name (the pool the
 //! >    request itself names, or another pool of this emulator) and whichever kind of domain
 //! >    it is, because what the refusal reports is that the NAME is taken. The rejected
 //! >    create has no effect: the stored domain stays bound to its owning pool and `ACTIVE`.
@@ -41,7 +42,7 @@ use crate::log_delivery_configuration::{call, error_code, error_message, ok, rou
 const INVALID_PARAMETER_EXCEPTION: &str = "InvalidParameterException";
 
 /// RULE 1's sentence: the name is taken, whichever pool holds it.
-const DOMAIN_ALREADY_EXISTS: &str = "Domain already exists.";
+const DOMAIN_ALREADY_EXISTS: &str = "Domain already associated with another user pool.";
 
 /// RULE 2's sentence for a `Domain` that resolves to a live domain of ANOTHER pool.
 const DOMAIN_NOT_CONFIGURED: &str = "The domain is not configured for this user pool.";

@@ -197,7 +197,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The `ClusterArn` says WHERE to attach, and it is resolved next.
         // An ARN this account holds no cluster for is the operation's modelled
         // `ResourceNotFound` carrying the cluster lookup's own sentence
-        // (`store.cluster_not_found`): the class, then the condition, with the ARN echoed
+        // (`store.cluster_not_found`): the condition alone, with no raising class in front of
+        // it and the ARN echoed
         // nowhere — the sentence belongs to the LOOKUP that answered, so it is the one every
         // operation that resolves a cluster ARN states. The node's own refusal below states a
         // DIFFERENT sentence under the same code, so a caller tells an unknown cluster from an

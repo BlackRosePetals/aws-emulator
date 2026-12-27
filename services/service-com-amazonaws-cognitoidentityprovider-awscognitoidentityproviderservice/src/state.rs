@@ -1502,8 +1502,10 @@ pub const POOL_ALREADY_HAS_DOMAIN_MESSAGE: &str = "User pool already has a domai
 /// name exists whatever else the pool holds. One taken name is ONE class however
 /// the name came to be taken: the sentence is fixed text in full, with no
 /// variable part, so it reports neither the domain nor the pool — and so says
-/// nothing about a pool the caller may not own.
-pub const DOMAIN_ALREADY_EXISTS_MESSAGE: &str = "Domain already exists.";
+/// nothing about a pool the caller may not own, naming the association the name
+/// already has rather than which pool holds it.
+pub const DOMAIN_ALREADY_EXISTS_MESSAGE: &str =
+    "Domain already associated with another user pool.";
 
 // ---------------------------------------------------------------------------
 // User pool replicas

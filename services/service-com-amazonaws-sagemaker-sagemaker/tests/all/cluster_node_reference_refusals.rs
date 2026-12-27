@@ -45,11 +45,11 @@ const REGION: &str = "us-east-1";
 const NODE_NOT_FOUND: &str = "Specified cluster node not found";
 
 /// The sentence the lookup for a cluster addressed by its minted ARN states when this account
-/// holds no cluster for it: that lookup's own class in front of the condition, with no
+/// holds no cluster for it: the condition alone, naming no raising class and with no
 /// identifier echoed back. Spelled out here rather than read off the crate under test, so
 /// the rows assert the wording AWS uses. (That every operation resolving the ARN states it is
 /// the `cluster_lookup_refusal_sentence` suite's table.)
-const ARN_CLUSTER_NOT_FOUND: &str = "ClusterNotExistsException: Specified cluster not found";
+const ARN_CLUSTER_NOT_FOUND: &str = "Specified cluster not found";
 
 /// A well-formed `ClusterArn` (pattern
 /// `^arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:cluster/[a-z0-9]{12}$`) this account holds

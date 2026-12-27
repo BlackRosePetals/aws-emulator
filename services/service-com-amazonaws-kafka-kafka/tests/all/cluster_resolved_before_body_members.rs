@@ -13,10 +13,10 @@
 //! the endpoint DOES hold is refused (or served) about the body member instead.
 //! What is decided EARLIER is only what is a function of the request alone AND
 //! names no resource to resolve: the SHAPE of the path reference itself
-//! (`cluster_arn_refusal.rs`), WHICH members the request carries, and the SHAPE
-//! of a reference the body itself carries — a value that is not a reference of
-//! its kind at all names nothing to resolve, so it is refused ahead of the
-//! cluster (`BatchAssociateScramSecret`'s `secretArnList`,
+//! (`cluster_arn_refusal.rs`) and WHICH members the request carries. The shape of
+//! a reference the BODY carries is judged after the cluster, because the body is
+//! read against the resource the call is addressed to
+//! (`BatchAssociateScramSecret`'s `secretArnList`,
 //! `scram_secret_reference_order.rs`).
 //!
 //! An operation whose model binds `NotFoundException` answers the absence as
@@ -87,13 +87,6 @@ enum Absent {
     /// HTTP 400 `BadRequestException`, the service's generic parameter sentence:
     /// the operation models no `NotFoundException`.
     Parameter,
-    /// HTTP 400 `BadRequestException` about a BODY reference whose shape the
-    /// operation reads before it resolves anything: the member it blames and the
-    /// fixed sentence it blames it in.
-    Unreadable {
-        member: &'static str,
-        message: &'static str,
-    },
 }
 
 /// One row: an operation that names its cluster in the `{ClusterArn}` path
@@ -118,21 +111,13 @@ fn rows(current_version: &str) -> Vec<Row> {
         method,
         suffix: "/scram-secrets",
         body: json!({ "secretArnList": list }),
-        // The association reads every entry as a Secrets Manager secret
-        // reference before it resolves anything: an entry it cannot read names no
-        // secret whichever cluster the batch is addressed to, so that is what
-        // answers even for a cluster this endpoint holds none of. The
-        // disassociation reads none — every entry that names no association of the
-        // cluster is answered per item in its one 200 — so for it the cluster is
-        // what answers either way.
-        absent: if method == "POST" {
-            Absent::Unreadable {
-                member: "secretArnList",
-                message: SECRET_ARN_INVALID_MESSAGE,
-            }
-        } else {
-            Absent::NotFound
-        },
+        // Both halves of the SCRAM pair resolve the cluster before they read the
+        // batch: the association reads every entry as a Secrets Manager secret
+        // reference only once the cluster it is to be associated with is known to
+        // exist, and the disassociation reads none at all — every entry that names
+        // no association of the cluster is answered per item in its one 200 — so
+        // the cluster is what answers for an absent one either way.
+        absent: Absent::NotFound,
         resolved: if method == "POST" {
             Resolved::Refused("secretArnList")
         } else {
@@ -354,23 +339,6 @@ async fn a_cluster_the_endpoint_does_not_hold_is_answered_before_any_body_member
                         reply.error_message()
                     );
                     "clusterArn"
-                }
-                Absent::Unreadable { member, message } => {
-                    assert_eq!(
-                        (reply.status, reply.error_code()),
-                        (400, "BadRequestException"),
-                        "case {case}: expected the refusal of a body reference the operation \
-                         reads before it resolves anything, got {} {}",
-                        reply.status,
-                        reply.body
-                    );
-                    assert_eq!(
-                        reply.error_message(),
-                        message,
-                        "case {case}: expected that member's fixed sentence, got {:?}",
-                        reply.error_message()
-                    );
-                    member
                 }
             };
             assert_blames(&reply, &case, blamed);

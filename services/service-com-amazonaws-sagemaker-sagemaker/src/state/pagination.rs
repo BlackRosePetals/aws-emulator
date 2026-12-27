@@ -37,10 +37,11 @@ pub fn decode_page_token(token: &str) -> Option<String> {
 /// Stated once, beside the token vocabulary above, so every paginated listing of this
 /// service refuses in the words SageMaker itself refuses an unusable `NextToken` with,
 /// rather than each one describing the token in its own terms. The sentence is SageMaker's
-/// own and is fixed text IN FULL: it interpolates nothing — not the token, not the member
-/// name, not the resource the listing was asked about — so a client that branches on the
-/// refusal text reads the same sentence whatever it presented.
-pub const STALE_PAGE_TOKEN: &str = "Invalid or expired next token";
+/// own and is fixed text IN FULL — the service states the template unfilled, so the `{0}`
+/// placeholder and its quotes are part of the text: it interpolates nothing — not the token,
+/// not the member name, not the resource the listing was asked about — so a client that
+/// branches on the refusal text reads the same sentence whatever it presented.
+pub const STALE_PAGE_TOKEN: &str = "Invalid pagination token because \"{0}\".";
 
 /// One page of `names` — an ordered result set of names, versions or ids — and the token
 /// that resumes after it, `None` for the last page so a paginating client stops.

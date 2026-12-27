@@ -9,8 +9,8 @@
 //! operation="DescribeCluster,AttachClusterNodeVolume"). WHICH lookup answered is decided by
 //! the FORM the identifier arrived in, not by what the calling operation's subject is: an ARN
 //! is resolved by the cluster lookup that answers for a cluster addressed by its minted id,
-//! which states its own class in front of the condition — `ClusterNotExistsException:
-//! Specified cluster not found`, echoing the ARN nowhere — whichever operation handed it that
+//! which states the condition alone — `Specified cluster not found`, naming no raising class
+//! and echoing the ARN nowhere — whichever operation handed it that
 //! ARN; and a NAME is resolved in the control plane's own directory, which answers `Cluster
 //! with name <identifier> not found`, the identifier as the request sent it and no class at
 //! all. What stays distinct under the one not-found code is the NODE lookup's own sentence.
@@ -47,12 +47,11 @@ const REGION: &str = "us-east-1";
 const HELD: &str = "hyperpod-held";
 
 /// The whole sentence the lookup for the cluster RESOURCE states when it is handed an ARN:
-/// the lookup's own class, a colon and a space, then the condition. Spelled out here rather
+/// the condition alone, with no raising class in front of it. Spelled out here rather
 /// than read off the crate under test, so the rows assert the wording AWS uses.
-pub(crate) const ARN_CLUSTER_NOT_FOUND: &str =
-    "ClusterNotExistsException: Specified cluster not found";
+pub(crate) const ARN_CLUSTER_NOT_FOUND: &str = "Specified cluster not found";
 
-/// The condition alone, which [`ARN_CLUSTER_NOT_FOUND`] ends with, and the whole message where
+/// The condition alone, which is what [`ARN_CLUSTER_NOT_FOUND`] is, and the whole message where
 /// the cluster is merely a request PARAMETER of an operation that models no not-found of its
 /// own.
 pub(crate) const CLUSTER_NOT_FOUND: &str = "Specified cluster not found";

@@ -31,11 +31,11 @@ use crate::inference_deployment_lifecycle::{error_code, message, str_field, Emul
 const REGION: &str = "us-east-1";
 
 /// The sentence the lookup for the cluster RESOURCE states when it is handed a cluster ARN
-/// this account holds no cluster for: that lookup's own class in front of the condition — the
-/// ARN is not echoed back, and the account's inventory is no part of it. (That an account
-/// holding no cluster at all is answered the same is the `cluster_directory_refusal_class`
-/// suite's table.)
-const ARN_CLUSTER_NOT_FOUND: &str = "ClusterNotExistsException: Specified cluster not found";
+/// this account holds no cluster for: the condition alone, with no raising class in front of
+/// it — the ARN is not echoed back, and the account's inventory is no part of it. (That an
+/// account holding no cluster at all is answered the same is the
+/// `cluster_directory_refusal_class` suite's table.)
+const ARN_CLUSTER_NOT_FOUND: &str = "Specified cluster not found";
 
 /// The sentence the node lookup states for a `NodeId` naming no node of the cluster.
 const CLUSTER_NODE_NOT_FOUND: &str = "Specified cluster node not found";

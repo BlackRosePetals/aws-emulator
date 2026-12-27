@@ -16,8 +16,8 @@
 //!    identifier the REQUEST carried; a CREATE resolving a reference of that family adds
 //!    ` for this account`, and a DELETE relays the inner service's rendering of it;
 //! 3. the cluster reader and delete say `Cluster with name <identifier> not found` for a
-//!    NAME — no quoting, no closing period — and, for an ARN, the ARN lookup's own class in
-//!    front of the condition, `ClusterNotExistsException: Specified cluster not found`, which
+//!    NAME — no quoting, no closing period — and, for an ARN, the condition alone,
+//!    `Specified cluster not found`, which
 //!    echoes the identifier nowhere (the `cluster_lookup_refusal_sentence` suite is the table
 //!    for both forms);
 //! 4. the model-group policy read and delete say
@@ -651,10 +651,10 @@ async fn a_missing_cluster_is_reported_by_the_identifier_the_request_carried() {
             (400, "ResourceNotFound"),
             "case {case:?}: expected 400 ResourceNotFound, got {status} with {refused:?}"
         );
-        // The ARN form echoes no identifier back: the ARN lookup answers with its own class
-        // in front of the condition's fixed sentence.
+        // The ARN form echoes no identifier back: the ARN lookup answers with the condition's
+        // fixed sentence alone, naming no raising class.
         let expected = if identifier.starts_with("arn:") {
-            "ClusterNotExistsException: Specified cluster not found".to_string()
+            "Specified cluster not found".to_string()
         } else {
             format!("Cluster with name {identifier} not found")
         };

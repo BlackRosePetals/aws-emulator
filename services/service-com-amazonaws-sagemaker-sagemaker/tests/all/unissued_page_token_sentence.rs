@@ -11,7 +11,9 @@
 //! set — one this service never issued, and one it issued for a boundary the set no longer
 //! holds — is refused HTTP 400 `ValidationException` with fixed text that interpolates
 //! NOTHING: not the token, not the member it arrived in, not the resource the listing was
-//! asked about. The rows span the listings the sentence belongs to and the forms an
+//! asked about — the service states its own template unfilled, so even the `{0}` placeholder
+//! stands for no value of the request. The rows span the listings the sentence belongs to
+//! and the forms an
 //! unusable token arrives in, so the same sentence is asserted of the whole paginated
 //! surface rather than of one operation.
 
@@ -22,8 +24,9 @@ use super::pipeline_lifecycle::{create_body, definition, step, token};
 use service_com_amazonaws_sagemaker_sagemaker::state::encode_page_token;
 
 /// The sentence SageMaker refuses an unusable page token with, in full: fixed text with no
-/// variable part at all.
-const UNUSABLE_TOKEN: &str = "Invalid or expired next token";
+/// variable part at all — the service states its own template unfilled, so the `{0}`
+/// placeholder and its quotes are part of the sentence.
+const UNUSABLE_TOKEN: &str = "Invalid pagination token because \"{0}\".";
 
 /// The pipeline the pipeline-scoped listings below are asked about, so their refusals are
 /// about the TOKEN rather than about a pipeline nobody created.
@@ -117,10 +120,10 @@ async fn every_listing_refuses_an_unresolvable_token_in_one_sentence() {
             );
             assert!(
                 !message(&refused).contains(&unusable)
-                    && !message(&refused).contains("NextToken")
-                    && !message(&refused).contains('{'),
-                "case {case:?}: the sentence interpolates nothing — no token, no member \
-                 name, no template placeholder — got {refused}"
+                    && !message(&refused).contains("NextToken"),
+                "case {case:?}: the sentence interpolates nothing — not the token, not the \
+                 member name: the service states its own template unfilled, so the `{{0}}` \
+                 placeholder stands for no value of the request — got {refused}"
             );
         }
     }
