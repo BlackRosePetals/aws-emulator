@@ -42,6 +42,12 @@
 //! table, and the default error renderers — lives in the generated `ServiceDefinition`
 //! and is reached, not edited, through the one `definition` method below. You
 //! do not write it; editing the entry would let this file drift from the model.
+//!
+//! A sixth seam, `override_protocol`, is the one this service also takes: every timestamp
+//! member of this model carries an ISO-8601 wire form — the ones it reports target this
+//! service's own `Iso8601Timestamp` shape and the ones it reads declare
+//! `@timestampFormat("date-time")` — so each instant travels as an RFC 3339 STRING rather
+//! than as the epoch-seconds number `restJson1` defaults to.
 
 use service_common::query_error_envelope::RequestIdEnvelopeDefinition;
 use smithy_server_runtime::{
@@ -94,6 +100,10 @@ pub struct EmulatedService<Eng: Send + Sync + 'static> {
     /// produce ([`sdk_envelope`]). Held on the service because that seam returns a borrow of
     /// `self`.
     served: sdk_envelope::SdkEnvelopeOperation,
+    /// This service's wire protocol — the model's own `restJson1` with the ISO-8601
+    /// timestamp form its members carry — built ONCE here because
+    /// [`Service::override_protocol`] hands back a borrow of it.
+    protocol: ::service_common::date_time_json::DateTimeRestJson,
 }
 
 impl EmulatedService<::engine::InMemoryEngine> {
@@ -109,6 +119,11 @@ impl EmulatedService<::engine::InMemoryEngine> {
                 sdk_envelope::report,
             ),
             served: sdk_envelope::SdkEnvelopeOperation,
+            // The width of a reported instant's fractional-seconds component is the one the
+            // instant itself holds — RFC 3339 leaves the width to the writer, and a record
+            // whose two instants fall a fraction of a second apart reports them as the
+            // distinct instants they are.
+            protocol: ::service_common::date_time_json::DateTimeRestJson::new(),
         }
     }
 }
@@ -205,5 +220,19 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // consume it on `None`.
         let _ = error;
         None
+    }
+
+    fn override_protocol(&self) -> Option<&dyn smithy_server_runtime::ServerHttpProtocol> {
+        // THE RULE: a timestamp member of this model travels as an ISO-8601 (RFC 3339)
+        // date-time STRING, not as the epoch-seconds number `restJson1` defaults to. The
+        // members this service REPORTS instants in target its own `Iso8601Timestamp` shape —
+        // a monitor's and a performance monitor's `createdAt`/`modifiedAt` and the
+        // `updatedAt` of a scope-coverage report — and the members it READS one in declare
+        // `@timestampFormat("date-time")` outright, so the form holds for every timestamp of
+        // this model and is applied per shape rather than per response.
+        //
+        // The codec that applies it is otherwise the model's own `restJson1`, and a member
+        // whose own schema already declares a format keeps that format.
+        Some(&self.protocol)
     }
 }

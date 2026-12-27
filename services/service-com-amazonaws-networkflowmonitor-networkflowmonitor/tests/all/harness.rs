@@ -178,8 +178,23 @@ impl Answer {
         self.member(name).as_str().unwrap_or_default().to_string()
     }
 
-    pub fn number(&self, name: &str) -> f64 {
-        self.member(name).as_f64().unwrap_or(f64::NAN)
+    /// The instant a modelled timestamp member reports, in seconds from the epoch.
+    ///
+    /// Every timestamp this service answers travels as the ISO-8601 (RFC 3339) date-time
+    /// STRING its member's form declares (`service::override_protocol`), so reading one
+    /// asserts that form on the way and hands back the instant it spells — which is what a
+    /// suite comparing two instants of one record compares. A member carrying anything else
+    /// fails here, where the member is read, rather than as a confusing comparison later.
+    pub fn instant(&self, name: &str) -> f64 {
+        let value = self.member(name);
+        let text = value.as_str().unwrap_or_else(|| {
+            panic!("member {name:?}: expected an RFC 3339 date-time string, got {value}")
+        });
+        DateTime::from_str(text, Format::DateTime)
+            .unwrap_or_else(|error| {
+                panic!("member {name:?}: {text:?} is not an RFC 3339 date-time: {error}")
+            })
+            .as_secs_f64()
     }
 
     /// Whether this answer carries the error code `code`, in whichever of the two

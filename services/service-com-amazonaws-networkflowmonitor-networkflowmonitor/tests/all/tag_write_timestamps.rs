@@ -175,12 +175,12 @@ async fn a_tag_write_moves_modified_at_exactly_when_it_changed_the_tag_set() {
         let emulator = Emulator::new();
         let resource = create(&emulator, *kind, 41, Some(&created_with())).await;
         let settled_first = settled_read(&emulator, &resource, "the record under test").await;
-        let created_at = settled_first.number("createdAt");
+        let created_at = settled_first.instant("createdAt");
 
         for step in walk() {
             let case = step.case;
             let before_read = resource.read(&emulator).await;
-            let before = before_read.number("modifiedAt");
+            let before = before_read.instant("modifiedAt");
             let untouched = other_members(&before_read);
 
             let answer = match &step.call {
@@ -195,7 +195,7 @@ async fn a_tag_write_moves_modified_at_exactly_when_it_changed_the_tag_set() {
             );
 
             let read = resource.read(&emulator).await;
-            let after = read.number("modifiedAt");
+            let after = read.instant("modifiedAt");
             assert_eq!(
                 read.member("tags"),
                 &expected_tags_member(&step.expected),
@@ -217,10 +217,10 @@ async fn a_tag_write_moves_modified_at_exactly_when_it_changed_the_tag_set() {
                 );
             }
             assert_eq!(
-                read.number("createdAt"),
+                read.instant("createdAt"),
                 created_at,
                 "case {kind:?}/{case:?}: createdAt never moves, got {} after {created_at}",
-                read.number("createdAt")
+                read.instant("createdAt")
             );
             assert_eq!(
                 other_members(&read),
@@ -241,7 +241,7 @@ async fn a_refused_tag_write_leaves_modified_at_where_it_was() {
         let emulator = Emulator::new();
         let resource = create(&emulator, *kind, 42, Some(&created_with())).await;
         let settled_first = settled_read(&emulator, &resource, "the record under test").await;
-        let before = settled_first.number("modifiedAt");
+        let before = settled_first.instant("modifiedAt");
 
         // An ARN of the same shape that this store holds nothing under: the 404
         // leaves every record alone, including this one.
@@ -257,11 +257,11 @@ async fn a_refused_tag_write_leaves_modified_at_where_it_was() {
 
         let read = resource.read(&emulator).await;
         assert_eq!(
-            read.number("modifiedAt"),
+            read.instant("modifiedAt"),
             before,
             "case {kind:?}: a refused tag write moves no record's modifiedAt, got {} after \
              {before}",
-            read.number("modifiedAt")
+            read.instant("modifiedAt")
         );
         assert_eq!(
             read.member("tags"),
