@@ -18,6 +18,12 @@
 //! whichever of them a client happened to call, and a copy of the branch per handler is a
 //! copy that can gain a case or swap the two steps on its own. The payloads these refusals
 //! carry are already stated once in [`super`]; the ORDER they are chosen in is stated here.
+//!
+//! WHICH KEYS a caller may mutate at all is stated here for the same reason
+//! ([`system_tag_mutation_refusal`]): the tags of a meeting are one directory whichever route
+//! wrote them — a create's `Tags` land in it exactly as `TagResource`'s pairs do — so the
+//! reserved namespace has to be closed to every one of those routes, or the same key under the
+//! same ARN earns two answers depending on which one a client happened to call.
 
 use super::*;
 
@@ -67,6 +73,38 @@ pub fn lock_store_and_tag_directory<'stores>(
     let store = state.lock();
     let tags = directory.lock();
     (store, tags)
+}
+
+/// `None` when every key in `keys` is a caller's own to write or remove, or the modelled
+/// `BadRequestException` when any of them names a tag in the namespace the platform reserves
+/// for the tags it sets ITSELF.
+///
+/// The namespace, the casing it is matched in and the sentence are the family's one statement
+/// of that rule (`::service_common::chime_tags::mutates_a_system_tag`); only the SHAPE and the
+/// `Code` are this model's. ANY reserved key refuses the call as a WHOLE, so an ordinary key
+/// sent in the same list is not applied either — which is why the whole key set is asked about
+/// BEFORE anything is minted or written.
+///
+/// It is the tag KEYS a request supplies that decide, never the route that supplied them: the
+/// tags a create carries are written into the same ARN-keyed directory
+/// ([`::service_common::chime_tags::ChimeTagDirectory`]) the generic tagging routes read and
+/// write, so every operation of this service that writes or removes a caller's tag pairs —
+/// both creates, `TagResource` and `UntagResource` — asks this one question and serves this
+/// one refusal.
+#[must_use]
+pub fn system_tag_mutation_refusal<'keys>(
+    keys: impl IntoIterator<Item = &'keys str>,
+) -> Option<BadRequestException> {
+    ::service_common::chime_tags::mutates_a_system_tag(keys)
+        .then(|| bad_request(::service_common::chime_tags::SYSTEM_TAG_MUTATION_REFUSED))
+}
+
+/// The same question asked of the `Tags` list a CREATE carries, projected onto the `Tag`
+/// shape this model declares: a create that names no list asks to write nothing, which names
+/// no reserved key.
+#[must_use]
+pub fn create_time_tag_refusal(tags: Option<&[Tag]>) -> Option<BadRequestException> {
+    system_tag_mutation_refusal(tags.unwrap_or_default().iter().map(|tag| tag.key.as_str()))
 }
 
 /// What THIS service publishes in the family's shared directory about an ARN of its own
