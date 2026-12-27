@@ -22,7 +22,7 @@
 //!
 //! * IAM ANSWERED that this account holds no profile of that name (`NoSuchEntity`) — a fact
 //!   about the ACCOUNT behind `instanceProfileName`, so the create is refused as that
-//!   parameter's value, in the rendering THIS requirement is recorded in
+//!   parameter's value, worded as this service words a refused parameter value
 //!   ([`missing_instance_profile_message`]);
 //! * nothing answered the lookup at all — this emulator was assembled with no IAM to ask —
 //!   so nothing about the profile is established and the create proceeds rather than
@@ -39,28 +39,23 @@ pub const INSTANCE_PROFILE_NAME_MEMBER: &str = "instanceProfileName";
 /// Why a create or an update naming an instance profile this account holds none of is
 /// refused.
 ///
-/// RECORDED, on the wire, in the COLON rendering of a refused parameter value —
-/// `Invalid parameter value for <member>: <requirement>`
-/// ([`::service_common::validation_message::invalid_parameter_value`]) — which of the two
-/// renderings a refusal takes being a property of the REQUIREMENT stated here, at the site that
-/// resolves the profile, and never of the service as a whole. The requirement this site states
-/// is one the ACCOUNT had to satisfy before the request was written — that it already hold an
-/// IAM instance profile of that name — and every call site that states it, the create that
-/// mints a configuration and the update that replaces one, renders it this way.
-///
-/// The other rendering, the sentence
+/// RECORDED, on the wire, in the SENTENCE rendering of a refused parameter value —
 /// `The value supplied for parameter '<member>' is not valid. <requirement>`
-/// ([`::service_common::validation_message::parameter_value_mismatch`]), stays what every OTHER
-/// refused value of this service earns: a requirement of the REQUEST (a modelled constraint, a
-/// document the request carried, a page token this service never issued) and the topic a
-/// configuration names, whose own service's answer this service relays
-/// ([`super::missing_sns_topic_message`]).
+/// ([`::service_common::validation_message::parameter_value_mismatch`]) — the one rendering
+/// every refused parameter value of this service is recorded in, whatever class established it:
+/// a requirement the REQUEST broke (a modelled constraint, a document the request carried, a
+/// page token this service never issued), the topic a configuration names, whose own service's
+/// answer this service relays ([`super::missing_sns_topic_message`]), and the requirement this
+/// site states — one the ACCOUNT had to satisfy before the request was written, that it already
+/// hold an IAM instance profile of that name. Every call site that states it, the create that
+/// mints a configuration and the update that replaces one, renders it this way, and so does the
+/// reason a stack's rolled-back Image Builder resource carries, which relays this very sentence.
 ///
 /// The member the value arrived in is the only variable part: nothing of the name the request
 /// carried, and no id, ARN or timestamp, appears in it, and the value itself is WITHHELD.
 #[must_use]
 pub fn missing_instance_profile_message(member: &str) -> String {
-    ::service_common::validation_message::invalid_parameter_value(
+    ::service_common::validation_message::parameter_value_mismatch(
         member,
         MISSING_INSTANCE_PROFILE_REQUIREMENT,
     )
@@ -129,9 +124,9 @@ mod tests {
     use super::*;
 
     /// RULE: the refusal of a name this account holds no instance profile under names the
-    /// member the value arrived in in the COLON rendering of a refused parameter value —
-    /// `Invalid parameter value for <member>: ` — then the requirement that value had to
-    /// satisfy, the member being the only variable part.
+    /// member the value arrived in in the SENTENCE rendering of a refused parameter value —
+    /// `The value supplied for parameter '<member>' is not valid. ` — then the requirement that
+    /// value had to satisfy, the member being the only variable part.
     #[test]
     fn the_member_is_the_only_variable_part_of_the_refusal() {
         // The member a request carries such a value in is read from the request, so the
@@ -144,7 +139,8 @@ mod tests {
         for (case, member) in rows {
             let stated = missing_instance_profile_message(member);
             let expected = format!(
-                "Invalid parameter value for {member}: {MISSING_INSTANCE_PROFILE_REQUIREMENT}"
+                "The value supplied for parameter '{member}' is not valid. \
+                 {MISSING_INSTANCE_PROFILE_REQUIREMENT}"
             );
             assert_eq!(
                 stated, expected,
@@ -153,8 +149,8 @@ mod tests {
             // A client recovers the refused member by splitting the fixed opening off the
             // front and the requirement off the back.
             let named = stated
-                .strip_prefix("Invalid parameter value for ")
-                .and_then(|rest| rest.split_once(": "))
+                .strip_prefix("The value supplied for parameter '")
+                .and_then(|rest| rest.split_once("' is not valid. "))
                 .map(|(named, _)| named);
             assert_eq!(
                 named,
@@ -167,13 +163,13 @@ mod tests {
 
     /// RULE, the other half: which of the two renderings a refused parameter value takes follows
     /// the REQUIREMENT the value missed, stated where that requirement is stated, and not the
-    /// member, the operation or the service. The requirement that this account already hold the
-    /// IAM instance profile a value names is rendered with the colon opening; a requirement of
-    /// the REQUEST — the expression the member's own value had to match — and the topic a
-    /// configuration names, whose own service's answer this service relays, keep the sentence
-    /// opening, for the SAME member as well as for another.
+    /// member, the operation or the service, while the RENDERING that requirement is stated in
+    /// is one: the requirement that this account already hold the IAM instance profile a value
+    /// names, a requirement of the REQUEST — the expression the member's own value had to match
+    /// — and the topic a configuration names, whose own service's answer this service relays,
+    /// all open with the one sentence, for the SAME member as well as for another.
     #[test]
-    fn the_rendering_follows_the_class_and_not_the_member() {
+    fn the_requirement_follows_the_class_and_not_the_member() {
         let member = INSTANCE_PROFILE_NAME_MEMBER;
         let absent_profile = missing_instance_profile_message(member);
         // The same member refused for a requirement of the REQUEST — the expression its value
@@ -192,7 +188,7 @@ mod tests {
             (
                 "the instance profile the account has to already hold",
                 &absent_profile,
-                "Invalid parameter value for ",
+                "The value supplied for parameter '",
             ),
             (
                 "a value the member's own expression does not admit",

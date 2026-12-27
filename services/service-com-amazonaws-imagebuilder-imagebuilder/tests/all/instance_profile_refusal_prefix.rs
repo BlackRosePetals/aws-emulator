@@ -11,17 +11,16 @@
 //! The rule under test: a well-formed `instanceProfileName` the account holds no IAM instance
 //! profile under is refused HTTP 400 `InvalidParameterValueException`
 //! (`smithy_query(query="shape",shape="InvalidParameterValueException")`: a client error,
-//! `@httpError` 400) stating `Invalid parameter value for <member>: `
+//! `@httpError` 400) stating `The value supplied for parameter '<member>' is not valid. `
 //! followed by the
 //! requirement that value had to satisfy — with `<member>` the input member the value arrived
 //! in and the submitted name withheld, whichever operation carried the member. A value a
 //! MODELLED constraint, a document the request carried or an opaque token does not admit is a
-//! value this service refuses too, and is recorded in the OTHER rendering of a refused parameter
-//! value, the sentence `The value supplied for parameter '<member>' is not valid. <requirement>`
-//! — so a refusal reports the CLASS that established it twice over: in the requirement it
-//! states, and in the rendering it states it in. A requirement
+//! value this service refuses too, and is recorded in that SAME rendering of a refused parameter
+//! value, with its own requirement after it — so a refusal reports the CLASS that established it
+//! in the requirement it states. A requirement
 //! about the ACCOUNT, that it already hold the IAM instance profile the value names, and a
-//! requirement of the REQUEST are two classes, two requirements and two renderings.
+//! requirement of the REQUEST are two classes and two requirements, stated in one rendering.
 //!
 //! The rows span what the rule generalises over: which operation carried the value (the
 //! create that mints a configuration and the update that replaces one), the form of the name
@@ -60,7 +59,7 @@ const UPDATED_CONFIGURATION: &str = "prefix-probe-config";
 
 /// What a row expects of the answer.
 enum Expected {
-    /// Refused as a profile this account holds none of: the colon rendering naming
+    /// Refused as a profile this account holds none of: the parameter-value sentence naming
     /// `member`, with the absent-profile requirement.
     AbsentProfile { member: &'static str },
     /// Refused as a value a constraint does not admit: the parameter-value sentence, naming
@@ -78,7 +77,7 @@ impl Expected {
     fn message(&self) -> Option<String> {
         match self {
             Self::AbsentProfile { member } => {
-                Some(colon_rendering(member, ABSENT_PROFILE_REQUIREMENT))
+                Some(absent_profile_rendering(member, ABSENT_PROFILE_REQUIREMENT))
             }
             Self::Constraint {
                 member,
@@ -90,10 +89,11 @@ impl Expected {
 }
 
 /// The rendering a value refused for a requirement about the ACCOUNT — that it already hold the
-/// IAM instance profile the value names — is stated in: the member bare, then the requirement
-/// after a colon. Spelled out here rather than taken from the crate, so a reworded refusal fails.
-fn colon_rendering(member: &str, requirement: &str) -> String {
-    format!("Invalid parameter value for {member}: {requirement}")
+/// IAM instance profile the value names — is stated in, which is the one rendering every refused
+/// parameter value of this service takes. Spelled out here rather than taken from the crate, so a
+/// reworded refusal fails.
+fn absent_profile_rendering(member: &str, requirement: &str) -> String {
+    parameter_value_sentence(member, requirement)
 }
 
 /// The rendering a value this service refuses for a requirement of the REQUEST is stated in:
@@ -414,9 +414,9 @@ async fn a_client_recovers_the_refused_member_from_the_absent_profile_refusal() 
     stage_iam(&router).await;
 
     // The reading a client does of this refusal class: the member sits between the fixed
-    // opening and the colon that introduces the requirement.
-    const OPENING: &str = "Invalid parameter value for ";
-    const SEPARATOR: &str = ": ";
+    // opening and the clause that introduces the requirement.
+    const OPENING: &str = "The value supplied for parameter '";
+    const SEPARATOR: &str = "' is not valid. ";
 
     for (index, profile) in [
         ABSENT_PROFILE.to_string(),

@@ -697,15 +697,16 @@ pub const MAX_DISTRIBUTION_TENANTS: usize = 10_000;
 
 /// `DomainResult$Status` — "Whether the domain is active or inactive" — for a domain a
 /// distribution tenant is SERVED at: a viewer asking for it reaches the tenant, which takes
-/// both a certificate the domain can be served over and a DNS record that sends the viewer
-/// to the tenant's routing endpoint
+/// both a certificate the domain can be served over and this account's established control of
+/// the name
 /// ([`ComAmazonawsCloudfrontCloudfront20200531State::domain_is_active`]).
 pub const DOMAIN_STATUS_ACTIVE: &str = "active";
 
 /// `DomainResult$Status` for a domain the tenant holds but is NOT served at yet: the
 /// CloudFront managed certificate requested for it is still waiting to be validated
-/// ([`StoredDistributionTenant::domain_pending_validation`]), or no DNS record points the
-/// domain at the routing endpoint the tenant's viewers are routed through — either way a
+/// ([`StoredDistributionTenant::domain_pending_validation`]), or nothing this service can read
+/// establishes the account's control of the name
+/// ([`ComAmazonawsCloudfrontCloudfront20200531State::account_controls_domain`]) — either way a
 /// viewer asking for it reaches nothing. This is what a domain a tenant was just created
 /// with reads, since neither condition is met by writing the association down.
 pub const DOMAIN_STATUS_INACTIVE: &str = "inactive";
