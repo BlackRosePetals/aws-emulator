@@ -1180,6 +1180,20 @@ impl StepExecutionRecord {
     }
 }
 
+/// The map an automation execution's parameters, and ONE entry of a start's `TargetMaps`,
+/// are held in: one whose iteration follows the order its entries were inserted in.
+///
+/// The entries are inserted in the order the REQUEST wrote them — the framework's streaming
+/// request reader hands a map's entries over in the order the body carries them — so holding
+/// them this way is what carries that order through this store and out again: "the key-value
+/// map of execution parameters, which were supplied when calling StartAutomationExecution"
+/// (`AutomationExecution$Parameters`) is reported in the order it was supplied in, and a child
+/// of a rate-controlled start reports the parameters one `TargetMaps` entry bound in that
+/// entry's own key order. A map ordered by hash loses that order and serializes a different
+/// one per map, so two reads of one run, and two children of one start, would not agree.
+/// RECORDED BEHAVIOUR.
+pub type ParameterMap = ::indexmap::IndexMap<String, Vec<String>>;
+
 /// ONE unit a rate-controlled start fans the runbook out over: the child execution that
 /// start begins for it, and the parameters that child runs with.
 ///
@@ -1206,8 +1220,9 @@ pub struct FanOutUnit {
     /// the fan-out ([`target_map_unit_name`]) where a target map bound several parameters at
     /// once and so left no single value to name it by.
     pub name: String,
-    /// The runbook parameters this unit binds, and the values it binds them to.
-    pub bindings: BTreeMap<String, Vec<String>>,
+    /// The runbook parameters this unit binds, and the values it binds them to, in the order
+    /// the start named them ([`ParameterMap`]).
+    pub bindings: ParameterMap,
 }
 
 /// The units a start fans the runbook out over ([`FanOutUnit`]), in the order the start
@@ -1220,7 +1235,7 @@ pub struct FanOutUnit {
 pub fn fan_out_units(
     target_parameter_name: Option<&str>,
     resolved_target_values: &[String],
-    target_maps: &[::std::collections::HashMap<String, Vec<String>>],
+    target_maps: &[ParameterMap],
 ) -> Vec<FanOutUnit> {
     let mut units: Vec<FanOutUnit> = resolved_target_values
         .iter()
@@ -1228,13 +1243,15 @@ pub fn fan_out_units(
             name: value.clone(),
             bindings: target_parameter_name
                 .map(|name| {
-                    BTreeMap::from([(name.to_string(), vec![value.clone()])])
+                    ParameterMap::from_iter([(name.to_string(), vec![value.clone()])])
                 })
                 .unwrap_or_default(),
         })
         .collect();
     for (position, map) in target_maps.iter().enumerate() {
-        let bindings: BTreeMap<String, Vec<String>> = map
+        // The entry's own key order is the order the child that runs for it binds those
+        // parameters in, so the map is copied entry by entry rather than re-keyed.
+        let bindings: ParameterMap = map
             .iter()
             .map(|(parameter, values)| (parameter.clone(), values.clone()))
             .collect();
@@ -1279,8 +1296,9 @@ pub struct AutomationExecutionRecord {
     /// An `ExecutionMode` value.
     pub mode: String,
     /// "The key-value map of execution parameters, which were supplied when calling
-    /// StartAutomationExecution" — the start's own values, ordered so two reads agree.
-    pub supplied_parameters: BTreeMap<String, Vec<String>>,
+    /// StartAutomationExecution" — the start's own values, in the order the start supplied
+    /// them ([`ParameterMap`]), so two reads agree and so does every child of one parent.
+    pub supplied_parameters: ParameterMap,
     /// The parameters the walk resolves references against: the supplied values, plus the
     /// default of every declared parameter the start named no value for.
     pub resolved_parameters: BTreeMap<String, Vec<String>>,
@@ -1296,8 +1314,9 @@ pub struct AutomationExecutionRecord {
     /// and what the children were created for.
     pub resolved_target_values: Vec<String>,
     /// "A key-value mapping of document parameters to target resources"
-    /// (`StartAutomationExecutionRequest$TargetMaps`), as the start supplied it.
-    pub target_maps: Vec<::std::collections::HashMap<String, Vec<String>>>,
+    /// (`StartAutomationExecutionRequest$TargetMaps`), as the start supplied it — each entry in
+    /// the order its own keys arrived in ([`ParameterMap`]).
+    pub target_maps: Vec<ParameterMap>,
     /// The Regions and accounts the start named.
     pub target_locations: Vec<TargetLocation>,
     /// "A publicly accessible URL for a file that contains the TargetLocations body".
@@ -3215,11 +3234,11 @@ pub fn rate_count(value: &str, total: usize) -> usize {
 pub struct StartedWith<'a> {
     pub document_name: &'a str,
     pub document_version: &'a str,
-    pub parameters: &'a BTreeMap<String, Vec<String>>,
+    pub parameters: &'a ParameterMap,
     pub mode: &'a str,
     pub target_parameter_name: Option<&'a str>,
     pub targets: &'a [Target],
-    pub target_maps: &'a [::std::collections::HashMap<String, Vec<String>>],
+    pub target_maps: &'a [ParameterMap],
     pub target_locations: &'a [TargetLocation],
     pub max_concurrency: &'a str,
     pub max_errors: &'a str,
@@ -3252,7 +3271,10 @@ pub fn request_fingerprint(started_with: &StartedWith<'_>) -> String {
          {max_errors}\u{1f}{}",
         target_parameter_name.unwrap_or_default()
     );
-    for (name, values) in *parameters {
+    // The parameters are rendered in KEY order, so two starts that supplied the same values
+    // render alike whatever order each wrote them in: what the token identifies is what the
+    // start asked for, and a map's entry order is not part of that.
+    for (name, values) in parameters.iter().collect::<BTreeMap<&String, &Vec<String>>>() {
         let _ = write!(rendered, "\u{1f}{name}={}", values.join("\u{1e}"));
     }
     for target in *targets {
@@ -3975,12 +3997,16 @@ pub const PARAMETER_STORE_REFERENCE_PREFIX: &str = "ssm:";
 ///
 /// The one resolution of a document's declared defaults this crate has, so a runbook's
 /// execution and a State Manager association's runtime configuration
-/// ([`super::association_create`]) resolve a default alike.
-pub fn resolved_parameters(
+/// ([`super::association_create`]) resolve a default alike — the supplied values read entry by
+/// entry, so either map they are held in resolves the same way.
+pub fn resolved_parameters<'a>(
     declared: &[crate::ops::types::DocumentParameter],
-    supplied: &BTreeMap<String, Vec<String>>,
+    supplied: impl IntoIterator<Item = (&'a String, &'a Vec<String>)>,
 ) -> BTreeMap<String, Vec<String>> {
-    let mut resolved = supplied.clone();
+    let mut resolved: BTreeMap<String, Vec<String>> = supplied
+        .into_iter()
+        .map(|(name, values)| (name.clone(), values.clone()))
+        .collect();
     for parameter in declared {
         let (Some(name), Some(default)) = (parameter.name.as_deref(), &parameter.default_value)
         else {
@@ -4581,13 +4607,23 @@ pub fn undeclared_target_parameter_rejection(
 ///
 /// One statement of it, because both operations that take automation execution inputs
 /// (`StartAutomationExecution`, `StartExecutionPreview`) read the same three members and so
-/// cannot judge one request two ways.
-pub fn named_parameters(
-    supplied: &BTreeMap<String, Vec<String>>,
+/// cannot judge one request two ways. The maps are read ENTRY BY ENTRY rather than by one map
+/// type, so the same reading holds whichever map the caller's inputs are held in — the
+/// order-preserving one an automation start's parameters and target maps travel in
+/// ([`ParameterMap`]) and the plain one an association's do.
+pub fn named_parameters<'a, S, M>(
+    supplied: S,
     target_parameter_name: Option<&str>,
-    target_maps: &[::std::collections::HashMap<String, Vec<String>>],
-) -> BTreeMap<String, Vec<String>> {
-    let mut named = supplied.clone();
+    target_maps: &'a [M],
+) -> BTreeMap<String, Vec<String>>
+where
+    S: IntoIterator<Item = (&'a String, &'a Vec<String>)>,
+    &'a M: IntoIterator<Item = (&'a String, &'a Vec<String>)>,
+{
+    let mut named: BTreeMap<String, Vec<String>> = supplied
+        .into_iter()
+        .map(|(name, values)| (name.clone(), values.clone()))
+        .collect();
     if let Some(name) = target_parameter_name {
         named.entry(name.to_string()).or_default();
     }
