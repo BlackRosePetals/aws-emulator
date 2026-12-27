@@ -1169,18 +1169,36 @@ static MINTED_GRAPH_NODE_IDS: AtomicU64 = AtomicU64::new(0);
 /// A fresh `Node$UniqueId`: the opaque id a workflow assigns a node of its graph when that
 /// node enters it ([`WorkflowEntry::graph_node_ids`]).
 ///
-/// The same 32 lowercase hexadecimal characters a catalog-assigned id is spelled in
-/// ([`new_database_id`]), because it is the same kind of value: an id this service hands out
-/// for a resource of its own, which a client stores and hands back and reads nothing out of.
+/// RECORDED form: [`GRAPH_NODE_ID_PREFIX`] followed by [`GRAPH_NODE_ID_TOKEN_CHARS`] lowercase
+/// hexadecimal characters — the kind of thing the id names, then that node's own token, which
+/// is how this service spells every handle it hands out for one of its graph or run records (a
+/// job run is `jr_<token>`, a workflow run `wr_<token>`, over a token of the same width). It is
+/// well inside `NameString`'s "len 1..255" ([`MAX_NODE_ID_CHARS`]), the shape `Node$UniqueId`
+/// targets, which fixes no pattern of its own.
+///
 /// Drawn against [`MINTED_GRAPH_NODE_IDS`], so two nodes entering one graph in the same
 /// nanosecond are minted from different input, and stored with the workflow, so every later
-/// read of an unchanged graph reports the same id for a node.
+/// read of an unchanged graph reports the same id for a node. The characters of any ONE draw
+/// are that node's own and are no part of the form.
 ///
 /// This names a RESOURCE, not a credential: a credential would come from the credential
 /// store, never from here.
 pub fn new_graph_node_id() -> String {
-    mint_hex_id(&MINTED_GRAPH_NODE_IDS, CATALOG_ID_WORDS)
+    let drawn = mint_hex_id(&MINTED_GRAPH_NODE_IDS, GRAPH_NODE_ID_TOKEN_CHARS.div_ceil(16));
+    format!(
+        "{GRAPH_NODE_ID_PREFIX}{}",
+        &drawn[..GRAPH_NODE_ID_TOKEN_CHARS.min(drawn.len())]
+    )
 }
+
+/// What every `Node$UniqueId` begins with: the kind of thing the id names, spelled the way this
+/// service tags the handles of its runs (`jr_`, `wr_`) — a tag and an underscore.
+pub const GRAPH_NODE_ID_PREFIX: &str = "wnode_";
+
+/// How many hexadecimal characters the TOKEN of a `Node$UniqueId` carries: 64, i.e. 256 bits,
+/// the width this service writes the token of a run or graph handle in (a job run id's and a
+/// workflow run id's alike).
+pub const GRAPH_NODE_ID_TOKEN_CHARS: usize = 64;
 
 /// How many continuation tokens this process has issued, a nonce source for
 /// [`new_page_token`] exactly as [`MINTED_DATABASE_IDS`] is for a database's id.

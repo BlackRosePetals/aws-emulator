@@ -62,3 +62,39 @@ glue-job-source-control-push-then-pull-restores-definition#task#12 - expected 20
 
 ## Steps to Reproduce
 1. Replay fixture glue-workflow-trigger-lifecycle step task#7 and read Workflow.Graph: every node UniqueId is a bare 32-hex digest. 2. Replay glue-data-quality-ruleset-evaluation-run-cancel-and-recancel step task#9 and read the returned RunId. 3. Replay glue-job-bookmark-after-tracked-run-and-reset step task#9 (also task#11, task#13) and read JobBookmarkEntry.JobBookmark. 4. Replay glue-job-source-control-push-then-pull-restores-definition step task#12 and read Job.SourceControlDetails.LastSyncTimestamp - it is a JSON number, not the recorded string-shaped timestamp.
+
+## Resolution
+
+Causes 1, 2 and 4 are FIXED: each is one ISSUED FORM, and the three fixtures that turn on them
+now replay end to end.
+
+* Cause 1, the workflow graph node ids. A handle this service issues for a record of its own is
+  the KIND of record it names, tagged as the service tags that kind, then that record's own
+  fixed-width lowercase hexadecimal token — a job run reads `jr_<64 hex>` and a workflow run
+  `wr_<64 hex>`, and a graph node reads `wnode_<64 hex>` over a token of the same width.
+  `crate::state::new_graph_node_id` was minting the catalog's own `DatabaseId` spelling instead
+  (an untagged 32-character token), and the edge endpoints that reference a node moved with it.
+* Cause 2, the data quality run ids. Each id this service mints for one of its data quality
+  records is the record's kind tag over a 40-character lowercase hexadecimal token — the width
+  a result id (`dqresult-`) already carried here. Both run mints (the ruleset evaluation run and
+  the rule recommendation run) now share one mint at that width. The profile, statistic and
+  ruleset identifiers keep the store's own 128-bit token: no issued width is recorded for them.
+* Cause 4, `SourceControlDetails$LastSyncTimestamp`. A member the published wire model does not
+  declare is answered in the form the service really issues it in, and this one is a STRING of
+  whole milliseconds since the epoch — not the epoch-seconds JSON number this protocol
+  serialises a modelled `Timestamp` as. The local model addition now targets a string shape and
+  `JobEntry::synchronize_source_control` stores `crate::state::to_instant_string`, so every read
+  that projects a job's source control configuration reports it the same way. The snapshot's own
+  instant members (`CreatedOn`, `LastModifiedOn`, …) are unchanged.
+
+Cause 3, `JobBookmarkEntry$JobBookmark`, is DECLINED: it is the continuation state the service
+GENERATES per run — the point the job's own run reached when its script committed, which the next
+run resumes from and a reset drops. The member is a `JsonValue` documented only as "the bookmark
+itself", no operation takes the document back, and the emulator's document keeps every invariant
+the member has (one per job, stable across reads, advanced only by a tracked run's commit,
+dropped by a reset). AWS publishes no structure for it, so there is no rule to implement.
+
+Pinned by `tests/all/source_control_sync_instant_form.rs` (new), the new
+`state::workflow_runs::issued_handle_grammar` unit table over every handle this store mints, and
+the existing `tests/all/generated_identifier_form.rs` and data quality suites, whose written-out
+grammars now state the recorded widths.
