@@ -632,6 +632,33 @@ impl ConnectorProfile {
         self
     }
 
+    /// The addresses this connector's own catalog publishes: the endpoints of the provider's
+    /// authorization server, and the addresses its own descriptors publish as the value a create
+    /// that states none is served with — the address of a tenant's own instance is published
+    /// that way and is an address of this connector just as its endpoints are.
+    fn published_addresses(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.authorization_code_urls
+            .iter()
+            .chain(self.token_urls)
+            .map(|published| published.value)
+            .chain(
+                self.connection_properties
+                    .iter()
+                    .chain(self.oauth2_properties)
+                    .filter_map(|spec| spec.default_value),
+            )
+    }
+
+    /// Whether this connector's published addresses are addressed BY `key`: whether any of them
+    /// writes that key as one LABEL of the provider's host
+    /// ([`written_as_a_host_label`]), which is what makes the value it is filled with the TENANT
+    /// the provider serves an account under.
+    #[must_use]
+    pub(super) fn addresses_a_tenant_by(&self, key: &str) -> bool {
+        self.published_addresses()
+            .any(|address| written_as_a_host_label(address, key))
+    }
+
     /// What this connector publishes about `environment`, or `None` where its catalog records
     /// nothing of its own for that environment.
     #[must_use]
@@ -691,6 +718,30 @@ impl ConnectorProfile {
         if let (Some(port), Some(descriptor)) = (self.default_port, published.get_mut(PORT_PROPERTY))
         {
             descriptor.default_value = Some(port.to_string());
+        }
+        // A create property this connector's own published addresses write as one LABEL of the
+        // provider's host is the TENANT the provider serves this account under: the provider's
+        // authorization server is addressed by it, so its value is read when the user is sent to
+        // that server rather than when the connection is created, and what it admits is what one
+        // label of a host admits. A descriptor whose own row records either of those keeps what
+        // the catalog records for it.
+        for (key, descriptor) in &mut published {
+            if !self.addresses_a_tenant_by(key) {
+                continue;
+            }
+            if descriptor.phase.is_none() {
+                descriptor.phase = Some(PHASE_AUTHENTICATION.to_string());
+            }
+            if descriptor
+                .validations
+                .as_ref()
+                .is_none_or(|published| published.is_empty())
+            {
+                descriptor.validations = Some(vec![regex_validation(
+                    HOST_LABEL_PATTERN,
+                    HOST_LABEL_VALIDATION,
+                )]);
+            }
         }
         published
     }
@@ -850,6 +901,36 @@ pub fn connector_profile(connection_type: &str) -> Option<&'static ConnectorProf
         .chain(super::provider_api_connectors::PROVIDER_API_CONNECTORS)
         .find(|profile| profile.connection_type == connection_type)
 }
+
+/// Whether `address` writes `key` as one LABEL of its host: the `{key}` placeholder stands in
+/// the AUTHORITY of the address ([`authority_of`]) and is closed by the separator that ends one
+/// label of a host, so what fills it names a tenant the provider serves an account under rather
+/// than a whole address a connection reaches or a segment of a request's path.
+fn written_as_a_host_label(address: &str, key: &str) -> bool {
+    let placeholder = format!("{{{key}}}");
+    let authority = authority_of(address);
+    authority
+        .match_indices(placeholder.as_str())
+        .any(|(at, _)| authority[at + placeholder.len()..].starts_with('.'))
+}
+
+/// The authority of `address`: what stands between the scheme's own separator and the path,
+/// which is the part of an address a HOST is written in. The addresses this catalog records
+/// carry neither a user name nor a port, so neither is stripped from it.
+fn authority_of(address: &str) -> &str {
+    let after_scheme = address.split_once("://").map_or(address, |(_, rest)| rest);
+    // Splitting yields at least one part for any input: the authority of an address whose path
+    // begins at the first separator, and the whole of one that carries no path.
+    after_scheme.split('/').next().unwrap_or_default()
+}
+
+/// The form the catalog publishes for a key a provider's own address writes as one LABEL of its
+/// host: what one label of a host name admits — the letters, digits and hyphens a host name is
+/// written with, and at most the sixty-three characters one label holds.
+const HOST_LABEL_PATTERN: &str = r"^[a-zA-Z0-9-]{1,63}$";
+
+/// What that form requires of the value.
+const HOST_LABEL_VALIDATION: &str = "Entry must be in valid subdomain format";
 
 /// What the API version option of a SaaS connector IS, as that connector's catalog publishes
 /// it: the version of THAT product's API, named as the product names it.
@@ -1261,11 +1342,14 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .asking_for("api refresh_token offline_access"),
     profile("SALESFORCEPARDOT")
         .properties(&[
-            PropertySpec::new(
-                "PARDOT_BUSINESS_UNIT_ID",
-                "The id of the Salesforce Pardot business unit this connection reads.",
-            )
-            .required(),
+            PropertySpec::new(INSTANCE_URL, "Enter your Salesforce Pardot instance URL.")
+                .required()
+                // The provider serves this product's API at one address for every tenant, so
+                // that address is the value a create that states none is served with.
+                .defaulting_to(PARDOT_INSTANCE_URL)
+                // The address of a tenant's own instance takes the form every address of this
+                // document does ([`ENDPOINT_URL_PATTERN`]).
+                .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
             PropertySpec::new(
                 "SALESFORCE_ENVIRONMENT",
                 "Select the Salesforce environment to connect to.",
@@ -1277,16 +1361,43 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             .supplied_at_authentication()
             .admitting(PRODUCT_ENVIRONMENTS)
             .defaulting_to(PRODUCTION_ENVIRONMENT),
+            // The BUSINESS UNIT whose prospects the connection reads, matched against the form
+            // that vendor writes the identifier of one of its records in
+            // ([`PARDOT_BUSINESS_UNIT_ID_PATTERN`]).
+            PropertySpec::new(
+                "PARDOT_BUSINESS_UNIT_ID",
+                "Enter your Pardot business unit ID.",
+            )
+            .required()
+            .matching(
+                PARDOT_BUSINESS_UNIT_ID_PATTERN,
+                "Entry must be in valid Pardot business unit ID format",
+            ),
         ])
         .authorization_urls(SALESFORCE_AUTHORIZATION_URLS)
         .token_urls(SALESFORCE_TOKEN_URLS)
         .asking_for("pardot_api refresh_token offline_access"),
     profile("SALESFORCEMARKETINGCLOUD")
-        .properties(&[PropertySpec::new(
-            SUBDOMAIN,
-            "The subdomain of the Salesforce Marketing Cloud tenant this connection reads.",
-        )
-        .required()])
+        .properties(&[
+            PropertySpec::new(
+                INSTANCE_URL,
+                "The URL of the Salesforce Marketing Cloud tenant this connection reads.",
+            )
+            .required()
+            // The provider serves this tenant's own API on the tenant's own host, so the
+            // address of that host is the value a create that states none is served with,
+            // written over the same tenant key its endpoints are
+            // ([`MARKETING_CLOUD_INSTANCE_URL`]).
+            .defaulting_to(MARKETING_CLOUD_INSTANCE_URL)
+            // The address of a tenant's own instance takes the form every address of this
+            // document does ([`ENDPOINT_URL_PATTERN`]).
+            .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
+            PropertySpec::new(
+                SUBDOMAIN,
+                "The subdomain of the Salesforce Marketing Cloud tenant this connection reads.",
+            )
+            .required(),
+        ])
         .authorization_urls(&[described_value(
             "https://{SUBDOMAIN}.auth.marketingcloudapis.com/v2/authorize",
             "SalesforceMarketingCloud auth code URL.",
@@ -1691,6 +1802,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 "The URL of the Zendesk account this connection reads.",
             )
             .required()
+            // The provider serves this account's own endpoints on the tenant's own host, so
+            // the address of that host is the value a create that states none is served with,
+            // written over the same tenant key its endpoints are
+            // ([`ZENDESK_INSTANCE_URL`]).
+            .defaulting_to(ZENDESK_INSTANCE_URL)
             // The address of a tenant's own instance takes the form every address of this
             // document does ([`ENDPOINT_URL_PATTERN`]).
             .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
@@ -1769,11 +1885,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             .labelled("ServiceNow Password"),
         ])
         .authorization_urls(&[described_value(
-            "https://{INSTANCE_URL}/oauth_auth.do",
+            "https://{SUBDOMAIN}.service-now.com/oauth_auth.do",
             "ServiceNow auth code URL.",
         )])
         .token_urls(&[described_value(
-            "https://{INSTANCE_URL}/oauth_token.do",
+            "https://{SUBDOMAIN}.service-now.com/oauth_token.do",
             "ServiceNow token URL.",
         )])
         // Both endpoints of the exchange are served by the INSTANCE itself, so the caller
@@ -3106,6 +3222,13 @@ const SALESFORCE_AUTHORIZATION_URLS: &[PublishedValue] = &[
     .named(SANDBOX_ENVIRONMENT),
 ];
 
+/// The form the identifier of one of that vendor's own records is written in: the three
+/// characters its object's key prefix is written as, then the twelve that complete the
+/// fifteen-character identifier, then the three the eighteen-character form adds to it — the
+/// identifier of a Pardot business unit, as that vendor documents the two forms a record
+/// identifier takes.
+const PARDOT_BUSINESS_UNIT_ID_PATTERN: &str = r"^0Uv[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$";
+
 /// The address of the Salesforce token endpoint, one per environment of the product; see
 /// [`SALESFORCE_AUTHORIZATION_URLS`].
 const SALESFORCE_TOKEN_URLS: &[PublishedValue] = &[
@@ -3297,6 +3420,19 @@ const SLACK_SCOPE: &str = "channels:history,groups:history,im:history,mpim:histo
 /// publishes the value the instance's own address takes: the host of the instance, addressed
 /// by the subdomain the account's own tenant is served under.
 const SERVICENOW_INSTANCE_URL: &str = "https://{SUBDOMAIN}.service-now.com";
+
+/// The address a Zendesk account is served on, under the same rule; see
+/// [`SERVICENOW_INSTANCE_URL`].
+const ZENDESK_INSTANCE_URL: &str = "https://{SUBDOMAIN}.zendesk.com";
+
+/// The address a Salesforce Marketing Cloud tenant's own REST API is served on, under the same
+/// rule; see [`SERVICENOW_INSTANCE_URL`].
+const MARKETING_CLOUD_INSTANCE_URL: &str = "https://{SUBDOMAIN}.rest.marketingcloudapis.com";
+
+/// The one address that vendor's marketing-automation product serves its own API at, which the
+/// catalog publishes as the value the instance's own address takes: the product serves every
+/// tenant at it, so no tenant key is written over it.
+const PARDOT_INSTANCE_URL: &str = "https://pi.pardot.com";
 
 /// The form the authorize endpoint of such an instance is written in; see
 /// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN).

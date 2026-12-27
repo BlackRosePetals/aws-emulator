@@ -165,7 +165,11 @@ pub const EXPORTING_WAREHOUSE_ENVIRONMENTS: &[EnvironmentProfile] = &[
             PropertySpec::new("db", "The database a job reads or writes."),
             PropertySpec::new("dbSchema", "The schema of the database a job reads or writes."),
             PropertySpec::new("table", "The table a job reads or writes."),
+            // RECORDED, as the shared descriptors of a relational source record it
+            // ([`ConnectionFamily::listed_connection_options`]): the statement a READ runs is
+            // due of that read, the table a job may name instead is not.
             PropertySpec::new("query", "The query whose result set is read.")
+                .required()
                 .scoped_to(&[DATA_OPERATION_READ]),
             PropertySpec::new(
                 "staging_fs_url",

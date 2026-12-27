@@ -132,10 +132,13 @@ const PROPERTY_ROWS: &[PropertyRow] = &[
         case: "the subdomain of a third product of the same vendor",
         connection_type: "SALESFORCEMARKETINGCLOUD",
         property: "SUBDOMAIN",
-        order: Some(1),
-        has_form: false,
+        order: Some(2),
+        // The provider's own endpoints are addressed on this tenant's host, so the value is
+        // read in the authorization exchange and matched against the form one label of a host
+        // takes.
+        has_form: true,
         documented: false,
-        phase: CONNECTION_CREATION,
+        phase: AUTHENTICATION,
     },
     PropertyRow {
         case: "a property every connector reached the same way carries",

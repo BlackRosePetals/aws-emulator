@@ -1026,8 +1026,14 @@ impl ConnectionFamily {
                     optional_input("dbtable", "The table in the database to read or write."),
                     &[DATA_OPERATION_READ, DATA_OPERATION_WRITE],
                 ),
+                // RECORDED: the statement a READ of such a source runs is published as due of
+                // that read, while the table a job may name instead is published as optional.
+                // The two are not the same descriptor: the table is addressed for a write as
+                // well, and a read of it is a statement the driver composes, which is why the
+                // catalog records the statement as the option that read carries and the table
+                // as one it may carry.
                 scoped(
-                    optional_input("query", "The query whose result set is read."),
+                    required_input("query", "The query whose result set is read."),
                     &[DATA_OPERATION_READ],
                 ),
             ],

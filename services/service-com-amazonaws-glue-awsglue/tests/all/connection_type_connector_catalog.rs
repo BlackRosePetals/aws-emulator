@@ -462,12 +462,14 @@ const AUTHENTICATION: &str = "AUTHENTICATION";
 /// product addresses a realm, an organization and a site by.
 const PROPERTY_ROWS: &[PropertyRow] = &[
     PropertyRow {
+        // The provider's own endpoints are addressed on this tenant's host, so the value is
+        // read when the user is sent to the provider's authorization server.
         case: "the subdomain of a tenant",
         connection_type: "SALESFORCEMARKETINGCLOUD",
         property: "SUBDOMAIN",
         required: true,
-        order: 1,
-        phase: CONNECTION_CREATION,
+        order: 2,
+        phase: AUTHENTICATION,
     },
     PropertyRow {
         case: "the address of an instance",
@@ -506,7 +508,9 @@ const PROPERTY_ROWS: &[PropertyRow] = &[
         connection_type: "SALESFORCEPARDOT",
         property: "PARDOT_BUSINESS_UNIT_ID",
         required: true,
-        order: 1,
+        // Presented at the position that connector's own catalog lists it at, after the
+        // address of the instance it reads and the environment it authorizes against.
+        order: 3,
         phase: CONNECTION_CREATION,
     },
     PropertyRow {
