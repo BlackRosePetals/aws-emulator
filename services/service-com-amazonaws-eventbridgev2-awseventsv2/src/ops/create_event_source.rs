@@ -202,6 +202,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
+        // RECORDED: a call whose input declares `ClientToken` and whose request states it not
+        // at all is refused for the member, from the REQUEST alone — so it is answered ahead
+        // of the store and ahead of every resource the request names, the bus this source is
+        // made on included (`crate::service::stated_client_token`).
+        if let Some(refusal) =
+            crate::service::stated_client_token::client_token_refusal(input.client_token.as_deref())
+        {
+            return Err(CreateEventSourceErrorModeled::InvalidInputException(refusal).into());
+        }
         // The token a request DOES state decides replay
         // (`crate::state::idempotency_token_of`).
         let Some(store) = crate::state::service_state(&*self.engine) else {

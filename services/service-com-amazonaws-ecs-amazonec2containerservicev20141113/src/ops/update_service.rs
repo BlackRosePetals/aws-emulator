@@ -1582,20 +1582,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         // "For update service requests, when no value is specified for
         // AvailabilityZoneRebalancing, Amazon ECS defaults to the existing service's
-        // AvailabilityZoneRebalancing value. If the service never had an
-        // AvailabilityZoneRebalancing value set, Amazon ECS treats this as DISABLED" — so an
-        // update that names none keeps a value a REQUEST set and settles a service that never
-        // had one set at the off position
-        // ([`crate::state::az_rebalancing_after_update`]).
+        // AvailabilityZoneRebalancing value" — the existing service's value being the one the
+        // stored record carries, so an update that names none leaves the member exactly where
+        // the create settled it ([`crate::state::az_rebalancing_after_update`]).
         let carried_az_rebalancing = service.availability_zone_rebalancing.clone();
         service.availability_zone_rebalancing = crate::state::az_rebalancing_after_update(
             input.availability_zone_rebalancing.as_deref(),
             &carried_az_rebalancing,
-            service.availability_zone_rebalancing_set,
         );
-        // From here on the member is this service's own value, whichever half resolved it: a
-        // later update that names none keeps what this one left.
-        service.availability_zone_rebalancing_set = true;
         if input.network_configuration.is_some() {
             service.network_configuration =
                 crate::state::defaulted_network_configuration(input.network_configuration.as_ref());

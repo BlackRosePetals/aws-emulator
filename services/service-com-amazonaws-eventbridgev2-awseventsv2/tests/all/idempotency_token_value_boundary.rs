@@ -9,8 +9,8 @@
 //! the member declares, and refused `400` `InvalidInputException` outside them, in AWS's
 //! constraint envelope naming the member, quoting the value as submitted and stating each
 //! requirement it broke. A request that states the member NOT AT ALL states no value for those
-//! constraints to hold and is SERVED, the call being idempotent on no token
-//! (`crate::a_call_omitting_the_idempotency_token_is_served` spans that half). Every refusal
+//! constraints to hold and is refused for the MEMBER instead, in this service's own sentence
+//! naming it (`crate::an_idempotency_token_is_required` spans that half). Every refusal
 //! here is decided from the request alone, so a create that earns it mints nothing.**
 //!
 //! The member's constraints are the source of every row:
@@ -27,7 +27,7 @@
 //!   plus one past each, so no row sits only where the recorded case sat;
 //! * more than one call that takes the member — the create of an event bus and the create of a
 //!   subscriber ON a bus — so the boundary is keyed to the member and not to one operation
-//!   (`crate::a_call_omitting_the_idempotency_token_is_served` spans the omitted half over every
+//!   (`crate::an_idempotency_token_is_required` spans the omitted half over every
 //!   call that takes it, the rotation of a webhook credential included);
 //! * and what each answer left behind: the resource of a served row is readable afterwards,
 //!   the resource of a refused row was never minted.
@@ -42,6 +42,7 @@ use service_com_amazonaws_eventbridgev2_awseventsv2 as eventsv2;
 
 use eventsv2::ops::create_event_bus::CreateEventBus;
 use eventsv2::ops::create_subscriber::CreateSubscriber;
+use eventsv2::service::stated_client_token::CLIENT_TOKEN_REQUIRED_MESSAGE;
 
 use crate::modelled_input_refusal::{
     assert_refused, bus_names, clause, constraint_envelope, create_bus, create_subscriber, encoded,
@@ -64,6 +65,10 @@ enum Answer {
     /// The call is served: the request states a value that sits inside every constraint the
     /// member declares.
     Served,
+    /// The member is not stated at all, which this service requires
+    /// (`crate::an_idempotency_token_is_required`): the refusal names the member and quotes no
+    /// value, there being none.
+    MemberRequired,
     /// The value is NOT VALID: AWS's constraint envelope over the clauses it broke.
     NotValid(Vec<String>),
 }
@@ -86,11 +91,11 @@ fn rows() -> Vec<Row> {
     vec![
         Row {
             // The member stated not at all: there is no value for its constraints to hold, and
-            // nothing requires the member, so the call is served and is idempotent on no token
-            // (`crate::a_call_omitting_the_idempotency_token_is_served`).
+            // this service REQUIRES the member, so the call is refused for it
+            // (`crate::an_idempotency_token_is_required`).
             case: "the member omitted",
             token: None,
-            answer: Answer::Served,
+            answer: Answer::MemberRequired,
         },
         Row {
             // A stated value of zero length breaks BOTH constraints the member declares, so
@@ -165,6 +170,17 @@ fn assert_answer(case: &str, status: u16, body: &[u8], answer: &Answer) -> bool 
                 rendered(body)
             );
             true
+        }
+        Answer::MemberRequired => {
+            assert_refused(
+                case,
+                status,
+                body,
+                INVALID_INPUT_STATUS,
+                INVALID_INPUT_EXCEPTION,
+                Some(CLIENT_TOKEN_REQUIRED_MESSAGE),
+            );
+            false
         }
         Answer::NotValid(clauses) => {
             assert_refused(

@@ -3109,28 +3109,19 @@ pub fn created_az_rebalancing(
 }
 
 /// The `availabilityZoneRebalancing` an UPDATE leaves a service with: the value the request
-/// named, else the value a REQUEST already set on the service, else the off position.
+/// named, else the value the service already carries.
 ///
 /// The member's own doc: "For update service requests, when no value is specified for
 /// AvailabilityZoneRebalancing, Amazon ECS defaults to the existing service's
 /// AvailabilityZoneRebalancing value. If the service never had an AvailabilityZoneRebalancing
-/// value set, Amazon ECS treats this as DISABLED." The existing service's value is the one a
-/// request put there: the create's own default ([`created_az_rebalancing`]) is what a service
-/// whose create named none is REPORTED with, not a value anybody set on it, so such a service
-/// never had one set and an update that names none settles the member at
-/// [`AZ_REBALANCING_DISABLED`] — which every later read of the record then reports. A service
-/// whose create or an earlier update DID name a value keeps it: an update never moves the member
-/// on its own.
-pub fn az_rebalancing_after_update(
-    requested: Option<&str>,
-    carried: &str,
-    carried_was_set: bool,
-) -> String {
-    match requested {
-        Some(named) => named.to_string(),
-        None if carried_was_set => carried.to_string(),
-        None => AZ_REBALANCING_DISABLED.to_string(),
-    }
+/// value set, Amazon ECS treats this as DISABLED." The existing service's value is the value
+/// the stored record carries, which every service this emulator holds has: the create resolved
+/// it, from the request or from the member's own create default
+/// ([`created_az_rebalancing`]). So an update that names none moves the member NOWHERE — the
+/// value the create settled is the value every later read keeps reporting — and the
+/// never-set clause reaches no service a create of this emulator minted.
+pub fn az_rebalancing_after_update(requested: Option<&str>, carried: &str) -> String {
+    requested.unwrap_or(carried).to_string()
 }
 
 /// `maximumPercent` of a `REPLICA` service's deployment configuration when the request

@@ -283,12 +283,12 @@ struct RebalancingRow {
 
 const REBALANCING_ROWS: &[RebalancingRow] = &[
     RebalancingRow {
-        case: "neither call names a value: the update settles the member nobody set",
+        case: "neither call names a value: the update keeps what the create resolved",
         created_with: None,
         updated_with: None,
         update_carries: Some("desiredCount"),
         expect_created: ENABLED,
-        expect_updated: DISABLED,
+        expect_updated: ENABLED,
     },
     RebalancingRow {
         case: "neither call names a value, the update carrying nothing else either",
@@ -296,7 +296,7 @@ const REBALANCING_ROWS: &[RebalancingRow] = &[
         updated_with: None,
         update_carries: None,
         expect_created: ENABLED,
-        expect_updated: DISABLED,
+        expect_updated: ENABLED,
     },
     RebalancingRow {
         case: "the create names the off position, which the update keeps",
@@ -350,11 +350,11 @@ async fn described_rebalancing(
     )
 }
 
-/// RULE 2: an update that names no `availabilityZoneRebalancing` resolves the member from the
-/// value a request SET on the service — that value, or the off position when none ever did — and
-/// the value it leaves is what every later read reports.
+/// RULE 2: an update that names no `availabilityZoneRebalancing` defaults the member to the
+/// value the service's record already carries, and the value it leaves is what every later read
+/// reports.
 #[tokio::test]
-async fn an_update_naming_no_rebalancing_resolves_the_member_from_what_was_set() {
+async fn an_update_naming_no_rebalancing_keeps_the_value_the_service_carries() {
     let router = service();
     create_cluster(&router, CLUSTER, "setup").await;
     register_definition(&router, FAMILY, "setup").await;

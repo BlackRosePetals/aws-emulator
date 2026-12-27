@@ -589,9 +589,9 @@ async fn the_package_name_input_is_named_as_the_service_publishes_it() {
 }
 
 /// RULE 4: one envelope states every requirement the request broke — the ones this service
-/// enforces on a `packageGroup` beside the bounds the model declares — with the modelled bound
-/// opening that member's clauses and the requirement this service enforces following behind
-/// it, whatever that requirement is about.
+/// enforces on a `packageGroup` beside the bounds the model declares — with the requirement this
+/// service enforces OPENING that member's clauses and the modelled bound following it, whatever
+/// that requirement is about.
 ///
 /// Rows differ along the operation and its method (PUT, POST, GET), where the member travels
 /// (a body member and a query parameter) and which requirement the value breaks: the leading
@@ -605,21 +605,22 @@ async fn a_service_requirement_is_stated_beside_the_modelled_ones() {
     // short of `PackageGroupPattern`'s modelled floor of 2 — so it breaks one requirement of
     // each kind.
     let root_only = envelope(&[
-        clause("/", "packageGroup", &at_least(2)),
         clause("/", "packageGroup", NAMES_NO_FORMAT),
+        clause("/", "packageGroup", &at_least(2)),
     ]);
     // `x` is no path at all, and is also one character short.
     let not_a_path = envelope(&[
-        clause("x", "packageGroup", &at_least(2)),
         clause("x", "packageGroup", NOT_A_PATH),
+        clause("x", "packageGroup", &at_least(2)),
     ]);
     // A path that names a format and says how it matches, one character past the longest
     // identifier a group can have: it breaks the modelled ceiling AND the requirement this
-    // service states about a pattern's length, and the ceiling opens the clauses.
+    // service states about a pattern's length, and this service's own requirement opens the
+    // clauses.
     let over_long_group = format!("/generic/{}*", "p".repeat(PACKAGE_GROUP_MAX - 9));
     let past_the_ceiling = envelope(&[
-        clause(&over_long_group, "packageGroup", &at_most(PACKAGE_GROUP_MAX)),
         clause(&over_long_group, "packageGroup", PATTERN_TOO_LONG),
+        clause(&over_long_group, "packageGroup", &at_most(PACKAGE_GROUP_MAX)),
     ]);
 
     let cases = vec![
