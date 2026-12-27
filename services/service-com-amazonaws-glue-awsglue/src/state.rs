@@ -322,6 +322,7 @@ mod job_source_control;
 mod job_source_control_push;
 mod job_upgrade_analysis;
 mod jobs;
+mod lineage;
 mod lookups;
 mod materialized_views;
 mod ml_labels;
@@ -415,6 +416,7 @@ pub use job_source_control::*;
 pub use job_source_control_push::*;
 pub use job_upgrade_analysis::*;
 pub use jobs::*;
+pub use lineage::*;
 pub use lookups::*;
 pub use materialized_views::*;
 pub use ml_labels::*;
@@ -1469,6 +1471,19 @@ pub struct ComAmazonawsGlueAwsglueState {
     /// modelled `AlreadyExistsException` is what a second create of that name in that
     /// glossary gets.
     pub glossary_terms: BTreeMap<String, GlossaryTermEntry>,
+    /// Every lineage node this emulator holds, keyed by the identifier the posted events
+    /// name it by ([`LineageNodeEntry::source_identifier`]), in identifier order.
+    ///
+    /// Per account and beside the catalog tree, like the crawlers and the glossaries:
+    /// `GetLineageNode` addresses a node by an `Identifier` alone, with no `CatalogId`
+    /// member, and `PostLineageEvent` carries nothing but the event — so the identifier the
+    /// events name a node by is its whole address. Keyed by that identifier rather than by
+    /// the minted `LineageNodeId` because it is what a second event naming the same thing
+    /// resolves to the node the first one built, which is what makes a run one node however
+    /// many events report it; the minted id addresses it too
+    /// ([`ComAmazonawsGlueAwsglueState::lineage_node`]). Ordered, so a read of one
+    /// identifier answers the same node on every call, and bounded by [`MAX_LINEAGE_NODES`].
+    pub lineage_nodes: BTreeMap<String, LineageNodeEntry>,
     /// Every usage profile this emulator holds, keyed by its name, in name order.
     ///
     /// Per account, like crawlers and custom entity types: `GetUsageProfile`,
