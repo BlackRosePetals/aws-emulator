@@ -1188,6 +1188,20 @@ pub const EVALUATION_MODEL_RESOURCES: &[&str] = &[
     DEFAULT_PROMPT_ROUTER_RESOURCE_TYPE,
 ];
 
+/// How an evaluation's `modelIdentifier` that this service resolved to NO model is refused, where
+/// the spelling is not an ARN of a resource type the member is resolved against
+/// ([`EVALUATION_MODEL_RESOURCES`]) — the reading [`UnresolvedModel::UnreadableIdentifier`]
+/// stands for.
+///
+/// RECORDED wording of the EVALUATION surface: the sentence NAMES the identifier the request
+/// carried, between the fixed halves, rather than stating the class alone the way the rest of
+/// this service's model-identifying members do ([`INVALID_MODEL_IDENTIFIER_MESSAGE`]) — the one
+/// variable part is the value the member held, as the request spelled it.
+#[must_use]
+pub fn evaluation_model_identifier_invalid_message(identifier: &str) -> String {
+    format!("The provided model identifier {identifier} is invalid.")
+}
+
 /// What a create whose artifacts are named by a `modelSourceConfig` answers as its
 /// `ValidationException` message when the request names no role Amazon Bedrock can read
 /// those artifacts as.

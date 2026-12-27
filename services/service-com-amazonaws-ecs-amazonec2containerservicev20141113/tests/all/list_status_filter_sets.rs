@@ -11,13 +11,14 @@
 //! `GatewayRouteStatusList` 7, `GatewayClusterAssociationStatusList` 3, each `@uniqueItems`),
 //! select exactly what the distinct statuses in them select, and the listing is served.
 //!
-//! What the filter NAMES is held to the statuses the resource is ever in: a value outside the
-//! listing's own enum names no status the resource is ever in, so it is refused as the client
-//! action it is (`ClientException` with `Invalid status filter value: <value>`), while a
-//! published status no resource is in selects none of them and the listing answers HTTP 200
-//! with its own member present and empty. EVERY listing of this surface holds EVERY entry of its
-//! own filter to its own enum that way, so one such value refuses the call however many published
-//! statuses the filter names beside it.
+//! What the filter SELECTS is read off the listing's OWN enum: an entry outside it names no
+//! status that resource is ever in, so it selects none of them and is DROPPED wherever the
+//! filter still names a status the resource can be in — a status of a SIBLING resource of the
+//! surface included — and that filter is served, reporting what the statuses it does name
+//! select, with its own member present and empty where they select nothing. A filter that names
+//! NO status of that enum at all leaves the listing nothing to filter by, and is refused as the
+//! client action it is (`ClientException` with `Invalid status filter value: <the first entry it
+//! could not read as one>`). EVERY listing of this surface reads its own filter that way.
 //!
 //! And for the listing whose filter is a single value (`ListTaskDefinitionFamilies$status`,
 //! `TaskDefinitionFamilyStatus`: ACTIVE, INACTIVE, ALL): the value is read WITHOUT REGARD TO
@@ -193,15 +194,15 @@ async fn a_gateway_listings_status_filter_names_a_set_however_many_entries_carry
 }
 
 #[tokio::test]
-async fn a_gateway_listings_status_filter_refuses_a_status_its_resource_is_never_in() {
+async fn a_gateway_listings_status_filter_refuses_a_filter_it_can_read_no_status_from() {
     let case = "status filters outside the set";
     let router = gateway_environment(case).await;
 
-    // The rows cross every listing of this surface with the forms a value outside its own set
-    // takes: a published status in the wrong case, a truncation, a value that is no status of
-    // this API at all, a value that spells nothing, and — the row that shows the sets are not one
-    // set — a status that IS a member of a SIBLING listing's set. The refusal names the value the
-    // request carried and nothing else.
+    // The rows cross every listing of this surface with the forms a value outside its own enum
+    // takes, each sent ALONE so the filter names no status that listing could filter by: a
+    // published status in the wrong case, a truncation, a value that is no status of this API at
+    // all, a value that spells nothing, and a status of a SIBLING listing's enum. The refusal
+    // names the value the request carried and nothing else.
     let rows: [(&str, &str); 3] = [
         ("ListGateways", "INACTIVE"),
         ("ListGatewayRoutes", "INACTIVE"),
@@ -230,8 +231,14 @@ async fn a_gateway_listings_status_filter_refuses_a_status_its_resource_is_never
         }
 
         // Beside the published statuses, in a filter longer than the member's modelled maximum:
-        // the length is not what is judged, the VALUES are, and the refusal names the first
-        // value the listing will not filter by.
+        // the length is not what is judged and neither is the entry outside the enum — the filter
+        // still names statuses this listing can filter by, so those entries are dropped and the
+        // listing is SERVED, reporting what the published ones select.
+        let member = match operation {
+            "ListGateways" => "gateways",
+            "ListGatewayRoutes" => "gatewayRoutes",
+            _ => "gatewayClusterAssociations",
+        };
         let published: &[&str] = match operation {
             "ListGateways" => &GATEWAY_STATUSES,
             "ListGatewayRoutes" => &GATEWAY_ROUTE_STATUSES,
@@ -240,16 +247,15 @@ async fn a_gateway_listings_status_filter_refuses_a_status_its_resource_is_never
         let mut over_the_maximum: Vec<&str> = published.to_vec();
         over_the_maximum.push(siblings_own);
         over_the_maximum.push("RETIRED");
-        let row = format!("{operation}: past the maximum, with a status it never reports");
-        let (code, message) = refusal(&router, operation, filter(&over_the_maximum), &row).await;
+        let row = format!("{operation}: past the maximum, with statuses it never reports");
+        // The route listing reports no route whatever the filter says; the other two hold one
+        // ACTIVE resource each, and every published status is named here.
+        let expected = usize::from(operation != "ListGatewayRoutes");
         assert_eq!(
-            (code.as_str(), message.as_str()),
-            (
-                CLIENT_EXCEPTION,
-                format!("Invalid status filter value: {siblings_own}").as_str()
-            ),
-            "case {row:?}: expected the first value outside the set to be named, got {code} \
-             with {message:?}"
+            selected(&router, operation, member, filter(&over_the_maximum), &row).await,
+            expected,
+            "case {row:?}: expected {over_the_maximum:?} to be served and to select what its \
+             published statuses select"
         );
     }
 }
@@ -307,31 +313,45 @@ async fn the_association_listing_selects_by_the_statuses_its_filter_names() {
         );
     }
 
-    // And a filter that mixes published statuses with values the association's own enum does not
-    // publish is REFUSED for the first such value, whatever published statuses it names beside it:
-    // a value outside the enum names no status an association is ever in, so this listing could
-    // never filter by it. The rows differ along WHERE such an entry sits and HOW MANY of them there
-    // are, and the last names only values that are no status at all.
+    // And a filter that names an entry outside the association's own enum is SERVED wherever it
+    // still names a status an association can be in — those entries select nothing and are
+    // dropped — while one that names no such status at all is REFUSED for the first entry this
+    // listing could not read as a status. The rows differ along WHERE such an entry sits and HOW
+    // MANY of them there are.
+    for (row, statuses, expected) in [
+        (
+            "a published status beside a sibling resource's status and a value that is no status",
+            vec!["ACTIVE", "DELETED", "RETIRED"],
+            1,
+        ),
+        (
+            "entries outside the enum ahead of the status the association is in",
+            vec!["RETIRED", "DELETED", "ACTIVE"],
+            1,
+        ),
+        (
+            "such entries around a published status the association is not in",
+            vec!["NOSUCHSTATUS", "DISASSOCIATING", "RETIRED"],
+            0,
+        ),
+    ] {
+        assert_eq!(
+            selected(&router, operation, member, filter(&statuses), row).await,
+            expected,
+            "case {row:?}: expected the filter {statuses:?} to be served and to select \
+             {expected} association(s)"
+        );
+    }
     for (row, statuses, named) in [
         (
-            "a published status beside ones the enum does not publish",
-            vec!["ACTIVE", "DELETED", "RETIRED"],
-            "DELETED",
-        ),
-        (
-            "an unpublished value ahead of the status the association is in",
-            vec!["DELETED", "ACTIVE"],
-            "DELETED",
-        ),
-        (
-            "unpublished values around a published status the association is not in",
-            vec!["DELETED", "DISASSOCIATING", "RETIRED"],
-            "DELETED",
-        ),
-        (
-            "a filter naming no status the association is ever in",
-            vec!["RETIRED", "DELETED"],
+            "a filter naming no status an association is ever in",
+            vec!["RETIRED", "NOSUCHSTATUS"],
             "RETIRED",
+        ),
+        (
+            "a filter naming only a sibling resource's status",
+            vec!["DELETED", "NOSUCHSTATUS"],
+            "DELETED",
         ),
     ] {
         let (code, message) = refusal(&router, operation, filter(&statuses), row).await;

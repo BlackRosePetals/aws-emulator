@@ -218,7 +218,7 @@ const ROWS: &[Row] = &[
     Row {
         case: "awsvpc pinned to Fargate, whose task has an interface of its own",
         request: plain_awsvpc_fargate,
-        expected: &[DOCKER_1_18, TASK_ENI],
+        expected: &[DOCKER_1_21, DOCKER_1_18, TASK_ENI],
     },
     Row {
         case: "three containers declaring nothing require the create version once",
@@ -243,7 +243,7 @@ const ROWS: &[Row] = &[
 ];
 
 /// RULE 1: a revision requires one attribute per capability a feature of it needs, the API
-/// version the container-create call is made at where an instance can run it, and nothing
+/// version the container-create call is made at, and nothing
 /// else.
 #[tokio::test]
 async fn a_revision_requires_only_what_its_features_need() {
@@ -377,19 +377,15 @@ const PROBE_ROWS: &[ProbeRow] = &[
     },
 ];
 
-/// One row of the no-feature table: a registration body, whether its containers declare a
+/// One row of the no-feature table: a registration body and whether its containers declare a
 /// feature of their own (a row that declares none requires the container-create API version
-/// and its network stack's attributes ALONE), and whether a container INSTANCE can run the
-/// revision at all — which is what decides whether that create version is required.
+/// and its network stack's attributes ALONE).
 struct BaseRow {
     case: &'static str,
     /// The registration body, without `family`.
     request: fn() -> Value,
     /// Whether any container of the revision declares a feature with a capability of its own.
     declares_a_feature: bool,
-    /// Whether the registration left the revision runnable on a container instance: it pinned
-    /// no launch type, or pinned one beside the capacity Amazon Web Services operates itself.
-    instance_hosted: bool,
 }
 
 /// A revision pinned to the launch type the caller's own capacity serves.
@@ -479,97 +475,81 @@ const BASE_ROWS: &[BaseRow] = &[
         case: "bridge, declaring nothing",
         request: plain_bridge,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "no networkMode member at all",
         request: plain_default_mode,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "none, whose task has no external connectivity",
         request: plain_none,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "host, on the instance's own network stack",
         request: plain_host,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "awsvpc pinned to Fargate",
         request: plain_awsvpc_fargate,
         declares_a_feature: false,
-        instance_hosted: false,
     },
     BaseRow {
         case: "awsvpc pinned to Fargate beside the caller's own capacity",
         request: pinned_to_fargate_and_ec2,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "pinned to the EC2 launch type",
         request: pinned_to_ec2,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "pinned to the external launch type",
         request: pinned_to_external,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "sized at the task level",
         request: task_sized_awsvpc,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "three containers declaring nothing",
         request: three_plain_containers,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "one container the agent may restart in place",
         request: restart_policy,
         declares_a_feature: true,
-        instance_hosted: true,
     },
     BaseRow {
         case: "one container reserving a soft memory limit",
         request: memory_reservation,
         declares_a_feature: false,
-        instance_hosted: true,
     },
     BaseRow {
         case: "one probed container",
         request: probed_bridge,
         declares_a_feature: true,
-        instance_hosted: true,
     },
     BaseRow {
         case: "a probed container pinned to Fargate alone",
         request: fargate_probed,
         declares_a_feature: true,
-        instance_hosted: false,
     },
     BaseRow {
         case: "a log driver and nothing else",
         request: log_driver_only,
         declares_a_feature: true,
-        instance_hosted: true,
     },
     BaseRow {
         case: "several features across two containers",
         request: several_features,
         declares_a_feature: true,
-        instance_hosted: true,
     },
 ];
 
@@ -579,8 +559,8 @@ fn probed_bridge() -> Value {
 }
 
 /// RULE 1, from the other side: the ONE attribute required of a revision whatever it declares
-/// is the API version the container-create call is made at, and it is required exactly where a
-/// container INSTANCE can run the revision — a revision that declares no feature of its own
+/// is the API version the container-create call is made at, and it is required of EVERY
+/// revision — a revision that declares no feature of its own
 /// requires that version and the attributes its network stack asks for and nothing else,
 /// whichever network mode its task runs in, whichever launch type the registration pins and
 /// however many containers it declares.
@@ -596,12 +576,10 @@ async fn a_revision_requires_no_attribute_its_fields_do_not_need() {
         {
             let actual = required_attributes(&definition, case);
             assert_no_repeats(&actual, case, source, &definition);
-            let carries_create_version = actual.iter().any(|name| name == DOCKER_1_21);
-            assert_eq!(
-                carries_create_version, row.instance_hosted,
+            assert!(
+                actual.iter().any(|name| name == DOCKER_1_21),
                 "case {case:?}: {source} expected the container-create API version \
-                 {DOCKER_1_21} to be required: {}, got {actual:?} in {definition}",
-                row.instance_hosted
+                 {DOCKER_1_21} to be required, got {actual:?} in {definition}"
             );
             if !row.declares_a_feature {
                 assert_eq!(

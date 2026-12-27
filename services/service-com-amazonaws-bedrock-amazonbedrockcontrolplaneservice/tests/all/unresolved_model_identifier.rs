@@ -60,6 +60,13 @@ use crate::support::{emulator, foundation_model_arn, label, Reply, ACCOUNT, REGI
 /// the wording a client branches on.
 const INVALID_MODEL_IDENTIFIER: &str = "The provided model identifier is invalid.";
 
+/// The sentence the EVALUATION surface states for the same class: it NAMES the identifier the
+/// request carried between its fixed halves, where every other surface of this service states
+/// the class alone. Written out here for the same reason.
+fn evaluation_invalid_model_identifier(identifier: &str) -> String {
+    format!("The provided model identifier {identifier} is invalid.")
+}
+
 /// The not-found sentence of a `custom-model`.
 const CUSTOM_MODEL_NOT_FOUND: &str = "Custom model not found.";
 
@@ -353,7 +360,7 @@ fn cases() -> Vec<Case> {
             identifier: "acme.not-a-model-v1".to_string(),
             status: 400,
             code: "ValidationException",
-            message: INVALID_MODEL_IDENTIFIER.to_string(),
+            message: evaluation_invalid_model_identifier("acme.not-a-model-v1"),
         },
         Case {
             case: "CreateEvaluationJob by a foundation-model ARN no row carries",
@@ -378,7 +385,7 @@ fn cases() -> Vec<Case> {
             identifier: retired.to_string(),
             status: 400,
             code: "ValidationException",
-            message: INVALID_MODEL_IDENTIFIER.to_string(),
+            message: evaluation_invalid_model_identifier(retired),
         },
         Case {
             case: "CreateModelInvocationJob by a base model offered no longer",
@@ -464,11 +471,13 @@ async fn an_identifier_that_resolves_to_no_model_is_refused_as_the_spelling_it_i
     }
 }
 
-/// The sentence stated for a value this service cannot READ as a model is FIXED: it quotes no
-/// part of the request, so it is the same text whichever API read the member and whatever the
-/// caller sent. Asserted over every row of the table that is such a reading — five operations
-/// and every spelling the rule spans — rather than over a chosen one, because the sentence
-/// belongs to the class of failure and not to the surface that met it.
+/// The sentence stated for a value this service cannot READ as a model is FIXED on every
+/// surface but the EVALUATION one: it quotes no part of the request, so it is the same text
+/// whichever API read the member and whatever the caller sent, while `CreateEvaluationJob`
+/// names the identifier the request carried between its fixed halves. Asserted over every row
+/// of the table that is such a reading — five operations and every spelling the rule spans —
+/// rather than over a chosen one, because the sentence belongs to the class of failure and to
+/// the surface that states it, and not to one request.
 #[tokio::test]
 async fn an_unreadable_identifier_is_refused_by_one_fixed_sentence_on_every_surface() {
     let emu = emulator();
@@ -483,14 +492,23 @@ async fn an_unreadable_identifier_is_refused_by_one_fixed_sentence_on_every_surf
             .call(request.method, &request.path, request.body.clone())
             .await;
         let stated = message(&reply);
+        // The one surface whose sentence names the identifier is the evaluation job's.
+        let names_the_identifier = case.case.starts_with("CreateEvaluationJob");
+        let expected = if names_the_identifier {
+            evaluation_invalid_model_identifier(&case.identifier)
+        } else {
+            INVALID_MODEL_IDENTIFIER.to_string()
+        };
         assert_eq!(
-            stated, INVALID_MODEL_IDENTIFIER,
-            "case {:?} ({}): expected the fixed sentence {INVALID_MODEL_IDENTIFIER:?}, got {stated:?}",
+            stated, expected,
+            "case {:?} ({}): expected the sentence {expected:?}, got {stated:?}",
             case.case, case.identifier
         );
-        assert!(
-            !stated.contains(case.identifier.as_str()),
-            "case {:?}: the fixed sentence quotes no part of the request, got {stated:?}",
+        assert_eq!(
+            stated.contains(case.identifier.as_str()),
+            names_the_identifier,
+            "case {:?}: expected the identifier to be quoted only where the surface names it, \
+             got {stated:?}",
             case.case
         );
     }

@@ -61,47 +61,13 @@ pub(crate) const INVALID_ARGUMENT_EXCEPTION: &str = "InvalidArgumentException";
 const ABSENT_QUEUE_MESSAGE: &str = "The specified queue does not exist.";
 
 /// The sentence a batch entry of the record surface carries for a receipt handle the queue holds
-/// no record under and never issued, where the value is written as no handle of this service at
-/// all and the operation addresses the queue's DEAD-LETTER records: the fault's CLASS and nothing
-/// of the request. Spelled out here rather than borrowed from the crate, so the case pins the
-/// WORDING a client matches on.
-const UNISSUED_HANDLE_MESSAGE: &str = "The receipt handle is not valid.";
-
-/// The sentence the same kind of value earns where the operation addresses the queue's OWN
-/// records. Fixed text as well, spelled out for the same reason.
-const UNISSUED_HANDLE_ON_THE_QUEUE_MESSAGE: &str = "The input receipt handle is invalid.";
-
-/// The sentence a value WRITTEN as one of the opaque tokens a receive hands a handle out as earns
-/// on either record path: that value quoted back, its one variable part.
-fn not_a_valid_handle_message(value: &str) -> String {
-    format!("The input receipt handle \"{value}\" is not a valid receipt handle.")
-}
-
-/// Whether `value` is written as one of those tokens — non-empty and entirely in the alphabet the
-/// base64 encoding a handle is handed out under draws on — written out from the encoding itself
-/// rather than taken from the producer under test.
-fn written_as_a_handle_token(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|at| at.is_ascii_alphanumeric() || matches!(at, '+' | '/' | '='))
-}
-
-/// The whole sentence the entry of `operation` carrying `value` is reported in, by the rule the
-/// surface states: every batch of the surface — the two acknowledgements, the two visibility
-/// updates and the restore — quotes a value written as a token back and otherwise states the fixed
-/// sentence the record path that operation addresses words the fault with; the dead-letter
-/// operations are the four whose names say so.
-pub(crate) fn unissued_handle_message(operation: &str, value: &str) -> String {
-    if written_as_a_handle_token(value) {
-        return not_a_valid_handle_message(value);
-    }
-    if operation.contains("DeadLetter") {
-        UNISSUED_HANDLE_MESSAGE.to_string()
-    } else {
-        UNISSUED_HANDLE_ON_THE_QUEUE_MESSAGE.to_string()
-    }
-}
+/// no record under and never issued: the fault's CLASS and nothing of the request. Spelled out
+/// here rather than borrowed from the crate, so the case pins the WORDING a client matches on.
+///
+/// ONE sentence for that whole class, on either record path and however the value is written, so
+/// every suite of this crate that reads an entry failure states the same words
+/// ([`crate::queue_entry_fault_invariance`]).
+pub(crate) const UNISSUED_HANDLE_MESSAGE: &str = "The receipt handle is not valid.";
 
 /// The `@length` maximum of `QueueName` (`smithy_query(query="shape",shape="QueueName")` -> len
 /// 1..128, pattern `^[a-zA-Z0-9_.-]+$`), which is the longest resource identifier a queue ARN of
@@ -602,7 +568,7 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
                     "case {case}: expected {INVALID_ARGUMENT_EXCEPTION} in slot {position}, got \
                      {response}"
                 );
-                let expected = unissued_handle_message(operation, &carried);
+                let expected = UNISSUED_HANDLE_MESSAGE.to_string();
                 assert_eq!(
                     slot["ErrorMessage"].as_str(),
                     Some(expected.as_str()),
@@ -679,7 +645,7 @@ async fn a_receipt_handle_the_queue_never_issued_fails_its_entry_rather_than_the
     ];
     for (row, handle) in handles {
         for (operation, template) in batch_operations() {
-            let expected = unissued_handle_message(operation, &handle);
+            let expected = UNISSUED_HANDLE_MESSAGE.to_string();
             let case = format!("{operation}/{row}");
             let mut body = request(&template, &held);
             body["Entries"][0]["ReceiptHandle"] = json!(handle);
@@ -705,13 +671,13 @@ async fn a_receipt_handle_the_queue_never_issued_fails_its_entry_rather_than_the
                 Some(expected.as_str()),
                 "case {case}: expected {expected:?}, got {response}"
             );
-            // The same requirement read the other way: the sentence names the value the entry
-            // presented exactly where the rule quotes it, and withholds it everywhere else.
-            assert_eq!(
-                expected.contains(handle.as_str()),
-                written_as_a_handle_token(&handle),
-                "case {case}: expected the rejected value quoted only where it is written as a \
-                 token, got {expected:?}"
+            // The same requirement read the other way: the sentence states the class of the fault
+            // and withholds the value the entry presented, which the entry reports in its own
+            // member.
+            assert!(
+                !expected.contains(handle.as_str()),
+                "case {case}: expected the rejected value withheld from the sentence, got \
+                 {expected:?}"
             );
         }
     }

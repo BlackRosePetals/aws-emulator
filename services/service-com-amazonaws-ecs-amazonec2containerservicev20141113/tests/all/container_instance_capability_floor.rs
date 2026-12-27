@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The ONE attribute a registered revision requires for being run on a CONTAINER INSTANCE at
-//! all, as against the ones its own fields earn it — driven end to end over the shared wire
-//! harness in [`crate::ecs_wire`] and read back through BOTH projections of the stored
+//! The ONE attribute a registered revision requires for being RUN at all, as against the ones its
+//! own fields earn it — driven end to end over the shared wire harness in [`crate::ecs_wire`] and
+//! read back through BOTH projections of the stored
 //! revision (`RegisterTaskDefinition` and `DescribeTaskDefinition`), so a list rendered off
 //! the request rather than off the record shows up as a difference between them.
 //!
@@ -10,16 +10,16 @@
 //!
 //! > `TaskDefinition$requiresAttributes` is "the container instance attributes required by
 //! > your task ... used when determining task placement for tasks hosted on Amazon EC2
-//! > instances", and "isn't supported for tasks run on Fargate". So every revision a container
-//! > instance can run requires the Docker remote-API version that instance's agent makes the
+//! > instances". So every registered revision requires the Docker remote-API version a container
+//! > instance's agent makes the
 //! > container-create call for a task's containers at — once, whatever the revision declares
 //! > and whichever network mode its task runs in, reported after the capabilities its
-//! > containers' own features need and before the ones the revision as a whole needs — while a
-//! > revision the registration pinned to capacity Amazon Web Services operates itself, which
-//! > registers no container instance to a cluster, requires only what its features need.
+//! > containers' own features need and before the ones the revision as a whole needs — whichever
+//! > launch types the registration asked to be validated against, Amazon Web Services' own
+//! > capacity included.
 //!
-//! Whether an instance can run the revision is read off `requiresCompatibilities`, "the task
-//! launch type that Amazon ECS validates the task definition against": the rows span pinning
+//! The launch types a registration is validated against say which capacity may RUN the revision
+//! rather than which capabilities it requires, so the rows span pinning
 //! nothing, pinning each launch type that places on instances
 //! (`smithy_query(query="shape", shape="com.amazonaws.ecs#Compatibility")` -> `EC2`,
 //! `FARGATE`, `EXTERNAL`, `MANAGED_INSTANCES`), pinning Fargate alone, and pinning Fargate
@@ -159,8 +159,7 @@ fn pinned_to_managed_instances() -> Value {
     })
 }
 
-/// One pinned to the capacity Amazon Web Services operates itself, which registers no container
-/// instance to the cluster.
+/// One pinned to the capacity Amazon Web Services operates itself.
 fn pinned_to_fargate() -> Value {
     json!({
         "networkMode": "awsvpc",
@@ -228,7 +227,7 @@ const ROWS: &[Row] = &[
     Row {
         case: "pinned to Fargate alone",
         request: pinned_to_fargate,
-        expected: &[DOCKER_1_18, TASK_ENI],
+        expected: &[DOCKER_1_21, DOCKER_1_18, TASK_ENI],
     },
     Row {
         case: "pinned to Fargate beside the caller's own capacity",
@@ -238,13 +237,13 @@ const ROWS: &[Row] = &[
     Row {
         case: "pinned to Fargate alone, with one privileged container",
         request: pinned_to_fargate_with_a_feature,
-        expected: &[PRIVILEGED_CONTAINER, DOCKER_1_18, TASK_ENI],
+        expected: &[PRIVILEGED_CONTAINER, DOCKER_1_21, DOCKER_1_18, TASK_ENI],
     },
 ];
 
 /// RULE: the API version a container instance's agent makes the container-create call at is
-/// required by every revision such an instance can run — once, whatever the revision declares —
-/// and by no revision pinned to capacity that registers no instance.
+/// required by every registered revision — once, whatever the revision declares and whichever
+/// launch types it was validated against.
 #[tokio::test]
 async fn the_container_create_api_version_follows_the_capacity_the_revision_admits() {
     let router = service();

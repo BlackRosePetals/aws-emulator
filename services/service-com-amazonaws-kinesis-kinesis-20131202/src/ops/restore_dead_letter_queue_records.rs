@@ -250,11 +250,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     // record is not a dead-letter record at all — which this call leaves exactly
                     // as it was. The entry reports the handle it carried beside the sentence.
                     failure => {
-                        let message = crate::state::record_entry_failure_message(
-                            failure,
-                            &handle,
-                            crate::state::QueueRecordPath::DeadLetter,
-                        );
+                        let message = crate::state::record_entry_failure_message(failure);
                         failed.push(RestoreDeadLetterQueueRecordsErrorEntry {
                             receipt_handle: handle,
                             error_code: crate::state::ENTRY_ERROR_CODE_INVALID_ARGUMENT

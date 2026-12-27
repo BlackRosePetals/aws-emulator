@@ -269,6 +269,7 @@ async fn the_task_networking_capabilities_are_derived_beside_them() {
     let expected = [
         CONTAINER_HEALTH_CHECK,
         CONTAINER_ORDERING,
+        DOCKER_1_21,
         DOCKER_1_18,
         TASK_ENI,
         DOCKER_1_29,

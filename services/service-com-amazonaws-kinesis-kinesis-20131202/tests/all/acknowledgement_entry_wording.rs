@@ -6,11 +6,9 @@
 //! RULE: `AcknowledgeQueueRecords` and `AcknowledgeDeadLetterQueueRecords` answer HTTP 200 and
 //! report such a handle as an entry of `Failed` — never as a refusal of the request — carrying the
 //! handle the entry supplied, the one `ErrorCode` of the four its member documents that is about the
-//! value the entry held (`InvalidArgumentException`), and the sentence this record surface words
-//! that fault with: a value WRITTEN as one of the opaque tokens a receive hands a handle out as is
-//! quoted back, every other value is the invalid INPUT handle where the operation addresses the
-//! queue's own records, and the handle that is not valid where it addresses the dead-letter records.
-//! That selection is the one every batch of this surface makes, so an acknowledgement never words
+//! value the entry held (`InvalidArgumentException`), and the ONE sentence this record surface words
+//! that fault with, whichever record path the operation addresses and however the value is written.
+//! That sentence is the one every batch of this surface states, so an acknowledgement never words
 //! this one fault differently from the visibility updates and the restore beside it.
 //!
 //! The rows span what the rule generalises over: a handle a SIBLING queue of the same data stream
@@ -41,45 +39,10 @@ use crate::stream_tags::{poll_until, poll_until_active, Emulator, REGION};
 /// that is about that value — the queue the request named WAS found.
 const ENTRY_INVALID_ARGUMENT: &str = "InvalidArgumentException";
 
-/// The sentence an entry earns for a receipt handle the addressed queue holds no record under where
-/// the operation addresses that queue's DEAD-LETTER records and the value is written as no token a
-/// receive hands a handle out as — spelled out here, rather than borrowed from the crate, so the
-/// case pins the WORDING a client matches on. Entirely fixed text.
+/// The sentence an entry earns for a receipt handle the addressed queue holds no record under —
+/// spelled out here, rather than borrowed from the crate, so the case pins the WORDING a client
+/// matches on. Entirely fixed text.
 const HANDLE_NOT_VALID: &str = "The receipt handle is not valid.";
-
-/// The sentence the same kind of value earns where the operation addresses the queue's OWN records.
-/// Entirely fixed text as well, spelled out for the same reason.
-const INPUT_HANDLE_INVALID: &str = "The input receipt handle is invalid.";
-
-/// The sentence a value WRITTEN as one of those tokens earns on either record path: that value
-/// quoted back, the one variable part this class has.
-fn not_a_valid_handle_message(value: &str) -> String {
-    format!("The input receipt handle \"{value}\" is not a valid receipt handle.")
-}
-
-/// Whether `value` is written as one of those tokens — non-empty and entirely in the alphabet the
-/// base64 encoding a handle is handed out under draws on (ASCII alphanumerics plus `+`, `/`, `=`).
-/// Written out from that encoding rather than taken from the producer under test.
-fn written_as_a_token(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|at| at.is_ascii_alphanumeric() || matches!(at, '+' | '/' | '='))
-}
-
-/// The whole sentence `operation` reports `value` in, by the rule above: quoted back where the
-/// value is written as a token, and otherwise the fixed sentence the record path that operation
-/// addresses words the fault with — the dead-letter acknowledgement is the one whose name says so.
-fn unresolvable_handle_message(operation: &str, value: &str) -> String {
-    if written_as_a_token(value) {
-        return not_a_valid_handle_message(value);
-    }
-    if operation.contains("DeadLetter") {
-        HANDLE_NOT_VALID.to_string()
-    } else {
-        INPUT_HANDLE_INVALID.to_string()
-    }
-}
 
 /// The `@length` maximum of `ReceiptHandle` (`smithy_query(query="shape",shape="ReceiptHandle")` ->
 /// len 1..1024), which is the longest value an entry may carry at all.
@@ -243,9 +206,8 @@ fn failed_entries(case: &str, response: &Value) -> Vec<(String, String, String)>
 }
 
 /// RULE: both acknowledgement batches report EVERY receipt handle the addressed queue holds no
-/// record under in the sentence the record surface words that fault with — the value quoted back
-/// where it is written as one of the tokens a receive hands a handle out as, and otherwise the fixed
-/// sentence the addressed record path states — with the handle echoed in the entry's own member.
+/// record under in the one sentence the record surface words that fault with, with the handle
+/// echoed in the entry's own member.
 #[tokio::test]
 async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_does() {
     let emulator = Emulator::new();
@@ -292,7 +254,7 @@ async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_d
     for (row, handle) in rows {
         for operation in ACKNOWLEDGEMENTS {
             let case = format!("{case} / {row} / {operation}");
-            let expected = unresolvable_handle_message(operation, &handle);
+            let expected = HANDLE_NOT_VALID.to_string();
             let answered = emulator
                 .ok(
                     &case,
@@ -317,16 +279,15 @@ async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_d
                 )],
                 "case {case:?}: expected the entry reported as {expected:?}, got {answered}"
             );
-            // The same requirement read the other way: the value the caller sent is in the message
-            // exactly where the rule quotes it, and withheld everywhere else.
+            // The same requirement read the other way: the value the caller sent is withheld from
+            // the sentence, which states the class of the fault and nothing of the request.
             let message = answered["Failed"][0]["ErrorMessage"]
                 .as_str()
                 .unwrap_or_default();
-            assert_eq!(
-                message.contains(handle.as_str()),
-                written_as_a_token(&handle),
-                "case {case:?}: expected the submitted value quoted only where it is written as \
-                 a token, got {message:?}"
+            assert!(
+                !message.contains(handle.as_str()),
+                "case {case:?}: expected the submitted value to be withheld from the sentence, \
+                 got {message:?}"
             );
         }
     }
@@ -344,9 +305,8 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
     put(&emulator, case, &stream_arn, "acknowledged").await;
     let live = one_live_handle(&emulator, case, &queue_arn).await;
 
-    // One forged value of each FORM the rule selects between: a token of the alphabet a handle is
-    // handed out in, which is quoted back, and a value that is no such token, which earns the fixed
-    // sentence this operation's record path states.
+    // One forged value of each FORM a value can take: a token of the alphabet a handle is handed
+    // out in, and a value that is no such token — both earn the one sentence this surface states.
     let forged = [
         "Zm9yZ2VkLXR3bw==".to_string(),
         "forged-by-the-caller".to_string(),
@@ -377,7 +337,7 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
             .map(|handle| (
                 handle.clone(),
                 ENTRY_INVALID_ARGUMENT.to_string(),
-                unresolvable_handle_message("AcknowledgeQueueRecords", handle),
+                HANDLE_NOT_VALID.to_string(),
             ))
             .collect::<Vec<_>>(),
         "case {case:?}: expected each forged entry in the sentence its own value earns, got \

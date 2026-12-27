@@ -541,12 +541,18 @@ const LIST_ROWS: &[ListRow] = &[
     ListRow {
         case: "a task-sized awsvpc revision declaring nothing further",
         request: awsvpc_task_sized,
-        expected: &[DOCKER_1_18, TASK_ENI],
+        expected: &[DOCKER_1_21, DOCKER_1_18, TASK_ENI],
     },
     ListRow {
         case: "an awsvpc revision pulling an image as its execution role",
         request: awsvpc_ecr_image_with_execution_role,
-        expected: &[ECR_AUTH, EXECUTION_ROLE_ECR_PULL, DOCKER_1_18, TASK_ENI],
+        expected: &[
+            ECR_AUTH,
+            DOCKER_1_21,
+            EXECUTION_ROLE_ECR_PULL,
+            DOCKER_1_18,
+            TASK_ENI,
+        ],
     },
     ListRow {
         case: "an awsvpc revision shipping one container's output with awslogs",
@@ -556,6 +562,7 @@ const LIST_ROWS: &[ListRow] = &[
             EXECUTION_ROLE_AWSLOGS,
             DOCKER_1_19,
             DOCKER_1_18,
+            DOCKER_1_21,
             TASK_ENI,
         ],
     },
@@ -565,6 +572,7 @@ const LIST_ROWS: &[ListRow] = &[
         expected: &[
             CONTAINER_HEALTH_CHECK,
             CONTAINER_ORDERING,
+            DOCKER_1_21,
             DOCKER_1_18,
             TASK_ENI,
             DOCKER_1_29,
@@ -589,7 +597,7 @@ const LIST_ROWS: &[ListRow] = &[
 
 /// RULE, read as the WHOLE list: each attribute is reported at the position the derivation
 /// puts it — the capabilities each container's own fields need first, container by container,
-/// then the API version the containers are created at where an instance can run the revision,
+/// then the API version the containers are created at, which every revision requires,
 /// then the revision's own, the network stack its containers are created on, and last the
 /// runtime API version a probe and the startup-ordering feature are carried by.
 #[tokio::test]
