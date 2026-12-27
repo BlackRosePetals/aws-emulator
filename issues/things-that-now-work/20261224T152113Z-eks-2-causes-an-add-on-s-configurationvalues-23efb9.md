@@ -49,3 +49,35 @@ Expected vs actual, per cause:
 2. Replay eks.addon-configuration-values-reach-the-in-cluster-workload and eks.deploy-eks-identityproviderconfig-cloudformation-oidc-rbac.
 3. By hand for cause 1: CreateCluster (authenticationMode API_AND_CONFIG_MAP, bootstrapClusterCreatorAdminPermissions true) and CreateNodegroup with 2 nodes; poll both to ACTIVE; call DescribeAddonVersions(addonName="metrics-server", kubernetesVersion=<cluster version>) and DescribeAddonConfiguration for a compatible version; CreateAddon with configurationValues naming the schema's replica property; poll DescribeAddon to ACTIVE; build a kubeconfig from DescribeCluster's endpoint + certificateAuthority and GET /apis/apps/v1/namespaces/kube-system/deployments/metrics-server, checking spec.replicas and status.readyReplicas; UpdateAddon to a different value and re-read; DeleteAddon(preserve=false) and re-read for 404; then UpdateAddon on the deleted add-on and expect ResourceNotFoundException.
 4. By hand for cause 2: CreateCluster and poll to ACTIVE with a published endpoint; create a Cognito user pool, client, group and user as the OIDC issuer; CreateStack with a single AWS::EKS::IdentityProviderConfig resource (ClusterName, IdentityProviderConfigName, Type oidc, Oidc {IssuerUrl, ClientId, UsernameClaim sub, GroupsClaim cognito:groups}); wait for CREATE_COMPLETE; DescribeIdentityProviderConfig and check the oidc fields, status ACTIVE and identityProviderConfigArn; apply a ClusterRoleBinding of the Cognito group to the `view` ClusterRole as the cluster-creator admin; use the Cognito ID token as a bearer token and run `kubectl get configmaps -n default` (expect success) and `kubectl create configmap ... -n default` (expect a non-zero exit with `forbidden` in stderr); UpdateStack adding one tag and confirm the ARN is unchanged and the tag reads back; DeleteStack and poll DescribeIdentityProviderConfig for ResourceNotFoundException.
+
+## Resolution
+
+No emulator behaviour needed changing: both causes are the wall clock a check had left,
+which is a per-run value, and both flows were driven end to end against the code this
+checkout builds.
+
+- Cause 2 (`eks.deploy-eks-identityproviderconfig-cloudformation-oidc-rbac`) is DECLINED as
+  a per-run value and is now PINNED, whole, by the suite this resolution adds:
+  `core/router/tests/all/eks_identity_provider_stack_governs_an_issuers_token.rs`. Over two
+  rows it creates a cluster (`API_AND_CONFIG_MAP`, creator admin bootstrapped), signs a user
+  of an Amazon Cognito user pool in for a real ID token, deploys a one-resource
+  `AWS::EKS::IdentityProviderConfig` stack naming that pool as the issuer, reads the
+  declaration back off `DescribeIdentityProviderConfig` (`issuerUrl`, `clientId`,
+  `usernameClaim`, `groupsClaim`, `ACTIVE`, the minted ARN), binds the token's group to the
+  published `view` ClusterRole as that administrator, lists ConfigMaps with the ID token
+  (200) and is refused the create (403, the API server's own forbidden sentence naming the
+  user, the verb and the resource), applies a tags-only `UpdateStack` in place (same ARN, new
+  tag) and deletes the stack, after which the configuration answers 404
+  `ResourceNotFoundException` and the same token authenticates nobody (401). The whole chain
+  answers in 4.6 s.
+- Cause 1 (`eks.addon-configuration-values-reach-the-in-cluster-workload`) carries no replay
+  key of this issue and is DECLINED for the same reason: the chain answers, pinned by
+  `services/service-com-amazonaws-eks-awswesleyfrontend/tests/all/addon_configuration_reaches_the_workload.rs`,
+  which drives install, read-back of the kube-system Deployment, the reconciling update and
+  the removal in one session (19 s for every row).
+- Why the checks still stop at their budget: each sleeps 5 s per poll and its wait is derived
+  from the session it has left, while the recorded flow is one real AWS takes minutes to
+  complete. Nothing on either path is refused or left unanswered by the emulator — the spans
+  it owes are `CLUSTER_ACTIVATION_DELAY` (500 ms, materialised on the next `DescribeCluster`),
+  `NODEGROUP_ACTIVATION_DELAY` and `ADDON_ACTIVATION_DELAY`, and the stack holds each
+  declared resource open only until Amazon EKS itself reports it `ACTIVE`.
