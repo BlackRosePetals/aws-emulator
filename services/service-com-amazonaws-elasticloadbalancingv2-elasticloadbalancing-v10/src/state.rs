@@ -155,9 +155,9 @@ pub mod target_health;
 pub use target_health::{
     administrative_override, anomaly_detection, check_registered_availability_zone,
     deregistration_delay, first_check_due_at, health_check_interval, health_check_timeout,
-    registered_availability_zone, IncludedBlocks, SchedulerRegistration, ServedPorts, TargetProbe,
-    ALL_AVAILABILITY_ZONES, DEREGISTRATION_DELAY_ATTRIBUTE, INCLUDE_ALL,
-    INCLUDE_ANOMALY_DETECTION,
+    registered_availability_zone, spacing_ceiling, IncludedBlocks, SchedulerRegistration,
+    ServedPorts, TargetProbe, ALL_AVAILABILITY_ZONES, DEREGISTRATION_DELAY_ATTRIBUTE, INCLUDE_ALL,
+    INCLUDE_ANOMALY_DETECTION, MAX_VERDICT_RUN,
 };
 
 /// Whether the security groups of a target's own network interface let a health check of it
@@ -3443,6 +3443,21 @@ impl TargetGroupRecord {
             .get(key)
             .cloned()
             .or_else(|| spec.default_for(self))
+    }
+
+    /// The value a CALLER WROTE for the ONE attribute `key` names, and `None` where no write
+    /// of it has been made — or where the key names no attribute a group of this shape
+    /// carries at all.
+    ///
+    /// The companion of [`Self::effective_attribute`], and deliberately not the same
+    /// question: that one answers what the group REPORTS for the attribute, which falls back
+    /// to the figure the catalog carries it at, while this one answers what was ASKED FOR. A
+    /// span this emulator owes a transition in is a wait a client is held at, so it follows
+    /// the value a client stated and not a default a read fills in
+    /// ([`super::target_health::deregistration_delay`]).
+    pub fn written_attribute(&self, key: &str) -> Option<String> {
+        target_group_attribute(key).filter(|spec| spec.applies_to(self))?;
+        self.attributes.get(key).cloned()
     }
 
     /// [`Self::effective_attributes`] as the modelled shape.

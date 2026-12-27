@@ -87,18 +87,23 @@ use super::{
 pub const DEREGISTRATION_DELAY_ATTRIBUTE: &str = "deregistration_delay.timeout_seconds";
 
 /// How long a deregistering registration of `group` drains before it leaves the group: the
-/// value [`DEREGISTRATION_DELAY_ATTRIBUTE`] carries for it — what a caller WROTE, else the
-/// value the attribute's own catalog carries it at, which is the documented default
-/// (`TargetGroupRecord::effective_attribute`, the same reading
-/// `DescribeTargetGroupAttributes` answers from).
+/// value a caller WROTE for [`DEREGISTRATION_DELAY_ATTRIBUTE`]
+/// (`TargetGroupRecord::written_attribute`), and the span this emulator owes a transition of
+/// its own in for a group no caller wrote it on.
 ///
-/// A DURATION the caller configures and reads, so it is the value the attribute reports
-/// rather than a span of this emulator's choosing: the whole point of the attribute is that a
-/// client can ask for the drain it needs — or read the one it was given — and then observe
-/// exactly it. A client that wants the registration released at once writes the zero the
-/// attribute admits; one that wrote nothing is waiting out the drain the group reports, which
-/// is what "the amount of time ... for Elastic Load Balancing to wait before changing the
-/// state of a deregistering target from `draining` to `unused`" means for it.
+/// A DURATION the caller WROTE is the value the attribute reports rather than a span of this
+/// emulator's choosing: the whole point of the attribute is that a client can ask for the
+/// drain it needs — or read the one it was given — and then observe exactly it. A client that
+/// wants the registration released at once writes the zero the attribute admits, and one that
+/// wrote a minute waits out a minute.
+///
+/// A group NO caller wrote the attribute on is waiting on no span of its own: the figure the
+/// catalog carries it at is a default a READ answers, not a drain any client asked to wait out
+/// — the same reading [`health_check_interval`] makes of a cadence no request named — so such
+/// a deregistration is owed the span this emulator owes a transition of its own
+/// ([`SETTLE_AFTER`]). What `DescribeTargetGroupAttributes` reports for the attribute is
+/// untouched: it answers the documented default, which is what a client reads and what a
+/// write of that very figure then makes into a drain of exactly that length.
 ///
 /// Never zero for a group whose attribute is not zero, because a registration a
 /// deregistration has just put in `draining` is still reported there — with the state and
@@ -121,8 +126,8 @@ pub fn deregistration_delay(group: &TargetGroupRecord) -> Duration {
     if !spec.applies_to(group) {
         return Duration::ZERO;
     }
-    let Some(carried) = group.effective_attribute(DEREGISTRATION_DELAY_ATTRIBUTE) else {
-        return Duration::ZERO;
+    let Some(carried) = group.written_attribute(DEREGISTRATION_DELAY_ATTRIBUTE) else {
+        return SETTLE_AFTER;
     };
     let ceiling = spec
         .domain
@@ -144,13 +149,21 @@ pub fn deregistration_delay(group: &TargetGroupRecord) -> Duration {
 /// ([`SETTLE_AFTER`]).
 ///
 /// A cadence the caller CONFIGURED is a duration it is waiting on: it asked to be checked that
-/// often and it reads the verdict those checks reach, so the checks are made at exactly the
-/// spacing it asked for and a verdict is never reported in less time than the run of checks it
-/// is counted from could have been made in. Shortening it would answer `unhealthy` to a client
-/// polling for it before the load balancer could have found the target failing as many times as
-/// the client's own threshold asks for. The value the create MATERIALISED for a request that
-/// named no cadence is no such wait — it is a default a read answers — so a group that asked
-/// for none settles at the emulator's own transient span.
+/// often and it reads the verdict those checks reach, so the checks are made at the spacing it
+/// asked for and a verdict is never reported in less time than the run of checks it is counted
+/// from could have been made in. Shortening it would answer `unhealthy` to a client polling for
+/// it before the load balancer could have found the target failing as many times as the
+/// client's own threshold asks for. The value the create MATERIALISED for a request that named
+/// no cadence is no such wait — it is a default a read answers — so a group that asked for none
+/// settles at the emulator's own transient span.
+///
+/// HELD, like every other wait this emulator holds a client's poll at, to a ceiling of its own
+/// ([`spacing_ceiling`]): the whole RUN a verdict takes is that many spacings, and a run longer
+/// than the span this emulator holds a poll at leaves `DescribeTargetHealth` — the only signal a
+/// client has for whether the load balancer will route to a target — answering `initial` for
+/// longer than any client's poll loop runs, so the verdict a deployment gate waits on never
+/// arrives at all. A cadence inside the ceiling is untouched, which is every cadence a run of
+/// the thresholds a client writes completes inside it at.
 ///
 /// Read through the member's own documented range ("the range is 5-300 seconds") for the reason
 /// the spans beside it are: the span is arithmetic on the clock, so it is held to what a target
@@ -170,7 +183,51 @@ pub fn health_check_interval(group: &TargetGroupRecord) -> Duration {
         MIN_HEALTH_CHECK_INTERVAL_SECONDS,
         MAX_HEALTH_CHECK_INTERVAL_SECONDS,
     );
-    Duration::from_secs(configured.unsigned_abs().into())
+    Duration::from_secs(configured.unsigned_abs().into()).min(spacing_ceiling(
+        group.health_check.healthy_threshold,
+        group.health_check.unhealthy_threshold,
+    ))
+}
+
+/// The longest this emulator holds a client polling `DescribeTargetHealth` at the verdict of a
+/// registration's health checks: the whole RUN of checks either threshold counts, start to
+/// finish.
+///
+/// A CHOSEN span, exactly as the transient spans beside it are ([`SETTLE_AFTER`]), and the one
+/// ceiling on how long that signal may take: Elastic Load Balancing checks a target every few
+/// minutes' worth of cadence and a client configures that cadence for a service whose checks run
+/// for the life of the target group, while every client of this emulator reads the verdict
+/// inside one poll loop of its own.
+///
+/// It bounds a RUN rather than one transition, and its steps are deliberately longer than the
+/// span this crate owes a single clock-owed move ([`SETTLE_AFTER`], 500 ms): the run is
+/// `HealthyThresholdCount`/`UnhealthyThresholdCount` checks, each its own step, so the step this
+/// ceiling leaves is that same fraction of it — two to ten seconds for the two to ten checks the
+/// thresholds admit ([`spacing_ceiling`]). A step as short as the one a transition of this
+/// emulator's own is owed would not do here, because what the run has to outlast is the GAP
+/// BETWEEN TWO POLLS of the client waiting on it: a client that has configured health checking
+/// samples `DescribeTargetHealth` seconds apart, and a run that ended inside one such gap would
+/// publish the verdict without the `initial` it was reached from ever having been observable —
+/// the floor the crate's own `an_unhealthy_verdict_is_no_sooner_than_its_threshold_run` suite
+/// holds a verdict to. Short enough, at the same time, that the verdict arrives while that
+/// client is still polling.
+pub const MAX_VERDICT_RUN: Duration = Duration::from_secs(20);
+
+/// The longest spacing that keeps the whole run of checks a verdict takes inside
+/// [`MAX_VERDICT_RUN`] for a group carrying `healthy_threshold` and `unhealthy_threshold`: that
+/// span over the number of checks the LONGER of the two counts, since that is the run a client
+/// may be waiting on.
+///
+/// A threshold of no checks at all counts as one, so the division is always of a run that has
+/// at least one step in it.
+///
+/// `pub` because it is the rule's own arithmetic: the suites that assert the schedule a group
+/// carries read it from here rather than re-deriving it, so one statement of the ceiling serves
+/// the handler and every check of it.
+#[must_use]
+pub fn spacing_ceiling(healthy_threshold: i32, unhealthy_threshold: i32) -> Duration {
+    let checks = healthy_threshold.max(unhealthy_threshold);
+    MAX_VERDICT_RUN / u32::try_from(checks).unwrap_or(1).max(1)
 }
 
 /// The shortest cadence `HealthCheckIntervalSeconds` may be written at ("the range is 5-300
@@ -1261,7 +1318,9 @@ mod tests {
     /// RULE: the span between two checks of a registration is the cadence a CALLER asked for —
     /// `HealthCheckIntervalSeconds` — bounded by
     /// that member's published range, so a figure no write of it could have stored is checked at
-    /// the shortest spacing it admits; and for a target group no caller wrote a cadence on it is
+    /// the shortest spacing it admits, and HELD so that the whole run of checks either threshold
+    /// counts falls inside the span this emulator holds a client's poll at
+    /// ([`MAX_VERDICT_RUN`]); and for a target group no caller wrote a cadence on it is
     /// the span this emulator settles a transition of its own in, the default the create
     /// materialised being a value a read answers rather than a duration a client is waiting on.
     /// The FIRST of those checks is owed one such spacing into
@@ -1271,8 +1330,8 @@ mod tests {
     /// The rows span what the rule generalises over: each published bound of the member, one
     /// value past each of them, the documented default written by hand, a figure no write could
     /// have stored, a group that asked for no cadence at all,
-    /// and — crossed with those — how many consecutive failing checks the group's threshold
-    /// makes the verdict's run, which the SPACING does not depend on.
+    /// and — crossed with those — how many consecutive checks the group's thresholds make the
+    /// verdict's run, which is what the ceiling is shared out over.
     #[test]
     fn the_checks_are_spaced_by_the_cadence_the_caller_asked_for() {
         let seconds = |count: u64| Duration::from_secs(count);
@@ -1281,13 +1340,13 @@ mod tests {
                 "the documented default cadence at the documented default thresholds",
                 Some(30),
                 (5, 2),
-                seconds(30),
+                MAX_VERDICT_RUN / 5,
             ),
             (
                 "the documented default cadence at the fewest checks either threshold asks for",
                 Some(30),
                 (2, 2),
-                seconds(30),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "the shortest cadence the member admits, at the fewest failing checks the \
@@ -1301,7 +1360,7 @@ mod tests {
                  threshold admits",
                 Some(MIN_HEALTH_CHECK_INTERVAL_SECONDS),
                 (2, MAX_HEALTH_CHECK_THRESHOLD_COUNT),
-                seconds(5),
+                MAX_VERDICT_RUN / 10,
             ),
             (
                 "a ten-second cadence at the fewest failing checks the threshold asks for",
@@ -1313,7 +1372,7 @@ mod tests {
                 "the longest cadence the member admits",
                 Some(MAX_HEALTH_CHECK_INTERVAL_SECONDS),
                 (2, 2),
-                seconds(300),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "one second under the shortest, held to the shortest the member admits",
@@ -1325,13 +1384,13 @@ mod tests {
                 "one second over the longest, held to the longest the member admits",
                 Some(MAX_HEALTH_CHECK_INTERVAL_SECONDS + 1),
                 (5, 2),
-                seconds(300),
+                MAX_VERDICT_RUN / 5,
             ),
             (
                 "a twenty-second cadence at the most failing checks the threshold admits",
                 Some(20),
                 (2, MAX_HEALTH_CHECK_THRESHOLD_COUNT),
-                seconds(20),
+                MAX_VERDICT_RUN / 10,
             ),
             ("a cadence of no time at all", Some(0), (2, 2), seconds(5)),
             (
@@ -1344,7 +1403,7 @@ mod tests {
                 "a threshold no write could have stored",
                 Some(30),
                 (0, -3),
-                seconds(30),
+                MAX_VERDICT_RUN,
             ),
             // The two rows no caller asked a cadence of: the value the create materialised is
             // the documented default, and the checks come at the span this emulator owes a
@@ -1570,11 +1629,12 @@ mod tests {
         }
     }
 
-    /// RULE: the drain a deregistration waits out is the value the attribute CARRIES, bounded
-    /// by the attribute's documented range — so a figure no write of the attribute could have
-    /// stored cannot become a span, and no value makes the clock arithmetic leave what it can
-    /// represent — and for a group no caller wrote the attribute on it is the documented
-    /// default the catalog carries it at, which is the value a read of the group reports.
+    /// RULE: the drain a deregistration waits out is the value a caller WROTE for the
+    /// attribute, bounded by the attribute's documented range — so a figure no write of the
+    /// attribute could have stored cannot become a span, and no value makes the clock
+    /// arithmetic leave what it can represent — and for a group no caller wrote the attribute
+    /// on it is the span this emulator owes a transition of its own, since the catalog's
+    /// figure is a default a read answers rather than a drain any client asked to wait out.
     #[test]
     fn the_drain_is_the_carried_value_bounded_by_the_attributes_own_range() {
         let ceiling = u64::try_from(
@@ -1585,7 +1645,7 @@ mod tests {
         .unwrap_or_default();
 
         for (case, configured, expected) in [
-            ("nothing configured", None, Some(Duration::from_secs(300))),
+            ("nothing configured", None, Some(SETTLE_AFTER)),
             ("the documented default written by hand", Some("300"), Some(Duration::from_secs(300))),
             ("no delay", Some("0"), Some(Duration::ZERO)),
             ("one second", Some("1"), Some(Duration::from_secs(1))),
