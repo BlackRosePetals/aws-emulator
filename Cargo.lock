@@ -16054,6 +16054,7 @@ dependencies = [
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-kinesis-kinesis-20131202",
  "service-com-amazonaws-s3-amazons3",
+ "service-com-amazonaws-sqs-amazonsqs",
  "service-common",
  "sha2 0.10.9",
  "smithy-model-embed",
