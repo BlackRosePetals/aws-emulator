@@ -423,7 +423,7 @@ pub mod refresh_alarms;
 pub mod refresh_plan;
 
 pub use refresh_plan::{
-    RefreshReplacement, RefreshStop, ReplacementPhase, ReplacementWindow, STEPS_PER_REPLACEMENT,
+    RefreshReplacement, RefreshStop, ReplacementWindow, STEPS_PER_REPLACEMENT,
 };
 
 /// The CHECKPOINTS an instance refresh reaches as it replaces a group's instances, and the
@@ -637,19 +637,20 @@ pub const HEALTH_STATUS_HEALTHY: &str = "Healthy";
 /// `Unhealthy` to have the instance be out of service."
 pub const HEALTH_STATUS_UNHEALTHY: &str = "Unhealthy";
 
-/// How long ONE instance replacement of an instance refresh takes to come due.
+/// How long ONE MOVE of an instance replacement takes to come due.
 ///
 /// A replacement is a COMPOSITE of the moves this service owes an instance: the old
-/// instance goes out of service, a new one is launched in its place, and the refresh moves
-/// on only once that replacement is itself in service. So it is owed the span this emulator
-/// gives a transition the clock — rather than a caller — brings about, which is longer than
-/// the single lifecycle span one of those moves takes ([`LIFECYCLE_TRANSITION`]): chosen,
-/// not documented, and never slept for. A refresh of a group holding several instances
-/// therefore takes one span per instance plus one for its own completion, which is what
-/// lets a caller polling it see it `InProgress` while it runs.
+/// instance goes out of service and a new one is launched in its place, in the order the
+/// refresh's window decides ([`refresh_plan`]). Each of those moves is owed the span this
+/// emulator gives a transition the clock — rather than a caller — brings about, which is
+/// longer than the single lifecycle span one instance's own move takes
+/// ([`LIFECYCLE_TRANSITION`]): chosen, not documented, and never slept for. A replacement is
+/// made in [`STEPS_PER_REPLACEMENT`] of them, so a refresh of a group holding several
+/// instances takes that many spans per instance plus one for its own completion, which is
+/// what lets a caller polling it see it `InProgress` while it runs.
 ///
-/// This is the span of the replacement ITSELF. What the refresh then waits before moving
-/// on is the warmup it runs under, which the model documents
+/// This is the span of one MOVE. What the refresh then waits before moving on to the next
+/// instance is the warmup it runs under, which the model documents
 /// ([`StoredInstanceRefresh::instance_warmup`]).
 pub const INSTANCE_REFRESH_REPLACEMENT: Duration = Duration::from_secs(3);
 
@@ -1933,9 +1934,8 @@ pub struct StoredInstanceRefresh {
     pub warm_pool: Option<WarmPoolRefreshProgress>,
     /// The rollback of this refresh, once one has been asked for: `RollbackDetails`.
     pub rollback: Option<StoredRollback>,
-    /// The replacement it is part way through, and the phase that replacement has reached:
-    /// a refresh makes each replacement in two moves, with the window it runs under
-    /// deciding their order ([`refresh_plan`]).
+    /// The replacement it is part way through: a refresh makes each replacement in two
+    /// moves, with the window it runs under deciding their order ([`refresh_plan`]).
     pub in_flight: Option<RefreshReplacement>,
     /// When the next MOVE — the next half of a replacement, the first move of the next
     /// one, or the refresh's own completion — comes due;
