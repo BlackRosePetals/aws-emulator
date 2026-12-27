@@ -31,6 +31,13 @@
 //! goes on and the next `DescribeTable` still reports `CREATING`; a teardown that has to
 //! remove the table waits for it to settle and deletes it then.
 //!
+//! A table whose own or whose stream's resource-based policy write has not come into force
+//! yet is refused too, with the `ResourceInUseException` AWS words for that hold: the policy
+//! application is asynchronous ("PutResourcePolicy is an asynchronous operation"), and a
+//! table pending one cannot be destroyed until it falls due
+//! ([`crate::state::ResourcePolicySlot::update_pending`]). The refused call writes nothing,
+//! so the table stays `ACTIVE` and keeps serving its items.
+//!
 //! A table that has acted as the SOURCE Region of a replica added inside the protection
 //! window ([`crate::state::REPLICA_SOURCE_PROTECTION_WINDOW`]) is refused with the 400
 //! `ValidationException` AWS words for that case: the replica it sourced is still catching
@@ -291,11 +298,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
             crate::state::TableStatus::Active => {}
         }
-        // A policy write the table carries that is still propagating does NOT hold the
-        // table: that span is what a READ of the policy lags by
-        // ([`crate::state::ResourcePolicySlot::visible`]) and nothing about the table's own
-        // availability, which is what `ResourceInUseException` states ("You tried to update a
-        // resource that was already being updated") and what the status walk above answers.
+        // A policy write the table or its stream is still applying HOLDS the table: until
+        // that application falls due the table is pending a resource-based policy update, so
+        // its deletion is refused rather than allowed to destroy a resource whose policy the
+        // service has not finished putting in force — "you tried to update a resource that
+        // was already being updated. When appropriate, wait for the ongoing update to
+        // complete and attempt the request again" (the `ResourceInUseException` doc). The
+        // refused call writes nothing, so the table stays ACTIVE and keeps serving its items
+        // ([`crate::state::ResourcePolicySlot::update_pending`]).
+        if table.resource_policy.update_pending(now)
+            || table.stream_resource_policy.update_pending(now)
+        {
+            return Err(DeleteTableErrorModeled::ResourceInUseException(
+                ResourceInUseException {
+                    message: Some(crate::state::table_policy_update_pending_message(&name)),
+                },
+            )
+            .into());
+        }
         // A Region that has just sourced a replica add cannot be deleted: the replica it
         // sourced is still catching up with it, so this table holds the copy the
         // replication group would lose ([`crate::state::sourced_replica_recently`]). The
