@@ -218,7 +218,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             length_violation_message, pattern_violation_message,
         };
         use crate::state::{
-            caller_region, caller_user_id, is_aws_account_id, is_aws_region,
+            acting_identity_arn, caller_region, is_aws_account_id, is_aws_region,
             is_environment_configuration_id, is_environment_name_characters, now_ms,
             too_many_environments_message, Environment, ResourceKind, AWS_ACCOUNT_ID_PATTERN,
             AWS_REGION_PATTERN, DESCRIPTION_MOST_LEN, DOMAIN_STATUS_AVAILABLE,
@@ -233,6 +233,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 message: "the DataZone store is unavailable".to_string(),
             })
         })?;
+        // WHO is calling, resolved before this service's own store is locked: that answer
+        // lives in the token service's and IAM's stores.
+        let acting_identity = acting_identity_arn(&*self.engine, ctx);
         let mut store = state.lock();
         let now = now_ms();
         store.settle_clock(now);
@@ -460,6 +463,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let id = store.mint_id(now);
         let deployment_id = store.mint_id(now);
+        // The DataZone user this create is attributed to: the profile the domain holds for the
+        // principal creating the environment, materialised now when it holds none for it yet.
+        let created_by = store.acting_user_id(&input.domain_identifier, &acting_identity, now);
         let environment = Environment {
             id: id.clone(),
             domain_id: input.domain_identifier.clone(),
@@ -494,7 +500,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // accepts an environment in, and the clock owes it the settled one.
             status: ENVIRONMENT_STATUS_CREATING.to_string(),
             status_due_ms: Some(now + ENVIRONMENT_SETTLE_MS),
-            created_by: caller_user_id(),
+            created_by,
             created_at_ms: now,
             // Nothing has changed the environment yet, so its last update IS its creation.
             updated_at_ms: now,
