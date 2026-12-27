@@ -204,8 +204,13 @@ pub struct DbClusterRecord {
     /// `NetworkType`, for an Aurora cluster; `None` for a Multi-AZ DB cluster, whose
     /// member is "only for Aurora DB clusters".
     pub network_type: Option<String>,
-    /// `MonitoringInterval`.
-    pub monitoring_interval: i32,
+    /// `MonitoringInterval`: the Enhanced Monitoring collection period a request
+    /// configured, in seconds. `None` for a cluster no request ever named the member on:
+    /// the member is an `IntegerOptional` the model gives no default and the collection is
+    /// opt-in, so a cluster that carries no interval at all reports none rather than a zero
+    /// nothing asked for, which a client could not tell apart from a collection configured
+    /// to run every zero seconds.
+    pub monitoring_interval: Option<i32>,
     /// `MonitoringRoleArn`.
     pub monitoring_role_arn: Option<String>,
     /// `DatabaseInsightsMode`.
@@ -1307,7 +1312,11 @@ impl DbClusterRecord {
             earliest_backtrack_time: self.earliest_backtrack_time(),
             enabled_cloudwatch_logs_exports: Some(self.enabled_cloudwatch_logs_exports.clone()),
             network_type: self.network_type.clone(),
-            monitoring_interval: Some(self.monitoring_interval),
+            // `MonitoringInterval` and `MonitoringRoleArn` are the Enhanced Monitoring
+            // configuration, both optional members the model gives no default: each is
+            // reported only once a request has configured it, and a cluster that never
+            // declared the collection carries neither member at all.
+            monitoring_interval: self.monitoring_interval,
             monitoring_role_arn: self.monitoring_role_arn.clone(),
             database_insights_mode: Some(self.database_insights_mode.clone()),
             // `PerformanceInsightsEnabled`, `PerformanceInsightsKMSKeyId` and

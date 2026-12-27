@@ -1212,10 +1212,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .clone()
                     .unwrap_or_else(|| crate::state::DEFAULT_NETWORK_TYPE.to_string())
             }),
-            // `MonitoringInterval`: "Default: 0" — Enhanced Monitoring off.
-            monitoring_interval: input
-                .monitoring_interval
-                .unwrap_or(crate::state::DEFAULT_MONITORING_INTERVAL),
+            // `MonitoringInterval` is an `IntegerOptional` with no model default, and the
+            // collection it configures is opt-in: a request that names none leaves the
+            // restored cluster with no Enhanced Monitoring interval at all rather than a
+            // zero.
+            monitoring_interval: input.monitoring_interval,
             monitoring_role_arn: input.monitoring_role_arn.clone(),
             // `DatabaseInsightsMode` is not a member of this operation, so the restored
             // cluster carries the mode a new one gets.

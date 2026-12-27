@@ -1665,7 +1665,12 @@ fn resolve_source_cluster(
         replica_mode: None,
         domain: cluster.domain.clone(),
         ca_certificate_identifier: cluster.ca_certificate_identifier.clone(),
-        monitoring_interval: cluster.monitoring_interval,
+        // A cluster no request configured an Enhanced Monitoring interval on collects no OS
+        // metrics, so a replica of it starts with the collection off, which is what a zero
+        // interval says on the DB instance surface.
+        monitoring_interval: cluster
+            .monitoring_interval
+            .unwrap_or(crate::state::DEFAULT_MONITORING_INTERVAL),
         // The Enhanced Monitoring role the SOURCE CLUSTER publishes under, which a replica of
         // it starts with.
         monitoring_role_arn: cluster.monitoring_role_arn.clone(),

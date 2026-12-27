@@ -1101,7 +1101,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // Enhanced Monitoring, Performance Insights and the database insights mode are
             // not members of this operation, so the restored cluster carries what a created
             // one carries without them.
-            monitoring_interval: crate::state::DEFAULT_MONITORING_INTERVAL,
+            monitoring_interval: None,
             monitoring_role_arn: None,
             database_insights_mode: crate::state::DEFAULT_DATABASE_INSIGHTS_MODE.to_string(),
             performance_insights_enabled: None,

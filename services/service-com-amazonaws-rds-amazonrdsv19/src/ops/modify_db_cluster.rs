@@ -1085,7 +1085,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         if let Some(value) = input.monitoring_interval {
             changed = true;
-            record.monitoring_interval = value;
+            record.monitoring_interval = Some(value);
         }
         if let Some(value) = input.monitoring_role_arn {
             changed = true;

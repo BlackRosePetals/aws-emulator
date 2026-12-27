@@ -43,6 +43,11 @@ const ACCOUNT: &str = "000000000000";
 /// A second region, so the REGIONAL scope of a cluster is observable.
 const OTHER_REGION: &str = "eu-west-1";
 
+/// The Enhanced Monitoring members, which are optional members the model gives no default:
+/// a cluster whose request named neither carries neither, since Enhanced Monitoring is
+/// opt-in and a zero interval would read as a collection the request never asked for.
+const ENHANCED_MONITORING_MEMBERS: &[&str] = &["MonitoringInterval", "MonitoringRoleArn"];
+
 /// How long a test waits before expecting the transition this service owes a new cluster
 /// to have settled: the span itself plus slack for a loaded test machine.
 fn wait_for_settle() {
@@ -77,6 +82,10 @@ struct ClusterCase {
     extra: &'static [(&'static str, &'static str)],
     /// The elements this row expects to find, as `(element, text)`.
     expected: &'static [(&'static str, &'static str)],
+    /// The elements this row's request configures NOTHING for, which the envelope
+    /// therefore carries no member for at all: an optional member the model gives no
+    /// default is reported only once a request has configured it.
+    absent: &'static [&'static str],
 }
 
 /// The clusters the round trip creates and reads back.
@@ -123,8 +132,9 @@ const CLUSTER_CASES: &[ClusterCase] = &[
             ("AutoMinorVersionUpgrade", "true"),
             ("IAMDatabaseAuthenticationEnabled", "false"),
             ("BacktrackWindow", "0"),
-            ("MonitoringInterval", "0"),
             ("DatabaseInsightsMode", "standard"),
+            // `MonitoringInterval` is left out: Enhanced Monitoring is opt-in and this row
+            // asks for none, so the member is in `absent` rather than here.
             ("NetworkType", "IPV4"),
             ("EngineMode", "provisioned"),
             ("ClusterScalabilityType", "standard"),
@@ -132,6 +142,7 @@ const CLUSTER_CASES: &[ClusterCase] = &[
             ("PreferredBackupWindow", "07:00-07:30"),
             ("PreferredMaintenanceWindow", "mon:08:00-mon:08:30"),
         ],
+        absent: ENHANCED_MONITORING_MEMBERS,
     },
     ClusterCase {
         case: "aurora-postgresql, exact version, lowest Port, every boolean on, mixed case",
@@ -175,6 +186,7 @@ const CLUSTER_CASES: &[ClusterCase] = &[
             ("Key", "owner"),
             ("Value", "platform"),
         ],
+        absent: ENHANCED_MONITORING_MEMBERS,
     },
     ClusterCase {
         case: "aurora-mysql, bare major version, highest Port and retention, backtracking",
@@ -223,6 +235,7 @@ const CLUSTER_CASES: &[ClusterCase] = &[
             // An association is in place from the create onwards.
             ("Status", "ACTIVE"),
         ],
+        absent: ENHANCED_MONITORING_MEMBERS,
     },
     ClusterCase {
         case: "mysql: a Multi-AZ DB cluster, with the four settings it requires",
@@ -256,6 +269,8 @@ const CLUSTER_CASES: &[ClusterCase] = &[
             ("MonitoringInterval", "60"),
             ("PerformanceInsightsEnabled", "true"),
         ],
+        // The interval this row names is reported; the role it names none for is not.
+        absent: &["MonitoringRoleArn"],
     },
 ];
 
@@ -628,6 +643,14 @@ fn assert_reported(case: &str, label: &str, xml: &str, row: &ClusterCase) {
         assert!(
             actual.iter().any(|found| found == expected),
             "case {case:?}: expected <{element}> {expected:?}, got {actual:?} in {xml}"
+        );
+    }
+    for element in row.absent {
+        let actual = optional_text(xml, element);
+        assert_eq!(
+            actual, None,
+            "case {case:?}: expected no <{element}> for a request that configured none, got \
+             {actual:?} in {xml}"
         );
     }
     // The cluster's two endpoint members are the address this emulator answers its data plane
