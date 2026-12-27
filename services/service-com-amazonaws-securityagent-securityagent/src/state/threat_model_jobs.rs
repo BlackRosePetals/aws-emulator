@@ -57,14 +57,27 @@ pub const THREAT_MODEL_JOB_ID_PREFIX: &str = "tj-";
 /// so this bounds what repeated starts can accumulate.
 pub const MAX_THREAT_MODEL_JOBS_PER_THREAT_MODEL: usize = 100;
 
-/// The sentence a refusal of a threat model job the named agent space does not hold states.
+/// The sentence a refusal of a threat model job the named agent space does not hold states,
+/// where the request addresses the job through its `threatModelJobId` member.
 ///
-/// CHOSEN, not recorded: the corpus carries no such refusal for a threat model job, so the
-/// sentence takes the form the threat model class's own recorded one takes
+/// CHOSEN, not recorded: the corpus carries no such refusal for a threat model job addressed
+/// that way, so the sentence takes the form the threat model class's own recorded one takes
 /// ([`super::THREAT_MODEL_NOT_FOUND`]) — it names the resource class and carries nothing the
-/// caller sent. Stated here once, so every operation that fails to resolve a threat model job
-/// answers the same sentence.
+/// caller sent. Stated here once, so every operation that fails to resolve a
+/// `threatModelJobId` answers the same sentence.
 pub const THREAT_MODEL_JOB_NOT_FOUND: &str = "Threat model job not found";
+
+/// The sentence a refusal of a THREAT JOB the named agent space does not hold states: the
+/// job as the threat operations address it, through their `threatJobId` member.
+///
+/// RECORDED, not modelled: `CreateThreat` declares no error at all
+/// (`smithy_query(query="operation",operation="CreateThreat")` gives `errors: []`), and the
+/// recorded 404 for a `threatJobId` that resolves to nothing states THIS sentence — the
+/// whole of it is fixed text, carrying nothing the caller sent. It names the resource as the
+/// request addresses it, which is why it is not the sentence an operation addressing the same
+/// job through `threatModelJobId` states ([`THREAT_MODEL_JOB_NOT_FOUND`]). Stated here once,
+/// so every operation that fails to resolve a `threatJobId` answers the same sentence.
+pub const THREAT_JOB_NOT_FOUND: &str = "Threat job not found";
 
 /// One stored threat model job: an execution instance of a threat model, carrying the
 /// configuration SNAPSHOT it runs under.
