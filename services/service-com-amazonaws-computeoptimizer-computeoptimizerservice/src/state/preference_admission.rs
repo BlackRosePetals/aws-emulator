@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Which (resourceType, scope, recommendation preference) combinations this service holds a
-//! preference for at all — the admission rules EVERY preference writer of this API judges its
+//! Which (resourceType, scope, recommendation preference) combinations this service CREATES a
+//! preference for — the admission rules the operation that stores a preference judges its
 //! request by.
 //!
-//! A recommendation preference is addressed by the resource type it is for, the scope level it
-//! sits at and the `RecommendationPreferenceName` it names, and the service holds one only
-//! where all three agree: a preference applies to the resource types its own documentation
-//! enumerates ([`preference_resource_type_rejection`]), and an Auto Scaling group preference
-//! exists only at the resource level ([`auto_scaling_group_scope_rejection`]). Stated here
-//! ONCE, so the writer that CREATES a preference and the one that DELETES it cannot differ on
-//! which combinations exist: a combination the create refuses is one no record can ever be
-//! stored under, so the delete refuses it too rather than reporting a deletion of something
-//! this service could never have held.
+//! A recommendation preference is created for the resource type it is for, at the scope level
+//! it sits at, and only where both agree with what the preference's own documentation says it
+//! may be SET for: a preference applies to the resource types that documentation enumerates
+//! ([`preference_resource_type_rejection`]), and an Auto Scaling group preference can be
+//! created only at the resource level ([`auto_scaling_group_scope_rejection`]). Stated here
+//! ONCE, so every rule the service words for creating a preference is worded in one place.
+//! They bound what a request may STORE, so only the operation that stores one judges a request
+//! by them; an operation that stores nothing addresses whatever key it names and is served.
 //!
 //! Part of [`super`]'s one state module, in its own file so one concern lives in one place.
 
 use super::*;
 
-/// Why `preference_name` (a `RecommendationPreferenceName`) cannot be a preference of
-/// `resource_type`, or `None` when it can.
+/// Why `preference_name` (a `RecommendationPreferenceName`) cannot be CREATED as a preference
+/// of `resource_type`, or `None` when it can.
 ///
 /// Each preference applies only to the `ResourceType` values that preference's own
 /// documentation enumerates ("This preference can only be set for …", "You can only set this
@@ -43,8 +42,7 @@ pub fn preference_resource_type_rejection(
 ///
 /// One table so no preference's restriction can drift from another's, each row naming the
 /// preference as a `RecommendationPreferenceName`, the model's own name for a recommendation
-/// preference, which is how the service's sentence names it and how a deletion names the
-/// preference it removes.
+/// preference, which is how the service's sentence names it.
 ///
 /// A preference that applies to every resource type is absent from the table:
 /// `savingsEstimationMode`, carried by every effective-preferences shape in the model, and the
@@ -52,7 +50,7 @@ pub fn preference_resource_type_rejection(
 /// Active/Inactive semantics of the feature. (What `savingsEstimationMode` IS restricted by is
 /// the caller's role rather than the resource, which only the writer that sets it judges —
 /// [`OrganizationMembership::savings_estimation_mode_rejection`] — and it is not a
-/// `RecommendationPreferenceName` at all, so no deletion names it.)
+/// `RecommendationPreferenceName` at all, so no request to this service names it as one.)
 fn preference_resource_types(
     preference_name: &str,
 ) -> Option<(&'static [&'static str], &'static [&'static str])> {
@@ -78,8 +76,8 @@ fn preference_resource_types(
 }
 
 /// The `RecommendationPreferenceName` values, from the model's enum of the same name
-/// (`crate::ops::types::RECOMMENDATION_PREFERENCE_NAME_VALUES`) — the name a deletion names a
-/// preference by, and the name the service's refusal for it carries.
+/// (`crate::ops::types::RECOMMENDATION_PREFERENCE_NAME_VALUES`) — the model's own name for each
+/// preference, and the name the service's refusal for it carries.
 pub const PREFERENCE_ENHANCED_INFRASTRUCTURE_METRICS: &str = "EnhancedInfrastructureMetrics";
 /// See [`PREFERENCE_ENHANCED_INFRASTRUCTURE_METRICS`].
 pub const PREFERENCE_EXTERNAL_METRICS: &str = "ExternalMetricsPreference";
@@ -156,18 +154,16 @@ fn quoted_alternatives(values: &[&str]) -> String {
     }
 }
 
-/// Why an Auto Scaling group preference cannot sit at the scope `scope` names, or `None` when
-/// it can — and `None` for every other resource type, whose preferences sit at any scope level
-/// the shared scope rules admit ([`scope_rejection`]).
+/// Why an Auto Scaling group preference cannot be CREATED at the scope `scope` names, or
+/// `None` when it can — and `None` for every other resource type, whose preferences are created
+/// at any scope level the shared scope rules admit ([`scope_rejection`]).
 ///
 /// `scope`: "You cannot create recommendation preferences for Auto Scaling groups at the
 /// organization and account levels. You can create recommendation preferences for Auto Scaling
 /// groups only at the resource level by specifying a scope name of ResourceArn and a scope
-/// value of the Auto Scaling group Amazon Resource Name (ARN)." So the only Auto Scaling group
-/// preference this service ever holds is a resource-level one, and a request addressing such a
-/// preference at any other level addresses a record that cannot exist: it is refused with the
-/// service's own sentence for the condition ([`AUTO_SCALING_GROUP_SCOPE_MESSAGE`]), which takes
-/// nothing from the request.
+/// value of the Auto Scaling group Amazon Resource Name (ARN)." So a request asking to create
+/// such a preference at any other level is refused with the service's own sentence for the
+/// condition ([`AUTO_SCALING_GROUP_SCOPE_MESSAGE`]), which takes nothing from the request.
 pub fn auto_scaling_group_scope_rejection(
     resource_type: &str,
     scope: Option<&Scope>,
@@ -289,10 +285,10 @@ mod tests {
         }
     }
 
-    /// An Auto Scaling group preference sits only at the resource level, whatever the request
-    /// asking about it does; every other resource type's preference sits at any scope level.
+    /// An Auto Scaling group preference is created only at the resource level; every other
+    /// resource type's preference is created at any scope level.
     #[test]
-    fn an_auto_scaling_group_preference_sits_only_at_the_resource_level() {
+    fn an_auto_scaling_group_preference_is_created_only_at_the_resource_level() {
         let resource = Scope {
             name: Some(SCOPE_RESOURCE_ARN.to_string()),
             value: Some("arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup/web".into()),

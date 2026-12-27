@@ -421,11 +421,10 @@ fn request_rejection(input: &PutRecommendationPreferencesInput) -> Option<String
     }
 
     // Each preference is settable only for the `ResourceType` values that preference APPLIES
-    // TO, which is the same set a preference of that name EXISTS for however a request
-    // addresses it: the rule and the refusal it carries are the crate's shared ones
-    // ([`crate::state::preference_resource_type_rejection`]), so the writer that creates a
-    // preference and the one that deletes it cannot differ on which preferences a resource
-    // type can carry. What this operation adds is only which member states which preference:
+    // TO: the rule and the refusal it carries are the crate's shared creation rules
+    // ([`crate::state::preference_resource_type_rejection`]), so every operation that STORES a
+    // preference words one refusal for the condition. What this operation adds is only which
+    // member states which preference:
     // each `RecommendationPreferenceName` paired with the member it arrives on, including the
     // two list members, which state a preference only when they carry an entry
     // ([`crate::state::stated_preference_list`]). `savingsEstimationMode` is not a
