@@ -9,6 +9,41 @@ Issue-Commit: 5a09ffd6cc89dc277b69dd7f2278a5d86c73c64e
 
 # cloudwatch__ecs__ssm: the CloudWatch latency-breach diagnosis lifecycle again reaches no verdict — the whole budget is consumed with nothing graded
 
+## Resolution (cause 1 of 1 DECLINED as a per-run value, with the stalling wait identified)
+
+The wait this key names was bisected on replay rather than guessed at, and it is not a state the
+emulator fails to reach. Measured from the `CreateStack` call, phase 1 `deploy` completes, phase 2
+`setup` reaches the flag write and then the two reads it makes — the backfilled window of
+`Time`/`Operation=ProcessFrame` over a 9 900 s span, and the live window of
+`Time`/`Operation=FrameQuartzLag` over `[now - 300, now)` at `Period` 60 with
+`Statistics=[Minimum, Maximum]` — and at that live read the deployed container has been publishing
+for 9 s (nine observations in the read's own 300 s span, the oldest stamped 9 s before it). So every
+leg this lifecycle waits on up to the flag write is served inside about ten seconds of its sixty, and
+nothing anywhere in the trajectory is refused.
+
+The poll that never settles is the one watching that live read for the newest 60-second window's
+`Minimum` to stand above the threshold. A window reports the fold of the observations stamped inside
+it, so the window a flag write lands part-way into keeps the readings published before it: its
+`Maximum` is already the largest of the breaching readings while its `Minimum` is still the smallest
+of the healthy ones, and only the window that opens NEXT reports both ends on the breaching side.
+The lifecycle crosses the threshold and comes back, so two such boundary waits stand in it, each
+bounded by the `Period` the read itself declares; the second is near a whole minute by construction,
+because the first is satisfied only just after a boundary and the `healthy` write then lands at the
+start of a minute. Their sum alone exceeds the 60 s budget whatever the emulator does. AWS pays the
+same two waits — which is why this scenario's own round deadline is 600 s — and this report itself
+states that the 60 s figure and the minted names are per-run values rather than requirements.
+Compressing a `Period` a caller declared, or publishing a workload's frames faster than its own
+program asks, would make a correct answer wrong, so the residual is declined rather than implemented.
+
+What the resolution ADDS is the rule that residual rests on, pinned as a rule over a table rather
+than as prose:
+`services/service-com-amazonaws-cloudwatch-graniteserviceversion20100801/tests/all/clipped_window_minimum_and_maximum.rs`
+asserts, over the sub-minute periods a high-resolution series may be read at and the minute above
+them and over where in a window the workload's change of reading arrives, that a read ending INSIDE a
+window is answered with that window folded over the observations stamped before that end, that the
+window a change arrives in reports a `Maximum` over the threshold while its `Minimum` is still under
+it, and that the window opening after the change reports both ends over it.
+
 > _Note: this issue was identified against the code base at commit `5a09ffd6cc89dc277b69dd7f2278a5d86c73c64e`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
