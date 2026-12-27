@@ -775,9 +775,9 @@ async fn the_served_combination_records_the_counts_a_frame_metric_reports() {
         let (_, values) = datum(&answer, 0);
         assert_eq!(
             values.len(),
-            2,
-            "frame {frame}: expected one value per step — the window the period opens in and \
-             the one its end opens — got {values:?}"
+            1,
+            "frame {frame}: expected one value per step — an aligned hour at the hourly \
+             resolution is the one window it is made of — got {values:?}"
         );
         assert_value(
             &values,
