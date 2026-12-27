@@ -85,6 +85,9 @@ mod build_network_interface;
 mod image_tools;
 /// WHERE one build's output went: the log group and stream it reports.
 mod build_logs;
+/// The LOG FILE a build's Amazon S3 delivery leaves in a bucket, and how the build
+/// addresses it.
+mod build_log_object;
 /// The CloudWatch metrics a build that ENDED publishes about itself.
 pub mod build_metrics;
 /// What a build's `PARAMETER_STORE` environment variable is worth inside the build: the
@@ -172,6 +175,7 @@ pub use build_events::*;
 pub use build_image::*;
 pub use idempotency_token::*;
 pub use project_environment::*;
+pub use build_log_object::*;
 pub use build_logs::*;
 pub use build_network_interface::*;
 pub use build_metrics::{publish_completed_builds, CompletedBuild};
