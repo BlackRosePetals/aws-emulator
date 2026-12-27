@@ -52,3 +52,28 @@ No per-run value (bucket name, job ids, task ARNs, container hostnames, epoch ti
 6. Poll DescribeJobs on the parent array job until it reports a terminal status or a non-zero arrayProperties.statusSummary.FAILED. Against the emulator this poll never resolves and the check is killed at its budget.
 7. Expected next: assert statusSummary.SUCCEEDED == 24 / FAILED == 0; ListJobs(arrayJobId=<parent>) over every status enumerates 24 children with indexes 0..23, 24 distinct container.taskArn values, exitCode 0 and one attempt each, and startedAt/stoppedAt on all of them with at least one startedAt >= the earliest stoppedAt.
 8. Expected next: ListObjectsV2 shows exactly out/shard-0..out/shard-23; each object's first line equals the SHA-256 of the matching in/shard-<i> and its second line begins 'IDX=<i> '; the probe job exits 0, i.e. its out-of-scope PutObject was refused and its in-scope PutObject succeeded.
+
+## Resolution
+
+Cause 1's premise was MEASURED ABSENT rather than repaired: nothing in the array-job expansion or
+scheduling plane was changed, because the scenario above already converges. Driven end to end
+against a STARTED emulator (the built router binary behind its own HTTPS front door, every service
+mounted, every call SigV4-signed, DescribeJobs polled every 2 s as the check does), the emulator
+produced every observable this report grades: the parent reports SUCCEEDED with
+arrayProperties.statusSummary {"SUCCEEDED": 24, "FAILED": 0} about 10.9 s after the submit; ListJobs
+over every JobStatus enumerates exactly 24 children with indexes 0..23; each child reports one
+attempt, container.exitCode 0, a distinct container.taskArn and both startedAt and stoppedAt, with
+the children beyond what maxvCpus holds starting only after an earlier one had stopped; the bucket
+holds exactly out/shard-0..out/shard-23, each a two-line object carrying the SHA-256 of its own
+input and an "IDX=<i> HOST=<host>" line across 24 distinct hosts; and the probe job settles
+SUCCEEDED with its report recording DENIED_CODE=AccessDenied at 403 and nothing under the refused
+prefix. The whole scenario, probe and listings included, took about 19 s of wall clock, of which
+4 s is this service's clock (three spans to the first wave running plus one span of handover per
+later wave) and the rest the children's own container programs.
+
+What is NOT shown is the graded check itself: it still ends "the check timed out: its process
+outlived its 60s budget and was killed" with no graded value, and this report carries no replay key,
+so no cause can be reported as replay-fixed. The behaviour is pinned instead by
+`services/service-com-amazonaws-batch-awsbatchv20160810/tests/all/array_child_writes_what_its_own_run_composed.rs`,
+which drives the same fan-out over a table of widths and asserts, per child, the index, task,
+attempt, exit status, output lines and host of that child's own run.
