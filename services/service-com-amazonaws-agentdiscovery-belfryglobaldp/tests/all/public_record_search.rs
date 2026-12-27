@@ -242,7 +242,10 @@ fn public_record(index: usize, seed: &Seed) -> PublicRecord {
 }
 
 /// A router serving this service over a freshly seeded index.
-fn seeded_router() -> MultiServiceRouter {
+///
+/// Shared with the sibling suites of this crate's test binary, so one index is seeded
+/// once.
+pub(crate) fn seeded_router() -> MultiServiceRouter {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     {
         let state = engine.state::<ComAmazonawsAgentdiscoveryBelfryglobaldpState>();
@@ -324,7 +327,7 @@ fn reported_identifiers(case: &str, body: &Value) -> Vec<String> {
 }
 
 /// The records a whole search answers, keyed by identifier.
-async fn searched(case: &str, router: &MultiServiceRouter, body: &Value) -> Vec<String> {
+pub(crate) async fn searched(case: &str, router: &MultiServiceRouter, body: &Value) -> Vec<String> {
     let (status, response) = search(router, body).await;
     assert_eq!(
         status, 200,

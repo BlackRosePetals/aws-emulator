@@ -99,10 +99,12 @@ fn filters() -> Vec<(&'static str, Value)> {
             json!({ "recordType": { "$in": ["AGENT", "TOOL", "SKILL"] } }),
         ),
         (
-            "a logical operator beside another field",
-            json!({ "$and": [{ "recordType": { "$eq": "AGENT" } },
-                             { "domain": { "$ne": "absent.example.com" } }],
-                    "recordVersion": { "$ne": "0.0.0" } }),
+            // A logical operator holds the WHOLE expression, so the deepest shape the
+            // rendering has to account for is a branch array whose objects carry an
+            // operand that is itself a list.
+            "a logical operator over branches, one carrying a list operand",
+            json!({ "$and": [{ "recordType": { "$in": ["AGENT", "TOOL"] } },
+                             { "domain": { "$ne": "absent.example.com" } }] }),
         ),
     ]
 }
