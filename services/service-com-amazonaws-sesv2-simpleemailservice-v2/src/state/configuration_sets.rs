@@ -1080,6 +1080,35 @@ pub fn configuration_set_vdm_options(
     })
 }
 
+/// How this service words the refusal of an `EventDestinationDefinition` naming more than
+/// one destination object: entirely fixed text, carrying no value of the request.
+pub const ONE_DESTINATION_PER_DEFINITION: &str =
+    "Please provide only one destination with each request. Either a Firehose Destination or a \
+     Cloudwatch Destination or an SNS Destination or an EventBridge Destination.";
+
+/// How this service words the refusal of an `EventDestinationDefinition` naming no
+/// destination object at all: entirely fixed text, carrying no value of the request.
+pub const NO_DESTINATION_PROVIDED: &str = "Event destination is not provided.";
+
+/// How many destination objects `definition` names.
+///
+/// `EventDestinationDefinition` carries one optional member per destination KIND
+/// (`smithy_query(query="shape",shape="EventDestinationDefinition")`), and the definition
+/// describes ONE place the configuration set's events are delivered to, so the destination
+/// it names is the one member it states.
+fn named_destination_count(definition: &crate::ops::types::EventDestinationDefinition) -> usize {
+    [
+        definition.cloud_watch_destination.is_some(),
+        definition.kinesis_firehose_destination.is_some(),
+        definition.sns_destination.is_some(),
+        definition.event_bridge_destination.is_some(),
+        definition.pinpoint_destination.is_some(),
+    ]
+    .into_iter()
+    .filter(|named| *named)
+    .count()
+}
+
 /// `definition` once every enum-valued member in it carries one of the model's own
 /// values for that member, every destination object it carries names a resource this
 /// service can publish to at all, and the dimensions a CloudWatch destination declares are
@@ -1093,6 +1122,16 @@ pub fn configuration_set_vdm_options(
 pub fn checked_event_destination_definition(
     definition: crate::ops::types::EventDestinationDefinition,
 ) -> Result<crate::ops::types::EventDestinationDefinition, String> {
+    // What the definition DELIVERS to is read first, because the number of destinations it
+    // names is a fault of the definition as a whole rather than of any one member's value: an
+    // event destination is ONE place the set's events are delivered to, so a definition naming
+    // none names nothing to deliver to and one naming several names no single destination,
+    // and either way the request is refused before anything is stored.
+    match named_destination_count(&definition) {
+        1 => {}
+        0 => return Err(NO_DESTINATION_PROVIDED.to_string()),
+        _ => return Err(ONE_DESTINATION_PER_DEFINITION.to_string()),
+    }
     // An EventBridge destination names the bus the set's events are published onto, and
     // this service publishes them onto the account's DEFAULT bus alone, so a destination
     // naming any other bus is one no event could ever arrive on and the request is refused
