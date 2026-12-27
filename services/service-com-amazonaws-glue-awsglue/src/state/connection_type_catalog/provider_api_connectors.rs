@@ -124,6 +124,22 @@ const SQUARE_ENDPOINTS: &[PublishedValue] = &[
     ),
 ];
 
+/// The base addresses of the Gusto API, one per environment of the product an account lives on.
+const GUSTO_ENDPOINTS: &[PublishedValue] = &[
+    described_value(
+        "https://api.gusto.com",
+        "The production environment of the Gusto API.",
+    ),
+    described_value(
+        "https://api.gusto-demo.com",
+        "The customer's own demo environment of the Gusto API.",
+    ),
+];
+
+/// The release of that API this connector reads through, which is the version its requests
+/// state; see [`GUSTO_ENDPOINTS`].
+const GUSTO_API_VERSION: &str = "2024-04-01";
+
 /// The base addresses of the Typeform API, one per region the provider serves an account's own
 /// data in.
 const TYPEFORM_ENDPOINTS: &[PublishedValue] = &[
@@ -197,9 +213,60 @@ const AUTHORIZATION_CODE_URL_WRITTEN_BY_THE_CALLER: &[PropertySpec] =
             .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
     ];
 
+/// The addresses of the Gusto authorization server, one per environment of the product an
+/// account lives on, each under the label of that environment: an account built against the
+/// provider's demo environment is authorized there and a live one on the production host, so the
+/// caller states which of the two its own account is on.
+const GUSTO_AUTHORIZATION_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://api.gusto.com/oauth/authorize",
+        "Gusto Production auth code URL.",
+    )
+    .named(PRODUCTION_ENVIRONMENT),
+    described_value(
+        "https://api.gusto-demo.com/oauth/authorize",
+        "Gusto Demo auth code URL.",
+    )
+    .named(DEMO_ENVIRONMENT),
+];
+
+/// The addresses that same server issues tokens at; see [`GUSTO_AUTHORIZATION_URLS`].
+const GUSTO_TOKEN_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://api.gusto.com/oauth/token",
+        "Gusto Production token URL.",
+    )
+    .named(PRODUCTION_ENVIRONMENT),
+    described_value(
+        "https://api.gusto-demo.com/oauth/token",
+        "Gusto Demo token URL.",
+    )
+    .named(DEMO_ENVIRONMENT),
+];
+
+/// The environment of the product a customer builds against before it is live, as that
+/// provider's catalog names it; see [`PRODUCTION_ENVIRONMENT`](super::PRODUCTION_ENVIRONMENT).
+const DEMO_ENVIRONMENT: &str = "Demo";
+
 /// One row per connector read over its provider's own API whose published catalog the service
 /// records; see this module's own documentation for what a row holds.
 pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
+    // The payroll platform, authorized through the provider's own authorization server: its API
+    // states the version the connector reads through and the media type it accepts on every
+    // request it makes, and is reached at the address of the environment the account lives on.
+    profile("GUSTO")
+        .properties(&[
+            accepts_json("The media type the Gusto API answers this connector in."),
+            published_header(
+                "ApiVersion",
+                "The version of the Gusto API this connector reads through.",
+                GUSTO_API_VERSION,
+            )
+            .sent_as("X-Gusto-API-Version"),
+            base_address_among(GUSTO_ENDPOINTS),
+        ])
+        .authorization_urls(GUSTO_AUTHORIZATION_URLS)
+        .token_urls(GUSTO_TOKEN_URLS),
     // The payments platform: its API is called with the access token of the application the
     // account authorized, presented as a bearer token, and every request states the version of
     // that API the connector reads through.

@@ -226,7 +226,7 @@ async fn the_form_a_connectors_row_records_for_its_endpoint_is_published() {
     let validation = &endpoint["Validations"][0];
     assert_eq!(
         validation.get("Description").and_then(Value::as_str),
-        Some("Entry must be in valid Intercom Auth URL format"),
+        Some("Entry must match the regular expression."),
         "case INTERCOM: expected the connector's own account of the form, got {endpoint}"
     );
     let patterns = string_list(validation, "Patterns");

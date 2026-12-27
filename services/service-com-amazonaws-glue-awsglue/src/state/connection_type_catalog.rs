@@ -1740,10 +1740,14 @@ fn oauth2_properties(
         }
         // Several addresses: the caller states which environment of the product the connection
         // is created against, so the value is the caller's and the published addresses are the
-        // ones it admits.
+        // ones it admits. WHICH of them it states is read in the same exchange the one published
+        // address is read in — picking between a provider's regions or environments does not move
+        // the endpoint to another phase of the connection's life — so a published endpoint is
+        // reported at the phase of the exchange that uses it however many addresses the catalog
+        // publishes for it.
         let mut endpoint = supplied_at(
             property(name, description, false, PROPERTY_TYPE_USER_INPUT),
-            PHASE_CONNECTION_CREATION,
+            service_supplied_phase,
         );
         endpoint.allowed_values = Some(published.iter().map(published_allowed_value).collect());
         endpoint.default_value = Some(default.value.to_string());
@@ -1754,9 +1758,10 @@ fn oauth2_properties(
     // The grant this connector's own authorization flow obtains its token by: the grant the
     // conditional requirements of its credentials name, which is the authorization-code grant
     // unless the connector's catalog records another.
-    let connector_grants = [profile
-        .and_then(|profile| profile.grant)
-        .unwrap_or(OAUTH2_GRANT_AUTHORIZATION_CODE)];
+    let connector_grants = [profile.map_or(
+        OAUTH2_GRANT_AUTHORIZATION_CODE,
+        ConnectorProfile::obtained_by_the_grant,
+    )];
     // The grants a create of a connection of THIS type may state: a connector whose catalog
     // records the grant its own authorization flow obtains a token by is authorized by that
     // grant and by no other, so its grant property admits that value alone and takes it when a
@@ -1766,14 +1771,24 @@ fn oauth2_properties(
         Some(grant) => vec![grant],
         None => OAUTH2_GRANTS.to_vec(),
     };
-    // The scopes the connector asks its token for, where the catalog records them: the value
-    // the service supplies for the type, which is what makes the scope a property the caller
-    // reads rather than one it states. The label is the one composed from the member's own name
-    // ([`display_label`]), because the catalog records no label of its own for it.
+    // The scopes the token of a connection of this type is asked for: the access an OAuth2
+    // authorization asks the provider for, which the token exchange carries in the BODY of the
+    // request it posts and which a create may state for itself — so the descriptor is published
+    // as a value the CALLER supplies, taking the access the connector's own catalog records when
+    // a create states none. The label is the one the catalog publishes the scopes of an OAuth2
+    // authorization under ([`OAUTH_SCOPES_DISPLAY_NAME`]) and not the words of the member's own
+    // name, because the two name one value wherever this document reports it.
     let mut scope = required_for_grants(
-        read_only_property("Scope", SCOPE_DESCRIPTION),
+        labelled(
+            supplied_at(
+                optional_input("Scope", SCOPE_DESCRIPTION),
+                PHASE_AUTHENTICATION,
+            ),
+            OAUTH_SCOPES_DISPLAY_NAME,
+        ),
         &connector_grants,
     );
+    scope.property_location = Some(PROPERTY_LOCATION_BODY.to_string());
     scope.default_value = profile
         .and_then(|profile| profile.scope)
         .map(ToString::to_string);
@@ -1835,9 +1850,10 @@ fn oauth2_properties(
             "The URI the authorization server returns the user to with the authorization code, \
              used again when that code is exchanged for an access token.",
         ),
-        // The scopes a token is asked for are the ones the CONNECTOR asks for: the service
-        // publishes them for the type and the caller reads them, so the property is reported
-        // as one the service supplies, at the phase it is supplied at.
+        // The scopes a token is asked for, as the catalog publishes the descriptor of the OAuth2
+        // structure's own member: the access the connector asks for is the value it takes when a
+        // create states none, and the exchange carries the value in the body of the request it
+        // posts.
         scope,
         // The client application the CALLER manages: its id and its secret are due of a
         // create that states the authorization-code grant and does not authorize through the
@@ -2053,9 +2069,14 @@ const OAUTH_SCOPES_DESCRIPTION: &str = "The OAuth2 scopes the access token is re
 
 /// The label the catalog publishes the scopes a CREATE states under: what the value IS — the
 /// scopes an OAuth2 authorization asks for — rather than the words of that key's own name. The
-/// scopes of the OAuth2 STRUCTURE carry no label of their own, so that member is published
-/// under the label composed from its name ([`display_label`]).
+/// scopes of the OAuth2 STRUCTURE are published under the catalog's own label for them too
+/// ([`OAUTH_SCOPES_DISPLAY_NAME`]), because the two keys name one value.
 const OAUTH_SCOPES_CREATE_DISPLAY_NAME: &str = "OAuth2 Scopes";
+
+/// The label the catalog publishes the scopes of the OAuth2 STRUCTURE under: the access an
+/// OAuth2 authorization asks the provider for, named as that authorization names it rather than
+/// as the member's own name spells it ([`display_label`] would render the member's name).
+const OAUTH_SCOPES_DISPLAY_NAME: &str = "OAuth Scopes";
 
 /// What the scopes of an OAuth2 connection ARE, as the catalog publishes the descriptor: what
 /// a scope DOES — which protected resources the connected app may reach — and when the app is
