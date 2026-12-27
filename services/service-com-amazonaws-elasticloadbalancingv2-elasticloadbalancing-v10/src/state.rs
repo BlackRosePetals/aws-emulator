@@ -344,6 +344,13 @@ pub mod load_balancer_scheme;
 
 pub use load_balancer_scheme::{created_scheme, family_carries_scheme, unsupported_scheme_message};
 
+/// Registering a LOAD BALANCER as a target: the listener the target group's port reaches.
+pub mod load_balancer_targets;
+
+pub use load_balancer_targets::{
+    check_load_balancer_targets, LOAD_BALANCER_TARGET_LISTENER_MESSAGE,
+};
+
 /// The members a load balancer's FAMILY does not carry — its `Scheme`, and the `Protocol`
 /// and `Port` of its listeners — and the refusal a request stating one earns, beside the
 /// refusal a request LEAVING OUT a socket member its family does carry earns.
@@ -362,9 +369,10 @@ pub mod alpn_policy_names;
 
 pub use alpn_policy_names::{
     alpn_policy_count_message, alpn_policy_not_found_message, check_alpn_policy,
-    publishes_alpn_policy, AlpnPolicyRefusal, ALPN_POLICIES_PER_LISTENER, ALPN_POLICY_HTTP1_ONLY,
-    ALPN_POLICY_HTTP2_ONLY, ALPN_POLICY_HTTP2_OPTIONAL, ALPN_POLICY_HTTP2_PREFERRED,
-    ALPN_POLICY_NAMES, ALPN_POLICY_NONE,
+    check_alpn_policy_listener, publishes_alpn_policy, AlpnPolicyRefusal,
+    ALPN_POLICIES_PER_LISTENER, ALPN_POLICY_HTTP1_ONLY, ALPN_POLICY_HTTP2_ONLY,
+    ALPN_POLICY_HTTP2_OPTIONAL, ALPN_POLICY_HTTP2_PREFERRED, ALPN_POLICY_NAMES, ALPN_POLICY_NONE,
+    ALPN_POLICY_ON_INSECURE_LISTENER_MESSAGE,
 };
 
 /// The CLIENT CERTIFICATE IDENTITY FILTERS a listener admits a connection by, and which
@@ -468,6 +476,14 @@ pub use attribute_catalogs::*;
 /// The LISTENER half of this store: the record one listener is persisted as, and the
 /// modelled shapes a write's reply and a read answer it with.
 mod listeners;
+
+/// The TAGS of every taggable resource: where each kind keeps its collection, and how a tag
+/// operation reaches it from an ARN.
+mod tags;
+
+/// The RULES of one listener as this store holds them, and how a rule ARN resolves to the
+/// listener that owns it.
+mod listener_rule_records;
 
 pub use listeners::*;
 
@@ -1362,7 +1378,9 @@ pub fn check_load_balancer_name(name: &str) -> Result<(), String> {
 /// both is refused for.
 ///
 /// `subject` is how the operation names the subject of the clause
-/// ([`LOAD_BALANCER_NAME_SUBJECT`]).
+/// ([`LOAD_BALANCER_NAME_SUBJECT`]) — for every clause but the reserved PREFIX, whose
+/// recorded sentence names its subject itself
+/// ([`reserved_load_balancer_name_prefix_message`]).
 pub fn check_load_balancer_name_as(subject: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!("{subject} cannot be empty"));
@@ -1385,11 +1403,25 @@ pub fn check_load_balancer_name_as(subject: &str, name: &str) -> Result<(), Stri
         ));
     }
     if name.starts_with(RESERVED_LOAD_BALANCER_NAME_PREFIX) {
-        return Err(format!(
-            "{subject} '{name}' cannot begin with '{RESERVED_LOAD_BALANCER_NAME_PREFIX}'"
-        ));
+        return Err(reserved_load_balancer_name_prefix_message(name));
     }
     Ok(())
+}
+
+/// The message a load balancer NAME beginning with the one reserved prefix is refused with:
+/// the requested name is the only variable part.
+///
+/// This clause states its subject as `The load balancer name` whichever operation read it —
+/// recorded behaviour of the create, which is the operation that TAKES a `Name` and still
+/// words this clause the way a read that selects by name words its own
+/// ([`SELECTED_LOAD_BALANCER_NAME_SUBJECT`]). So the sentence is stated here once rather
+/// than composed from the caller's subject, and every operation that holds a name to
+/// `CreateLoadBalancerInput$Name`'s clauses refuses the reserved prefix in the same words.
+pub fn reserved_load_balancer_name_prefix_message(name: &str) -> String {
+    format!(
+        "{SELECTED_LOAD_BALANCER_NAME_SUBJECT} '{name}' cannot begin with \
+         '{RESERVED_LOAD_BALANCER_NAME_PREFIX}'"
+    )
 }
 
 /// The ARN segments [`load_balancer_type_code`] mints, which are the only load balancer
@@ -4553,46 +4585,6 @@ impl ComAmazonawsElasticloadbalancingv2ElasticloadbalancingV10State {
         }
     }
 
-    /// The tags stored on the resource `arn` names, or `None` when this store holds no
-    /// resource with that ARN.
-    ///
-    /// Every taggable resource keeps its tags on its own record, so one lookup per store
-    /// finds them whatever kind the ARN names. A listener rule's record lives on its
-    /// listener, which [`Self::rule_record`] resolves through the ARN itself rather than
-    /// through a scan.
-    pub fn tags_of(&self, arn: &str) -> Option<&HashMap<String, String>> {
-        self.load_balancers
-            .get(arn)
-            .map(|record| &record.tags)
-            .or_else(|| self.target_groups.get(arn).map(|record| &record.tags))
-            .or_else(|| self.listeners.get(arn).map(|record| &record.tags))
-            .or_else(|| self.trust_stores.get(arn).map(|record| &record.tags))
-            .or_else(|| self.rule_record(arn).map(|record| &record.tags))
-    }
-
-    /// The tags stored on the resource `arn` names, to WRITE, or `None` when this store
-    /// holds no resource with that ARN — the mutable half of [`Self::tags_of`], which a
-    /// tag write goes through.
-    ///
-    /// The kind the ARN itself declares picks the store to look in ([`taggable_resource`]),
-    /// so one lookup resolves the record and an ARN of no kind this service knows
-    /// resolves nothing to write to.
-    pub fn tags_of_mut(&mut self, arn: &str) -> Option<&mut HashMap<String, String>> {
-        match taggable_resource(arn)? {
-            TaggableResource::LoadBalancer => {
-                self.load_balancers.get_mut(arn).map(|rec| &mut rec.tags)
-            }
-            TaggableResource::TargetGroup => {
-                self.target_groups.get_mut(arn).map(|rec| &mut rec.tags)
-            }
-            TaggableResource::Listener => self.listeners.get_mut(arn).map(|rec| &mut rec.tags),
-            TaggableResource::TrustStore => {
-                self.trust_stores.get_mut(arn).map(|rec| &mut rec.tags)
-            }
-            TaggableResource::Rule => self.rule_record_mut(arn).map(|rec| &mut rec.tags),
-        }
-    }
-
     /// Load balancers in a stable order (oldest first, ARN breaking ties), which is
     /// the order pagination walks.
     pub fn load_balancers_in_order(&self) -> Vec<&LoadBalancerRecord> {
@@ -4815,93 +4807,6 @@ impl ComAmazonawsElasticloadbalancingv2ElasticloadbalancingV10State {
         Some(load_balancer_family(&load_balancer.lb_type))
     }
 
-    /// Every rule of one listener, in the order a paginated read walks them.
-    ///
-    /// A listener's rules are the ones a caller added, in EVALUATION order — "rules are
-    /// evaluated in priority order, from the lowest value to the highest value" — and
-    /// then its DEFAULT rule, which is last because it is what runs when no other rule's
-    /// conditions are met. Two rules of one listener never share a priority
-    /// (`CreateRule` refuses that), so the order is total; the ARN breaks a tie only so
-    /// that a page walk is stable whatever the store's iteration order.
-    pub fn rules_of(&self, listener: &ListenerRecord) -> Vec<Rule> {
-        let mut rules: Vec<Rule> = rules_in_evaluation_order(listener)
-            .into_iter()
-            .map(RuleRecord::to_shape)
-            .collect();
-        rules.push(listener.default_rule());
-        rules
-    }
-
-    /// The record of the rule `arn` names, or `None` when the listener it belongs to
-    /// holds no such rule. The listener's DEFAULT rule has no record: it is derived from
-    /// the listener itself ([`ListenerRecord::default_rule`]).
-    ///
-    /// ONE listener lookup, never a scan over the store: a rule ARN is its listener's
-    /// with the resource type `listener-rule` and the rule's own id appended
-    /// ([`ListenerRecord::default_rule_arn`]), so the owning listener is a pure string
-    /// transform of the value asked for.
-    pub fn rule_record(&self, arn: &str) -> Option<&RuleRecord> {
-        let listener = self.listeners.get(&rule_listener_arn(arn)?)?;
-        listener.rules.iter().find(|rule| rule.arn == arn)
-    }
-
-    /// The record of the rule `arn` names, to WRITE: the mutable half of
-    /// [`Self::rule_record`], resolved through the same one listener lookup.
-    pub fn rule_record_mut(&mut self, arn: &str) -> Option<&mut RuleRecord> {
-        let listener = self.listeners.get_mut(&rule_listener_arn(arn)?)?;
-        listener.rules.iter_mut().find(|rule| rule.arn == arn)
-    }
-
-    /// The rule `arn` names, or `None` when no listener in this store holds it.
-    ///
-    /// Resolved through the same one listener lookup [`Self::rule_record`] uses, so the
-    /// cost of resolving one rule does not grow with the number of listeners the store
-    /// holds; the listener's own rule list is bounded by [`RULES_PER_LOAD_BALANCER`].
-    pub fn rule_by_arn(&self, arn: &str) -> Option<Rule> {
-        let listener = self.listeners.get(&rule_listener_arn(arn)?)?;
-        self.rules_of(listener)
-            .into_iter()
-            .find(|rule| rule.rule_arn.as_deref() == Some(arn))
-    }
-
-    /// Remove ONE rule a caller added — from the listener that holds it, and with it
-    /// every target group association no remaining action of its load balancer keeps
-    /// alive — answering whether it was there.
-    ///
-    /// The owning listener is resolved from the rule ARN itself, as [`Self::rule_record`]
-    /// resolves it, so nothing scans the store. A listener's DEFAULT rule is NOT removed
-    /// here: it has no record of its own, being derived from the listener
-    /// ([`ListenerRecord::default_rule`]), and the operation that would remove it refuses
-    /// instead.
-    pub fn remove_rule(&mut self, arn: &str, now: SystemTime) -> bool {
-        let Some(listener_arn) = rule_listener_arn(arn) else {
-            return false;
-        };
-        let Some(listener) = self.listeners.get_mut(&listener_arn) else {
-            return false;
-        };
-        let held = listener.rules.len();
-        listener.rules.retain(|rule| rule.arn != arn);
-        if listener.rules.len() == held {
-            return false;
-        }
-        // A load balancer routes to a target group an action of any of its rules forwards
-        // to, so the rule going away can be what releases that association — and what
-        // lets the target group be deleted.
-        let load_balancer_arn = listener.load_balancer_arn.clone();
-        self.refresh_target_group_associations(&load_balancer_arn, now);
-        true
-    }
-
-    /// How many rules a caller has added across every listener of `load_balancer_arn`,
-    /// which is what [`RULES_PER_LOAD_BALANCER`] bounds.
-    pub fn rule_count_of_load_balancer(&self, load_balancer_arn: &str) -> usize {
-        self.listeners
-            .values()
-            .filter(|listener| listener.load_balancer_arn == load_balancer_arn)
-            .map(|listener| listener.rules.len())
-            .sum()
-    }
 }
 
 /// The ARN of the listener the rule `arn` belongs to, or `None` when `arn` carries no
