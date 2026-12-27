@@ -69,3 +69,40 @@ No open issue covers these: the closest open issues are 20261222T182107Z-codepip
 3. Cause 2: replay fixture put-action-revision-starts-run-on-new-object-version up to step task#11 -- PutActionRevision a new S3 object version to start a run, let the source action succeed, then call ListActionExecutions for the pipeline and read actionExecutionDetails[0].output.outputArtifacts[0].s3location.key: it is '<pipelineName>/<artifactName>/<7 random alphanumerics>', which fails the recording's shape assertion for that key.
 4. Cause 3: replay fixture stop-execution-abandons-pending-approval up to step task#11 -- start a run whose Fetch/Bundle S3 source action succeeds, stop the execution while a later approval action is pending (abandon), then call ListActionExecutions for the pipeline and compare actionExecutionDetails[1] (the succeeded S3 source action) with the recorded record, member by member inside `output` (executionResult.externalExecutionId / externalExecutionSummary, outputArtifacts, outputVariables).
 5. Each step answers HTTP 200 in both the recording and the emulator, so diff the response bodies rather than the statuses.
+
+## Resolution
+
+Cause 3 (the action-execution record of a stopped run's succeeded S3 source action) is FIXED:
+the record's `output` now carries `executionResult.externalExecutionId` = the delivered
+object's S3 version id, `externalExecutionSummary` = the fixed words "Amazon S3 version id: "
+followed by that version, one `outputArtifacts` entry located in the pipeline's artifact store
+and `outputVariables` {BucketName, ETag, ObjectKey, VersionId}, and a stop takes none of it
+away. What had kept that record empty for these fixtures is that the source action could not
+read its object at all outside the emulator's default Region — an in-process call addressed at
+one Region's endpoint while signed for another is refused for its authorization header — which
+is now fixed in `state::in_process_endpoint` and asserted by
+`tests/all/execution_work_reaches_the_signed_region.rs`. The record itself is asserted member
+by member by `tests/all/stopped_execution_history.rs`, and the artifact location it reports is
+asserted to name an object the store really holds by
+`tests/all/regional_execution_endpoints.rs`.
+
+Cause 1 (`trigger.triggerDetail` of a ManualRollback execution) is DECLINED as an
+environment-specific value. `ExecutionTrigger$triggerDetail` is documented as the detail of the
+event that started the execution, "the user ARN for a user-initiated
+start-pipeline-execution CLI command"; rolling a stage back is such a command, so the emulator
+reports the ARN the request's own credential resolves to, while WHICH execution the stage was
+restored to is reported through the modelled `PipelineExecution$rollbackMetadata` (both
+asserted by `tests/all/execution_trigger_attribution.rs`). The recording's hypothesis — the
+target execution id — was implemented and replayed against the recording, and its shape
+assertion rejects that value too, so the recorded detail is the principal the recording's OWN
+credential spoke for, which this emulator neither has nor fabricates.
+
+Cause 2 (the artifact-store key) is DECLINED as a value the emulator mints per production. The
+composition the recording holds the key to — the pipeline's folder, the produced artifact's
+folder, one unique object name, inside `S3Location$key`'s modelled length — is what
+`state/driver/artifact_keys.rs` composes and what `tests/all/produced_artifact_keys.rs` pins
+over three artifact names (including the modelled maximum) and two pipelines, read twice and
+run twice. Only the unique segment is this emulator's choice, and three successive forms of it
+(11 hex characters, 7 base62 characters, 7 base62 characters with a `.zip` suffix) have failed
+the same shape assertion, whose recorded value the replay withholds; there is no further rule
+to derive from the recording, so the remaining difference is a per-run minted name.

@@ -1992,6 +1992,11 @@ fn record_outcome(
 /// service: it routes in process, so no network client is configured here and this
 /// service names no other service's crate. Path-style addressing is what the emulated
 /// S3 service routes on (its operations are bound under a `{Bucket}` path label).
+///
+/// The endpoint it is addressed at and the scope it signs under are ONE Region
+/// (`state::in_process_endpoint`): a regional endpoint signs under its own Region, so a call
+/// addressed at one and signed for another is answered about its authorization header
+/// instead of being served.
 fn s3_client(
     callback: &smithy_server_runtime::EmbeddedEmulator,
     region: &str,
