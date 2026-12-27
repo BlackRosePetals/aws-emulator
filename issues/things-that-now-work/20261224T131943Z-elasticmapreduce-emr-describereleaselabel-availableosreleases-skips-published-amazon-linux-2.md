@@ -67,3 +67,22 @@ Status (200), response shape and the newest-first ordering rule all agree; only 
 3. Assert HTTP 200 and compare `AvailableOSReleases` against the recorded catalog entry by entry: each index must carry the same `Label` as the recording, including its patch suffix. Indices 16, 17, 18, 21, 22, 23, 24, 25, 28, 30, 33, 34, 35, 37 and 39 are the ones that currently report an older release than the recording.
 4. Confirm the list is dense and newest-build-first with no stretch of the generation skipped: walking from the head, no slot may hold a release older than the next release the generation published after the one in the slot above it.
 5. The step must pass before this issue is closed.
+
+## Resolution
+
+Cause 1 FIXED. The Amazon Linux 2 seed table in
+`services/service-com-amazonaws-emr-elasticmapreduce/src/state/release_catalog.rs`
+(`AMAZON_LINUX_2_OS_RELEASES`) held only some of the releases the generation published
+between 2024 and 2025, so the slot each absent release owned — and every slot below it —
+carried a release built earlier than the one offered there. The table now carries every
+release-note label of that stretch, each with the revision suffix the notes give it, so a
+day the generation re-published is two releases (`.0` and the revision that superseded it).
+`os_releases_for` already derives the newest-first order from the build each label encodes,
+so the handler and the projection were left unchanged.
+
+Covered by tests
+`services/service-com-amazonaws-emr-elasticmapreduce/tests/all/amazon_linux_published_series_density.rs`:
+consecutively published releases are offered once each and in ADJACENT slots (a table over
+both generations, several Amazon EMR release families, several stretches of each generation
+and days published twice), and no two-month window of the Amazon Linux 2 history is skipped.
+
