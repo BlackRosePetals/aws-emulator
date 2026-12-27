@@ -166,12 +166,23 @@ impl ThreatModelJobRecord {
         }
     }
 
-    /// Whether this job is RUNNING, i.e. whether a stop may be asked for: "Stops a running
-    /// threat model job" (source: the `StopThreatModelJob` operation doc). A job that is
-    /// already stopping has a stop in flight, and `STOPPED`, `COMPLETED` and `FAILED` are
-    /// terminal, so for those a stop conflicts with the job's current state.
+    /// Whether this job is RUNNING, i.e. whether a stop still has work to do: "Stops a
+    /// running threat model job" (source: the `StopThreatModelJob` operation doc). A job in
+    /// any other status is not moved by a stop — either because the stop it asks for has
+    /// already taken effect ([`Self::stop_already_applied`]) or because the status is one no
+    /// stop produced.
     pub fn is_stoppable(&self) -> bool {
         self.status == JOB_STATUS_IN_PROGRESS
+    }
+
+    /// Whether a stop of this job has ALREADY taken effect: the job is being torn down
+    /// (`STOPPING`) or has settled in the status a user stop ends it in (`STOPPED`).
+    ///
+    /// A stop asks for exactly that outcome, so a job already in it has nothing left for
+    /// another stop to do: the repeat is the success the first stop was, not a conflict with
+    /// the state that stop itself produced.
+    pub fn stop_already_applied(&self) -> bool {
+        self.status == JOB_STATUS_STOPPING || self.status == JOB_STATUS_STOPPED
     }
 
     /// Ask for this job to stop at `at`: it moves to the transient status now and is owed
