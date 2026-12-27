@@ -894,20 +894,19 @@ pub(super) const PUBLISHED_ONTOLOGY: &[DomainSeed] = &[
             // `ListCommonControls` page narrowed to this objective carries (recorded in
             // PUBLISHED_CATALOG_IDENTIFIERS below), so every record below is served under one
             // of them and none under an identifier this project derived. That page names the
-            // records served under ten of those identifiers — "Secrets complexity
+            // records served under those identifiers — "Secrets complexity
             // requirements policies", "Risk-based authentication", "Non-privileged account
             // permissions and management", "Segregation of duties (SoD)", "Administrative
             // account password management", "Privileged account permissions and management",
             // "Secrets expiration and rotation policies", "Multi-factor authentication
-            // (MFA)", "Secrets generation and vaulting" and "Access control segmentation" —
+            // (MFA)", "Secure session management", "Secrets generation and vaulting" and
+            // "Access control segmentation" —
             // and quotes the paragraph of each in full, so each carries the library's own
             // name and its whole paragraph, keyed to THAT identifier and never to a
             // neighbour's: a record read off a neighbour's row inverts what a given ARN
             // requires, and a paragraph clipped to its opening clause re-publishes control
-            // text the library never published. The library's wording for the remaining
-            // record this crate does not hold, so it carries its subject — the management of
-            // an authenticated session, within this objective's own published scope — written
-            // in the library's voice. Federation and single sign-on are not published here at
+            // text the library never published. Federation and single sign-on are not
+            // published here at
             // all: the library publishes that subject under the identity-management objective
             // above, and serving it twice would hand a client two entries where the library
             // publishes one.
@@ -960,16 +959,14 @@ pub(super) const PUBLISHED_ONTOLOGY: &[DomainSeed] = &[
                         "Multi-factor authentication (MFA)",
                         "Require multi-factor authentication for user identity verification using multiple evidence types: something they know (password), have (token/smartcard), or are (biometrics). Use to layer defense between networks, systems, or applications.",
                     ),
-                    // The one record of this set whose published PARAGRAPH this crate does
-                    // not hold: the recorded page names the record the library keys to this
-                    // identifier, so the name below is the library's own, while the sentence
-                    // below is that record's subject — the management of an authenticated
-                    // session — written in the library's voice rather than quoted, and is
-                    // never another record's text.
+                    // The session-management record of this set, under the identifier the
+                    // recorded page keys it to and with the library's own name and
+                    // paragraph: the page quotes the paragraph in full, so it is served
+                    // verbatim rather than paraphrased.
                     (
                         "secure-session-management",
                         "Secure session management",
-                        "Define and implement secure session management processes, including terminating a session after a defined period of inactivity or at a maximum session lifetime, and re-authenticating before a session is resumed.",
+                        "Manage user sessions securely, including the length of time a session can remain active, and how often users must re-authenticate.",
                     ),
                     // The secrets-generation record of this set, under the identifier the
                     // recorded page keys it to and with the library's own name and paragraph.
