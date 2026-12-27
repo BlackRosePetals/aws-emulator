@@ -2623,8 +2623,9 @@ impl ComAmazonawsBackupgatewayBackuponpremisesV20210101State {
     /// reports the id it recorded.
     ///
     /// That leftover link resolves no hypervisor: the record is gone from this map, so
-    /// [`Self::hypervisor`] answers `None` for its ARN and every operation that resolves a
-    /// hypervisor refuses it as a missing one ([`MissingResource::Hypervisor`]) — the same
+    /// [`Self::hypervisor`] answers `None` for its ARN and every operation the record is the
+    /// SUBJECT of refuses it as a missing one ([`MissingResource::Hypervisor`], whose own doc
+    /// states that scope) — the same
     /// answer an ARN that was never imported takes, so which other resources still point at
     /// a deleted record never decides how a request naming it is refused.
     pub fn remove_hypervisor(&mut self, arn: &str) -> Option<StoredHypervisor> {
