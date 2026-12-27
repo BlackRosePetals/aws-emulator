@@ -563,19 +563,65 @@ pub fn is_step_execution_filter_key(key: &str) -> bool {
     crate::ops::types::STEP_EXECUTION_FILTER_KEY_VALUES.contains(&key)
 }
 
-/// Why a step-execution report's filter list cannot hold together because it names ONE
+/// The step-execution filter key naming the step a looped step execution belongs to, and the
+/// two that narrow by a position WITHIN that step's iterations — all three from the modelled
+/// `StepExecutionFilterKey` enum (`crate::ops::types::STEP_EXECUTION_FILTER_KEY_VALUES`).
+const PARENT_STEP_EXECUTION_ID_FILTER: &str = "ParentStepExecutionId";
+const PARENT_STEP_ITERATION_FILTER: &str = "ParentStepIteration";
+const PARENT_STEP_ITERATOR_VALUE_FILTER: &str = "ParentStepIteratorValue";
+
+/// How a step-execution report states that a filter narrowing by a position inside a parent
+/// step's iterations was named without the filter that names the parent step.
+///
+/// RECORDED BEHAVIOUR (corpus `simparity-wire-aws-v1`, fixture
+/// `ssm-automation-step-filter-values-and-parent-iteration-key`): the sentence is entirely
+/// fixed text naming the two filters and which of them the other requires — it carries nothing
+/// of the request, because the rule is about the pair of keys and not about their values.
+pub fn dependent_step_filter_message(dependent: &str, required: &str) -> String {
+    format!("The {required} filter must be provided when the {dependent} filter is present.")
+}
+
+/// Why a step-execution report's filter keys cannot hold together because one of them narrows
+/// by a position inside a parent step's iterations while nothing names that parent step, or
+/// `None` when they can.
+///
+/// "The iteration number" and "the iterator value" a filter narrows by are positions WITHIN
+/// one looped step's iterations, so neither names a step execution until the parent step
+/// itself is named: the dependent filter is admitted only beside
+/// `ParentStepExecutionId`. The refusal names the pair
+/// ([`dependent_step_filter_message`]).
+pub fn dependent_step_filter_rejection<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let named: Vec<&str> = keys.into_iter().collect();
+    if named.contains(&PARENT_STEP_EXECUTION_ID_FILTER) {
+        return None;
+    }
+    [
+        PARENT_STEP_ITERATION_FILTER,
+        PARENT_STEP_ITERATOR_VALUE_FILTER,
+    ]
+    .into_iter()
+    .find(|dependent| named.contains(dependent))
+    .map(|dependent| {
+        dependent_step_filter_message(dependent, PARENT_STEP_EXECUTION_ID_FILTER)
+    })
+}
+
+/// Why an Automation report's filter list cannot hold together because it names ONE
 /// filter key more than once, or `None` when every key it names is distinct.
 ///
-/// A filter list is a CONJUNCTION of filters on distinct properties of a step execution, and
-/// each filter's own values are the set that property may hold: two filters on the same key
-/// would be two answers to the same question, so the request is refused instead of being
-/// served under one reading of it. The refusal names the key the caller repeated, taken from
-/// the request, so the caller knows which filter to drop.
+/// A filter list is a CONJUNCTION of filters on distinct properties of what the report is
+/// about, and each filter's own values are the set that property may hold: two filters on the
+/// same key would be two answers to the same question, so the request is refused instead of
+/// being served under one reading of it. The refusal names the key the caller repeated, taken
+/// from the request, so the caller knows which filter to drop.
 ///
 /// The DEDUP is this crate's one reading of that rule
-/// ([`super::repeated_filter_key`]); only the sentence is this report's own, which is why it
-/// is worded here rather than shared with the managed-node describes' wording of it.
-pub fn duplicate_step_execution_filter_key<'a>(
+/// ([`super::repeated_filter_key`]); the sentence is the Automation reports' own — the
+/// execution report and the step report word it alike — which is why it is worded here rather
+/// than shared with the managed-node describes' wording of it.
+pub fn duplicate_automation_filter_key<'a>(
     keys: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
     super::repeated_filter_key(keys)
