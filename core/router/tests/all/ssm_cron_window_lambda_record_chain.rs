@@ -540,20 +540,30 @@ fn a_cron_window_lambda_task_records_a_linked_execution_chain() {
 /// a thread of its own. Assembling the router costs stack, so the suite is driven on an
 /// explicitly sized thread.
 fn driven(name: &str, body: impl ::std::future::Future<Output = ()> + Send + 'static) {
-    std::thread::Builder::new()
-        .name(name.to_string())
-        .stack_size(BOOT_STACK_SIZE)
-        .spawn(|| {
-            let runtime = ::tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .thread_stack_size(WORKER_STACK_SIZE)
-                .build()
-                .expect("a multi-thread runtime");
-            runtime.block_on(body);
-        })
-        .expect("the sized thread spawns")
-        .join()
-        .expect("the suite thread runs to completion");
+    // The body is pinned onto the heap and handed to a non-generic inner driver, so the thread,
+    // the runtime and the wait are compiled ONCE for this test target rather than once per
+    // caller: this target links every service crate and its compiled code has to stay inside the
+    // link budget.
+    fn running(
+        name: &str,
+        body: ::std::pin::Pin<Box<dyn ::std::future::Future<Output = ()> + Send>>,
+    ) {
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .stack_size(BOOT_STACK_SIZE)
+            .spawn(|| {
+                let runtime = ::tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .thread_stack_size(WORKER_STACK_SIZE)
+                    .build()
+                    .expect("a multi-thread runtime");
+                runtime.block_on(body);
+            })
+            .expect("the sized thread spawns")
+            .join()
+            .expect("the suite thread runs to completion");
+    }
+    running(name, Box::pin(body));
 }
 
 /// The rows: one window each, differing along the cron expression's form and interval, how long
