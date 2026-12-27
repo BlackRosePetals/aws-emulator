@@ -312,6 +312,20 @@ fn batch_evaluation_count(engine: &engine::InMemoryEngine) -> usize {
     store.batch_evaluations.len()
 }
 
+/// The same count for the RECOMMENDATION plane, so a refused start of one can be shown to have
+/// created no recommendation.
+fn recommendation_count(engine: &engine::InMemoryEngine) -> usize {
+    let state = agentcore::state::service_state(engine).expect("the service state");
+    let store = state.lock();
+    store.recommendations.len()
+}
+
+/// `ListRecommendations`: `GET /recommendations` — the reader a refused start must not show up
+/// in either.
+async fn list_recommendations(router: &MultiServiceRouter) -> (u16, Value) {
+    agentcore_call(router, "GET", "/recommendations", None).await
+}
+
 /// Every record of a data key this service DREW in the account's event history, as the
 /// documents `LookupEvents` reports — the store CloudTrail serves from, which is where a client
 /// auditing a key's usage reads it.
@@ -875,5 +889,230 @@ async fn with_no_key_service_to_ask_every_job_is_started() {
         batch_evaluation_count(&engine),
         2,
         "both jobs must be held"
+    );
+}
+
+/// What one key-state row expects of the start that names its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateExpected {
+    /// The start is served, the recommendation is stored, and the data key it is sealed under is
+    /// drawn from that very key under a context naming the recommendation.
+    Served,
+    /// The start is refused with the sentence naming the key and the state it is in, and nothing
+    /// is created or drawn.
+    NotEnabled(&'static str),
+}
+
+/// One row of the key-state table: how the key got into the state the start finds it in.
+struct StateRow {
+    case: &'static str,
+    /// The KMS calls made against the key once it is minted, in order.
+    steps: &'static [&'static str],
+    expected: StateExpected,
+}
+
+/// The request each of those calls takes, built from the key's ARN: every one of them names the
+/// key, and a deletion schedule names a window as well.
+fn key_state_request(operation: &str, key: &str) -> Value {
+    if operation == "ScheduleKeyDeletion" {
+        json!({ "KeyId": key, "PendingWindowInDays": 7 })
+    } else {
+        json!({ "KeyId": key })
+    }
+}
+
+/// RULE, on the RECOMMENDATION surface: starting a recommendation under a customer managed key is
+/// a cryptographic operation on that key, so the start is served only while the key service holds
+/// the key in the one state that admits such an operation — any other state is refused as the
+/// invalid `kmsKeyArn` it is, with the state named, and no recommendation is created, nothing is
+/// listed and no data key is drawn.
+///
+/// The rows span the state class along HOW the key reached the state the start finds it in: minted
+/// enabled, disabled, scheduled for deletion, and disabled then enabled again. The states named
+/// are `KeyState`'s own (source: smithy_query query="shape" shape="KeyState",
+/// model_path="services/service-com-amazonaws-kms-trentservice/smithy-model/com-amazonaws-kms-trentservice.json"),
+/// of which `Disabled` and `PendingDeletion` are the two an account can put a key of its own into.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recommendation_is_started_only_while_its_key_admits_a_cryptographic_operation() {
+    let (router, engine) = emulator(true);
+    let admitting = key_policy(vec![caller_statement("Allow"), service_statement(None)]);
+
+    let rows = [
+        StateRow {
+            case: "a key minted enabled",
+            steps: &[],
+            expected: StateExpected::Served,
+        },
+        StateRow {
+            case: "a disabled key",
+            steps: &["DisableKey"],
+            expected: StateExpected::NotEnabled("Disabled"),
+        },
+        StateRow {
+            case: "a key scheduled for deletion",
+            steps: &["ScheduleKeyDeletion"],
+            expected: StateExpected::NotEnabled("PendingDeletion"),
+        },
+        StateRow {
+            case: "a key disabled and enabled again",
+            steps: &["DisableKey", "EnableKey"],
+            expected: StateExpected::Served,
+        },
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let case = row.case;
+        let key = given_key(&router, case, &admitting).await;
+        for step in row.steps {
+            kms_ok(&router, case, step, &key_state_request(step, &key)).await;
+        }
+
+        let held_before = recommendation_count(&engine);
+        let drawn_before = data_key_records(&engine).len();
+        let name = format!("key_state_{index}");
+        let (status, answered) = start_recommendation(&router, &name, Some(&key)).await;
+        match row.expected {
+            StateExpected::Served => {
+                assert_eq!(
+                    status, 202,
+                    "case {case:?}: expected the start to be served, got {status} {answered}"
+                );
+                let id = answered["recommendationId"].as_str().unwrap_or_default();
+                let arn = answered["recommendationArn"].as_str().unwrap_or_default();
+                let (read_status, read) = get_recommendation(&router, id).await;
+                assert_eq!(
+                    read_status, 200,
+                    "case {case:?}: expected the recommendation to read back, got {read_status} \
+                     {read}"
+                );
+                assert_eq!(
+                    read["kmsKeyArn"].as_str(),
+                    Some(key.as_str()),
+                    "case {case:?}: expected the recommendation to report the key it was started \
+                     with, got {read}"
+                );
+                assert_eq!(
+                    recommendation_count(&engine),
+                    held_before + 1,
+                    "case {case:?}: expected the served start to hold one more recommendation"
+                );
+                let records = data_key_records(&engine);
+                assert_eq!(
+                    records.len(),
+                    drawn_before + 1,
+                    "case {case:?}: expected exactly one data key to be drawn, got {records:?}"
+                );
+                let record = records.last().expect("the data-key record just written");
+                assert_eq!(
+                    record["requestParameters"]["keyId"].as_str(),
+                    Some(key.as_str()),
+                    "case {case:?}: expected the data key to be drawn under the key the start \
+                     named, got {record}"
+                );
+                assert_eq!(
+                    record["requestParameters"]["encryptionContext"],
+                    context_naming(RECOMMENDATION_CONTEXT_KEY, arn),
+                    "case {case:?}: expected the data key to be drawn under a context naming the \
+                     recommendation, got {record}"
+                );
+            }
+            StateExpected::NotEnabled(state) => {
+                assert_eq!(
+                    (status, error_code(&answered)),
+                    VALIDATION_EXCEPTION,
+                    "case {case:?}: expected the modelled parameter refusal, got {status} \
+                     {answered}"
+                );
+                let expected = format!(
+                    "The KMS key '{key}' is not enabled (current state: {state}). Provide an \
+                     enabled KMS key."
+                );
+                assert_eq!(
+                    error_message(&answered),
+                    expected,
+                    "case {case:?}: expected {expected:?}, got {answered}"
+                );
+                assert_eq!(
+                    recommendation_count(&engine),
+                    held_before,
+                    "case {case:?}: a refused start must create no recommendation"
+                );
+                assert_eq!(
+                    data_key_records(&engine).len(),
+                    drawn_before,
+                    "case {case:?}: a refused start must draw no data key"
+                );
+                let (list_status, listed) = list_recommendations(&router).await;
+                assert_eq!(
+                    list_status, 200,
+                    "case {case:?}: expected the listing to be served, got {list_status} {listed}"
+                );
+                assert!(
+                    !listed.to_string().contains(&name),
+                    "case {case:?}: expected {name:?} to be in no listing, got {listed}"
+                );
+            }
+        }
+    }
+}
+
+/// The refusal is about the key's state AT THE INSTANT OF THE START and nothing else: the very
+/// same start, against the very same key, is served once the key is enabled again — and the name
+/// the refused start asked for is still free, because that start created nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_start_a_disabled_key_refused_is_served_once_that_key_is_enabled_again() {
+    let (router, engine) = emulator(true);
+    let case = "a key disabled and then enabled again";
+    let key = given_key(
+        &router,
+        case,
+        &key_policy(vec![caller_statement("Allow"), service_statement(None)]),
+    )
+    .await;
+    kms_ok(&router, case, "DisableKey", &json!({ "KeyId": &key })).await;
+
+    let name = "prompt_tuning_retry";
+    let (status, answered) = start_recommendation(&router, name, Some(&key)).await;
+    assert_eq!(
+        (status, error_code(&answered)),
+        VALIDATION_EXCEPTION,
+        "case {case:?}: expected the start under the disabled key to be refused, got {status} \
+         {answered}"
+    );
+    assert_eq!(
+        recommendation_count(&engine),
+        0,
+        "case {case:?}: the refused start must create no recommendation"
+    );
+
+    kms_ok(&router, case, "EnableKey", &json!({ "KeyId": &key })).await;
+    let (status, served) = start_recommendation(&router, name, Some(&key)).await;
+    assert_eq!(
+        status, 202,
+        "case {case:?}: expected the identical start to be served once the key is enabled, got \
+         {status} {served}"
+    );
+    assert_eq!(
+        served["name"].as_str(),
+        Some(name),
+        "case {case:?}: expected the start to echo the name it asked for, got {served}"
+    );
+    assert_eq!(
+        recommendation_count(&engine),
+        1,
+        "case {case:?}: expected exactly the one recommendation the served start created"
+    );
+    let arn = served["recommendationArn"].as_str().unwrap_or_default();
+    let records = data_key_records(&engine);
+    assert_eq!(
+        records.len(),
+        1,
+        "case {case:?}: expected the one data key of the served start, got {records:?}"
+    );
+    assert_eq!(
+        records[0]["requestParameters"]["encryptionContext"],
+        context_naming(RECOMMENDATION_CONTEXT_KEY, arn),
+        "case {case:?}: expected the data key to name the recommendation it was drawn for, got \
+         {records:?}"
     );
 }
