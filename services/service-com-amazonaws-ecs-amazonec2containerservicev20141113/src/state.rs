@@ -359,6 +359,11 @@ pub use deployment_bounds::*;
 mod task_overrides;
 pub use task_overrides::*;
 
+/// How much that structure may WEIGH: the bound both placements publish on the JSON their
+/// `overrides` travels as.
+mod task_override_size;
+pub use task_override_size::*;
+
 /// WHICH revision of a task definition a placement is authorized over, for a caller that
 /// has to name that resource before it makes the call.
 pub mod task_definition_authorization;
@@ -1788,14 +1793,7 @@ pub fn page_size_span_violation(max_results: i32, min: i32, max: i32) -> Option<
 /// either end instead, so they reach for [`page_size_range_violation`], and the
 /// service-deployment surface states its own span ([`page_size_span_violation`]).
 pub fn page_size_bound_violation(max_results: i32, min: i32, max: i32) -> Option<String> {
-    let subject = member_subject("maxResults");
-    if max_results < min {
-        Some(below_minimum_message(&subject, min))
-    } else if max_results > max {
-        Some(above_maximum_message(&subject, max))
-    } else {
-        None
-    }
+    subject_page_size_bound_violation(&member_subject("maxResults"), max_results, min, max)
 }
 
 /// The launch type a task takes when the request names neither a `launchType` nor a

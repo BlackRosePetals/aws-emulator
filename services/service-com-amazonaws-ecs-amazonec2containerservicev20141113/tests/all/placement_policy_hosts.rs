@@ -486,7 +486,7 @@ async fn a_placement_states_at_most_the_published_number_of_constraints_and_stra
             "one constraint too many",
             constraints(max_constraints + 1),
             strategies(1),
-            "placement constraints can have at most 10 items.",
+            "Maximum number of constraints is 10.",
         ),
         (
             "one strategy rule too many",
@@ -613,7 +613,7 @@ async fn a_placement_states_at_most_the_published_number_of_constraints_and_stra
         (code.as_str(), message.as_str()),
         (
             "InvalidParameterException",
-            "placement constraints can have at most 10 items."
+            "Maximum number of constraints is 10."
         ),
         "case \"six carried and five stated\": expected the combined list past the maximum to \
          be refused"

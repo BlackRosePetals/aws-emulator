@@ -66,11 +66,21 @@ pub const MAX_PLACEMENT_CONSTRAINTS: usize = 10;
 /// `RunTask$placementStrategy` states the same maximum for one run.
 pub const MAX_PLACEMENT_STRATEGIES: usize = 5;
 
-/// The noun each of those two lists is refused by ([`at_most_items_message`], which is the one
+/// The noun the STRATEGY list is refused by ([`at_most_items_message`], which is the one
 /// sentence this API bounds a caller-sized list with).
-const PLACEMENT_CONSTRAINT_ENTRIES: &str = "placement constraints";
-/// See [`PLACEMENT_CONSTRAINT_ENTRIES`].
 const PLACEMENT_STRATEGY_ENTRIES: &str = "placement strategy rules";
+
+/// `InvalidParameterException$message` for more placement CONSTRAINTS than one placement may be
+/// held to: Amazon ECS states the maximum itself and nothing of the list the request sent — the
+/// caller counts its own entries against the number the sentence names.
+///
+/// One cap, one sentence: the maximum is over the "constraints for each task (including
+/// constraints in the task definition and those specified at runtime)", so a request past it on
+/// its own and a request past it once the revision's own entries are counted earn the same
+/// words.
+pub fn maximum_constraints_message(max: usize) -> String {
+    format!("Maximum number of constraints is {max}.")
+}
 
 /// The refusal a placement earns when the two members that say WHERE it may go state more
 /// entries than one placement may, or `None` when both are within the maximums their own docs
@@ -86,10 +96,7 @@ pub fn placement_policy_bound_violation(
     strategies: Option<&[PlacementStrategy]>,
 ) -> Option<String> {
     if constraints.is_some_and(|stated| stated.len() > MAX_PLACEMENT_CONSTRAINTS) {
-        return Some(at_most_items_message(
-            PLACEMENT_CONSTRAINT_ENTRIES,
-            MAX_PLACEMENT_CONSTRAINTS,
-        ));
+        return Some(maximum_constraints_message(MAX_PLACEMENT_CONSTRAINTS));
     }
     if strategies.is_some_and(|stated| stated.len() > MAX_PLACEMENT_STRATEGIES) {
         return Some(at_most_items_message(
@@ -265,6 +272,23 @@ pub fn revision_placement_constraints(
             expression: constraint.expression.clone(),
         })
         .collect()
+}
+
+/// The constraints a placement a REQUEST makes is held to: the revision's own entries
+/// ([`revision_placement_constraints`]) and the ones the request states beside them.
+///
+/// A constraint list is a conjunction and `placementConstraints` is stated on both the revision
+/// and the placement, so a run is held to both lists — which is also what the documented
+/// maximum counts ("up to 10 constraints for each task (including constraints in the task
+/// definition and those specified at runtime)"), so the combined list is what
+/// [`placement_policy_bound_violation`] weighs.
+pub fn requested_placement_constraints(
+    revision: &[TaskDefinitionPlacementConstraint],
+    requested: Option<&[PlacementConstraint]>,
+) -> Vec<PlacementConstraint> {
+    let mut constraints = revision_placement_constraints(revision);
+    constraints.extend(requested.unwrap_or_default().iter().cloned());
+    constraints
 }
 
 /// The constraints a placement of `service`'s own tasks is held to: the service's
