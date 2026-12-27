@@ -11,12 +11,14 @@
 //! > its `http` member, whose request and answer hold their body as base64, because an HTTP
 //! > body is bytes and a JSON document holds none. A transformed request's body is what the
 //! > TARGET receives and the headers it states are set on the request the target observes,
-//! > while the METHOD stays the caller's own — an output stating another one cannot be
-//! > applied, and the call fails. An answer returned at the REQUEST point short-circuits the
-//! > forward, so the target is never reached; and every answer the gateway has in hand passes
-//! > the RESPONSE point, where the status and body an interceptor states replace what the
-//! > caller reads, and a member it leaves out — or states as null — leaves that half as it
-//! > stands.
+//! > while the METHOD stays the caller's own — an output stating another one, like every other
+//! > output this contract has no reading of, is an INVALID interceptor response: the call is
+//! > refused as a client error, with the gateway's own `{"success": false, "error": …}`
+//! > document, and the target is never reached. An answer returned at the REQUEST point
+//! > short-circuits the forward, so the target is never reached; and every answer the gateway
+//! > has in hand passes the RESPONSE point, where the status and body an interceptor states
+//! > replace what the caller reads, and a member it leaves out — or states as null — leaves
+//! > that half as it stands.
 //!
 //! The rows differ along what the rule generalises over: which point the interception happens
 //! at, which half of the answer the output states (status alone, body alone, both, neither, a
@@ -139,6 +141,12 @@ def handler(event, context):
     if case == "method":
         return {"interceptorOutputVersion": "1.0",
                 "http": {"transformedHttpRequest": {"httpMethod": "PUT"}}}
+    if case == "bad-status":
+        return {"interceptorOutputVersion": "1.0",
+                "http": {"transformedHttpResponse": {"statusCode": 9000}}}
+    if case == "bad-body":
+        return {"interceptorOutputVersion": "1.0",
+                "http": {"transformedHttpRequest": {"body": {"not": "base64"}}}}
     if case == "header":
         return {"interceptorOutputVersion": "1.0", "http": {"transformedHttpRequest": {
             "headers": {"x-minted": "handed-over"},
@@ -696,9 +704,15 @@ async fn interceptors_run_around_a_forwarded_http_call() {
     }
 }
 
-/// RULE: an interceptor output a gateway cannot apply to a forwarded call fails the call: the
-/// method of a forwarded request is the caller's own, and an output declaring another contract
-/// revision is not an answer under this contract at all.
+/// RULE: an interceptor OUTPUT a gateway cannot apply to a forwarded call is an invalid
+/// interceptor response and refuses the call as a CLIENT error: the target is never reached
+/// and the gateway answers HTTP 400 with its own `{"success": false, "error": …}` document,
+/// never a server fault the caller would retry.
+///
+/// The rows differ along WHICH part of the contract the output broke: the method of a
+/// forwarded request, which is the caller's own; a status that is no HTTP status; a body
+/// stated outside the encoding this flavour carries; and an output declaring another contract
+/// revision.
 #[tokio::test]
 async fn an_output_a_forward_cannot_apply_fails_the_call() {
     let router = router();
@@ -718,21 +732,24 @@ async fn an_output_a_forward_cannot_apply_fails_the_call() {
     // (case, what the output asks for)
     for (case, asked) in [
         ("method", "another method for the request it was given"),
+        ("bad-status", "a status that is no HTTP status"),
+        ("bad-body", "a body outside the encoding this flavour carries"),
         ("bad-version", "another contract revision"),
     ] {
         let answer = forward(&router, &url, "orders", case, &json!({"order": case})).await;
         assert_eq!(
             (
                 answer.status,
-                answer.body["__type"].as_str().unwrap_or_default().to_string(),
-                answer.body["message"].as_str().unwrap_or_default().to_string(),
+                answer.body["success"].as_bool(),
+                answer.body["error"].as_str().unwrap_or_default().to_string(),
             ),
             (
-                500,
-                "InternalServerException".to_string(),
-                "InterceptorException - Received invalid response from interceptor".to_string(),
+                400,
+                Some(false),
+                "Received invalid response from interceptor".to_string(),
             ),
-            "case {case:?}: an output asking for {asked} must fail the call, got {} with {:?}",
+            "case {case:?}: an output asking for {asked} must refuse the call as an invalid \
+             interceptor response, got {} with {:?}",
             answer.status,
             answer.text
         );
