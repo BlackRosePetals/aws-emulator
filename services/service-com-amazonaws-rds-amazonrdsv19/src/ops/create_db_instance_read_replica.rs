@@ -519,6 +519,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         )
         .await
         .map_err(CreateDBInstanceReadReplicaError::invalid_parameter_combination)?;
+        // And the DOMAIN itself: "the Active Directory directory ID to create the DB instance
+        // in" names a directory the plane that OWNS directories has to hold
+        // ([`crate::state::check_domain_is_held`]), so an id the account holds none for is the
+        // modelled `DomainNotFoundFault` — answered after the role, the half Amazon RDS
+        // resolves first, and before anything is stored, so no replica comes up reporting a
+        // Kerberos membership that can never be served.
+        if let Err(message) =
+            crate::state::check_domain_is_held(&*self.engine, input.domain.as_deref())
+        {
+            return Err(CreateDBInstanceReadReplicaErrorModeled::DomainNotFoundFault(
+                DomainNotFoundFault {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
 
         // No store means this service was mounted on an engine it has no state in, so it
         // cannot serve the operation at all. Unreachable with the engine the router builds;
@@ -900,7 +916,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // `PromotionTier` is not a member of this operation, so a replica is created
                 // with the documented default rather than with the source's order.
                 promotion_tier: crate::state::DEFAULT_PROMOTION_TIER,
-                domain: input.domain.clone().or(source.domain.clone()),
+                // The DOMAIN the replica joins: the directory this create resolved where the
+                // request named one, and otherwise the membership of the instance it
+                // replicates — a request whose value joins nothing joins nothing, rather than
+                // inheriting the source's domain behind it.
+                domain: match input.domain.as_deref() {
+                    Some(named) => crate::state::DomainJoin::requested(Some(named)),
+                    None => source.domain.clone(),
+                },
                 ca_certificate_identifier: input
                     .ca_certificate_identifier
                     .clone()

@@ -967,6 +967,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         )
         .await
         .map_err(RestoreDBClusterFromSnapshotError::invalid_parameter_combination)?;
+        // And the DOMAIN itself: "the Active Directory directory ID to restore the DB cluster
+        // in" names a directory the plane that OWNS directories has to hold
+        // ([`crate::state::check_domain_is_held`]), so an id the account holds none for is the
+        // modelled `DomainNotFoundFault` — answered after the role, the half Amazon RDS
+        // resolves first, and before anything is stored, so no restored cluster comes up
+        // reporting a Kerberos membership that can never be served.
+        if let Err(message) =
+            crate::state::check_domain_is_held(&*self.engine, input.domain.as_deref())
+        {
+            return Err(RestoreDBClusterFromSnapshotErrorModeled::DomainNotFoundFault(
+                DomainNotFoundFault {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
         if let Some(message) = unpublished_feature_name {
             return Err(RestoreDBClusterFromSnapshotError::invalid_parameter_value(
                 message,
@@ -1223,7 +1239,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     status: Some(crate::state::DB_CLUSTER_ROLE_STATUS_ACTIVE.to_string()),
                 })
                 .collect(),
-            domain: input.domain.clone(),
+            domain: crate::state::DomainJoin::requested(input.domain.as_deref()),
             domain_iam_role_name: input.domain_iam_role_name.clone(),
             // A restored cluster keeps no backtrack point of the SNAPSHOT's cluster: the
             // points a cluster can be backtracked to are its own, kept once its storage

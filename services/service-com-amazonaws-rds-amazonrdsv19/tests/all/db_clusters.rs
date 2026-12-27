@@ -34,7 +34,8 @@ use service_com_amazonaws_rds_amazonrdsv19::state::{
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::db_instances::{
-    call, call_in, emulator, expect_error, expect_ok, optional_text, subtrees, text, texts, REGION,
+    call, call_in, emulator, emulator_with_engine, expect_error, expect_ok, hold_directory,
+    optional_text, subtrees, text, texts, REGION,
 };
 
 /// The canonical account id every generated emulator presents.
@@ -680,8 +681,11 @@ fn assert_reported(case: &str, label: &str, xml: &str, row: &ClusterCase) {
 
 #[tokio::test]
 async fn create_persists_every_member_and_describe_reads_it_back() {
-    let router = emulator();
-
+    let (router, engine) = emulator_with_engine();
+    // A `Domain` names a directory the account has to hold — a create naming any other is
+    // refused — so the directory the rows join is recorded first, as the plane that owns
+    // directories records one.
+    hold_directory(&engine, "d-9067f6d4bc");
     for row in CLUSTER_CASES {
         let created = expect_ok(row.case, create_case(&router, row).await);
         let created = the_cluster(row.case, &created);
@@ -1064,8 +1068,9 @@ async fn describe_one_in(router: &MultiServiceRouter, region: &str, identifier: 
 
 #[tokio::test]
 async fn the_report_filters_and_pages_the_clusters_it_holds() {
-    let router = emulator();
-
+    let (router, engine) = emulator_with_engine();
+    // The directory these clusters join, recorded before they join it.
+    hold_directory(&engine, "d-9067f6d4bc");
     for (identifier, engine) in [
         ("emu-filter-a", "aurora-mysql"),
         ("emu-filter-b", "aurora-postgresql"),

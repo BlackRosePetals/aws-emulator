@@ -241,8 +241,11 @@ pub struct DbClusterRecord {
     pub serverless_v1_capacity: Option<ServerlessV1Capacity>,
     /// `AssociatedRoles`: the IAM roles the request associated with the cluster.
     pub associated_roles: Vec<DBClusterRole>,
-    /// `Domain` and `DomainIAMRoleName`, reported as the cluster's one domain membership.
-    pub domain: Option<String>,
+    /// The DOMAIN this cluster is a member of: the directory a join resolved and when that
+    /// membership comes into force ([`DomainJoin`]), and `None` for a cluster that joined
+    /// none — which is what reporting an EMPTY `DomainMemberships` list says. Reported as the
+    /// cluster's one domain membership, with [`Self::domain_iam_role_name`] beside it.
+    pub domain: Option<DomainJoin>,
     /// See [`Self::domain`].
     pub domain_iam_role_name: Option<String>,
     /// `GlobalClusterIdentifier`: the global database this cluster is a member of, resolved
@@ -1340,15 +1343,14 @@ impl DbClusterRecord {
                 .map(|_| DEFAULT_SERVERLESS_V2_PLATFORM_VERSION.to_string()),
             scaling_configuration_info: self.scaling_configuration.clone(),
             associated_roles: Some(self.associated_roles.clone()),
+            // `DomainMemberships`: the Active Directory domain this cluster JOINED, with the
+            // status that join stands at and the role its Directory Service calls are made
+            // under ([`DomainJoin::to_wire`]), and EMPTY for a cluster that joined none — a
+            // membership is recorded by a join, never by the string a request carried.
             domain_memberships: Some(
                 self.domain
                     .iter()
-                    .map(|domain| DomainMembership {
-                        domain: Some(domain.clone()),
-                        status: Some("joined".to_string()),
-                        iam_role_name: self.domain_iam_role_name.clone(),
-                        ..DomainMembership::default()
-                    })
+                    .map(|join| join.to_wire(self.domain_iam_role_name.clone()))
                     .collect(),
             ),
             global_cluster_identifier: self.global_cluster_identifier.clone(),
