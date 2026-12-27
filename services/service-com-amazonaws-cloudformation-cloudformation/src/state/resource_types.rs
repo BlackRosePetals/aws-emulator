@@ -1572,11 +1572,16 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     ROUTE53RESOLVER_RULE,
     ROUTE53RESOLVER_RULE_ASSOCIATION,
     // Amazon S3
+    "AWS::S3::AccessGrant",
+    "AWS::S3::AccessGrantsInstance",
+    "AWS::S3::AccessGrantsLocation",
     "AWS::S3::AccessPoint",
     "AWS::S3::Bucket",
     "AWS::S3::BucketPolicy",
     "AWS::S3::MultiRegionAccessPoint",
+    "AWS::S3::MultiRegionAccessPointPolicy",
     "AWS::S3::StorageLens",
+    "AWS::S3::StorageLensGroup",
     // Amazon S3 Files, whose namespace segment is that model's own sdk identity
     // (`smithy_query(query="service_info",
     // model_path="services/service-com-amazonaws-s3files-s3files/smithy-model/\

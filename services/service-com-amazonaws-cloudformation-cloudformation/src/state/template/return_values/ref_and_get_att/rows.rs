@@ -4985,6 +4985,10 @@ pub(crate) fn return_values(
         other if crate::state::provisioner::transcribe_resources::resource_of(other).is_some() => {
             transcribe::transcribe_return_values(other, region, name, attributes)
         }
+        // The POLICY on a Multi-Region Access Point: "Ref returns the MrapName".
+        s3control::S3_MULTI_REGION_ACCESS_POINT_POLICY => {
+            mrap_policy_return_values(properties, name, scope, budget, attributes)
+        }
         // Amazon Translate's own control plane: the parallel data resource and the custom
         // terminology, whose rows live beside each other ([`translate`]).
         other if crate::state::provisioner::translate_resources::resource_of(other).is_some() => {

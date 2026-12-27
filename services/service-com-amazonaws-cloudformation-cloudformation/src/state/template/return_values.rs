@@ -344,6 +344,19 @@ pub fn published_list_attribute_names(resource_type: &str) -> &'static [&'static
 /// where it takes a zone id. (An `AWS::Route53::RecordSet` is NOT one of them: "Ref returns
 /// the record name", which is the `Name` its own declaration states.)
 pub fn identity_is_service_assigned(resource_type: &str) -> bool {
+    // The three S3 ACCESS GRANTS types are three: `CreateAccessGrantsInstance` takes no
+    // identifier at all and answers the `AccessGrantsInstanceArn` S3 Control minted for the
+    // account's instance, and `CreateAccessGrantsLocation` and `CreateAccessGrant` answer the
+    // `AccessGrantsLocationId` / `AccessGrantId` that service assigned — which is what each
+    // type's `Ref` returns and what every later call about one takes. None of the three
+    // declares a name a rule could compute an identifier from: a location declares the prefix
+    // it scopes and the role it is reached through, and a grant the location, the grantee and
+    // the permission ([`crate::state::provisioning::s3control_resources`]).
+    if let Some(kind) = crate::state::provisioning::s3control_resources::kind_of(resource_type) {
+        if crate::state::provisioning::s3control_resources::identity_is_minted(kind) {
+            return true;
+        }
+    }
     // Every `AWS::DataZone::*` type is one: that control plane MINTS the `DomainId` of a
     // governance domain and the identifier of each resource a domain holds, every create
     // taking the name the resource is CALLED by and no identifier of its own, and each

@@ -163,3 +163,7 @@ use crate::state::provisioner::network_manager as networkmanager;
 // The four AWS Transfer Family types' own names, identifier forms, ARN paths and published
 // attributes, which live beside the arms that provision them.
 use crate::state::provisioner::transfer_resources as transfer;
+// The other Amazon S3 Control types' own names and the identity a POLICY on a Multi-Region
+// Access Point publishes, which live beside the arms that provision them, so this catalogue and
+// those arms cannot name the same thing differently.
+use crate::state::provisioning::s3control_resources as s3control;

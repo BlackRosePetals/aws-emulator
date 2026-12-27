@@ -20,6 +20,31 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         // "Bucket names must be between 3 (min) and 63 (max) characters long", lowercase
         // (Amazon S3 bucket naming rules).
         S3_BUCKET => rules(63, Characters::LowercaseAlphanumeric),
+        // An Amazon S3 ACCESS POINT's name is a DNS-compatible label of its own: "access point
+        // names must be between 3 and 50 characters long", "can consist only of lowercase
+        // letters, numbers, and hyphens" and "must begin and end with a letter or number"
+        // (Amazon S3's access point naming rules) — and a name outside them is not one S3
+        // Control can address at all, which it answers at URI-parse time rather than as a
+        // refusal of the create. So a generated name is reduced to that set as well as fitted
+        // to its length, exactly as a generated bucket name is.
+        crate::state::provisioning::s3_access_point::S3_ACCESS_POINT => {
+            rules(50, Characters::LowercaseAlphanumeric)
+        }
+        // A MULTI-REGION ACCESS POINT's name is the same kind of label, and that one its own
+        // model fixes: `MultiRegionAccessPointName`, `@length(min: 0, max: 50)` with the
+        // pattern `^[a-z0-9][-a-z0-9]{1,48}[a-z0-9]$` (Amazon S3 Control's own Smithy model,
+        // `smithy_query(query="shape", shape="CreateMultiRegionAccessPointInput")`).
+        crate::state::provisioning::s3control_resources::S3_MULTI_REGION_ACCESS_POINT => {
+            rules(50, Characters::LowercaseAlphanumeric)
+        }
+        // A STORAGE LENS GROUP's name is `StorageLensGroupName`, `@length(min: 1, max: 64)`
+        // with the pattern `^[a-zA-Z0-9\-\_]+$` (that same model,
+        // `smithy_query(query="shape", shape="StorageLensGroup")`), which admits every
+        // character a generated name is built from — letters, digits and the hyphen — so only
+        // the LENGTH has to be fitted.
+        crate::state::provisioning::s3control_resources::S3_STORAGE_LENS_GROUP => {
+            rules(64, Characters::AsGenerated)
+        }
         // IAM `CreateRole.RoleName`: `@length(min: 1, max: 64)` (`roleNameType`, IAM's own
         // Smithy model). A longer name is the 400 `ValidationError` IAM answers, which the
         // stack that declared the role then rolls back on.
