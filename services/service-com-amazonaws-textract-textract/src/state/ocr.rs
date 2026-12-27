@@ -4725,6 +4725,10 @@ mod pictures;
 mod pictures_beside_text;
 
 #[cfg(test)]
+#[path = "ocr/zzz_pair_probe.rs"]
+mod adjacent_glyph_pairs;
+
+#[cfg(test)]
 mod tests;
 
 /// How one line's marks are separated into its words and its columns, and the order statistics
