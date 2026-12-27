@@ -50,6 +50,51 @@ Corroborating evidence from the SAME replay that the stall is the environment li
 
 Not requirements: the generated application/environment names and ids, VPC/subnet/route-table/internet-gateway ids, IAM role and instance-profile names, the particular solution-stack string chosen, the emulator's host and port, request ids and clock times. The requirements are the Launching → Ready transition being observable inside a client budget, the 400 / InvalidParameterValue refusal with the message template above, and the application and environment surviving that refusal unchanged.
 
+## Resolution (cause 1 fixed: the sequence is served, and the guard is now pinned across Regions)
+
+Cause 1 is FIXED, not declined: the recorded unit
+`elasticbeanstalk.delete-application-with-running-environment-must-fail` replays and PASSES against
+this code base — every step of the sequence is answered, including the refusal whose status, code and
+sentence the report says were never reached.
+
+What the emulator does today, for each step the report lists:
+
+* `CreateEnvironment` answers `Status` `Launching` with `Health` `Grey`, and the environment reports
+  `Ready` / `Green` / `Ok` one status-transition span later
+  (`src/state/environment_launch.rs`, `src/state/environment_transitions.rs`).
+* `DeleteApplication` with `TerminateEnvByForce` absent or `false`, against an application that still
+  holds an environment which has not reached `Terminated`, is refused HTTP 400 /
+  `InvalidParameterValue` with `Unable to delete application <ApplicationName> because it has a
+  version that is deployed to a running environment.`, the name taken from the request, and returns
+  before anything is written (`src/ops/delete_application.rs`).
+* The refused delete leaves the application described and the environment `Ready`; the identical call
+  with the flag set is served, every environment the application holds is terminated, and the
+  application stops being described one span later.
+
+The one dimension no suite varied was the REGION the calls are signed for, although an application is
+an account-wide record (`CreateApplication$ApplicationName`: "must be unique within your account")
+while `DescribeEnvironments` reports only the environments of the Region the call was signed for — so
+a guard that counted the environments it can SEE from the calling Region would pass every existing
+suite and still serve an unforced delete that destroys an application whose environment runs in
+another Region. It is now pinned by
+`services/service-com-amazonaws-elasticbeanstalk-awselasticbeanstalkservice/tests/all/delete_application_guard_across_regions.rs`,
+whose rows drive the whole sequence with the application created in one Region, its environments
+launched in one or two others and both deletes signed in a Region that describes none of them:
+each launch answers `Launching` and settles in `Ready`, the unforced delete is still refused with that
+sentence and destroys neither the application nor any of its environments, and the forced delete takes
+every one of them down before the application stops being described in every Region. The sequence
+itself is pinned by that crate's `application_lifecycle_guard`, `lifecycle_settles_in_a_filled_store`,
+`delete_application_environment_statuses`, `delete_application_guard_scope`,
+`delete_application_refusal_names` and `state_guard_refusals`.
+
+The four other units of this issue's trace cluster
+(`deploy-application-with-source-bundle-version-is-active`,
+`deploy-environment-via-cloudformation-serves-traffic`,
+`describe-instances-health-malformed-request-rejected`,
+`describe-instances-health-unknown-environment-must-fail`) still report the killed-process line. None
+of them is a cause this issue names — each is carried by its own open issue — and this change touches
+no handler, so none of those lines is this sequence's.
+
 ## Steps to Reproduce
 1. git_clone the repo, let the behavioral suite build and boot the emulator, then re-replay elasticbeanstalk.delete-application-with-running-environment-must-fail.
 
