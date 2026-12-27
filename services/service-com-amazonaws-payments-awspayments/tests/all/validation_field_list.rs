@@ -17,19 +17,26 @@
 //!   expression being the shape of the value and each bound a measure of it;
 //! * a member modelled as the whole-value alternation of one of this service's resource ARNs
 //!   and that resource's bare id states ONE requirement — be a valid ARN or id of that resource
-//!   — whichever of its constraints the value broke.
+//!   — whichever of its constraints the value broke;
+//! * a member the model BOUNDS — a page size's range, a token's length, a collection's size —
+//!   states the bound the model declares and not the number the caller sent, at either end of
+//!   it.
 //!
 //! The message counts the failed members and states nothing else, with its count word agreeing
-//! in number.
+//! in number, so a request breaking two members' constraints is refused with one entry each and
+//! a count of two.
 
 use serde_json::{json, Value};
 
-use crate::payments_harness::{error_code, list, text, Emulator};
+use crate::payments_harness::{error_code, list, text, Emulator, BALANCE_TYPE_SET};
 
 /// The operations whose request members this suite drives.
+const GET_BALANCE: &str = "GetAccountBalance";
 const GET_INSTRUMENT: &str = "GetPaymentInstrument";
 const GET_RECORD: &str = "GetFinancialRecord";
 const LIST_RECORDS: &str = "ListFinancialRecords";
+const LIST_INSTRUMENTS: &str = "ListPaymentInstruments";
+const BATCH_GET_RECORD: &str = "BatchGetFinancialRecord";
 
 /// The modelled refusal of a request whose own members failed validation.
 const VALIDATION_EXCEPTION: &str = "ValidationException";
@@ -60,6 +67,17 @@ const RECORD_TYPE_SET: &str = "Member must satisfy constraint: [Member must sati
 /// One `fieldList` entry a case expects: the request member it names, and the requirement it
 /// states.
 type Entry = (&'static str, &'static str);
+
+/// One case of a refusal table: its name, the operation it calls, the request body, the
+/// `fieldList` entries the refusal must carry in order, and the submitted values it must quote
+/// nowhere.
+type Case = (
+    &'static str,
+    &'static str,
+    Value,
+    &'static [Entry],
+    &'static [&'static str],
+);
 
 /// Which layer refused the request, and so which count sentence its message opens with.
 #[derive(Debug, Clone, Copy)]
@@ -334,6 +352,155 @@ async fn a_rule_about_two_members_together_names_each_of_them() {
             ],
             Counted::ModelledConstraints,
             &[identifier, invoice_id],
+        )
+        .await;
+    }
+}
+
+/// A key of a batch that is within every constraint `FinancialRecordKey` declares, so a batch
+/// built of them is refused for its own size alone (`FinancialRecordIdentifier` is
+/// `@length 17..23 @pattern '^[A-Z]{2,3}-[0-9]{4}-[0-9]{4}-[0-9]{4}(-[0-9]{4})?$'`).
+fn a_key(position: usize) -> Value {
+    json!({ "identifier": format!("US-2026-0000-{position:04}") })
+}
+
+#[tokio::test]
+async fn a_bounded_member_states_the_bound_the_model_declares_for_it() {
+    // Every kind of bound this service's request members carry, at each end of it: the range on
+    // a page size, the length of a pagination token and the length of a batch of keys
+    // (`smithy_query(query="operation",operation="GetAccountBalance,ListPaymentInstruments,\
+    // BatchGetFinancialRecord")` gives `maxResults` `@range 1..100` on the balances and
+    // `@range 1..25` on the instruments, `nextToken` `PaginationToken` `@length 1..2048`, and
+    // `keys` `@length 1..100`). The bound in the sentence is the model's; the number the caller
+    // sent appears nowhere — a bound's own number is part of the requirement, so each row
+    // withholds the submitted value as a refusal that quoted it would render it.
+    let long_token = "t".repeat(2049);
+    let full_batch: Vec<Value> = (1..=101).map(a_key).collect();
+    let rows: Vec<(&str, &str, Value, Entry, Vec<String>)> = vec![
+        (
+            "a page size under the range of the account's balances",
+            GET_BALANCE,
+            json!({ "balanceType": "INVOICES_DUE", "maxResults": 0 }),
+            ("maxResults", "Member must have value greater than or equal to 1"),
+            vec!["'0'".to_string()],
+        ),
+        (
+            "a page size past the range of the account's balances",
+            GET_BALANCE,
+            json!({ "balanceType": "INVOICES_DUE", "maxResults": 9_999 }),
+            ("maxResults", "Member must have value less than or equal to 100"),
+            vec!["9999".to_string()],
+        ),
+        (
+            "a page size under the range of the account's instruments",
+            LIST_INSTRUMENTS,
+            json!({ "maxResults": 0 }),
+            ("maxResults", "Member must have value greater than or equal to 1"),
+            vec!["'0'".to_string()],
+        ),
+        (
+            "a page size past the range of the account's instruments",
+            LIST_INSTRUMENTS,
+            json!({ "maxResults": 9_999 }),
+            ("maxResults", "Member must have value less than or equal to 25"),
+            vec!["9999".to_string()],
+        ),
+        (
+            "an empty pagination token",
+            GET_BALANCE,
+            json!({ "balanceType": "INVOICES_DUE", "nextToken": "" }),
+            ("nextToken", "Member must have length greater than or equal to 1"),
+            vec!["''".to_string()],
+        ),
+        (
+            "a pagination token past its length ceiling",
+            LIST_INSTRUMENTS,
+            json!({ "nextToken": long_token.clone() }),
+            ("nextToken", "Member must have length less than or equal to 2048"),
+            vec![long_token.clone()],
+        ),
+        (
+            "an empty batch of keys",
+            BATCH_GET_RECORD,
+            json!({ "keys": [] }),
+            ("keys", "Member must have length greater than or equal to 1"),
+            vec!["'0 items'".to_string()],
+        ),
+        (
+            "a batch past its ceiling of keys",
+            BATCH_GET_RECORD,
+            json!({ "keys": full_batch }),
+            ("keys", "Member must have length less than or equal to 100"),
+            vec![a_key(1)["identifier"].as_str().unwrap_or_default().to_string()],
+        ),
+    ];
+    for (case, operation, body, entry, withheld) in &rows {
+        let withheld: Vec<&str> = withheld.iter().map(String::as_str).collect();
+        assert_refusal(
+            case,
+            operation,
+            body,
+            &[*entry],
+            Counted::ModelledConstraints,
+            &withheld,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn the_message_counts_the_members_that_failed_and_each_one_has_its_entry() {
+    // Two members of one request, each breaking its own constraint: two entries and a count of
+    // two, over operations whose members are of different kinds.
+    let rows: &[Case] = &[
+        (
+            "a balance type outside its set beside a page size under its range",
+            GET_BALANCE,
+            json!({ "balanceType": "INVOICES_OVERDUE", "maxResults": 0 }),
+            &[
+                ("balanceType", BALANCE_TYPE_SET),
+                (
+                    "maxResults",
+                    "Member must have value greater than or equal to 1",
+                ),
+            ],
+            &["INVOICES_OVERDUE", "'0'"],
+        ),
+        (
+            "an empty pagination token beside a page size past its range",
+            LIST_INSTRUMENTS,
+            json!({ "nextToken": "", "maxResults": 9_999 }),
+            &[
+                (
+                    "nextToken",
+                    "Member must have length greater than or equal to 1",
+                ),
+                ("maxResults", "Member must have value less than or equal to 25"),
+            ],
+            &["''", "9999"],
+        ),
+        (
+            "an element outside its set beside an empty pagination token",
+            LIST_RECORDS,
+            json!({ "types": ["RECEIPT"], "nextToken": "" }),
+            &[
+                ("types", RECORD_TYPE_SET),
+                (
+                    "nextToken",
+                    "Member must have length greater than or equal to 1",
+                ),
+            ],
+            &["RECEIPT", "''"],
+        ),
+    ];
+    for (case, operation, body, fields, withheld) in rows {
+        assert_refusal(
+            case,
+            operation,
+            body,
+            fields,
+            Counted::ModelledConstraints,
+            withheld,
         )
         .await;
     }
