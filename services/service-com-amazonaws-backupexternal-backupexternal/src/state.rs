@@ -21,6 +21,7 @@ use crate::ops::types::{
     ApplianceListMember, ApplianceNetworkConfigurationForCreate,
     ApplianceNetworkConfigurationForGetAppliance, ApplianceNetworkConfigurationForUpdate,
     ApplianceNodeListMember, GetAgentUpgradeSettingsOutput, GetApplianceOutput, GetNodeOutput,
+    GetResourceProviderOutput, ResourceProviderConfiguration, ResourceTargetConfigurations,
     VerifiedApplianceNodeListMember,
 };
 
@@ -32,6 +33,8 @@ mod appliance_role;
 mod create_idempotency;
 /// The NODES an appliance holds, and how a listing of them is paged.
 mod nodes;
+/// The RESOURCE PROVIDERS an appliance holds, and the lifecycle of their synchronisation.
+mod resource_providers;
 /// The `AwsTagMap` constraints no boundary walk applies.
 mod tag_constraints;
 
@@ -39,6 +42,7 @@ pub use appliance_image::*;
 pub use appliance_role::*;
 pub use create_idempotency::*;
 pub use nodes::*;
+pub use resource_providers::*;
 pub use tag_constraints::*;
 
 /// The ARN namespace (and SigV4 signing name) of this service, as the model's
@@ -156,6 +160,12 @@ pub struct ComAmazonawsBackupexternalBackupexternalState {
     /// parameters is refused rather than answered with that appliance
     /// ([`CreateTokenRecord`]). Scoped by region, like the appliance itself.
     pub create_tokens: BTreeMap<String, CreateTokenRecord>,
+    /// Every resource provider this emulator holds, keyed by its own `ResourceProviderArn` —
+    /// the store `CreateResourceProvider` mints into, `GetResourceProvider` reads and
+    /// `StartResourceProviderSync` starts a synchronisation on. Each record holds the
+    /// `ClientToken` its create carried, so a repeat under one token is answered with the
+    /// provider that call minted rather than minting a second one.
+    pub resource_providers: BTreeMap<String, ResourceProvider>,
     /// The secret THIS store's pagination tokens are authenticated under, so a `NextToken`
     /// this service never issued names no page.
     pub page_token_key: PageTokenKey,
@@ -391,10 +401,11 @@ impl AgentUpgradeSettings {
     }
 }
 
-/// A management-status transition the clock owes an appliance.
+/// A status transition the clock owes a stored resource: an appliance's management status,
+/// or a resource provider's own status.
 #[derive(Debug, Clone)]
 pub struct PendingTransition {
-    /// The management status the appliance reaches when this falls due.
+    /// The status the resource reaches when this falls due.
     pub status: String,
     /// When it falls due, on the emulator's own clock.
     pub due: Instant,
@@ -825,6 +836,7 @@ impl ComAmazonawsBackupexternalBackupexternalState {
         for appliance in self.appliances.values_mut() {
             appliance.settle(now);
         }
+        self.settle_resource_providers(now);
     }
 
     /// The appliance `arn` names in `region`, or `None` when this emulator holds no such
@@ -843,13 +855,16 @@ impl ComAmazonawsBackupexternalBackupexternalState {
     ///
     /// The one read behind every operation addressed by a `TaggableResourceArn`, so a
     /// listing of a resource's tags cannot disagree with the tags the resource's own read
-    /// reports. The APPLIANCE is the only resource this emulator holds — the operations that
-    /// mint a node, a resource provider or a resource target are not implemented yet — so an
+    /// reports. The APPLIANCE and the RESOURCE PROVIDER are the resources this emulator mints
+    /// — the operations that mint a node or a resource target are not implemented yet — so an
     /// ARN of any other taggable resource resolves to nothing rather than to an empty set of
     /// tags.
     #[must_use]
     pub fn resource_tags(&self, region: &str, arn: &str) -> Option<&BTreeMap<String, String>> {
-        Some(&self.appliance(region, arn)?.tags)
+        if let Some(appliance) = self.appliance(region, arn) {
+            return Some(&appliance.tags);
+        }
+        Some(&self.resource_provider(region, arn)?.requested.tags)
     }
 
     /// The appliance `arn` names in `region` for a caller that may change it, or `None` when
