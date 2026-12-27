@@ -18,6 +18,9 @@
 //! * a member modelled as the whole-value alternation of one of this service's resource ARNs
 //!   and that resource's bare id states ONE requirement — be a valid ARN or id of that resource
 //!   — whichever of its constraints the value broke;
+//! * a rule about SEVERAL members together — exactly one of them must be set — is stated at
+//!   each of them, whether the request spells them as two members of its own or as the arms of
+//!   a union nested inside it, because it is one rule;
 //! * a member the model BOUNDS — a page size's range, a token's length, a collection's size —
 //!   states the bound the model declares and not the number the caller sent, at either end of
 //!   it.
@@ -37,6 +40,19 @@ const GET_RECORD: &str = "GetFinancialRecord";
 const LIST_RECORDS: &str = "ListFinancialRecords";
 const LIST_INSTRUMENTS: &str = "ListPaymentInstruments";
 const BATCH_GET_RECORD: &str = "BatchGetFinancialRecord";
+
+/// The requirement the two ways of identifying a financial record carry TOGETHER: "specify
+/// exactly one member … If you specify both or neither, the request fails with
+/// `ValidationException`", which `GetFinancialRecordRequest` and the `FinancialRecordKey` union
+/// both state (`smithy_query(query="shape",shape="FinancialRecordKey")`).
+const BOTH_MEMBERS: &str = "Exactly one of identifier or invoiceIdentifier must be set";
+
+/// The `fieldList` that rule is stated as: one entry per member it is about, because a caller
+/// correcting the request has to look at both.
+const EXACTLY_ONE_IDENTIFIER: &[Entry] = &[
+    ("identifier", BOTH_MEMBERS),
+    ("invoiceIdentifier", BOTH_MEMBERS),
+];
 
 /// The modelled refusal of a request whose own members failed validation.
 const VALIDATION_EXCEPTION: &str = "ValidationException";
@@ -330,7 +346,6 @@ async fn a_rule_about_two_members_together_names_each_of_them() {
     // "Specify exactly one member … If you specify both or neither, the request fails with
     // ValidationException": the rule is about the two members together, so each one's entry
     // states it and the message counts both.
-    const BOTH_MEMBERS: &str = "Exactly one of identifier or invoiceIdentifier must be set";
     // An identifier and an invoice id each within their own modelled constraints, so the rule
     // about the two of them is the only thing left to refuse.
     let identifier = "AB-1234-5678-9012";
@@ -346,14 +361,98 @@ async fn a_rule_about_two_members_together_names_each_of_them() {
             case,
             GET_RECORD,
             &body,
-            &[
-                ("identifier", BOTH_MEMBERS),
-                ("invoiceIdentifier", BOTH_MEMBERS),
-            ],
+            EXACTLY_ONE_IDENTIFIER,
             Counted::ModelledConstraints,
             &[identifier, invoice_id],
         )
         .await;
+    }
+}
+
+#[tokio::test]
+async fn the_same_rule_inside_a_union_names_each_of_the_unions_members() {
+    // The `FinancialRecordKey` union a batch's `keys` are read into carries the SAME rule as
+    // the two members above, so a key that sets both of its arms — or neither — is refused
+    // with the same entries, under the same reason, at the same status. The rows differ along
+    // which arms a key sets, how many keys the batch carries, where in the list the offending
+    // key sits and how many keys break the rule, which is what the rule generalises over.
+    // Every value here is within its own member's modelled constraints, so the arity is the
+    // only thing left to refuse.
+    let identifier = "AB-1234-5678-9012";
+    let longer_identifier = "ABC-1234-5678-9012-3456";
+    let invoice_id = "INV-2026-0001";
+    let both = json!({ "identifier": identifier, "invoiceIdentifier": invoice_id });
+    let neither = json!({});
+    let rows: &[(&str, Value)] = &[
+        (
+            "a lone key setting both arms",
+            json!({ "keys": [both.clone()] }),
+        ),
+        (
+            "a lone key setting neither arm",
+            json!({ "keys": [neither.clone()] }),
+        ),
+        (
+            "the second of two keys sets both arms",
+            json!({ "keys": [{ "identifier": longer_identifier }, both.clone()] }),
+        ),
+        (
+            "the last of three keys sets neither arm",
+            json!({ "keys": [
+                { "identifier": longer_identifier },
+                { "invoiceIdentifier": invoice_id },
+                neither.clone(),
+            ] }),
+        ),
+        (
+            "every key of the batch breaks the rule",
+            json!({ "keys": [neither.clone(), both.clone()] }),
+        ),
+    ];
+    for (case, body) in rows {
+        assert_refusal(
+            case,
+            BATCH_GET_RECORD,
+            body,
+            EXACTLY_ONE_IDENTIFIER,
+            Counted::ModelledConstraints,
+            &[identifier, invoice_id, longer_identifier],
+        )
+        .await;
+    }
+
+    // And the rule refuses nothing else: a batch whose every key sets exactly one arm is
+    // served, whichever arm each one sets and however many keys it carries.
+    let emulator = Emulator::new();
+    for (case, keys) in [
+        ("one key by its record id", vec![json!({ "identifier": identifier })]),
+        (
+            "one key by its invoice id",
+            vec![json!({ "invoiceIdentifier": invoice_id })],
+        ),
+        (
+            "keys of both kinds",
+            vec![
+                json!({ "identifier": identifier }),
+                json!({ "invoiceIdentifier": invoice_id }),
+                json!({ "identifier": longer_identifier }),
+            ],
+        ),
+    ] {
+        let expected = keys.len();
+        let (status, payload) = emulator
+            .call(BATCH_GET_RECORD, &json!({ "keys": keys }))
+            .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: every key sets exactly one arm, so the batch is served, got {status} \
+             with {payload}"
+        );
+        assert_eq!(
+            list(&payload, "financialRecords").len() + list(&payload, "errors").len(),
+            expected,
+            "case {case:?}: every requested key is answered once, got {payload}"
+        );
     }
 }
 
