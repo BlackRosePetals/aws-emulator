@@ -108,6 +108,12 @@ pub use connectors::*;
 mod waves;
 pub use waves::*;
 
+/// The SOURCE-SERVER MEMBERSHIP concern: which application each source server belongs
+/// to, which `AssociateSourceServers` records and `DisassociateSourceServers` clears.
+/// Re-exported like every other part of this state.
+mod application_membership;
+pub use application_membership::*;
+
 /// The LAUNCH CONFIGURATION TEMPLATE concern: the templates an account holds, which
 /// `DeleteLaunchConfigurationTemplate` removes. Re-exported like every other part of
 /// this state.
