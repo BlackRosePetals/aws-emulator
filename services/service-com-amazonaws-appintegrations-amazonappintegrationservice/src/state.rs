@@ -173,6 +173,14 @@ pub const NAME_MEMBER: &str = "Name";
 /// application.
 pub const NAMESPACE_MEMBER: &str = "Namespace";
 
+/// The `DataIntegrationIdentifier` member a create of a data integration association
+/// identifies the integration its association belongs to by, named as the model spells
+/// it (`smithy_query(query="operation",
+/// operation="CreateDataIntegrationAssociation")`: the request carries
+/// `DataIntegrationIdentifier` on its URI label) — the member a refusal about the
+/// REQUEST points at, see [`client_token_minted_other_resource`].
+pub const DATA_INTEGRATION_IDENTIFIER_MEMBER: &str = "DataIntegrationIdentifier";
+
 /// What the PARENT identifier of a data integration association is called in the
 /// two-part not-found message of that association (see
 /// [`data_integration_association_not_found`]).
