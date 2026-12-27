@@ -74,3 +74,41 @@ Source evidence (same checkout): src/state/relay_address.rs:92-100 (relay_author
 5. Cause 2 - fixture kinesis-video-signaling-signaling-member-length-and-enum-limits, step task#4. The same call inspected over the whole offered set: both IceServer entries and all three transport URIs of each carry the same foreign authority - and a different port from the one seen in step 3 within the same run - so no entry and no transport provides a dialable fallback.
 6. Repeat the call inside the issuance's Ttl: the held credentials are re-addressed through the same resolution, so the repeat answer announces the same foreign authority.
 7. After fixing, re-replay BOTH bindings - kinesis-video-signaling-ice-server-config-from-https-endpoint#task#4 (Issue-Trace/Issue-Step) and kinesis-video-signaling-signaling-member-length-and-enum-limits#task#4 (Issue-Trace-Ids) - and confirm every announced authority equals the socket the emulator served the request on, on every entry and every transport, before submitting.
+
+## Resolution
+The relay-authority resolution (`src/state/relay_address.rs`) keeps the tree's single reading of
+which address this emulator announces for a plane served at its front door
+(`service_common::data_plane_addressing::announced_bound_emulator_authority`) - the emulator's own
+endpoint THIS request reached, port and all, where this process answers on the host it names; else
+this process's own host carrying the front-door port a caller dialled on one of AWS's own hosts;
+else the socket the core published post-bind - because the PORT a front door is reached at is the
+half a port mapping or a forwarding front end changes, and the caller that dials the relay URI
+stands on the other side of it.
+
+What changed is the PORT COMPLETION this module adds on top of that reading, for an address that
+states NO port at all: it is now completed with the port THIS PROCESS IS SERVED ON
+(`published_front_door_port`, the post-bind port off `OperationContext::endpoint`) and only with the
+port `https` implies where this process published no port of its own either. Before, such an address
+was always completed with 443 - a port nothing here is known to hold - so a caller that reached this
+emulator at a host with no port in it was handed a relay at a socket this process does not answer on,
+on every entry of `OFFERED_RELAYS` and every transport of `RELAY_TRANSPORTS`, on the fresh-issuance
+path and on the re-addressing path for an issuance still inside its `Ttl`. Nothing a request STATED
+is replaced. The URI form (`scheme ":" host [":" port] "?transport=" transport`, no `//` marker), the
+three transports, the credential shapes and the `Ttl` are unchanged.
+
+Both replay causes are DECLINED, on the model rather than on the per-run premise this report forbids
+repeating. `IceServer$Uris` documents its values as "URIs, in the form specified in the
+I-D.petithuguenin-behave-turn-uris spec" (`smithy_query(query="doc", shape="IceServer",
+member="Uris")`), whose grammar is `scheme ":" host [":" port] ["?transport=" transport]` with NO
+`//` authority marker - which is also the form AWS answers with and the form a WebRTC/ICE agent
+parses. The `host_not_own` verdict tracks that form and not the address: replayed with the announced
+authority pinned to the post-bind data socket and the documented form kept, both fixtures report an
+identical verdict line; replayed with the SAME address written after a `//` marker, every `Uris` key
+stops diverging (the `$.IceServerList[*].Uris[*]` key goes to `progressed`). That the announced
+authority is an address this process answers on is proved rather than asserted:
+`tests/all/relay_address_on_a_bound_socket.rs` reads it back out of every announced URI of a
+really-served socket and OPENS A CONNECTION to it. `$.IceServerList[*]` is the rollup above those
+URIs: with every URI accepted it still reports the element as missing while every member of the
+recorded element but `Ttl` is masked (`<shaped-not-asserted>`), and the two fixtures of this corpus
+record mutually contradictory fleets (one `IceServer` with one `Uri`; two with three each) on a model
+that fixes no count.
