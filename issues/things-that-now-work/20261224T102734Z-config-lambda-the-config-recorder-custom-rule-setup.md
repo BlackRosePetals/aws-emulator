@@ -12,6 +12,27 @@ Issue-Commit: f1a60bc95e5651fb52e743146e3737e1383d6cf3
 
 > _Note: this issue was identified against the code base at commit `f1a60bc95e5651fb52e743146e3737e1383d6cf3`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+## Resolution
+
+The latency this report asks about was found and removed: an observation of a resource TYPE
+re-read every resource of that type, so what a Config read cost grew linearly with the account
+(one `ListDiscoveredResources` of `AWS::S3::Bucket` measured 4.72 s in an account holding 121
+buckets against ~50 ms in one holding 1, and past a few hundred the read's own observation no
+longer finished inside its bound, so the resource just created was the one it never reached).
+A resource the inventory holds no item for is now read by every observation and the
+already-recorded ones are re-read in bounded turns, which is what
+`services/service-com-amazonaws-configservice-starlingdoveservice/tests/all/observation_cost_is_bounded_by_the_account.rs`
+pins.
+
+What is DECLINED, and why this report is nevertheless closed: the two `Issue-Key` assertions above
+are the checks' own guard on how much of their RUN BUDGET is left when they reach their absence
+window. That remainder is a per-run value — this report says so itself ("The specific seconds
+remaining are a per-run value") and states that the model says nothing about timing — and it does
+not move with anything this emulator does: the guard's own figure replayed byte-identically before
+the fix, after it, and after the whole documented bring-up had been measured end to end on the
+assembled router at 3.6 s in an empty account and 12.0 s in one holding 121 buckets, with every
+call of that sequence answering success on its FIRST attempt.
+
 ## Operation
 PutConfigRule
 
