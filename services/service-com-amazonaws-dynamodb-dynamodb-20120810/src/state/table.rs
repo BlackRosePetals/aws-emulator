@@ -730,15 +730,16 @@ impl Table {
                 // `Key`-shaped member ([`Self::key_of_map`]) — and inside a transaction it
                 // cancels the element that carried it.
                 .ok_or_else(|| KeyRefusal::Schema(source.absent(name)))?;
-            // Read out of a member that names the key as a WHOLE, an element of the
-            // wrong type does not name this key either, so it is the same mismatch
-            // rather than a report of the declared and the supplied type.
-            if source.hides_the_type_mismatch()
-                && self
-                    .declared_type(name)
-                    .is_some_and(|declared| declared != attribute_value_type(value))
-            {
-                return Err(KeyRefusal::Schema(source.mismatch()));
+            // A key attribute whose value carries another type than the schema declares is
+            // worded by the member it was read out of ([`KeySource::mistyped`]): the members
+            // that name the key as a WHOLE state the one mismatch, an ITEM states the two
+            // types, and the item a STATEMENT spells states the attribute as one it gave no
+            // value for.
+            if let Some(declared) = self.declared_type(name) {
+                let actual = attribute_value_type(value);
+                if declared != actual {
+                    return Err(KeyRefusal::Schema(source.mistyped(name, declared, actual)));
+                }
             }
             let encoded = self
                 .key_value_worded(name, value, empty_element)
@@ -809,15 +810,9 @@ impl Table {
             if declared == actual {
                 continue;
             }
-            // Worded the way the member the value was read out of words a mistyped element:
-            // the members that name the key as a WHOLE state the one mismatch sentence, and
-            // the members that carry an ITEM state the two types
-            // ([`KeySource::hides_the_type_mismatch`]).
-            return Err(KeyRefusal::Schema(if source.hides_the_type_mismatch() {
-                source.mismatch()
-            } else {
-                RequestError::Validation(key_type_mismatch(name, declared, actual))
-            }));
+            // Worded the way the member the value was read out of words a mistyped element
+            // ([`KeySource::mistyped`]).
+            return Err(KeyRefusal::Schema(source.mistyped(name, declared, actual)));
         }
         Ok(())
     }

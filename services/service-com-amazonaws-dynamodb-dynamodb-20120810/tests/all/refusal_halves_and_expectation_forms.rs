@@ -12,10 +12,10 @@
 //!    and the text the request carried is the variable one, so a request that carried nothing
 //!    is named behind the separator as the nothing it is;
 //! 2. a clause about the EXPECTATION one `Expected` entry states (`Value` beside `Exists`) is
-//!    a refusal of the parameter's semantics rather than of a modelled constraint, and it is
-//!    stated BARE — outside the `<N> validation error(s) detected: ` envelope, which counts
-//!    violations of the members the model constrains — by every write that states its
-//!    condition through that map, the keyed DELETE included.
+//!    COUNTED in the `<N> validation error(s) detected: ` envelope — `Expected` is a member of
+//!    the request the write validates, so a clause about one of its entries is one of that
+//!    request's counted validation errors — by every write that states its condition through
+//!    that map, the keyed DELETE included.
 //!
 //! The rows span what each rule generalises over: for rule 1, the FORM the unreadable text
 //! takes (no characters, whitespace, a word, a sign, a hexadecimal spelling) and the POSITION

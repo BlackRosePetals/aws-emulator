@@ -275,6 +275,11 @@ pub fn missing_item_key_message(attribute: &str) -> String {
 /// [`missing_item_key_message`] — the schema declares a key attribute the written item
 /// does not carry — so the attribute name is read off the table's key schema here too;
 /// only the sentence is the statement surface's.
+///
+/// A statement names a key attribute by its name AND the type the schema declares for it, so
+/// a tuple that spells that attribute in ANOTHER type gave no value for it either and earns
+/// this same sentence ([`KeySource::mistyped`]); the item API, whose member carries a typed
+/// value per attribute, states the two types instead.
 pub fn missing_statement_item_key_message(attribute: &str) -> String {
     format!("Key attribute should be present in the item: Key {attribute}")
 }
@@ -348,7 +353,8 @@ enum KeySource {
     Item,
     /// The item one PartiQL `INSERT` spells as a tuple, whose missing key attribute the
     /// statement surface words in its own sentence
-    /// ([`missing_statement_item_key_message`]).
+    /// ([`missing_statement_item_key_message`]) — a key attribute spelled in another TYPE
+    /// than the schema declares among them ([`KeySource::mistyped`]).
     StatementItem,
     BatchItem,
     TransactItem,
@@ -389,6 +395,31 @@ impl KeySource {
     /// TRANSACTIONAL write's element state the two types instead.
     fn hides_the_type_mismatch(self) -> bool {
         matches!(self, Self::BatchItem | Self::Key | Self::StartKey)
+    }
+
+    /// How this source words a key attribute whose value carries another TYPE than the
+    /// table's `AttributeDefinitions` declare for it, named by that attribute and by the two
+    /// types where the source states them.
+    ///
+    /// The three wordings, in one place so no walk over a key schema can state a mistyped
+    /// element two ways:
+    ///
+    /// * the members that name the key as a WHOLE state the one mismatch sentence
+    ///   ([`Self::hides_the_type_mismatch`]);
+    /// * a member carrying an ITEM states the attribute and the two types
+    ///   ([`key_type_mismatch`]);
+    /// * and the item one PartiQL `INSERT` spells states the key attribute as one the item
+    ///   gave NO value for ([`Self::absent`]): a statement names a key attribute by its name
+    ///   and the type the schema declares for it, so a value of another type is no value for
+    ///   that attribute at all rather than a value of the wrong type for it.
+    fn mistyped(self, attribute: &str, declared: &str, actual: &str) -> RequestError {
+        if self.hides_the_type_mismatch() {
+            return self.mismatch();
+        }
+        match self {
+            Self::StatementItem => self.absent(attribute),
+            _ => RequestError::Validation(key_type_mismatch(attribute, declared, actual)),
+        }
     }
 
     /// The one sentence a key that is not this table's primary key is refused

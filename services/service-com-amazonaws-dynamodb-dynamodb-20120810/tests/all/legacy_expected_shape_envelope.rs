@@ -139,15 +139,6 @@ enum Family {
     Comparison,
 }
 
-impl Family {
-    /// The whole message this family's `clause` is stated in.
-    fn stated(self, clause: &str) -> String {
-        match self {
-            Self::Expectation | Self::Comparison => counted(clause),
-        }
-    }
-}
-
 /// RULE: every clause of the `Expected`-entry shape family is the same sentence on all three
 /// writes — the comparison family and the expectation family alike, with the attribute the
 /// entry was keyed by as the one variable part — and every one of them is counted in that
@@ -228,7 +219,7 @@ async fn an_expected_entrys_shape_clause_is_stated_the_one_way_on_every_write() 
     for (case, attribute, entry, clause, family) in rows {
         for write in WRITES {
             let case = format!("{case} ({family:?}) on {}", write.operation());
-            let expected = family.stated(&clause);
+            let expected = counted(&clause);
             let stated = crate::probe::refusal(
                 &router,
                 &case,

@@ -8,9 +8,12 @@
 //! an input's clauses is decided by the KIND of requirement each clause states, never by the
 //! order the validating walk happened to evaluate the requirements in:
 //!
-//! 1. the `@length` bound OPENS that input's MODELLED clauses, whichever bound the value broke,
-//!    because a bound MEASURES the value;
-//! 2. then the `@pattern` expression, which is read over the value the bound measured;
+//! 1. the `@length` bound the value broke decides WHICH of that input's two modelled clauses
+//!    opens them: a value past its CEILING states the bound first, because a ceiling MEASURES
+//!    the value the expression is then read over, and a value under its FLOOR states the
+//!    expression first, there being no value for the expression to be read over until the floor
+//!    is met;
+//! 2. the other of the two follows it;
 //! 3. and the requirements this service enforces itself — the ones it judges a package group's
 //!    identifier against, which the model cannot express, and its own restatement of a bound —
 //!    which sit on the side of that same input's modelled clauses the OPERATION decides: ahead
@@ -143,8 +146,9 @@ async fn run(router: &MultiServiceRouter, cases: &[Case]) {
     }
 }
 
-/// RULE 1 then 2: where one input breaks a `@length` bound and its `@pattern`, the BOUND clause
-/// opens that input's clauses and the expression follows it.
+/// RULE 1 then 2: where one input breaks a `@length` bound and its `@pattern`, the bound the
+/// value broke decides which clause opens that input's clauses — the CEILING ahead of the
+/// expression, the FLOOR behind it.
 ///
 /// Rows differ along the operation and its method (GET, DELETE, POST), where the offending
 /// input travels (a query parameter and a body member nested in a list), which input carries it
@@ -153,7 +157,7 @@ async fn run(router: &MultiServiceRouter, cases: &[Case]) {
 /// ceiling and the floor) and how the expression is broken (a character the class excludes, a
 /// length the expression cannot admit, and a control character).
 #[tokio::test]
-async fn a_modelled_bound_opens_an_inputs_clauses_and_its_expression_follows() {
+async fn the_bound_an_input_broke_opens_or_closes_its_modelled_clauses() {
     let router = emulator();
 
     // 256 characters with a `#` in them: past `PackageNamespace`'s 255-character ceiling AND
@@ -194,12 +198,12 @@ async fn a_modelled_bound_opens_an_inputs_clauses_and_its_expression_follows() {
             uri: format!("/v1/domain?domain=ok-domain&domain-owner={short_account}"),
             body: None,
             clauses: vec![
-                clause(&short_account, "domainOwner", &at_least(ACCOUNT_ID_MIN)),
                 clause(
                     &short_account,
                     "domainOwner",
                     &pattern_requirement(ACCOUNT_ID_PATTERN),
                 ),
+                clause(&short_account, "domainOwner", &at_least(ACCOUNT_ID_MIN)),
             ],
         },
         Case {
@@ -326,12 +330,12 @@ async fn a_service_requirement_about_the_value_opens_an_inputs_clauses() {
                 clause(
                     &control_group,
                     "packageGroup",
-                    &at_least(PACKAGE_GROUP_MIN),
+                    &pattern_requirement(PACKAGE_GROUP_PATTERN),
                 ),
                 clause(
                     &control_group,
                     "packageGroup",
-                    &pattern_requirement(PACKAGE_GROUP_PATTERN),
+                    &at_least(PACKAGE_GROUP_MIN),
                 ),
             ],
         },
