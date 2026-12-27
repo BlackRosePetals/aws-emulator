@@ -117,12 +117,24 @@ impl Provisioner {
             Self::SsmDocument => update_ssm_document(ctx, region, resource, declared)
                 .await
                 .map(Some),
-            // `UpdateMaintenanceWindowTask` changes a registered task where it stands,
-            // addressed by the window and the id the register minted, so a changed declaration
-            // reaches that service as a change to the same task.
-            Self::SsmMaintenanceWindowTask => {
-                ssm_maintenance_windows::update_ssm_maintenance_window_task(
-                    ctx, region, resource, declared,
+            // Each of the three maintenance-window types has a call of that service's own that
+            // changes the resource where it stands — `UpdateMaintenanceWindow`,
+            // `UpdateMaintenanceWindowTarget` and `UpdateMaintenanceWindowTask` — so a changed
+            // declaration of one reaches that service as a change to the SAME window, target or
+            // task, which keeps the id the stack published and leaves everything registered with
+            // a window registered. One arm for the three: the three changes are one shape, so
+            // one call is made of them
+            // ([`ssm_maintenance_windows::update_ssm_maintenance_window_resource`]), BOXED for
+            // the reason the create's own arms are — that call's future is the owning service's
+            // whole handler, and holding it inline in this match's future is what grows the
+            // deployment walk that awaits it.
+            Self::SsmMaintenanceWindow
+            | Self::SsmMaintenanceWindowTarget
+            | Self::SsmMaintenanceWindowTask => {
+                Box::pin(
+                    ssm_maintenance_windows::update_ssm_maintenance_window_resource(
+                        ctx, region, self, resource, declared,
+                    ),
                 )
                 .await
                 .map(Some)
