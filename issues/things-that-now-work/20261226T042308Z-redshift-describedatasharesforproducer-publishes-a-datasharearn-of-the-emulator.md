@@ -13,6 +13,8 @@ Issue-Commit: cee5b450e9809ca636f1999ed5c3120d2ca4ef7c
 
 # redshift DescribeDataSharesForProducer publishes a DataShareArn of the emulator's own shape for the datashare a namespace registration creates
 
+> _Resolution: the ARN's COMPOSITION is fixed — the producer-namespace segment is now the UUID the owning control plane publishes (a real RFC 4122 value rather than digest hex regrouped to look like one), which also fixes `Cluster$ClusterNamespaceArn`, the reserved node offering ids, the Identity Center application and zero-ETL integration ARNs and the response correlation ids. What is NOT settled is the share's own NAME segment: `RegisterNamespace` carries no name, the model fixes no format for `DataShareArn`, and the recorded value is masked in the corpus, so the fixture step's shape assertion on that field is still unmet and that component is declined rather than fixed. See `tests/all/published_uuid_identifiers.rs` in the Redshift crate for the rule that is now pinned._
+
 > _Note: this issue was identified against the code base at commit `cee5b450e9809ca636f1999ed5c3120d2ca4ef7c`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
