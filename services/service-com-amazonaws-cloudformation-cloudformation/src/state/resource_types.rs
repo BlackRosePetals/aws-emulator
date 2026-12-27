@@ -123,6 +123,11 @@ use super::provisioner::appstream_resources::{
     APPSTREAM_FLEET, APPSTREAM_IMAGE_BUILDER, APPSTREAM_STACK,
     APPSTREAM_STACK_FLEET_ASSOCIATION,
 };
+use super::provisioner::appstream_estate::{
+    APPSTREAM_APPLICATION, APPSTREAM_APPLICATION_ENTITLEMENT_ASSOCIATION, APPSTREAM_APP_BLOCK,
+    APPSTREAM_DIRECTORY_CONFIG, APPSTREAM_ENTITLEMENT, APPSTREAM_STACK_USER_ASSOCIATION,
+    APPSTREAM_USER,
+};
 use super::provisioner::redshift_event_subscriptions::REDSHIFT_EVENT_SUBSCRIPTION;
 use super::provisioner::redshift_cluster_snapshots::REDSHIFT_SNAPSHOT;
 use super::provisioner::redshift_scheduled_actions::REDSHIFT_SCHEDULED_ACTION;
@@ -443,17 +448,30 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     APPINTEGRATIONS_APPLICATION,      // CreateApplication
     APPINTEGRATIONS_DATA_INTEGRATION, // CreateDataIntegration
     APPINTEGRATIONS_EVENT_INTEGRATION, // CreateEventIntegration
-    // Amazon AppStream 2.0. The four types this emulator creates in that service itself
-    // (`super::provisioner::appstream_resources`): the streaming FLEET its `CreateFleet`
-    // makes, the STACK users connect through its `CreateStack` makes, the ASSOCIATION between
-    // the two its `AssociateFleet` records, and the IMAGE BUILDER its `CreateImageBuilder`
-    // launches. The namespace's other published types have no entry yet — a catalogued type
-    // with no provisioner deploys as declared-only, which would report a stack resource
-    // nothing created.
+    // Amazon AppStream 2.0. The eleven types this emulator creates in that service itself
+    // (`super::provisioner::appstream_resources` and
+    // `super::provisioner::appstream_estate`): the streaming FLEET its `CreateFleet` makes,
+    // the STACK users connect through its `CreateStack` makes, the ASSOCIATION between the
+    // two its `AssociateFleet` records, the IMAGE BUILDER its `CreateImageBuilder` launches,
+    // the APP BLOCK its `CreateAppBlock` stores a virtual hard disk as, the APPLICATION its
+    // `CreateApplication` makes, the DIRECTORY CONFIG its `CreateDirectoryConfig` records, the
+    // ENTITLEMENT its `CreateEntitlement` makes, the USER its `CreateUser` adds to the
+    // account's pool, the APPLICATION/ENTITLEMENT binding its
+    // `AssociateApplicationToEntitlement` records and the USER/STACK binding its
+    // `BatchAssociateUserStack` records. The namespace's other published types have no entry
+    // yet — a catalogued type with no provisioner deploys as declared-only, which would report
+    // a stack resource nothing created.
+    APPSTREAM_APPLICATION,
+    APPSTREAM_APPLICATION_ENTITLEMENT_ASSOCIATION,
+    APPSTREAM_APP_BLOCK,
+    APPSTREAM_DIRECTORY_CONFIG,
+    APPSTREAM_ENTITLEMENT,
     APPSTREAM_FLEET,
     APPSTREAM_IMAGE_BUILDER,
     APPSTREAM_STACK,
     APPSTREAM_STACK_FLEET_ASSOCIATION,
+    APPSTREAM_STACK_USER_ASSOCIATION,
+    APPSTREAM_USER,
     // AWS App Mesh
     "AWS::AppMesh::GatewayRoute",
     "AWS::AppMesh::Mesh",

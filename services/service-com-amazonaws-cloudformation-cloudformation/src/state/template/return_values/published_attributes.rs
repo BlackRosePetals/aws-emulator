@@ -1110,6 +1110,17 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         CLOUDFRONT_ORIGIN_ACCESS_IDENTITY => &["Id", "S3CanonicalUserId"],
         CLOUDFRONT_CACHE_POLICY => &["Id", "LastModifiedTime"],
         CLOUDFRONT_ORIGIN_REQUEST_POLICY => &["Id", "LastModifiedTime"],
+        // An Amazon AppStream 2.0 APP BLOCK and APPLICATION each publish the ARN that service
+        // builds around their name — what either type's `Ref` returns as well — and the instant
+        // it was created. An ENTITLEMENT publishes the two instants of its clock and nothing
+        // else, there being no ARN for one.
+        crate::state::provisioner::appstream_estate::APPSTREAM_APP_BLOCK
+        | crate::state::provisioner::appstream_estate::APPSTREAM_APPLICATION => {
+            &["Arn", "CreatedTime"]
+        }
+        crate::state::provisioner::appstream_estate::APPSTREAM_ENTITLEMENT => {
+            &["CreatedTime", "LastModifiedTime"]
+        }
         CLOUDFRONT_RESPONSE_HEADERS_POLICY => &["Id", "LastModifiedTime"],
         // A function publishes the ARN a cache behaviour names it by — under the two spellings
         // the type carries it — and the stage it is in.

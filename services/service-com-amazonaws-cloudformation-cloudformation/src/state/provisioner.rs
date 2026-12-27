@@ -2182,6 +2182,17 @@ pub(super) enum Provisioner {
     /// records. Each value names which of the four the declaration is, so the one set of arms
     /// serves them all ([`appstream_resources`]).
     AppStreamResource(appstream_resources::Resource),
+    /// One of the seven further `AWS::AppStream::*` types a template declares in that same
+    /// control plane: the APP BLOCK a virtual hard disk is stored as, the APPLICATION an
+    /// Elastic fleet streams, the DIRECTORY CONFIG a streaming resource joins a domain
+    /// through, the ENTITLEMENT that decides which applications a federated identity reaches,
+    /// the USER of the account's own pool, and the two BINDINGS — an application entitled to
+    /// an entitlement, and a user entitled to a stack. An app block and an application are
+    /// addressed by the ARN that service builds around their name; the other five declare no
+    /// identifier at all and are the values their declaration states. Each value names which
+    /// of the seven the declaration is, so the one set of arms serves them all
+    /// ([`appstream_estate`]).
+    AppStreamEstate(appstream_estate::Resource),
     /// One of the five `AWS::ImageBuilder::*` types a template declares in the EC2 Image
     /// Builder control plane: the COMPONENT a recipe installs, the CONTAINER RECIPE that
     /// describes the image, the INFRASTRUCTURE CONFIGURATION the build runs on, the
@@ -3855,6 +3866,18 @@ pub(in crate::state) mod appstream_resources;
 use appstream_resources::{
     appstream_readiness, create_appstream_resource, delete_appstream_resource,
     describe_appstream_resource,
+};
+/// The further Amazon AppStream 2.0 arms: the app block, the application, the directory
+/// config, the entitlement, the user and the two bindings a template declares, each created in
+/// the service that owns it so a client's own `DescribeAppBlocks`, `DescribeApplications`,
+/// `DescribeDirectoryConfigs`, `DescribeEntitlements`, `DescribeUsers`,
+/// `ListEntitledApplications` and `DescribeUserStackAssociations` resolve the identities the
+/// stack published. Visible to the rest of this service's state for the reason the family
+/// above it is.
+pub(in crate::state) mod appstream_estate;
+use appstream_estate::{
+    create_appstream_estate_resource, delete_appstream_estate_resource,
+    describe_appstream_estate_resource, update_appstream_estate_resource,
 };
 /// The EC2 Image Builder arms: the component, the container recipe, the infrastructure
 /// configuration, the distribution configuration and the image pipeline a template declares,

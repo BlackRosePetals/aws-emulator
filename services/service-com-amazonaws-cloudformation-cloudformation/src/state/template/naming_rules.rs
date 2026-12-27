@@ -70,7 +70,14 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         // stack name does.
         crate::state::provisioner::appstream_resources::APPSTREAM_FLEET
         | crate::state::provisioner::appstream_resources::APPSTREAM_STACK
-        | crate::state::provisioner::appstream_resources::APPSTREAM_IMAGE_BUILDER => {
+        | crate::state::provisioner::appstream_resources::APPSTREAM_IMAGE_BUILDER
+        // An APP BLOCK's and an APPLICATION's `Name` is that same `Name` shape, which
+        // `CreateAppBlock` and `CreateApplication` each take.
+        | crate::state::provisioner::appstream_estate::APPSTREAM_APP_BLOCK
+        | crate::state::provisioner::appstream_estate::APPSTREAM_APPLICATION
+        // An ENTITLEMENT's is too, `CreateEntitlement` taking the entitlement's own `Name`
+        // beside the stack it belongs to.
+        | crate::state::provisioner::appstream_estate::APPSTREAM_ENTITLEMENT => {
             rules(101, Characters::AsGenerated)
         }
         // Amazon Personalize's `name` member, which every one of its creates takes and all
@@ -1657,6 +1664,15 @@ pub(super) fn declared_name_property(resource_type: &str) -> Option<&'static str
             Some("StatementName")
         }
         "AWS::BedrockAgentCore::Runtime" => Some("AgentRuntimeName"),
+        // Amazon AppStream 2.0's `CreateDirectoryConfig` takes the directory's own fully
+        // qualified name as its `DirectoryName` member — the name every call of that service on
+        // a Directory Config object addresses it by — so
+        // `AWS::AppStream::DirectoryConfig` publishes `DirectoryName`, where the type's last
+        // segment is `DirectoryConfig`: neither `DirectoryConfigName` nor `Name` finds it, and
+        // a generated `<stack>-<logical id>-<unique id>` would name no directory at all.
+        crate::state::provisioner::appstream_estate::APPSTREAM_DIRECTORY_CONFIG => {
+            Some(crate::state::provisioner::appstream_estate::DIRECTORY_NAME_PROPERTY)
+        }
         // Amazon AppFlow's `RegisterConnector` takes the connector's own label as its
         // `connectorLabel` member — "the name of the connector[, which] is unique for each
         // ConnectorRegistration in your Amazon Web Services account", the handle

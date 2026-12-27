@@ -1485,6 +1485,16 @@ impl Provisioner {
                 resource,
             ))
             .await,
+            // An app block and an application are removed by the name their declaration gave
+            // them, and each of the other five by the values that identify it, so the whole
+            // record travels here for every one of them.
+            Self::AppStreamEstate(resource_kind) => Box::pin(delete_appstream_estate_resource(
+                ctx,
+                region,
+                resource_kind,
+                resource,
+            ))
+            .await,
             // The delete addresses the EC2 Image Builder resource by the ARN that service
             // minted for it, which is this resource's physical id and the identifier every
             // call of that service on it takes.

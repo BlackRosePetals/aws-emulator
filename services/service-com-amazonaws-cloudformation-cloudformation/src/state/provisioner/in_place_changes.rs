@@ -1137,6 +1137,25 @@ impl Provisioner {
                 declared,
             ))
             .await,
+            // Amazon AppStream 2.0 publishes an `Update…` for three of the seven types of its
+            // application-and-identity estate: `UpdateApplication` carries an application's
+            // launch details, icon, app block and the attributes a declaration asks to be
+            // taken off it; `UpdateEntitlement` an entitlement's description, visibility and
+            // attributes; and `UpdateDirectoryConfig` a Directory Config object's
+            // organizational units, service account and certificate-based authentication. An
+            // app block, a user and either binding have no update at all, so a changed
+            // declaration of one of those replaces the resource
+            // ([`super::template::replacement_properties`]).
+            Self::AppStreamEstate(resource_kind) => {
+                Box::pin(update_appstream_estate_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    resource,
+                    declared,
+                ))
+                .await
+            }
             // Either `Update…` of AWS Direct Connect renames the resource the stack created,
             // by the identifier that service minted for it — the one thing either call
             // changes — so a declaration stating another name is applied to the gateway or
@@ -2000,6 +2019,25 @@ impl Provisioner {
             }
             Self::CloudWatchMetricStream => {
                 retag_metric_stream(ctx, region, resource, declared, propagated).await
+            }
+            // An Amazon AppStream 2.0 APP BLOCK's and APPLICATION's tags are that service's own
+            // `TagResource`/`UntagResource`: either create's `Tags` map applies to the resource
+            // that call makes and to none that already exists, and `UpdateApplication` carries
+            // no tag member at all — so this is where the set either is to end up carrying is
+            // reconciled, and a key a later deployment no longer declares comes off the live
+            // resource. The family's other five types publish no `Tags` property, so nothing is
+            // asked of that service about any of them
+            // ([`appstream_estate::retag_appstream_estate_resource`]).
+            Self::AppStreamEstate(resource_kind) => {
+                Box::pin(appstream_estate::retag_appstream_estate_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    resource,
+                    declared,
+                    propagated,
+                ))
+                .await
             }
             // A hosted zone's and a health check's tags are Route 53's own
             // `ChangeTagsForResource`: neither `CreateHostedZone` nor `CreateHealthCheck` takes

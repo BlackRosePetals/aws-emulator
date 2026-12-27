@@ -735,6 +735,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
                 appstream_resources::resource_of(resource_type)
                     .map(Provisioner::AppStreamResource)
             })
+            // The seven further Amazon AppStream 2.0 types are catalogued beside their own
+            // arms the same way ([`appstream_estate`]).
+            .or_else(|| {
+                appstream_estate::resource_of(resource_type).map(Provisioner::AppStreamEstate)
+            })
             // The five EC2 Image Builder types are catalogued beside their own arms the same
             // way ([`imagebuilder_resources`]).
             .or_else(|| {

@@ -1815,6 +1815,21 @@ impl Provisioner {
                 ))
                 .await
             }
+            // The app block and the application of that same service publish `Tags` as the
+            // same MAP their own creates take, so each carries the tags CloudFormation gives
+            // it beside the ones its declaration asks for. The other five types of the family
+            // publish no `Tags` property at all, so their calls carry none. Boxed, as the arms
+            // that reach a service through another of this emulator's own are.
+            Self::AppStreamEstate(resource_kind) => {
+                Box::pin(create_appstream_estate_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    resource,
+                    propagated,
+                ))
+                .await
+            }
             // Each `AWS::ImageBuilder::*` type publishes `Tags` as the MAP of tag key to value
             // its own create's `tags` member takes, so a resource a stack creates carries the
             // tags CloudFormation gives it beside the ones its declaration asks for. Boxed, as
@@ -2649,6 +2664,7 @@ impl Provisioner {
                 // `Tags` maps and its `TagResource` run — so a fleet, a stack and an image
                 // builder each carry the stack's own tags without the three.
                 | Self::AppStreamResource(_)
+                | Self::AppStreamEstate(_)
                 // The Amazon IVS real-time control plane refuses a tag key in the reserved
                 // namespace on every call that takes tags — the `tags` map of each of its five
                 // creates, `TagResource` and `UntagResource` alike, in the one check its own

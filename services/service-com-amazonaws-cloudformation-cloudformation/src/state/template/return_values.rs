@@ -2144,6 +2144,31 @@ pub fn composite_identity_properties(resource_type: &str) -> &'static [&'static 
         crate::state::provisioner::appstream_resources::APPSTREAM_STACK_FLEET_ASSOCIATION => {
             crate::state::provisioner::appstream_resources::APPSTREAM_ASSOCIATION_IDENTITY
         }
+        // Five further `AWS::AppStream::*` types are in that same position. A DIRECTORY CONFIG
+        // is the ONE directory its `DirectoryName` names, which every call of that service on
+        // one takes and which it mints no identifier beside. An ENTITLEMENT is
+        // `<StackName>|<Name>`, the pair `CreateEntitlement`, `UpdateEntitlement`,
+        // `DescribeEntitlements` and `DeleteEntitlement` each address one by. A USER is
+        // `<UserName>|<AuthenticationType>`, the pool identity `CreateUser` and `DeleteUser`
+        // take. And the two BINDINGS are the triples their own calls take:
+        // `<StackName>|<EntitlementName>|<ApplicationIdentifier>` for an application entitled
+        // to an entitlement, and `<StackName>|<UserName>|<AuthenticationType>` for a user
+        // entitled to a stack.
+        crate::state::provisioner::appstream_estate::APPSTREAM_DIRECTORY_CONFIG => {
+            crate::state::provisioner::appstream_estate::APPSTREAM_DIRECTORY_CONFIG_IDENTITY
+        }
+        crate::state::provisioner::appstream_estate::APPSTREAM_ENTITLEMENT => {
+            crate::state::provisioner::appstream_estate::APPSTREAM_ENTITLEMENT_IDENTITY
+        }
+        crate::state::provisioner::appstream_estate::APPSTREAM_USER => {
+            crate::state::provisioner::appstream_estate::APPSTREAM_USER_IDENTITY
+        }
+        crate::state::provisioner::appstream_estate::APPSTREAM_APPLICATION_ENTITLEMENT_ASSOCIATION => {
+            crate::state::provisioner::appstream_estate::APPSTREAM_APPLICATION_ENTITLEMENT_ASSOCIATION_IDENTITY
+        }
+        crate::state::provisioner::appstream_estate::APPSTREAM_STACK_USER_ASSOCIATION => {
+            crate::state::provisioner::appstream_estate::APPSTREAM_STACK_USER_ASSOCIATION_IDENTITY
+        }
         // An `AWS::Backup::RestoreTestingSelection` is `<RestoreTestingPlanName>|<RestoreTesting
         // SelectionName>`: a selection is a resource OF a restore testing plan, which
         // `CreateRestoreTestingSelection`, `GetRestoreTestingSelection`,

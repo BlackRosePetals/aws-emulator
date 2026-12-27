@@ -43,6 +43,13 @@ mod ivs_realtime;
 /// The three NAMED AWS Elemental MediaPackage v2 rows, carried in a file of their own for the
 /// same reason.
 mod mediapackagev2_rows;
+/// The three Amazon AppStream 2.0 APPLICATION-and-IDENTITY estate rows that publish a
+/// read-only value — the app block, the application and the entitlement — carried in a file of
+/// their own for the same reason.
+mod appstream_estate;
+/// The three Amazon CloudFront EDGE-ENTITY rows — the connection function, the connection
+/// group and the VPC origin — carried in a file of their own for the same reason.
+mod cloudfront_edge_rows;
 /// The six Amazon GameLift Servers game-hosting ESTATE rows, carried in a file of their own
 /// for the same reason.
 mod gamelift_estate;

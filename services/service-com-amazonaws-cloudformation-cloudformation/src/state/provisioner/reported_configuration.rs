@@ -1457,6 +1457,19 @@ impl Provisioner {
                 resource,
             ))
             .await,
+            // That service's own read of the app block, application, directory config,
+            // entitlement, user or binding the declaration addresses: the paged `Describe…` or
+            // `List…` it publishes, narrowed to the identity the stack published. Boxed, as
+            // the arms that reach a service through another of this emulator's own are.
+            Self::AppStreamEstate(resource_kind) => {
+                Box::pin(describe_appstream_estate_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    resource,
+                ))
+                .await
+            }
             // That service's own read of the EC2 Image Builder resource the ARN the stack
             // published addresses. Boxed, as the arms that reach a service through another of
             // this emulator's own are.
