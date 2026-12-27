@@ -24,10 +24,16 @@
 //!    ([`PUBLISHED_MEMBER_NAMES`]).
 //! 3. COMPLETENESS. A requirement THIS SERVICE enforces on a member's value — one the model
 //!    cannot express, so the validating walk never reported it — is stated as a clause of the
-//!    same counted envelope, AHEAD of that member's modelled clauses: RECORDED, a package group
-//!    whose identifier is no path to a package format at all is refused for that requirement
-//!    first and for the bound the model declares after it. The requirement says what the value
-//!    IS; the bounds that measure it follow, in rule 1's order among themselves.
+//!    same counted envelope, among that member's modelled clauses, and WHICH SIDE of them it
+//!    takes is decided by what the operation does with the value. Where the operation ADDRESSES
+//!    a resource the identifier names, the requirement opens that member's clauses — it says
+//!    what the value IS, and the bounds that measure it follow, in rule 1's order among
+//!    themselves. Where the operation MINTS the resource from it
+//!    ([`PACKAGE_GROUP_MINTING_OPERATIONS`]), the modelled clauses open and the requirement
+//!    follows them all: the model measures the submitted value first and this service reads it
+//!    afterwards. RECORDED on both sides, over a value under the modelled floor and a value
+//!    past the modelled ceiling alike, so the side is the operation's and not the
+//!    requirement's.
 //! 4. VALUE. A clause quotes the value the caller SUBMITTED, whole. The framework's walk
 //!    stores a byte-bounded prefix of it followed by a count marker, which is wire text no
 //!    AWS service emits, so a refusal worded from those violations alone echoes a value the
@@ -94,6 +100,25 @@ const PUBLISHED_MEMBER_NAMES: &[(&str, &str)] = &[("package", "packageName")];
 /// enforces a requirement of its own on
 /// ([`crate::state::package_group_pattern_requirement`]).
 const PACKAGE_GROUP_MEMBER: &str = "packageGroup";
+
+/// The operations of this model that MINT the resource a caller-supplied identifier names,
+/// rather than ADDRESS one the service already holds — the operations rule 3 states a
+/// requirement of this service's own BEHIND the member's modelled clauses at.
+///
+/// Source: `smithy_query(query="operation",
+/// operation="CreatePackageGroup,UpdatePackageGroup,DescribePackageGroup,
+/// ListAllowedRepositoriesForGroup,UpdatePackageGroupOriginConfiguration")` — of the operations
+/// that take a `packageGroup`, `CreatePackageGroup` is the one whose value names a group the
+/// domain does not hold yet and creates it; every other one reads, updates or deletes the group
+/// its value addresses, and has to read the identifier before it can resolve a group at all.
+const PACKAGE_GROUP_MINTING_OPERATIONS: &[&str] = &["CreatePackageGroup"];
+
+/// Whether the operation `operation` states a requirement of this service's own BEHIND the
+/// offending member's modelled clauses ([`PACKAGE_GROUP_MINTING_OPERATIONS`]) rather than
+/// ahead of them.
+fn states_its_own_requirement_last(operation: &str) -> bool {
+    PACKAGE_GROUP_MINTING_OPERATIONS.contains(&operation)
+}
 
 /// The inputs of this model whose value names a PACKAGE COORDINATE: a package's namespace or
 /// name, one of its versions, or the revision of one — the inputs rule 7 advertises an
@@ -196,9 +221,9 @@ fn published(violation: &Violation) -> Violation {
 /// same place and in the same words
 /// ([`crate::state::package_group_pattern_refusal`]).
 ///
-/// It is stated AHEAD of that member's modelled clauses, whatever the requirement is about: the
-/// requirement says what the value IS, and the bounds the model declares measure it, so they
-/// follow it.
+/// Which SIDE of that member's modelled clauses it is stated on is rule 3's, decided by what
+/// the operation does with the value ([`states_its_own_requirement_last`]) and never by what
+/// the requirement is about.
 fn own_requirement_clause(violation: &Violation) -> Option<String> {
     if violation.path != PACKAGE_GROUP_MEMBER {
         return None;
@@ -292,10 +317,16 @@ const WHITESPACE_CLASSES: &str = r"\p{C}\p{IsWhitespace}";
 /// owns the envelope, the clause, the `@pattern` quoting of every expression this service
 /// publishes none of its own for (the model's WITHOUT the anchors it wraps it in to demand a
 /// whole-value match) and the error code the message travels with. This service's own
-/// requirements are then stated into that same envelope, each ahead of its member's modelled
+/// requirements are then stated into that same envelope, each among its member's modelled
 /// clauses.
+///
+/// The OPERATION is unknown here, which is the refusal of a request that reached no operation
+/// of this service, so rule 3 states a requirement of this service's own ahead of the modelled
+/// clauses — the side every operation that ADDRESSES a resource by the value takes. The
+/// pre-handler layer, which serves every modelled operation and knows which one, words its
+/// refusals through [`stated_refusal_over_collections`] instead.
 pub(super) fn stated_refusal(violations: &[Violation]) -> Option<Refused> {
-    stated_refusal_over_collections(violations, &HashMap::new(), &[], &HashMap::new())
+    stated_refusal_over_collections("", violations, &HashMap::new(), &[], &HashMap::new())
 }
 
 /// [`stated_refusal`], with a constraint one of a COLLECTION's elements broke stated at the
@@ -305,12 +336,17 @@ pub(super) fn stated_refusal(violations: &[Violation]) -> Option<Refused> {
 /// the layer that holds the request and can therefore quote the collection
 /// ([`super::stated_constraints`]).
 ///
+/// `operation` is the wire name of the operation the refused request named, which decides the
+/// SIDE of a member's modelled clauses a requirement this service enforces itself is stated on
+/// (rule 3, [`states_its_own_requirement_last`]).
+///
 /// The clause itself, the set it nests and the dedupe that makes one offending collection ONE
 /// validation error are the shared renderer's; this adds only the orderings and namings
 /// above, and states this service's own requirements into the same counted envelope. EMPTY
 /// arguments are the refusal [`stated_refusal`] words, so the two cannot differ in anything
 /// but those clauses.
 pub(super) fn stated_refusal_over_collections(
+    operation: &str,
     violations: &[Violation],
     grouped: &HashMap<String, String>,
     input_schemas: &[&'static Schema],
@@ -379,15 +415,20 @@ pub(super) fn stated_refusal_over_collections(
         let Some(own) = own_requirement_clause(violation) else {
             continue;
         };
-        // RULE 3: a requirement this service enforces OPENS that member's clauses, whatever it
-        // is about: the requirement says what the value IS, and the bounds the model declares
-        // measure it, so the modelled clauses follow it.
-        let at = stated
+        // RULE 3: a requirement this service enforces sits among that member's modelled
+        // clauses, on the side the OPERATION decides — behind them all where the operation
+        // mints the resource the value names, and opening them where it addresses one — never
+        // on a side chosen by what the requirement is about.
+        let positions = stated
             .iter()
             .zip(per_violation.iter())
             .filter(|(stated, _)| stated.path == violation.path)
-            .filter_map(|(_, clause)| clauses.iter().position(|stated| stated == clause))
-            .min();
+            .filter_map(|(_, clause)| clauses.iter().position(|stated| stated == clause));
+        let at = if states_its_own_requirement_last(operation) {
+            positions.max().map(|last| last + 1)
+        } else {
+            positions.min()
+        };
         let Some(at) = at else {
             continue;
         };
@@ -506,17 +547,32 @@ mod tests {
         );
     }
 
-    /// RULE 3: a requirement this service enforces itself rides the same counted envelope, and
-    /// OPENS that member's clauses whatever kind of requirement it is — the requirement says
-    /// what the value IS, and the bounds the model declares measure it, so they follow it.
+    /// The refusal `violations` earn at the operation `operation`, with no collection clause
+    /// handed in.
+    fn refusal_at(operation: &str, violations: &[Violation]) -> Refused {
+        stated_refusal_over_collections(
+            operation,
+            violations,
+            &HashMap::new(),
+            &[],
+            &HashMap::new(),
+        )
+        .expect("the violations are stated")
+    }
+
+    /// RULE 3: a requirement this service enforces itself rides the same counted envelope, on
+    /// the SIDE of that member's modelled clauses the OPERATION decides — behind them all where
+    /// the operation mints the resource the value names, opening them where it addresses one —
+    /// whatever kind of requirement it is.
     ///
-    /// The rows span every requirement this service enforces that a value can break BESIDE a
-    /// modelled bound: the leading separator and the format the path names, each of which a
-    /// value short of the modelled floor can break, and the longest identifier a group can
-    /// have, which only a value past the modelled ceiling can break. So the placement holds
-    /// over the requirement's kind rather than following from it.
+    /// The value rows span every requirement this service enforces that a value can break
+    /// BESIDE a modelled bound: the leading separator and the format the path names, each of
+    /// which a value short of the modelled floor can break, and the longest identifier a group
+    /// can have, which only a value past the modelled ceiling can break. The operation rows
+    /// span both sides of the rule and the refusal that names no operation. So the placement
+    /// holds over the requirement's kind rather than following from it.
     #[test]
-    fn a_requirement_this_service_enforces_opens_the_members_clauses() {
+    fn a_requirement_this_service_enforces_takes_the_side_the_operation_decides() {
         // 521 characters of path plus the match character: past the modelled ceiling of 520 and
         // past the length this service states for a pattern.
         let over_long = format!("/generic/{}*", "p".repeat(512));
@@ -546,22 +602,38 @@ mod tests {
                 "Pattern length must be less than 520 characters.".to_string(),
             ),
         ];
+        // (the operation, whether it states this service's own requirement behind the modelled
+        // clauses) — the one that mints a package group, two that address an existing one, and
+        // a refusal that names no operation at all.
+        let operations: &[(&str, bool)] = &[
+            ("CreatePackageGroup", true),
+            ("UpdatePackageGroup", false),
+            ("DescribePackageGroup", false),
+            ("", false),
+        ];
 
         for (case, value, kind, modelled, own) in rows {
-            let refused = stated_refusal(&[violation(PACKAGE_GROUP_MEMBER, kind, &value)])
-                .expect("one violation is stated");
             let modelled_clause = format!(
                 "Value '{value}' at 'packageGroup' failed to satisfy constraint: {modelled}"
             );
             let own_clause =
                 format!("Value '{value}' at 'packageGroup' failed to satisfy constraint: {own}");
-            let expected =
-                format!("2 validation errors detected: {own_clause}; {modelled_clause}");
-            assert_eq!(
-                refused.message, expected,
-                "case {case:?}: expected {expected:?}, got {:?}",
-                refused.message
-            );
+            for (operation, own_last) in operations {
+                let refused = refusal_at(
+                    operation,
+                    &[violation(PACKAGE_GROUP_MEMBER, kind.clone(), &value)],
+                );
+                let expected = if *own_last {
+                    format!("2 validation errors detected: {modelled_clause}; {own_clause}")
+                } else {
+                    format!("2 validation errors detected: {own_clause}; {modelled_clause}")
+                };
+                assert_eq!(
+                    refused.message, expected,
+                    "case {case:?} at {operation:?}: expected {expected:?}, got {:?}",
+                    refused.message
+                );
+            }
         }
 
         // A value that satisfies every requirement of this service's own leaves the modelled
@@ -688,6 +760,7 @@ mod tests {
             violation(PACKAGE_GROUP_MEMBER, ViolationKind::MinLength(2), "/"),
         ];
         let refused = stated_refusal_over_collections(
+            "UpdatePackageGroup",
             &violations,
             &grouped,
             &[],
@@ -714,6 +787,7 @@ mod tests {
             .chain(grouped.clone())
             .collect();
         let twice = stated_refusal_over_collections(
+            "UpdatePackageGroup",
             &[
                 violation("versionRevisions.2.1.0", ViolationKind::MaxLength(50), "r"),
                 violation("versionRevisions.3.1.4", ViolationKind::MaxLength(50), "r"),

@@ -28,9 +28,12 @@
 //! 4. COMPLETENESS. One envelope states every requirement the request broke: the ones this
 //!    service enforces itself (a package group's identifier is a path from the domain root
 //!    naming a package format, and is no longer than the longest identifier a group can have)
-//!    beside the ones the model declares, with the modelled clauses opening that member's
-//!    clauses in rule 1's order and the requirement the service judges the value against
-//!    itself closing them.
+//!    beside the ones the model declares. Which SIDE of that member's modelled clauses — which
+//!    stay in rule 1's order among themselves — the service's own requirement takes is decided
+//!    by what the operation does with the value: the operation that MINTS the group an
+//!    identifier names states the modelled clauses first and its own requirement after them,
+//!    while every operation that ADDRESSES a group the domain already holds states its own
+//!    requirement first.
 //! 5. VALUE SET. A clause refusing a value outside an enumerated type lists that type's
 //!    admissible values in the order this service's own value table is walked, which is
 //!    neither the model's declaration order nor a sorted one.
@@ -590,8 +593,9 @@ async fn the_package_name_input_is_named_as_the_service_publishes_it() {
 
 /// RULE 4: one envelope states every requirement the request broke — the ones this service
 /// enforces on a `packageGroup` beside the bounds the model declares — with the requirement this
-/// service enforces OPENING that member's clauses and the modelled bound following it, whatever
-/// that requirement is about.
+/// service enforces taking the SIDE of that member's modelled clauses the operation decides:
+/// behind them where the operation MINTS the group the identifier names, opening them where it
+/// ADDRESSES a group the domain already holds, whatever that requirement is about.
 ///
 /// Rows differ along the operation and its method (PUT, POST, GET), where the member travels
 /// (a body member and a query parameter) and which requirement the value breaks: the leading
@@ -608,6 +612,12 @@ async fn a_service_requirement_is_stated_beside_the_modelled_ones() {
         clause("/", "packageGroup", NAMES_NO_FORMAT),
         clause("/", "packageGroup", &at_least(2)),
     ]);
+    // The same two requirements at the operation that creates the group, where the modelled
+    // clause opens and this service's own follows it.
+    let minted_root_only = envelope(&[
+        clause("/", "packageGroup", &at_least(2)),
+        clause("/", "packageGroup", NAMES_NO_FORMAT),
+    ]);
     // `x` is no path at all, and is also one character short.
     let not_a_path = envelope(&[
         clause("x", "packageGroup", NOT_A_PATH),
@@ -615,12 +625,15 @@ async fn a_service_requirement_is_stated_beside_the_modelled_ones() {
     ]);
     // A path that names a format and says how it matches, one character past the longest
     // identifier a group can have: it breaks the modelled ceiling AND the requirement this
-    // service states about a pattern's length, and this service's own requirement opens the
-    // clauses.
+    // service states about a pattern's length.
     let over_long_group = format!("/generic/{}*", "p".repeat(PACKAGE_GROUP_MAX - 9));
     let past_the_ceiling = envelope(&[
         clause(&over_long_group, "packageGroup", PATTERN_TOO_LONG),
         clause(&over_long_group, "packageGroup", &at_most(PACKAGE_GROUP_MAX)),
+    ]);
+    let minted_past_the_ceiling = envelope(&[
+        clause(&over_long_group, "packageGroup", &at_most(PACKAGE_GROUP_MAX)),
+        clause(&over_long_group, "packageGroup", PATTERN_TOO_LONG),
     ]);
 
     let cases = vec![
@@ -636,7 +649,7 @@ async fn a_service_requirement_is_stated_beside_the_modelled_ones() {
             method: "POST",
             uri: "/v1/package-group?domain=ok-domain".to_string(),
             body: Some(json!({ "packageGroup": "/" })),
-            message: root_only.clone(),
+            message: minted_root_only,
         },
         Case {
             label: "DescribePackageGroup, the root separator alone".to_string(),
@@ -664,7 +677,7 @@ async fn a_service_requirement_is_stated_beside_the_modelled_ones() {
             method: "POST",
             uri: "/v1/package-group?domain=ok-domain".to_string(),
             body: Some(json!({ "packageGroup": over_long_group })),
-            message: past_the_ceiling.clone(),
+            message: minted_past_the_ceiling,
         },
         Case {
             label: "DescribePackageGroup, a pattern past the longest a group can have"
