@@ -632,6 +632,49 @@ impl BlueprintRecord {
         }
     }
 
+    /// One immutable version of this blueprint as the modelled `BlueprintSummary`.
+    ///
+    /// The row describes the blueprint AT that cut, which is what a read pinning the same
+    /// version reports (`GetBlueprint`): the blueprint's own `CreationTime`, the number of the
+    /// cut, and the instant the cut was taken as `LastModifiedTime` — a version is immutable,
+    /// so nothing moves it afterwards.
+    #[must_use]
+    fn version_summary(&self, version: &BlueprintVersionRecord) -> BlueprintSummary {
+        BlueprintSummary {
+            blueprint_arn: self.blueprint_arn.clone(),
+            blueprint_name: Some(self.blueprint_name.clone()),
+            blueprint_version: Some(version.wire_version()),
+            resource_owner: Some(self.resource_owner().to_string()),
+            creation_time: super::reported_instants::reported_instant(self.created_at),
+            last_modified_time: Some(super::reported_instants::reported_instant(
+                version.created_at,
+            )),
+        }
+    }
+
+    /// Every `BlueprintSummary` this blueprint contributes to a listing that names its own
+    /// `BlueprintArn` — the immutable versions cut from it, oldest first.
+    ///
+    /// This service enumerates a blueprint's versions through no other operation (it declares
+    /// `ListAdapterVersions` for adapters and nothing of the kind for blueprints), and
+    /// `BlueprintSummary$BlueprintVersion` is what carries the number, so a listing narrowed
+    /// to one blueprint reports that blueprint's versions. A blueprint no version has been cut
+    /// from therefore contributes no row.
+    ///
+    /// A published blueprint is the exception, because nothing in any account can cut a
+    /// version from one: Amazon Textract publishes it as it stands, so the catalogue entry is
+    /// itself the one immutable form that ARN offers and is reported as that single row.
+    #[must_use]
+    pub fn listed_versions(&self) -> Vec<BlueprintSummary> {
+        if self.resource_owner() == RESOURCE_OWNER_SERVICE {
+            return vec![self.summary()];
+        }
+        self.versions
+            .values()
+            .map(|version| self.version_summary(version))
+            .collect()
+    }
+
     /// The schema a document insights job extracts with when it pins `version` of this
     /// blueprint.
     ///
@@ -1341,11 +1384,18 @@ impl ComAmazonawsTextractTextractState {
     /// which orders the published catalogue by name, every entry of it having been published
     /// at one instant.
     ///
-    /// A blueprint is listed for as long as the store holds it: a record enters the listing
-    /// when the create stores it and leaves it when the delete removes it, whether or not any
-    /// immutable version has been cut from it. `BlueprintSummary$BlueprintVersion` is an
-    /// OPTIONAL member, so an unversioned blueprint is reported with that member absent
-    /// rather than suppressed, and the listing never contradicts a read of the same ARN.
+    /// WHAT each admitted blueprint contributes depends on whether the request named one
+    /// blueprint's ARN:
+    ///
+    /// * a listing that names no `BlueprintArn` enumerates BLUEPRINTS, so each admitted
+    ///   record is reported once ([`BlueprintRecord::summary`]) from the moment the create
+    ///   stores it until the delete removes it, whether or not a version has been cut from it
+    ///   — `BlueprintSummary$BlueprintVersion` is optional, so an unversioned blueprint is
+    ///   reported with that member absent rather than suppressed;
+    /// * a listing narrowed to one `BlueprintArn` enumerates that blueprint's immutable
+    ///   VERSIONS ([`BlueprintRecord::listed_versions`]), which no other operation of this
+    ///   service reports, so a blueprint no version has been cut from contributes no row and
+    ///   the listing is an empty page.
     #[must_use]
     pub fn listed_blueprints(
         &self,
@@ -1387,10 +1437,16 @@ impl ComAmazonawsTextractTextractState {
                 .cmp(&right.created_at)
                 .then_with(|| left.blueprint_id.cmp(&right.blueprint_id))
         });
-        selected
-            .iter()
-            .map(|blueprint| blueprint.summary())
-            .collect()
+        match blueprint_arn {
+            Some(_) => selected
+                .iter()
+                .flat_map(|blueprint| blueprint.listed_versions())
+                .collect(),
+            None => selected
+                .iter()
+                .map(|blueprint| blueprint.summary())
+                .collect(),
+        }
     }
 }
 
