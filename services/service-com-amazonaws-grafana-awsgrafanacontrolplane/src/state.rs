@@ -17,10 +17,10 @@ use regex::Regex;
 
 use crate::ops::types::{
     AuthenticationDescription, AuthenticationSummary, AwsSsoAuthentication, ConflictException,
-    NetworkAccessConfiguration, ResourceNotFoundException, SamlAuthentication, SamlConfiguration,
-    ServiceAccountSummary, ServiceAccountTokenSummary, ServiceQuotaExceededException,
-    ValidationException, ValidationExceptionField, VpcConfiguration, WorkspaceDescription,
-    WorkspaceSummary,
+    InternalServerException, NetworkAccessConfiguration, ResourceNotFoundException,
+    SamlAuthentication, SamlConfiguration, ServiceAccountSummary, ServiceAccountTokenSummary,
+    ServiceQuotaExceededException, ValidationException, ValidationExceptionField, VpcConfiguration,
+    WorkspaceDescription, WorkspaceSummary,
 };
 
 /// WHERE a workspace's Grafana console and HTTP API are announced — the address every
@@ -51,6 +51,11 @@ pub use pagination::cut_page;
 /// sentence this service states for such a value, wherever it is decided.
 pub mod pattern_refusal;
 pub use pattern_refusal::{pattern_sentence, value_outside_pattern};
+
+/// WHY a request this service could not serve from its own state failed — one sentence per
+/// cause, so the fault an answer describes is the fault that occurred.
+pub mod server_fault;
+pub use server_fault::ServerFault;
 
 /// The Grafana versions this emulator supports, OLDEST FIRST.
 ///
@@ -1747,21 +1752,26 @@ pub fn api_key_name_taken(workspace_id: &str, key_name: &str) -> ConflictExcepti
 /// caller gets the secret, the emulator keeps no credential it would accept, and
 /// nothing accumulates per call.
 ///
-/// `None` when the store minted no session-token secret, which leaves the
-/// operation to refuse rather than report a token it made up.
+/// A credential store that minted no session-token secret leaves the operation to
+/// refuse rather than report a token it made up, so the fault is reported as the
+/// cause it is ([`ServerFault::KeyNotMinted`]) rather than as any other: the
+/// sentence is built HERE, by the one function that can fail this way, so no
+/// caller can word the cause it did not hit.
 ///
 /// The operation that hands the token out persists only its
 /// [`bearer_token_digest`], never the token: that is what lets the workspace's own
 /// Grafana HTTP API recognise the token a client presents without any record
 /// holding the secret.
-pub fn mint_grafana_bearer_token(store: &::emulator_server::CredentialStore) -> Option<String> {
+pub fn mint_grafana_bearer_token(
+    store: &::emulator_server::CredentialStore,
+) -> Result<String, InternalServerException> {
     let minted = store.create(&::emulator_server::aws_credentials::AWS_SESSION);
     let token = minted
         .secret(::emulator_server::aws_credentials::SESSION_TOKEN)
         .map(str::to_string);
     // The token is not a credential of this emulator; see above.
     let _ = store.delete(&minted.id);
-    token
+    token.ok_or_else(|| ServerFault::KeyNotMinted.payload())
 }
 
 /// The workspace id the resource ARN `arn` names, or `None` when `arn` does not
