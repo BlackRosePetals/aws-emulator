@@ -383,7 +383,13 @@ aws-sdk-eventbridge = { version = "1", default-features = false }
 #   release whose vendored QuickJS snapshot carries the memory-safety fixes
 #   RUSTSEC-2026-0709 reports against every earlier one, so no advisory stands against
 #   this line.
-rquickjs = { version = "0.15", features = ["loader"] }
+#   The `rust-alloc` feature makes every allocation the engine makes for a run go through
+#   THIS PROCESS's own allocator rather than the C library's, which is what makes the memory
+#   one run holds measurable: the host reads what the process has handed out and not taken
+#   back (`::python_guest_substrate::process_held_bytes`), so an engine allocating outside
+#   that allocator would leave a run that holds hundreds of megabytes reading as holding
+#   none.
+rquickjs = { version = "0.15", features = ["loader", "rust-alloc"] }
 # The WebAssembly interpreter a `nodejs*` handler's `WebAssembly` global stands on
 # (`crate::state::execution::node::wasm`): the managed runtimes are stock Node.js, where a
 # module a handler compiles RUNS, so the bytes are executed by this engine rather than
