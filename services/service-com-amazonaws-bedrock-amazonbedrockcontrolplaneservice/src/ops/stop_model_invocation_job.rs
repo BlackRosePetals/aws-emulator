@@ -4,8 +4,8 @@
 //!
 //! ## What this handler does
 //!
-//! Winds down the batch inference job the `jobIdentifier` names — either spelling it
-//! carries, the job ARN or the minted job id alone: the stored job moves to `Stopping` and
+//! Winds down the batch inference job the `jobIdentifier` names — the job ARN, the one
+//! spelling this operation reads it as: the stored job moves to `Stopping` and
 //! the clock owes it its move to the terminal `Stopped`
 //! ([`crate::state::MODEL_INVOCATION_JOB_STOPPED_AFTER`]), so it is owed neither its start
 //! nor its completion any more. A job that has already FINISHED
@@ -17,10 +17,11 @@
 //! no stored job answers to is refused ([`unknown_job`]).
 //! `GetModelInvocationJob` and `ListModelInvocationJobs` read the status back.
 //!
-//! The two spellings are not refused alike when neither names a stored job: the ARN names a
-//! job that is not there (404 `ResourceNotFoundException`), while the bare id has to be
-//! resolved to an ARN first and one that resolves to none is a value this service cannot
-//! read as the job's ARN at all (400 `ValidationException`, [`crate::state::JOB_ARN_INVALID`]).
+//! The member documents the job's ARN as what it carries, so the bare minted id the
+//! `@pattern` admits beside it is not a value this operation resolves: it is refused as
+//! input this service cannot read as the job's ARN (400 `ValidationException`,
+//! [`crate::state::JOB_ARN_INVALID`]), while an ARN that names no stored job reports the job
+//! as missing (404 `ResourceNotFoundException`).
 //!
 //! ## Shape of an operation
 //!
@@ -176,6 +177,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let region = crate::state::request_region(ctx.parts());
         let now = ::std::time::SystemTime::now();
         let mut store = state.lock();
+
+        // The member carries the job's ARN — "The Amazon Resource Name (ARN) of the batch
+        // inference job to stop"
+        // (`smithy_query(query="doc",shape="StopModelInvocationJobRequest",member="jobIdentifier")`)
+        // — so the bare minted id the `@pattern` admits beside it is not a value this
+        // operation can read as the job's ARN, whether or not a job of this account answers
+        // to it: it is refused as input ([`crate::state::JOB_ARN_INVALID`]) rather than
+        // resolved, which is the same refusal a bare id naming no job earns ([`unknown_job`]).
+        if !crate::state::names_arn_of(
+            &input.job_identifier,
+            crate::state::MODEL_INVOCATION_JOB_RESOURCE_TYPE,
+        ) {
+            return Err(
+                StopModelInvocationJobErrorModeled::ValidationException(ValidationException {
+                    message: Some(crate::state::JOB_ARN_INVALID.to_string()),
+                })
+                .into(),
+            );
+        }
 
         let Some(job) = store.model_invocation_job(&input.job_identifier, &region, now) else {
             return Err(unknown_job(&input.job_identifier));

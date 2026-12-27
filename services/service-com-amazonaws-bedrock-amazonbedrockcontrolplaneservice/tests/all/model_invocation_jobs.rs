@@ -862,15 +862,23 @@ async fn the_model_is_resolved_against_the_published_catalog() {
     // about whether the model resolved.
     for (index, model) in CATALOG.iter().enumerate() {
         let emu = emulator();
-        for (spelling, model_id) in [
+        for (spelling_index, (spelling, model_id)) in [
             ("the bare model id", model.model_id.to_string()),
             (
                 "the model's ARN",
                 foundation_model_arn(REGION, model.model_id),
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let case = format!("{} as {spelling}", model.model_id);
-            let body = create_body(&format!("batch-catalog-{index}-{spelling:.3}"), &model_id);
+            // The name is unique per row: a `jobName` another stored job holds is a conflict,
+            // and what this case is about is whether the MODEL resolved.
+            let body = create_body(
+                &format!("batch-catalog-{index}-{spelling_index}"),
+                &model_id,
+            );
             let reply = create(&emu, body).await;
             assert_eq!(
                 reply.status, 200,
@@ -1481,11 +1489,9 @@ async fn a_replayed_client_request_token_submits_nothing() {
     first["clientRequestToken"] = json!("replayedToken1");
     let arn = submit(&emu, "the first submission", first.clone()).await;
 
-    // The replay carries ANOTHER name and another model, and still answers with the job the
-    // first call minted — and stores nothing of its own.
-    let mut replay = create_body("batch-token-replayed", catalog_model(1));
-    replay["clientRequestToken"] = json!("replayedToken1");
-    let replayed = submit(&emu, "the replay", replay).await;
+    // The replay carrying the request the token was bound to answers with the job the first
+    // call submitted — and stores nothing of its own.
+    let replayed = submit(&emu, "the replay", first.clone()).await;
     assert_eq!(
         replayed, arn,
         "a replayed clientRequestToken must answer with the job the first call minted"
@@ -1502,6 +1508,30 @@ async fn a_replayed_client_request_token_submits_nothing() {
         "the stored job is the one the FIRST call submitted"
     );
 
+    // The same token under ANOTHER jobName submits a second, distinct job: the token answers
+    // for the job of the name it was used with, so a client that reuses it across logically
+    // different submissions loses neither.
+    let mut other_name = create_body("batch-token-replayed", catalog_model(1));
+    other_name["clientRequestToken"] = json!("replayedToken1");
+    let second_job = submit(&emu, "the same token under another name", other_name).await;
+    assert_ne!(
+        second_job, arn,
+        "a token reused under another jobName must submit a second job"
+    );
+
+    // Under the SAME name, a token already bound to the first request is refused rather than
+    // answered with it: the submission asks for work that token has not been used for.
+    let mut other_body = create_body("batch-token-first", catalog_model(1));
+    other_body["clientRequestToken"] = json!("replayedToken1");
+    let refused = create(&emu, other_body).await;
+    assert_eq!(
+        (refused.status, refused.error.as_deref()),
+        (400, Some("ConflictException")),
+        "a token bound to another request under the same name must be refused, got {} {:?}",
+        refused.status,
+        refused.body
+    );
+
     // A fresh token submits another job.
     let mut fresh = create_body("batch-token-fresh", catalog_model(0));
     fresh["clientRequestToken"] = json!("freshToken2");
@@ -1512,8 +1542,8 @@ async fn a_replayed_client_request_token_submits_nothing() {
     );
     assert_eq!(
         listed_arns("after the fresh token", &list(&emu, "").await).len(),
-        2,
-        "the account now holds both jobs"
+        3,
+        "the account now holds the three jobs its three distinct submissions stored"
     );
 }
 
@@ -1852,53 +1882,41 @@ fn carries_no_members(body: &Value) -> bool {
 }
 
 /// One row of the stop table: the unfinished status the job is polled to before the stop is
-/// asked for, and which `ModelInvocationJobIdentifier` spelling it is addressed by.
+/// asked for.
 struct StopRow {
     case: &'static str,
     /// The status the job holds when the stop arrives: the job is POLLED to it, because a
     /// job dwells in each stage for its own span on the submission's clock.
     status_at_stop: &'static str,
-    /// Whether the stop addresses the job by its ARN or by the bare minted id.
-    by_arn: bool,
 }
 
 /// The rows differ along what the rule generalises over: WHICH unfinished status the job
 /// holds when the stop arrives — this emulator's lifecycle reaches every one of the four
 /// statuses a job that has not finished carries
 /// (`state::MODEL_INVOCATION_JOB_STOPPABLE_STATUSES`, read off the `status` doc of
-/// `smithy_query(query="doc",shape="ModelInvocationJobSummary",member="status")`) — and
-/// which of the two spellings a `ModelInvocationJobIdentifier` admits addresses the job.
+/// `smithy_query(query="doc",shape="ModelInvocationJobSummary",member="status")`).
+///
+/// Every row addresses the job by its ARN, the one spelling this operation reads its
+/// `jobIdentifier` as — "The Amazon Resource Name (ARN) of the batch inference job to stop"
+/// — the bare minted id the `@pattern` admits beside it being refused as input
+/// (`tests/all/model_invocation_job_stop_identifier.rs`).
 fn stop_rows() -> Vec<StopRow> {
     vec![
         StopRow {
-            case: "stopped while queued, by its ARN",
+            case: "stopped while queued",
             status_at_stop: SUBMITTED,
-            by_arn: true,
         },
         StopRow {
-            case: "stopped while queued, by its minted id",
-            status_at_stop: SUBMITTED,
-            by_arn: false,
-        },
-        StopRow {
-            case: "stopped while being validated, by its ARN",
+            case: "stopped while being validated",
             status_at_stop: VALIDATING,
-            by_arn: true,
         },
         StopRow {
-            case: "stopped while queued for its turn, by its minted id",
+            case: "stopped while queued for its turn",
             status_at_stop: SCHEDULED,
-            by_arn: false,
         },
         StopRow {
-            case: "stopped once it had begun, by its ARN",
+            case: "stopped once it had begun",
             status_at_stop: IN_PROGRESS,
-            by_arn: true,
-        },
-        StopRow {
-            case: "stopped once it had begun, by its minted id",
-            status_at_stop: IN_PROGRESS,
-            by_arn: false,
         },
     ]
 }
@@ -1925,11 +1943,7 @@ async fn a_stop_winds_down_a_job_that_has_not_finished() {
         );
         let submitted = instant(case, &before.body, "submitTime");
 
-        let identifier = if row.by_arn {
-            arn.clone()
-        } else {
-            job_id_of(&arn).to_string()
-        };
+        let identifier = arn.clone();
         let asked_at = wall_clock_seconds();
         let stopped = stop(&emu, &identifier).await;
         assert_eq!(
@@ -2061,9 +2075,9 @@ async fn a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing() {
     // A job a stop has already taken over has not finished — it is on its way to the very
     // status this call would put it in — so the further stop is the one already being carried
     // out rather than a stop of something that is over, over both identifier spellings.
-    for (index, (case, by_arn)) in [
-        ("a job winding down, stopped again by its ARN", true),
-        ("a job winding down, stopped again by its minted id", false),
+    for (index, case) in [
+        "a job winding down, stopped again by its ARN",
+        "a job winding down, stopped again once more by its ARN",
     ]
     .into_iter()
     .enumerate()
@@ -2088,11 +2102,7 @@ async fn a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing() {
             before.body.get("status")
         );
 
-        let identifier = if by_arn {
-            arn.clone()
-        } else {
-            job_id_of(&arn).to_string()
-        };
+        let identifier = arn.clone();
         let further = stop(&emu, &identifier).await;
         assert_eq!(
             further.status, 200,
@@ -2135,51 +2145,40 @@ async fn a_stop_of_a_job_that_has_finished_is_refused() {
 
     // The rows span EVERY terminal `ModelInvocationJobStatus` (`TERMINAL`, checked below) —
     // whether the job got there by running to the end of its input, by a stop of its own or
-    // by the ways this emulator's lifecycle does not mint — and both spellings
-    // `ModelInvocationJobIdentifier` admits, because the state the refusal reports is read
-    // off the stored job rather than off what the request spelled.
-    // (case, the terminal status, how the job reached it, whether the stop addresses it by ARN)
+    // by the ways this emulator's lifecycle does not mint. Every row addresses the job by its
+    // ARN, the one spelling this operation reads its `jobIdentifier` as, because the state the
+    // refusal reports is read off the stored job rather than off what the request spelled.
+    // (case, the terminal status, how the job reached it)
     let rows = [
         (
-            "a job that ran to the end of its own input, by its ARN",
+            "a job that ran to the end of its own input",
             COMPLETED,
             Finish::Ran,
-            true,
-        ),
-        (
-            "a job that ran to the end of its own input, by its minted id",
-            COMPLETED,
-            Finish::Ran,
-            false,
         ),
         (
             "a job a stop has already carried to its end",
             STOPPED,
             Finish::WasStopped,
-            true,
         ),
         (
             "a job not all of whose records could be processed",
             PARTIALLY_COMPLETED,
             Finish::Written,
-            false,
         ),
         (
             "a job that could not be run at all",
             FAILED,
             Finish::Written,
-            true,
         ),
         (
             "a job that timed out before it began",
             EXPIRED,
             Finish::Written,
-            false,
         ),
     ];
 
     let mut covered: Vec<&str> = Vec::new();
-    for (index, (case, status, finish, by_arn)) in rows.into_iter().enumerate() {
+    for (index, (case, status, finish)) in rows.into_iter().enumerate() {
         covered.push(status);
         let body = create_body(
             &format!("batch-finished-{index}"),
@@ -2210,11 +2209,7 @@ async fn a_stop_of_a_job_that_has_finished_is_refused() {
             before.body.get("status")
         );
 
-        let identifier = if by_arn {
-            arn.clone()
-        } else {
-            job_id_of(&arn).to_string()
-        };
+        let identifier = arn.clone();
         let refused = stop(&emu, &identifier).await;
         assert_eq!(
             (refused.status, refused.error.as_deref()),

@@ -227,6 +227,26 @@ pub const PROMPT_ROUTER_TYPE_CUSTOM: &str = "custom";
 /// `bedrock.create-prompt-router-invalid-routing-criteria-rejected`).
 pub const RESPONSE_QUALITY_DIFFERENCE_STEP: f64 = 5.0;
 
+/// What a job create of this service answers as its `ConflictException` message for a
+/// `jobName` another job of the account and Region already holds.
+///
+/// RECORDED behaviour, resolved PER API for the reason
+/// [`token_bound_to_another_request_message`] is: the advanced prompt optimization job states
+/// the name it refused (`Job with name '`, `' already exists`, the one variable part being the
+/// name THE REQUEST asked for), while the batch inference job states that the name is in use
+/// and carries no part of the request at all.
+#[must_use]
+pub fn job_name_already_exists_message(operation: &str, job_name: &str) -> String {
+    match operation {
+        "CreateModelInvocationJob" => MODEL_INVOCATION_JOB_NAME_IN_USE.to_string(),
+        _ => format!("Job with name '{job_name}' already exists"),
+    }
+}
+
+/// What `CreateModelInvocationJob` answers for a `jobName` another stored job holds: wholly
+/// FIXED text, naming neither the name it refused nor the job holding it.
+pub const MODEL_INVOCATION_JOB_NAME_IN_USE: &str = "The provided job name is currently in use.";
+
 /// The most prompt routers this account may hold at once, past which a create is
 /// refused with `ServiceQuotaExceededException`.
 ///

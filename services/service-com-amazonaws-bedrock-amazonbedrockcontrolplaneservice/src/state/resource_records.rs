@@ -567,6 +567,24 @@ pub struct AdvancedPromptOptimizationJobRecord {
     pub last_modified_at: SystemTime,
 }
 
+/// What `StopAdvancedPromptOptimizationJob` answers as its `ValidationException` message for
+/// a stop of a job that is not in progress: the status transition the stop failed, naming the
+/// job and the status the store holds it in.
+///
+/// `Job ` and ` cannot be stopped because it is in ` and ` status` are the fixed text; `arn`
+/// is the job's own `AdvancedPromptOptimizationJobArn`
+/// ([`AdvancedPromptOptimizationJobRecord::arn`]) — the spelling a caller that addressed the
+/// job by its bare id never submitted — and `status` is the
+/// `AdvancedPromptOptimizationJobStatus` read off the stored job
+/// ([`AdvancedPromptOptimizationJobRecord::status`]), so the sentence reports the state the
+/// refusal was decided on rather than any one run's. Worded about the TRANSITION, like the
+/// batch inference job's own ([`model_invocation_job_not_stoppable`]), so a client matching
+/// the refusal reads which state refused it.
+#[must_use]
+pub fn advanced_prompt_optimization_job_not_stoppable(arn: &str, status: &str) -> String {
+    format!("Job {arn} cannot be stopped because it is in {status} status")
+}
+
 impl AdvancedPromptOptimizationJobRecord {
     /// Whether this job is one a stop may be asked for: it is still in progress.
     ///

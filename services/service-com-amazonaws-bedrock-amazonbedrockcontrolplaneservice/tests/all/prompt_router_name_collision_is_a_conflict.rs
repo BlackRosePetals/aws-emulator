@@ -226,8 +226,8 @@ async fn a_name_another_router_holds_is_the_conflict_with_that_router() {
             refused.status, refused.body
         );
         // Whatever else the second create carries, it collides with the router that already
-        // holds the name: the refusal of the submitted name, in the sentence stating that a
-        // prompt router of that name already exists.
+        // holds the name: the resource-state conflict with that router, in the sentence
+        // naming the name asked for and the id of the router holding it.
         let held_id = router_id(&arn).to_string();
         let expected = already_exists(&row.name, &held_id);
         assert_eq!(

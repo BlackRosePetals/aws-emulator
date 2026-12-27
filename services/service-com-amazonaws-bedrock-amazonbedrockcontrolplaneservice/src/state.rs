@@ -410,6 +410,12 @@ pub use policy_check::*;
 mod build_workflow_requests;
 pub use build_workflow_requests::*;
 
+/// What a CREATE's `@idempotencyToken` is bound to: the request it was first used with, so a
+/// replay carrying another one is told its token is already bound rather than answered with
+/// the resource the first request minted.
+mod create_request_bindings;
+pub use create_request_bindings::*;
+
 /// The stored record of each model, endpoint and job resource, with the lifecycle its own
 /// clock owes it.
 mod resource_records;

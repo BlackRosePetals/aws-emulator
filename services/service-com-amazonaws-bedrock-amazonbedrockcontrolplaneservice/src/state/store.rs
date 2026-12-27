@@ -11,6 +11,10 @@ use super::*;
 /// Every map here is bounded, and each bound holds by construction rather than by
 /// convention:
 ///
+/// * `create_request_bindings` holds what each admitted create's `@idempotencyToken` is
+///   bound to, and is capped at [`MAX_CREATE_REQUEST_BINDINGS`] entries by evicting its
+///   oldest binding ([`CreateRequestBindings::bind`]) — the one index here keyed by a token
+///   rather than by a resource, which is why it carries its own cap.
 /// * `guardrails` and `guardrail_names` hold one entry per live guardrail, capped at
 ///   [`MAX_GUARDRAILS_PER_ACCOUNT`] by the quota `CreateGuardrail` enforces.
 /// * each guardrail's `versions` holds one entry per live version, capped at
@@ -174,6 +178,17 @@ use super::*;
 /// tokens — can grow it past them.
 #[derive(Debug, Default)]
 pub struct ComAmazonawsBedrockAmazonbedrockcontrolplaneserviceState {
+    /// What every CREATE's `@idempotencyToken` is BOUND to: the request it was first used
+    /// with, keyed by `(operation, scope, token)`
+    /// ([`CreateRequestBindings`], `crate::state::create_request_bindings`).
+    ///
+    /// ONE index for every create of this service rather than one per family, because the
+    /// rule is one: a token answers for the request it was first bound to, so a later create
+    /// carrying it with other content is told its token is already bound. It is bounded by
+    /// its own cap ([`MAX_CREATE_REQUEST_BINDINGS`]), since it is keyed by a token rather
+    /// than by a resource; the per-family indexes below hold WHICH resource each token
+    /// minted.
+    pub create_request_bindings: CreateRequestBindings,
     /// Every stored guardrail, keyed by its `guardrailId`.
     pub guardrails: HashMap<String, Guardrail>,
     /// `name` -> `guardrailId`, so a duplicate name is a `ConflictException`.
