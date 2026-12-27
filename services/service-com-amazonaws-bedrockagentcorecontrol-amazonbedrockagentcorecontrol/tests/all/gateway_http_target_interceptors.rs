@@ -158,14 +158,21 @@ type Lambda =
 /// This service and Lambda over ONE shared engine, as the router mounts them, so the gateway's
 /// forward reaches this very Lambda.
 pub(crate) fn router() -> MultiServiceRouter {
+    router_with_engine().0
+}
+
+/// The same pair, with the engine they SHARE — for a suite that also has to read or seed a
+/// store of that engine (the IAM record of a gateway's role, say). The one construction of
+/// this pair, so no suite holds a second copy of it.
+pub(crate) fn router_with_engine() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
     // The suite exercises the services, not SigV4: each call carries a credential scope so the
     // router can name the service, without a computed signature.
     router.set_request_authentication(false);
     router.register_service(EmulatedService::new(Arc::clone(&engine)));
-    router.register_service(Lambda::new(engine));
-    router
+    router.register_service(Lambda::new(Arc::clone(&engine)));
+    (router, engine)
 }
 
 /// A SigV4 `Authorization` header whose credential scope names `signing_name`.
