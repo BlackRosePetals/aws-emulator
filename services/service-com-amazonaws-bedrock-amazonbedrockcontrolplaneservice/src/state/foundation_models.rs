@@ -546,36 +546,34 @@ const COHERE_EMBED_MULTILINGUAL_V3: FoundationModel = embedding_model(
 /// The published row of Meta's Llama 3.1 70B Instruct model, named so the catalog can publish
 /// it under the CONTEXT-QUALIFIED id of the same model too ([`under_qualified_id`]), which is
 /// the id reserved capacity over it is bought under.
-const LLAMA_3_1_70B: FoundationModel = deprecated(
-    text_model(
-        "meta.llama3-1-70b-instruct-v1:0",
-        "Llama 3.1 70B",
-        "Meta",
-        "Llama 3.1",
-        IN_TEXT,
-        NO_FEATURES,
-        "2024-07-23T00:00:00Z",
-    ),
-    PUBLISHED_LEGACY_WINDOW,
+///
+/// The generation is offered ON DEMAND under its own base id and is still in life, so the row
+/// is the plain available one ([`text_model`]): no deprecation is announced for it, and the
+/// catalog offers batch inference over this id in the Region it is offered in
+/// ([`BATCH_INFERENCE_FEATURE_IN_REGION`]) — a job a client submits by naming the model id
+/// itself, which is an offering of the id and not of a profile over it.
+const LLAMA_3_1_70B: FoundationModel = text_model(
+    "meta.llama3-1-70b-instruct-v1:0",
+    "Llama 3.1 70B",
+    "Meta",
+    "Llama 3.1",
+    IN_TEXT,
+    NO_FEATURES,
+    "2024-07-23T00:00:00Z",
 );
 
 /// The published row of Meta's Llama 3.1 8B Instruct model, named for the reason
-/// [`LLAMA_3_1_70B`] is. The model itself is reached through a cross-region inference profile
-/// ([`inference_profile_only`]), while reserved capacity over it is bought under its
-/// context-qualified id — two ids of one model, each published under its own offering. It is
-/// deprecated with the rest of its generation, so it takes no new customization job and
-/// publishes no customization under either id ([`deprecated`]).
-const LLAMA_3_1_8B: FoundationModel = deprecated(
-    inference_profile_only(text_model(
-        "meta.llama3-1-8b-instruct-v1:0",
-        "Llama 3.1 8B",
-        "Meta",
-        "Llama 3.1",
-        IN_TEXT,
-        NO_FEATURES,
-        "2024-07-23T00:00:00Z",
-    )),
-    PUBLISHED_LEGACY_WINDOW,
+/// [`LLAMA_3_1_70B`] is, and offered the same way: on demand under its own base id, with
+/// reserved capacity over it bought under its context-qualified id — two ids of one model,
+/// each published under its own offering.
+const LLAMA_3_1_8B: FoundationModel = text_model(
+    "meta.llama3-1-8b-instruct-v1:0",
+    "Llama 3.1 8B",
+    "Meta",
+    "Llama 3.1",
+    IN_TEXT,
+    NO_FEATURES,
+    "2024-07-23T00:00:00Z",
 );
 
 /// The published row of Meta's Llama 3.3 70B Instruct model, named for the reason

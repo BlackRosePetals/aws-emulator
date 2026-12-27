@@ -148,6 +148,24 @@ const STOPPED: &str = "Stopped";
 const TERMINAL: &[&str] =
     service_com_amazonaws_bedrock_amazonbedrockcontrolplaneservice::state::MODEL_INVOCATION_JOB_TERMINAL_STATUSES;
 
+/// The `ModelInvocationJobStatus` values a stop of its own puts a job in — winding down, and
+/// carried to its end — read off the crate, so the refusal table below can be checked against
+/// the terminal set LESS these rather than against a third list written out here.
+const STOP_ACCEPTED: &[&str] =
+    service_com_amazonaws_bedrock_amazonbedrockcontrolplaneservice::state::MODEL_INVOCATION_JOB_STOP_ACCEPTED_STATUSES;
+
+/// The terminal `ModelInvocationJobStatus` values a stop is REFUSED on: the ones a job
+/// reaches without a stop of its own. A job a stop itself carried to [`STOPPED`] is where a
+/// further stop asks for it to be, which is the no-op the table in
+/// `a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing` reads instead.
+fn refuses_a_stop() -> Vec<&'static str> {
+    TERMINAL
+        .iter()
+        .copied()
+        .filter(|status| !STOP_ACCEPTED.contains(status))
+        .collect()
+}
+
 /// The statuses a job holds before it has begun: the set a client polls THROUGH while it
 /// waits for a job to start.
 const PRE_START: &[&str] = &[SUBMITTED, VALIDATING, SCHEDULED];
@@ -2072,12 +2090,18 @@ async fn a_stop_winds_down_a_job_that_has_not_finished() {
 async fn a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing() {
     let emu = emulator();
 
-    // A job a stop has already taken over has not finished — it is on its way to the very
-    // status this call would put it in — so the further stop is the one already being carried
-    // out rather than a stop of something that is over, over both identifier spellings.
-    for (index, case) in [
-        "a job winding down, stopped again by its ARN",
-        "a job winding down, stopped again once more by its ARN",
+    // A job a stop has already been accepted for is in — or on its way to — the very status
+    // this call asks for, so each further stop is the one already carried out rather than a
+    // stop of something that finished another way. The rows span both statuses such a job
+    // holds: winding down, and carried to its end by the clock. Every row addresses the job by
+    // its ARN, the one spelling this operation reads its `jobIdentifier` as.
+    // (case, the status the further stops arrive in)
+    for (index, (case, status)) in [
+        ("a job winding down, stopped again by its ARN", STOPPING),
+        (
+            "a job the stop has carried to its end, stopped again by its ARN",
+            STOPPED,
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -2093,39 +2117,49 @@ async fn a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing() {
             "case {case}: the stop of an unfinished job must be accepted, got {} {:?}",
             accepted.status, accepted.body
         );
+        if status == STOPPED {
+            // Ageing the stored record brings the span the stop stands over, so the job is
+            // read in the status the clock owes it without sleeping through it.
+            age_job(&emu, &arn, STOPPED_AFTER + MARGIN);
+        }
 
         let before = get(&emu, &arn).await;
         assert_eq!(
             text(case, &before.body, "status"),
-            STOPPING,
-            "case {case}: the job must be winding down when the further stop arrives, got {:?}",
+            status,
+            "case {case}: the job must hold {status} when the further stop arrives, got {:?}",
             before.body.get("status")
         );
 
         let identifier = arn.clone();
-        let further = stop(&emu, &identifier).await;
-        assert_eq!(
-            further.status, 200,
-            "case {case}: a stop of a job already winding down is answered as the first stop \
-             was, got {} {:?}",
-            further.status, further.body
-        );
-        assert_eq!(
-            further.error, None,
-            "case {case}: a further stop of a job winding down is not a failure, got {:?} {:?}",
-            further.error, further.body
-        );
-        assert!(
-            carries_no_members(&further.body),
-            "case {case}: StopModelInvocationJobResponse is modelled with no members, got {:?}",
-            further.body
-        );
+        // A second and a third stop: repeating it is what makes the call idempotent.
+        for repetition in ["the second stop", "the third stop"] {
+            let further = stop(&emu, &identifier).await;
+            assert_eq!(
+                further.status, 200,
+                "case {case}: {repetition} of a job already in {status} is answered as the \
+                 first stop was, got {} {:?}",
+                further.status, further.body
+            );
+            assert_eq!(
+                further.error, None,
+                "case {case}: {repetition} of a job already in {status} is not a failure, got \
+                 {:?} {:?}",
+                further.error, further.body
+            );
+            assert!(
+                carries_no_members(&further.body),
+                "case {case}: StopModelInvocationJobResponse is modelled with no members, got \
+                 {:?}",
+                further.body
+            );
 
-        let after = get(&emu, &arn).await;
-        assert_eq!(
-            after.body, before.body,
-            "case {case}: a stop of a job already winding down must change nothing"
-        );
+            let after = get(&emu, &arn).await;
+            assert_eq!(
+                after.body, before.body,
+                "case {case}: {repetition} of a job already in {status} must change nothing"
+            );
+        }
     }
 }
 
@@ -2133,8 +2167,6 @@ async fn a_further_stop_of_a_job_a_stop_has_taken_over_changes_nothing() {
 enum Finish {
     /// Let the elapsed time since the submission carry the job to the end of its own run.
     Ran,
-    /// Ask for a stop and let the clock carry that stop to its end.
-    WasStopped,
     /// A terminal status this emulator's lifecycle does not mint, written onto the record.
     Written,
 }
@@ -2143,22 +2175,18 @@ enum Finish {
 async fn a_stop_of_a_job_that_has_finished_is_refused() {
     let emu = emulator();
 
-    // The rows span EVERY terminal `ModelInvocationJobStatus` (`TERMINAL`, checked below) —
-    // whether the job got there by running to the end of its input, by a stop of its own or
-    // by the ways this emulator's lifecycle does not mint. Every row addresses the job by its
-    // ARN, the one spelling this operation reads its `jobIdentifier` as, because the state the
-    // refusal reports is read off the stored job rather than off what the request spelled.
+    // The rows span every terminal `ModelInvocationJobStatus` a job reaches WITHOUT a stop of
+    // its own (`refuses_a_stop()`, checked below) — whether the job got there by running to the
+    // end of its input or by the ways this emulator's lifecycle does not mint. Every row
+    // addresses the job by its ARN, the one spelling this operation reads its `jobIdentifier`
+    // as, because the state the refusal reports is read off the stored job rather than off
+    // what the request spelled.
     // (case, the terminal status, how the job reached it)
     let rows = [
         (
             "a job that ran to the end of its own input",
             COMPLETED,
             Finish::Ran,
-        ),
-        (
-            "a job a stop has already carried to its end",
-            STOPPED,
-            Finish::WasStopped,
         ),
         (
             "a job not all of whose records could be processed",
@@ -2189,15 +2217,6 @@ async fn a_stop_of_a_job_that_has_finished_is_refused() {
             // Ageing the stored record brings the elapsed time a client would have waited
             // through, so the job is read in the status that time owes it without sleeping.
             Finish::Ran => age_job(&emu, &arn, lifespan() + MARGIN),
-            Finish::WasStopped => {
-                let accepted = stop(&emu, &arn).await;
-                assert_eq!(
-                    accepted.status, 200,
-                    "case {case}: the stop of an unfinished job must be accepted, got {} {:?}",
-                    accepted.status, accepted.body
-                );
-                age_job(&emu, &arn, STOPPED_AFTER + MARGIN);
-            }
             Finish::Written => finish_job(&emu, &arn, status),
         }
 
@@ -2240,13 +2259,26 @@ async fn a_stop_of_a_job_that_has_finished_is_refused() {
         );
     }
 
-    for status in TERMINAL {
+    let refused_on = refuses_a_stop();
+    for status in &refused_on {
+        assert!(
+            TERMINAL.contains(status),
+            "a stop is refused only on a status a job has FINISHED in, {status} is not among \
+             {TERMINAL:?}"
+        );
         assert!(
             covered.contains(status),
-            "the table must stop a job in every terminal status, {status} is missing from \
-             {covered:?}"
+            "the table must stop a job in every terminal status a stop is refused on, {status} \
+             is missing from {covered:?}"
         );
     }
+    // And the terminal status a stop of its own puts a job in is the one it is not refused
+    // on: a further stop of such a job is answered as the first one was.
+    assert!(
+        TERMINAL.contains(&STOPPED) && !refused_on.contains(&STOPPED),
+        "a job a stop carried to {STOPPED} is finished, and a further stop of it is no \
+         precondition failure, got {refused_on:?}"
+    );
 }
 
 #[tokio::test]
