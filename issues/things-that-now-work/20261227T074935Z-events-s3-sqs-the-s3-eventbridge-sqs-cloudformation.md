@@ -38,3 +38,25 @@ Resource-level reason recorded for the same resource type elsewhere in this repl
 3. Observe StackStatus ROLLBACK_COMPLETE instead of CREATE_COMPLETE.
 4. DescribeStackEvents: the SourceBucket (AWS::S3::Bucket) row is CREATE_FAILED with the S3 400 AuthorizationHeaderMalformed reason naming us-west-2 wrong and us-east-1 expected.
 5. Contrast with s3:CreateBucket issued directly by a us-west-2-signed client (LocationConstraint us-west-2): it succeeds.
+
+## Fix status
+
+Cause 1 (the stack rolling back) — ALREADY CORRECT at the current mainline tip, and PINNED here.
+
+The cause this report hypothesised is the one `20261224T023143Z-iam-lambda-s3-the-csv-to-xlsx-pipeline.md`
+resolved: CloudFormation addressed the in-process Amazon S3 calls its `AWS::S3::Bucket` provider makes
+at ONE fixed Region's endpoint while signing for the stack's own Region, so outside that Region every
+such call was refused `AuthorizationHeaderMalformed` and the bucket's resource failed. Both hops now go
+through the workspace's single in-process client constructions (`services/common/src/s3_client.rs`),
+which address a Region's own endpoint and sign for that same Region. Replaying this issue's recorded
+unit at this commit passes: the stack reaches `CREATE_COMPLETE` and the `ObjectCreated` write is
+observed on the `NotifyQueue`.
+
+What was NOT pinned was this report's estate shape — a queue, its `AWS::SQS::QueuePolicy` and a bucket
+whose `NotificationConfiguration` carries a `QueueConfigurations` entry naming that queue, all in one
+stack, with the bucket's `DependsOn` putting the grant in place before the configuration is applied.
+The sibling suites covered the Lambda destination across Regions
+(`core/router/tests/all/s3_notification_pipeline_in_the_requests_region.rs`) and the queue destination
+in the default Region alone
+(`core/router/tests/all/cloudformation_rollback_deletes_the_buckets_it_created.rs`). It is pinned now,
+in three Regions, by `core/router/tests/all/cfn_s3_queue_notification_estate_in_the_stacks_region.rs`.
