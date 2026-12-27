@@ -2221,9 +2221,8 @@ impl Evaluation<'_> {
             )),
             "FORWARDED_IP" => {
                 let config = rate.forwarded_ip_config.as_ref()?;
-                forwarded_addresses(self.request, &config.header_name)
-                    .first()
-                    .map(|address| clamped(address, MAX_AGGREGATE_KEY_COMPONENT_BYTES))
+                forwarded_ip_config_address(self.request, &config.header_name)
+                    .map(|address| clamped(&address, MAX_AGGREGATE_KEY_COMPONENT_BYTES))
             }
             "CUSTOM_KEYS" => {
                 let mut parts: Vec<String> = Vec::new();
@@ -2286,9 +2285,7 @@ impl Evaluation<'_> {
             return Some(self.request.client_ip.clone());
         }
         if custom.forwarded_ip.is_some() {
-            return forwarded_addresses(self.request, FORWARDED_FOR_HEADER)
-                .first()
-                .cloned();
+            return forwarded_ip_config_address(self.request, FORWARDED_FOR_HEADER);
         }
         if let Some(uri_path) = custom.uri_path.as_ref() {
             return Some(transformed_string(
@@ -4156,18 +4153,24 @@ fn percent_decoded(value: &str) -> String {
         .into_owned()
 }
 
-/// The addresses the forwarded-for header `header_name` lists, in header order.
+/// The address a `ForwardedIPConfig` reads out of the header it names: the FIRST entry of
+/// that header's chain, and only when that entry IS an address.
 ///
-/// A forwarded-for header is "a comma-separated list of IP addresses", so each entry
-/// is trimmed and kept only when it parses as an address — an entry that is not one is
-/// not an address WAF could match. Where a POSITION within the list decides which entry
-/// is inspected, [`forwarded_entries`] is what reads it, because dropping an entry would
-/// move the ones behind it.
-fn forwarded_addresses(request: &InspectedRequest, header_name: &str) -> Vec<String> {
+/// "WAF only evaluates the first IP address found in the specified HTTP header"
+/// (`smithy_query(query="doc",shape="ForwardedIPConfig")`), and that configuration names no
+/// position of its own — unlike an `IPSetForwardedIPConfig`, whose `Position` chooses among
+/// the entries — so the one position it reads is the first of the list the client wrote. An
+/// entry that is not an address still occupies that position ([`forwarded_entries`]), so one
+/// further along the chain never stands in for it: the position then holds no valid IP
+/// address, which is the case the configuration's own `FallbackBehavior` is defined for.
+///
+/// `None` for a header carrying no entry at all and for one whose first entry is not an
+/// address, which are the same case to every statement this configuration is used by.
+fn forwarded_ip_config_address(request: &InspectedRequest, header_name: &str) -> Option<String> {
     forwarded_entries(request, header_name)
         .into_iter()
+        .next()
         .filter(|entry| entry.parse::<IpAddr>().is_ok())
-        .collect()
 }
 
 /// The entries the forwarded-for header `header_name` lists, in header order, trimmed
@@ -4548,21 +4551,34 @@ mod tests {
         }
     }
 
+    /// RULE: a `ForwardedIPConfig` reads the FIRST entry of the chain and only when that
+    /// entry is an address — an entry further along never stands in for a position that
+    /// holds something else.
     #[test]
-    fn forwarded_addresses_keep_header_order_and_drop_non_addresses() {
-        let request = InspectedRequest {
-            headers: vec![(
-                "X-Forwarded-For".to_string(),
-                "203.0.113.7, not-an-ip, 198.51.100.9".to_string(),
-            )],
-            ..InspectedRequest::default()
-        };
-        let actual = forwarded_addresses(&request, "x-forwarded-for");
-        assert_eq!(
-            actual,
-            vec!["203.0.113.7".to_string(), "198.51.100.9".to_string()],
-            "case a header with one unparseable entry: got {actual:?}"
-        );
+    fn a_forwarded_ip_config_reads_the_first_entry_of_the_chain_only() {
+        // The rows differ along what the rule generalises over: where the non-address sits
+        // in the chain, how many entries follow it, the address family of the first entry,
+        // and a chain with no entry at all.
+        let rows: &[(&str, &str, Option<&str>)] = &[
+            ("a chain whose first entry is an address", "203.0.113.7, not-an-ip", Some("203.0.113.7")),
+            ("a chain whose first entry is not an address", "not-an-ip, 198.51.100.9", None),
+            ("a chain of addresses behind a non-address", "not-an-ip, 198.51.100.9, 203.0.113.7", None),
+            ("a chain holding one IPv6 address", "2001:db8::1", Some("2001:db8::1")),
+            ("a chain holding nothing but punctuation", " , ", None),
+        ];
+        for (case, chain, expected) in rows {
+            let request = InspectedRequest {
+                headers: vec![("X-Forwarded-For".to_string(), (*chain).to_string())],
+                ..InspectedRequest::default()
+            };
+            let actual = forwarded_ip_config_address(&request, "x-forwarded-for");
+            assert_eq!(
+                actual.as_deref(),
+                *expected,
+                "case {case:?}: expected the address {expected:?} at the position the \
+                 configuration reads, got {actual:?}"
+            );
+        }
     }
 
     #[test]
