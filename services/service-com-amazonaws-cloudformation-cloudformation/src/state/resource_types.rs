@@ -1201,6 +1201,10 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     // catalogued type with no provisioner deploys as declared-only, which would report a stack
     // resource nothing created.
     IOTSITEWISE_ASSET_MODEL,
+    // Amazon CloudWatch Internet Monitor. A monitor is the observation of an application's
+    // city-networks that service's own `CreateMonitor` makes, which `super::provisioner` creates
+    // there. The namespace publishes no other resource type.
+    crate::state::provisioner::internetmonitor_monitors::INTERNETMONITOR_MONITOR,
     // AWS Key Management Service
     "AWS::KMS::Alias",
     "AWS::KMS::Key",

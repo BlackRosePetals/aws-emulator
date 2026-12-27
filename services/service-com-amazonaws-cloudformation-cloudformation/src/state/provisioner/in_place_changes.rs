@@ -920,6 +920,19 @@ impl Provisioner {
             Self::BraketSpendingLimit => update_braket_spending_limit(ctx, region, resource, declared)
                 .await
                 .map(Some),
+            // `UpdateMonitor` takes every member of the create but the monitor's own name — the
+            // two caps, the log delivery, the health-event thresholds and the configuration state
+            // — beside the difference the observed resource set changed by, so a changed
+            // declaration reaches the monitor the stack created rather than replacing it
+            // ([`internetmonitor_monitors`]). Boxed, as the arms that reach a service through
+            // another of this emulator's own are.
+            Self::InternetMonitorMonitor => {
+                Box::pin(update_internetmonitor_monitor(
+                    ctx, region, resource, declared,
+                ))
+                .await
+                .map(Some)
+            }
             // `UpdateApplication` takes the author, the description, the home page, the labels
             // and the readme of an application that exists, so a changed declaration of one of
             // them reaches the published application rather than replacing it
@@ -2001,6 +2014,17 @@ impl Provisioner {
             // set a repository is to end up carrying is reconciled.
             Self::EcrRepository => {
                 retag_repository(ctx, region, resource, declared, propagated).await
+            }
+            // A monitor's tags are Amazon CloudWatch Internet Monitor's own
+            // `TagResource`/`UntagResource`: `CreateMonitor`'s `Tags` map applies to the monitor
+            // that call creates and to no monitor that already exists, and `UpdateMonitor` carries
+            // no tag member at all — so this is where the set a monitor is to end up carrying is
+            // reconciled ([`internetmonitor_monitors::retag_internetmonitor_monitor`]).
+            Self::InternetMonitorMonitor => {
+                Box::pin(retag_internetmonitor_monitor(
+                    ctx, region, resource, declared, propagated,
+                ))
+                .await
             }
             // A cluster's tags are Amazon EKS's own `TagResource`/`UntagResource`:
             // `CreateCluster`'s `tags` map applies to the cluster that call creates and to no

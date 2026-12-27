@@ -998,6 +998,11 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         // section names: the ARN that service minted for the registration, the catalogue living
         // beside the arms that read it off that service's own answer.
         appflow_connectors::APPFLOW_CONNECTOR => appflow_connectors::CONNECTOR_ATTRIBUTE_NAMES,
+        // An Amazon CloudWatch Internet Monitor monitor publishes the five values its own "Return
+        // values" section names, beside the `Ref` that carries the monitor's own name.
+        internetmonitor_monitors::INTERNETMONITOR_MONITOR => {
+            internetmonitor_monitors::MONITOR_ATTRIBUTE_NAMES
+        }
         // An Amazon AppIntegrations data integration publishes the ARN that service built
         // around the id it minted and that id itself, the catalogue living beside the arms
         // that read both off that service's own answer.

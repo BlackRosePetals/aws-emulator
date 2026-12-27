@@ -409,6 +409,18 @@ impl Provisioner {
             Self::HealthLakeFhirDatastore => {
                 fhir_datastore_readiness(ctx, region, physical_resource_id).await
             }
+            // `CreateMonitor` answers the monitor `PENDING` — the state Amazon CloudWatch Internet
+            // Monitor reports it in while it builds the monitor, in which it publishes no internet
+            // measurement — so the resource is held open until that service reports it settled
+            // ([`internetmonitor_monitors::internetmonitor_monitor_readiness`]).
+            Self::InternetMonitorMonitor => {
+                Box::pin(internetmonitor_monitor_readiness(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // `CreateDatastore` answers a HealthImaging data store `CREATING` — a status in
             // which that service serves no import into the store and refuses its delete — so
             // the resource is held open until it reports the store `ACTIVE`
@@ -971,6 +983,17 @@ impl Provisioner {
             // type's attributes are read off the store again once it reports it `ACTIVE`.
             Self::HealthLakeFhirDatastore => {
                 fhir_datastore_ready_attributes(ctx, region, physical_resource_id).await
+            }
+            // A monitor's processing state is `COLLECTING_DATA` while that service builds it and
+            // its `ModifiedAt` moves with every change it makes to it, so the type's attributes are
+            // read off the monitor again once it reports it settled.
+            Self::InternetMonitorMonitor => {
+                Box::pin(internetmonitor_monitor_ready_attributes(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
             }
             // A HealthImaging data store's status is `CREATING` when its create answers, and
             // that create answers neither the store's ARN nor either instant of that service's

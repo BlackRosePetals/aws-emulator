@@ -2013,6 +2013,15 @@ impl Provisioner {
             Self::CodeGuruProfilerProfilingGroup => {
                 create_codeguruprofiler_profiling_group(ctx, region, resource, propagated).await
             }
+            // `AWS::InternetMonitor::Monitor` publishes `Tags` as a MAP, which is the shape
+            // `CreateMonitor`'s own `Tags` member takes, so a monitor a stack creates carries the
+            // tags CloudFormation gives it beside the ones the declaration asks for.
+            Self::InternetMonitorMonitor => {
+                Box::pin(create_internetmonitor_monitor(
+                    ctx, region, resource, propagated,
+                ))
+                .await
+            }
             // Each `AWS::SecurityHub::*V2` type publishes `Tags` as a MAP, which is the shape
             // the `TagMap` of its own create takes, so a subscription, an aggregator and a
             // rule a stack creates carry the tags CloudFormation gives them beside the ones

@@ -3624,6 +3624,10 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     crate::state::provisioner::appflow_connector_profiles::APPFLOW_CONNECTOR_PROFILE,
     crate::state::provisioner::appflow_flows::APPFLOW_FLOW,
     crate::state::provisioner::appflow_connectors::APPFLOW_CONNECTOR,
+    // The Amazon CloudWatch Internet Monitor MONITOR, publishing the ARN that service holds it
+    // under, the two instants of its clock and the state of its measurement pipeline beside the
+    // sentence that goes with it.
+    crate::state::provisioner::internetmonitor_monitors::INTERNETMONITOR_MONITOR,
     // The Amazon AppIntegrations data integration, publishing the ARN that service builds
     // around the id it mints for the integration and that id itself, and the APPLICATION,
     // publishing the ARN it builds around the id it mints for the application and that id. (The

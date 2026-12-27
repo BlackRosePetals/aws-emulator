@@ -14277,6 +14277,7 @@ dependencies = [
  "service-com-amazonaws-firehose-firehose-20150804",
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-inspector2-inspector2",
+ "service-com-amazonaws-internetmonitor-internetmonitor20210603",
  "service-com-amazonaws-iot-awsiotservice",
  "service-com-amazonaws-iotdeviceadvisor-iotsenateservice",
  "service-com-amazonaws-iotsitewise-awsiotsitewise",

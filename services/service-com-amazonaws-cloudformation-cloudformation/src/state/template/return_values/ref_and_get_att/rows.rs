@@ -3974,6 +3974,9 @@ pub(crate) fn return_values(
             (name.to_string(), attributes)
         }
         appflow_connectors::APPFLOW_CONNECTOR => appflow_connectors::row(region, name, attributes),
+        internetmonitor_monitors::INTERNETMONITOR_MONITOR => {
+            internetmonitor_monitors::row(region, name, attributes)
+        }
         // Amazon AppIntegrations' own control plane: the data integration an
         // `AWS::AppIntegrations::DataIntegration` declares. "Ref returns the DataIntegration Id"
         // — the type's primary identifier — and `Fn::GetAtt` reads the ARN built around that id

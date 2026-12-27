@@ -1633,6 +1633,16 @@ impl Provisioner {
             Self::CodeGuruProfilerProfilingGroup => {
                 describe_codeguruprofiler_profiling_group(ctx, region, physical_resource_id).await
             }
+            // Internet Monitor's own read of ONE monitor, by the name that is this resource's
+            // physical id.
+            Self::InternetMonitorMonitor => {
+                Box::pin(describe_internetmonitor_monitor(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // Security Hub's own read of each V2 resource, by the ARN that service answered
             // for it.
             Self::SecurityHubV2(resource_kind) => {

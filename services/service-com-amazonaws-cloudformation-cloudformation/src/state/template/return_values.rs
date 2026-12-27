@@ -89,6 +89,11 @@ pub(super) use crate::state::provisioner::appflow_flows;
 // ([`crate::state::provisioner::appflow_connectors`]), for the same reason.
 pub(super) use crate::state::provisioner::appflow_connectors;
 
+// The Amazon CloudWatch Internet Monitor MONITOR: its own NAME, the ARN form it publishes and the
+// attributes it publishes live beside the arms that provision it
+// ([`crate::state::provisioner::internetmonitor_monitors`]), for the same reason.
+pub(in crate::state) use crate::state::provisioner::internetmonitor_monitors;
+
 // The Amazon AppIntegrations data integration: its own NAME and the attributes it publishes
 // live beside the arms that provision it
 // ([`crate::state::provisioner::appintegrations_data_integrations`]), for the same reason.
@@ -206,7 +211,12 @@ pub(super) const ACMPCA_ARN_NAMESPACE: &str = "acm-pca";
 /// really answered, exactly as it re-points a minted identifier. It is deliberately NOT a
 /// well-formed PEM body: a request that reaches a service still carrying it is refused by
 /// that service rather than taken for a certificate.
-pub(super) fn service_assigned_document(name: &str, attribute: &str) -> String {
+///
+/// Reached from the rest of this service's state because an arm of [`crate::state::provisioner`]
+/// carries its own type's row of this table beside the arms that provision the resource
+/// ([`crate::state::provisioner::internetmonitor_monitors::row`]), and such a row stands in for
+/// the values only the owning service can produce the same way the rows here do.
+pub(in crate::state) fn service_assigned_document(name: &str, attribute: &str) -> String {
     format!("the {attribute} of {name} is not available until it has been created")
 }
 

@@ -2392,6 +2392,16 @@ pub(super) enum Provisioner {
     /// is read off the create's own answer
     /// ([`codeguruprofiler_profiling_groups`]).
     CodeGuruProfilerProfilingGroup,
+    /// `AWS::InternetMonitor::Monitor`: the monitor Amazon CloudWatch Internet Monitor's own
+    /// `CreateMonitor` makes under the name the declaration states, `UpdateMonitor` changes and
+    /// `DeleteMonitor` removes. "Ref returns the monitor name" — the `MonitorName` every later
+    /// call of that service on a monitor binds as its URI label — so the name is the physical id
+    /// the naming rules already compute for the type, and the ARN that service holds the monitor
+    /// under, the two instants of its clock and the state of its measurement pipeline are read off
+    /// its own report of the monitor. A created monitor is answered `PENDING`, so the resource is
+    /// held open until that service reports it settled
+    /// ([`internetmonitor_monitors`]).
+    InternetMonitorMonitor,
     /// The three `AWS::SecurityHub::*V2` types: the subscription the V2 service is enabled
     /// through, the account's cross-Region aggregator and one automation rule of that
     /// subscription. Each is created in Security Hub itself and identified by the ARN that
@@ -3026,6 +3036,12 @@ mod detective_graphs;
 /// state because the model-validation stage and the replacement catalogue each key an entry for
 /// a property of the type this arm provisions.
 pub(in crate::state) mod codeguruprofiler_profiling_groups;
+/// The AMAZON CLOUDWATCH INTERNET MONITOR arms: the monitor an `AWS::InternetMonitor::Monitor`
+/// declares, created in the service that owns it so a client's own `GetMonitor`, `ListMonitors`
+/// and `ListTagsForResource` resolve the name and the ARN the stack publishes. Visible to the
+/// rest of this service's state because the catalogue of declarable types, the return-value
+/// catalogue and the pre-deployment stage each key an entry for the type this arm provisions.
+pub(in crate::state) mod internetmonitor_monitors;
 /// The SECURITY HUB V2 arms: the subscription an `AWS::SecurityHub::HubV2` declares, the
 /// aggregator an `AWS::SecurityHub::AggregatorV2` declares and the automation rule an
 /// `AWS::SecurityHub::AutomationRuleV2` declares, each created in the service that owns it so
@@ -3694,6 +3710,12 @@ use application_signals::*;
 use cleanrooms_ml_training_datasets::*;
 use detective_graphs::*;
 use codeguruprofiler_profiling_groups::*;
+use internetmonitor_monitors::{
+    create_internetmonitor_monitor, delete_internetmonitor_monitor,
+    describe_internetmonitor_monitor, internetmonitor_monitor_readiness,
+    internetmonitor_monitor_ready_attributes, retag_internetmonitor_monitor,
+    update_internetmonitor_monitor,
+};
 use securityhub_v2::{
     create_securityhub_v2_resource, delete_securityhub_v2_resource,
     describe_securityhub_v2_resource,
