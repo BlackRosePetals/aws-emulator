@@ -890,12 +890,18 @@ impl StoredStack {
             // the stack holds no record for cannot reach here, since only an attribute of a
             // resource the scope KNOWS is judged ([`template::unresolved_attributes`]).
             //
-            // A property the schema HAS and does not mark READ-ONLY is reported in the OTHER
-            // sentence CloudFormation words for an unresolvable read
-            // ([`template::write_only_attribute_reason`]): nothing can be said about such a
-            // property not being in the schema — what it is not is readable.
+            // A property the schema HAS and does not mark READ-ONLY is reported in one of the
+            // other two sentences CloudFormation words for an unresolvable read: nothing can be
+            // said about such a property not being in the schema. Which of the two depends on
+            // what the schema says about it — a property its `writeOnlyProperties` names must be
+            // a read-only one ([`template::write_only_attribute_reason`]), and a property it
+            // merely carries has no such ATTRIBUTE
+            // ([`template::unreadable_attribute_reason`]).
             None => {
                 let resource_type = self.record_type(resources, named);
+                if template::is_unreadable_schema_property(resource_type, attribute) {
+                    return template::unreadable_attribute_reason(attribute);
+                }
                 if template::is_write_only_property(resource_type, attribute) {
                     return template::write_only_attribute_reason(resource_type, attribute);
                 }

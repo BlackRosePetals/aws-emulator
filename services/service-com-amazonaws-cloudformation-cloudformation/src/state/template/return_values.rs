@@ -217,7 +217,8 @@ pub(super) fn service_assigned_document(name: &str, attribute: &str) -> String {
 /// (`smithy_query(query="shape",shape="LoadBalancer")` /
 /// `shape="TargetGroup"`) — and an Amazon MQ broker's per-protocol endpoints and instance
 /// addresses, which that type publishes "of each broker instance as a list of strings"
-/// ([`MQ_BROKER_LIST_ATTRIBUTES`]).
+/// ([`MQ_BROKER_LIST_ATTRIBUTES`]), and the Amazon EC2 VPC-network types' own block and
+/// address lists (the arms below name them).
 ///
 /// Such an attribute carries its entries as ONE value — the resource's record holds a string
 /// per attribute — so a template that wants a single entry of it reads the entries with
@@ -225,11 +226,30 @@ pub(super) fn service_assigned_document(name: &str, attribute: &str) -> String {
 /// "for attributes that return a list, use `Fn::Select`". This is the catalogue that reading
 /// is keyed on ([`super::attribute_items`]); a type with no entry publishes no list-valued
 /// return value, so every attribute of it is the one value it reads as.
+///
+/// It is also what lets a list with NO entries be published at all: the resource's record
+/// carries the attribute with the EMPTY value, which is an attribute the resource HAS and
+/// resolves to the empty list, where elements carried one per indexed key
+/// ([`list_attribute_element`]) can only carry a list that has some.
 pub fn published_list_attribute_names(resource_type: &str) -> &'static [&'static str] {
     match resource_type {
         ELB_LOAD_BALANCER => &["SecurityGroups"],
         ELB_TARGET_GROUP => &["LoadBalancerArns"],
         MQ_BROKER => MQ_BROKER_LIST_ATTRIBUTES,
+        // Source: the two Amazon EC2 VPC-network types' own "Return values" sections, read
+        // against what that service reports for the resource
+        // (`smithy_query(query="shape",shape="Vpc")`, `shape="NetworkInterface"`) — a VPC's
+        // "CidrBlockAssociations: a list of IPv4 CIDR block association IDs for the VPC" and
+        // "Ipv6CidrBlocks: a list of IPv6 CIDR blocks that are associated with the VPC", and an
+        // elastic network interface's "SecondaryPrivateIpAddresses". Each is published as the
+        // one value carrying the whole list
+        // ([`crate::state::provisioning::ec2_published_attributes`] writes them), which is also
+        // what lets a resource with NO entries publish the EMPTY list rather than no attribute
+        // at all. (A SUBNET's `Ipv6CidrBlocks` is not one of them: that type's schema marks the
+        // property write-only, so no read of a subnet answers it —
+        // [`write_only_properties`].)
+        EC2_VPC => &["CidrBlockAssociations", "Ipv6CidrBlocks"],
+        EC2_NETWORK_INTERFACE => &["SecondaryPrivateIpAddresses"],
         _ => &[],
     }
 }
@@ -3320,6 +3340,20 @@ pub fn write_only_attribute_reason(resource_type: &str, attribute: &str) -> Stri
     format!(
         "Requested attribute {attribute} must be a readonly property in schema for {resource_type}"
     )
+}
+
+/// What CloudFormation says about an `Fn::GetAtt` naming a property the type's schema CARRIES
+/// and marks neither read-only nor write-only: "Attribute '<attribute>' does not exist." Fixed
+/// text around the attribute the template asked for.
+///
+/// A THIRD sentence for a third fact about the same read, and the one the recordings of such a
+/// read carry: the schema has the property, so nothing can be said about it not being in the
+/// schema, and the schema does not name it write-only either, so nothing can be said about it
+/// having to be a read-only one — what does not exist is the ATTRIBUTE. The name alone, and no
+/// type: the type is not what the author has to change
+/// ([`write_only_properties::UNREADABLE_SCHEMA_PROPERTIES`] is the class this answers for).
+pub fn unreadable_attribute_reason(attribute: &str) -> String {
+    format!("Attribute '{attribute}' does not exist.")
 }
 
 /// Every resource of `template` whose declaration reads an attribute the resource it names
