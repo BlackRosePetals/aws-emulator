@@ -388,7 +388,9 @@ fn requirement(kind: &ViolationKind) -> Option<String> {
 ///
 /// * `returnValues` states `ReturnValue`
 ///   (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#ReturnValue")` gives
-///   `NONE ALL_OLD UPDATED_OLD ALL_NEW UPDATED_NEW`) in a different order;
+///   `NONE ALL_OLD UPDATED_OLD ALL_NEW UPDATED_NEW`) in a different order AND with the
+///   updated-new value spelled `UPDATE_NEW` — one letter short of the spelling the enum
+///   declares and the API accepts, which is the spelling this check's own sentence carries;
 /// * `conditionalOperator` states the values its own `ConditionalOperator` declares
 ///   (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#ConditionalOperator")`
 ///   gives `AND OR`), in that declaration order — which is not the order the generic request
@@ -409,7 +411,7 @@ fn requirement(kind: &ViolationKind) -> Option<String> {
 const SERVICE_CHECKED_ENUMS: &[(&str, StatedEnumSets, CheckedEnumClause)] = &[
     (
         "returnValues",
-        StatedEnumSets::one(&["ALL_OLD", "UPDATED_OLD", "ALL_NEW", "UPDATED_NEW", "NONE"]),
+        StatedEnumSets::one(&["ALL_OLD", "UPDATED_OLD", "ALL_NEW", "UPDATE_NEW", "NONE"]),
         CheckedEnumClause::RequirementAlone,
     ),
     (
