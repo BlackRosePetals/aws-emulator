@@ -20,7 +20,11 @@
 //! > top of it, each item a local-index read had to go on to the parent table for ("If any
 //! > of the requested attributes are not projected into the local secondary index, DynamoDB
 //! > fetches each of these attributes from the parent table" — `Query$Select`) is a read of
-//! > that item in its own right, charged on the table's arm.
+//! > that item in its own right, charged on the table's arm. A page that PICKS UP where a
+//! > previous one stopped names the place it reads from ("the primary key of the first item
+//! > that this operation will evaluate" — `Scan$ExclusiveStartKey`), so it is one read of
+//! > that place: one rounding over everything it evaluated, like every other read that names
+//! > where it reads.
 //!
 //! The rows span what the rule generalises over: the reader (`Scan`, `Query`, the PartiQL
 //! `SELECT`), the source (the table, an all-projected local index, a keys-only global index,
@@ -434,9 +438,10 @@ async fn each_page_of_a_paged_scan_is_charged_over_its_own_rows() {
     let router = emulator();
     seed(&router).await;
 
-    // Two pages of two rows each: a page is charged over the rows IT read — every partition
-    // of the source it swept, the one holding those rows rounded over their own size — so a
-    // resumed page costs what its own rows round up to and not what the whole scan would.
+    // Two pages of two rows each: the first page NAMES no place in the key space, so it
+    // sweeps every partition of the source — the one holding its rows rounded over their own
+    // size — while the page that picks up where it stopped names where it reads and is
+    // charged one rounding over the rows IT read, and not what the whole scan would cost.
     let page_rows = 2;
     let first = ok(
         &router,
@@ -480,10 +485,10 @@ async fn each_page_of_a_paged_scan_is_charged_over_its_own_rows() {
         ),
         (
             Some((ITEMS - page_rows) as u64),
-            Some(swept(ITEMS - page_rows, true))
+            Some(charge(ITEMS - page_rows, true))
         ),
         "case the resumed page: expected {} unit(s) over the {} row(s) it read, got {resumed}",
-        swept(ITEMS - page_rows, true),
+        charge(ITEMS - page_rows, true),
         ITEMS - page_rows
     );
 }

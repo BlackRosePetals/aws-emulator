@@ -17,10 +17,18 @@
 //! How many partitions a source is spread over follows the throughput it serves, by the
 //! per-partition ceilings the same guide publishes: one partition serves
 //! [`PARTITION_READ_UNITS_PER_SECOND`] read units and [`PARTITION_WRITE_UNITS_PER_SECOND`]
-//! write units, and a table in on-demand mode is pre-warmed for [`ON_DEMAND_READ_UNITS`]
-//! read and [`ON_DEMAND_WRITE_UNITS`] write request units ("Tables with on-demand capacity
-//! are pre-warmed" — the Developer Guide's "On-demand capacity mode"), which is what spreads
-//! an on-demand source over more than one partition from the moment it is created.
+//! write units. The throughput a source serves is never less than what a table is PRE-WARMED
+//! for — [`ON_DEMAND_READ_UNITS`] read and [`ON_DEMAND_WRITE_UNITS`] write request units
+//! ("pre-warmed to serve up to 4,000 write request units and 12,000 read request units" — the
+//! Developer Guide's "On-demand capacity mode") — so every source is spread over at least the
+//! partitions that throughput needs from the moment it is created, and one provisioned for
+//! more than it is spread over more still.
+//!
+//! A page that PICKS UP where a previous one stopped names the place in that space it reads
+//! from ("the primary key of the first item that this operation will evaluate" —
+//! `Scan$ExclusiveStartKey`), so it is one read of that place rather than a sweep: it is
+//! charged one rounding over everything it evaluated, like every other read that names where
+//! it reads ([`Sweep::resumed`]).
 //!
 //! WHICH function places a key in that space is internal to the service, exactly as it is
 //! for the segments of a parallel scan ([`partition_hash`]): a caller can rely on a key
@@ -35,9 +43,11 @@ use super::*;
 /// of.
 pub const PARTITION_READ_UNITS_PER_SECOND: i64 = 3_000;
 
-/// The read request units a source in ON-DEMAND mode is pre-warmed for: "tables with
-/// on-demand capacity are pre-warmed to serve up to 4,000 write request units and 12,000
-/// read request units" (the Developer Guide's "On-demand capacity mode").
+/// The read request units a source is PRE-WARMED for: "tables with on-demand capacity are
+/// pre-warmed to serve up to 4,000 write request units and 12,000 read request units" (the
+/// Developer Guide's "On-demand capacity mode") — the throughput a table starts out able to
+/// serve, which is what spreads even a source provisioned for less over the partitions that
+/// throughput needs ([`Table::swept_partitions`]).
 pub const ON_DEMAND_READ_UNITS: i64 = 12_000;
 
 /// The write request units of that same pre-warmed throughput.
@@ -73,14 +83,18 @@ impl Table {
     /// How many partitions a walk of `index` — or of this table itself — reads, from the
     /// throughput that source serves ([`partitions_for`]).
     ///
-    /// An on-demand source is the throughput it is pre-warmed for; a provisioned one is the
-    /// capacity it was provisioned with, which for a GLOBAL secondary index is the index's
-    /// own ("Each global secondary index has its own provisioned throughput settings" —
-    /// `GlobalSecondaryIndex$ProvisionedThroughput`) and for a local one the table's, since
-    /// a local index is served from the table's own partitions.
+    /// Every source serves at least the throughput a table is pre-warmed for
+    /// ([`ON_DEMAND_READ_UNITS`] / [`ON_DEMAND_WRITE_UNITS`]), so that is the fewest
+    /// partitions any of them is spread over — an on-demand source serves exactly it, and a
+    /// PROVISIONED one is spread over the partitions ITS capacity needs where that is more,
+    /// which for a GLOBAL secondary index is the index's own capacity ("Each global secondary
+    /// index has its own provisioned throughput settings" —
+    /// `GlobalSecondaryIndex$ProvisionedThroughput`) and for a local one the table's, since a
+    /// local index is served from the table's own partitions.
     pub fn swept_partitions(&self, index: Option<&SecondaryIndex<'_>>) -> usize {
+        let prewarmed = partitions_for(ON_DEMAND_READ_UNITS, ON_DEMAND_WRITE_UNITS);
         if self.on_demand() {
-            return partitions_for(ON_DEMAND_READ_UNITS, ON_DEMAND_WRITE_UNITS);
+            return prewarmed;
         }
         let throughput = index
             .filter(|index| index.global)
@@ -92,11 +106,12 @@ impl Table {
             .map_or(self.provisioned_throughput.as_ref(), |global| {
                 global.provisioned_throughput.as_ref()
             });
-        throughput.map_or(1, |throughput| {
+        throughput.map_or(prewarmed, |throughput| {
             partitions_for(
                 throughput.read_capacity_units,
                 throughput.write_capacity_units,
             )
+            .max(prewarmed)
         })
     }
 }
@@ -162,6 +177,10 @@ pub struct Sweep {
     first: usize,
     /// One past the last of them.
     past: usize,
+    /// Whether the request NAMED the place in the key space this page picks up from
+    /// ([`Self::resumed`]), which is what makes it one read of that place rather than a
+    /// sweep of every partition of the source.
+    resumed: bool,
 }
 
 impl Sweep {
@@ -169,10 +188,19 @@ impl Sweep {
     /// partitions: the partitions whose block of the key space the segment's own block
     /// overlaps, which is a run of them because both are blocks of one space
     /// ([`hash_block`]). A sequential scan is the one segment that owns every partition.
+    ///
+    /// The runs TILE the source: one partition belongs to one segment's run, so the segments
+    /// of a fan-out together are charged for exactly the partitions the sequential scan of the
+    /// same source reads, however the two divisions of the space line up. A row whose
+    /// partition straddles the boundary between two segments' blocks is read by the segment
+    /// that owns the ROW, and counted in that segment's own run ([`Self::evaluated`]).
     pub fn of_segment(partitions: usize, segment: usize, total: usize) -> Self {
         let partitions = partitions.max(1);
         let total = total.max(1);
-        let first = (segment.saturating_mul(partitions) / total).min(partitions - 1);
+        let first = segment
+            .saturating_mul(partitions)
+            .div_ceil(total)
+            .min(partitions - 1);
         let past = segment
             .saturating_add(1)
             .saturating_mul(partitions)
@@ -182,6 +210,7 @@ impl Sweep {
             bytes: vec![0; partitions],
             first,
             past,
+            resumed: false,
         }
     }
 
@@ -190,9 +219,28 @@ impl Sweep {
         Self::of_segment(partitions, 0, 1)
     }
 
-    /// Count `bytes` of a row the walk evaluated, in the partition its key places it in.
+    /// This page PICKS UP from a place the request named — an `ExclusiveStartKey`, or the
+    /// token a statement resumes from — so it is one read of that place rather than a sweep
+    /// of the source.
+    ///
+    /// "The primary key of the first item that this operation will evaluate"
+    /// (`Scan$ExclusiveStartKey`) names WHERE in the key space the page starts, the way a
+    /// keyed read names the partition it reads: the page reads from there, so it is charged
+    /// one rounding over everything it evaluated ([`read_capacity_units`]) instead of one per
+    /// partition of the whole source — the partitions behind that place were read by the page
+    /// that stopped there, and a read that names where it reads is never charged for the
+    /// partitions it did not have to look in.
+    pub fn resumed(&mut self) {
+        self.resumed = true;
+    }
+
+    /// Count `bytes` of a row the walk evaluated, in the partition its key places it in —
+    /// inside the run this read is charged for, since a row this read evaluated was read by
+    /// it wherever the two divisions of the key space put its partition
+    /// ([`Self::of_segment`]).
     pub fn evaluated(&mut self, hash: u64, bytes: i64) {
-        let block = hash_block(hash, self.bytes.len());
+        let block = hash_block(hash, self.bytes.len())
+            .clamp(self.first, self.past.saturating_sub(1));
         if let Some(counted) = self.bytes.get_mut(block) {
             *counted = counted.saturating_add(bytes);
         }
@@ -201,7 +249,18 @@ impl Sweep {
     /// What this sweep consumed: every partition it read rounded up to the read unit on
     /// its own and never under the one unit a read takes at least, summed, and halved
     /// where the read is eventually consistent ([`read_capacity_units`]).
+    ///
+    /// A page that picks up from a place the request named is ONE read of that place
+    /// ([`Self::resumed`]), so what it costs is one rounding over everything it evaluated —
+    /// the charge every read that names where it reads takes.
     pub fn capacity_units(&self, consistent_read: bool) -> f64 {
+        if self.resumed {
+            let evaluated = self
+                .bytes
+                .iter()
+                .fold(0_i64, |total, bytes| total.saturating_add(*bytes));
+            return read_capacity_units(evaluated, consistent_read);
+        }
         let read = self
             .bytes
             .get(self.first..self.past)
@@ -240,6 +299,39 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_picks_up_where_one_stopped_is_charged_one_rounding() {
+        // The same four partitions, read by a page that NAMES where it picks up: one rounding
+        // over everything it evaluated, wherever in the space those rows sat, rather than one
+        // per partition of the source.
+        for (case, held, consistent, expected) in [
+            ("rows summing past one read unit", vec![3_000, 2_000, 0, 0], true, 2.0),
+            (
+                "the same rows, eventually consistent",
+                vec![3_000, 2_000, 0, 0],
+                false,
+                1.0,
+            ),
+            ("rows inside one read unit", vec![10, 10, 10, 10], true, 1.0),
+            (
+                "a page that evaluated nothing",
+                vec![0, 0, 0, 0],
+                false,
+                0.5,
+            ),
+        ] {
+            let mut sweep = Sweep::whole(4);
+            sweep.bytes = held;
+            sweep.resumed();
+            assert_eq!(
+                sweep.capacity_units(consistent),
+                expected,
+                "case {case:?} at consistent {consistent}: expected {expected} unit(s), got {}",
+                sweep.capacity_units(consistent)
+            );
+        }
+    }
+
+    #[test]
     fn a_segment_is_charged_for_the_partitions_it_read() {
         // Two segments over four partitions: each owns two of them, and the two together
         // own every partition exactly once.
@@ -258,6 +350,35 @@ mod tests {
             (3, 4),
             "case eight segments over four partitions: the last reads the last partition"
         );
+        // The runs TILE the source however the two divisions of the space line up: over a
+        // partition count the segment count does not divide, the segments still cover every
+        // partition exactly once, so the fan-out is charged what the sequential scan is.
+        for (case, partitions, total) in [
+            ("five partitions over two segments", 5usize, 2usize),
+            ("five partitions over four segments", 5, 4),
+            ("seven partitions over three segments", 7, 3),
+            ("four partitions over one segment", 4, 1),
+        ] {
+            let runs: Vec<(usize, usize)> = (0..total)
+                .map(|segment| {
+                    let sweep = Sweep::of_segment(partitions, segment, total);
+                    (sweep.first, sweep.past)
+                })
+                .collect();
+            let covered: usize = runs.iter().map(|(first, past)| past - first).sum();
+            assert_eq!(
+                (covered, runs.first().map(|run| run.0), runs.last().map(|run| run.1)),
+                (partitions, Some(0), Some(partitions)),
+                "case {case:?}: the segments' runs must cover every partition once, got {runs:?}"
+            );
+            for pair in runs.windows(2) {
+                assert_eq!(
+                    pair[0].1,
+                    pair[1].0,
+                    "case {case:?}: one segment's run ends where the next begins, got {runs:?}"
+                );
+            }
+        }
     }
 
     #[test]

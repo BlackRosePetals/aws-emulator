@@ -15,14 +15,17 @@
 //! > own and never charged less than the one unit a read takes, so a partition the sweep
 //! > found nothing in carries that unit too. How many partitions a source is spread over
 //! > follows the throughput it serves, by the ceilings the same section publishes — 3,000
-//! > read and 1,000 write units a partition — over the throughput an on-demand source is
-//! > pre-warmed for ("tables with on-demand capacity are pre-warmed to serve up to 4,000
-//! > write request units and 12,000 read request units" — "On-demand capacity mode") or the
-//! > capacity a provisioned one was given.
+//! > read and 1,000 write units a partition — over the throughput a table is PRE-WARMED for
+//! > ("pre-warmed to serve up to 4,000 write request units and 12,000 read request units" —
+//! > "On-demand capacity mode"), which every source serves at least, or the larger capacity a
+//! > provisioned one was given. A page that PICKS UP where a previous one stopped names the
+//! > place it reads from ("the primary key of the first item that this operation will
+//! > evaluate" — `Scan$ExclusiveStartKey`), so it is one read of that place: one rounding
+//! > over everything it evaluated.
 //!
 //! The rows span what the rule generalises over: the capacity mode and the throughput the
-//! source serves (on-demand, provisioned inside one partition's ceilings, provisioned past
-//! them), the source itself (the table, an all-projected index, a keys-only index), how much
+//! source serves (on-demand, provisioned inside the pre-warmed throughput, provisioned past
+//! it), the source itself (the table, an all-projected index, a keys-only index), how much
 //! the swept partition holds (nothing, less than a read unit, more than one), the
 //! consistency the read asks for, the reader that drives it (`Scan`, `Query`, PartiQL), and
 //! how many segments a parallel scan divides the space into.
@@ -44,9 +47,17 @@ const READ_UNIT_BYTES: usize = 4 * 1024;
 /// Developer Guide's "Partitions and data distribution").
 const PARTITION_READ_UNITS: i64 = 3_000;
 
-/// The throughput an on-demand source is pre-warmed for, over that read ceiling: four
-/// partitions.
+/// The throughput a source is PRE-WARMED for, over that read ceiling: four partitions, the
+/// fewest any source is spread over.
 const ON_DEMAND_PARTITIONS: usize = 4;
+
+/// A provisioned read capacity past that pre-warmed throughput, which asks for a fifth
+/// partition: 15,000 read units over the 3,000 one partition serves. The table and its one
+/// global index carry it together, inside the 40,000 units the per-table quota allows them.
+const PAST_PREWARMED_READ_UNITS: i64 = 15_000;
+
+/// How many partitions that capacity is spread over.
+const PAST_PREWARMED_PARTITIONS: usize = 5;
 
 /// The partition key every item of these tables shares, so a sweep finds every row in ONE
 /// partition of the source and nothing in the others — whichever partition the key lands in.
@@ -85,8 +96,8 @@ struct Source {
     partitions: usize,
 }
 
-/// The tables: an on-demand one, a provisioned one inside a single partition's ceilings, and
-/// a provisioned one whose read capacity is past them.
+/// The tables: an on-demand one, a provisioned one inside the pre-warmed throughput every
+/// source serves, and a provisioned one whose read capacity is past it.
 fn sources() -> Vec<Source> {
     vec![
         Source {
@@ -96,19 +107,19 @@ fn sources() -> Vec<Source> {
             partitions: ON_DEMAND_PARTITIONS,
         },
         Source {
-            case: "a provisioned table inside one partition's ceilings",
-            name: "SweptOnePartition",
-            // Inside the read and write units one partition serves, and far more capacity
-            // than these rows consume, so nothing here is turned down for throughput.
+            case: "a provisioned table inside the pre-warmed throughput",
+            name: "SweptPrewarmed",
+            // Inside the read and write units the pre-warmed throughput is spread over, and
+            // far more capacity than these rows consume, so nothing here is turned down for
+            // throughput.
             provisioned: Some((PARTITION_READ_UNITS, 1_000)),
-            partitions: 1,
+            partitions: ON_DEMAND_PARTITIONS,
         },
         Source {
-            case: "a provisioned table whose read capacity is past them",
-            name: "SweptTwoPartitions",
-            // One read unit past what a partition serves, which asks for a second one.
-            provisioned: Some((PARTITION_READ_UNITS + 1, 1_000)),
-            partitions: 2,
+            case: "a provisioned table whose read capacity is past it",
+            name: "SweptPastPrewarmed",
+            provisioned: Some((PAST_PREWARMED_READ_UNITS, 1_000)),
+            partitions: PAST_PREWARMED_PARTITIONS,
         },
     ]
 }

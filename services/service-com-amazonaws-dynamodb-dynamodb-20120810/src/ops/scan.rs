@@ -55,7 +55,10 @@
 //! a scan names no partition, so it reads every partition of that source (the share of them
 //! its segment owns) and each of those reads costs a read unit per 4 KB of the items it
 //! evaluated there, halved by `ConsistentRead` ([`crate::state::Sweep`]), all of it billed
-//! to the index it walked. A
+//! to the index it walked. A page that picks up from an `ExclusiveStartKey` NAMES where in
+//! that space it reads instead, so it is charged one rounding over everything it evaluated,
+//! like every other read that names where it reads
+//! ([`crate::state::Sweep::resumed`]). A
 //! `ProjectionExpression`
 //! path that reaches
 //! INSIDE an attribute (`a.b`, `a[1]`) is served like any other: it reports the value at
@@ -762,6 +765,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             segmentation.segment,
             segmentation.total,
         );
+        // A page that picks up from an `ExclusiveStartKey` NAMES where in the key space it
+        // reads — "the primary key of the first item that this operation will evaluate" — so
+        // it is one read of that place rather than a sweep of every partition of the source,
+        // charged one rounding over everything it evaluated
+        // ([`crate::state::Sweep::resumed`]).
+        if resumed.is_some() {
+            sweep.resumed();
+        }
         // What this scan spends on the TABLE rather than on the index it read: the
         // base-table fetches it made, charged per item.
         let mut fetched_units: f64 = 0.0;

@@ -803,6 +803,15 @@ fn select_items(
     let mut sweep = keyed
         .is_none()
         .then(|| crate::state::Sweep::whole(table.swept_partitions(source_index.as_ref())));
+    // A statement that picks up from a `NextToken` NAMES where in the key space it reads, the
+    // way a `Scan` resumed from an `ExclusiveStartKey` does, so it is one read of that place
+    // rather than a sweep of every partition of the source
+    // ([`crate::state::Sweep::resumed`]).
+    if resume.is_some() {
+        if let Some(sweep) = sweep.as_mut() {
+            sweep.resumed();
+        }
+    }
     let mut evaluated = 0usize;
     // What each row the page KEPT reports: the attributes its source held for it.
     let mut rows: Vec<crate::state::Item> = Vec::new();
