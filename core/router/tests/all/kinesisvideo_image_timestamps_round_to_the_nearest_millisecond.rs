@@ -12,10 +12,12 @@
 //! timestamp range `ListFragments` selects on — so over two readers of the one conversion
 //! rather than one — in
 //! `services/service-com-amazonaws-kinesisvideoarchivedmedia-awsacuityreader/tests/all/wire_timestamp_millisecond_resolution.rs`,
-//! the crate that owns the conversion. Both drive the rule over an archive seeded through the
-//! read plane's own state API rather than over the ingest wire, so nothing this file asserted
-//! is unasserted now; the wire ingest itself stays covered by
-//! [`crate::kinesisvideo_ingested_fragments_are_read_back_by_number`] and
+//! the crate that owns the conversion. The same rows this file drove also run, through the
+//! control plane and the ingest plane beside that read plane, in
+//! `services/service-com-amazonaws-kinesisvideo-kinesisvideo-20170930/tests/all/kinesisvideo_image_timestamps_round_to_the_nearest_millisecond.rs`,
+//! whose test target links those three crates and nothing else. Both drive the rule over an
+//! archive seeded through a state API rather than over the ingest wire, so nothing this file
+//! asserted is unasserted now; the wire ingest itself stays covered by
 //! [`crate::kinesisvideo_clip_muxes_the_ingested_fragments`].
 //!
 //! Why the file is empty rather than absent: this crate's one integration-test target links

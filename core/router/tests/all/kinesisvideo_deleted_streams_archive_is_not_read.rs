@@ -18,7 +18,10 @@
 //! the stream — including a stream created again under the same name reading the empty
 //! archive it has. Its cases drive one router carrying the control plane and the read plane on
 //! one shared engine, the way `core/router/src/lib.rs` mounts them, so nothing this file
-//! asserted is unasserted now.
+//! asserted is unasserted now. The rows this file drove also run, with the ingest plane beside
+//! those two, in
+//! `services/service-com-amazonaws-kinesisvideo-kinesisvideo-20170930/tests/all/kinesisvideo_deleted_streams_archive_is_not_read.rs`,
+//! whose test target links those three crates and nothing else.
 //!
 //! Why the file is empty rather than absent: this crate's one integration-test target links
 //! every service crate of the workspace and every suite of this directory, and the x86-64
