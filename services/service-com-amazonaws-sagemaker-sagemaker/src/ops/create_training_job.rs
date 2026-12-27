@@ -513,13 +513,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // caller reads a 200 for a job it did not create and loses the one it did.
             // Checked before the store's bound, so the per-name rule answers the same
             // whatever the store holds.
-            if store.training_jobs.contains_key(&input.training_job_name) {
+            if let Some(existing) = store.training_jobs.get(&input.training_job_name) {
                 return Err(CreateTrainingJobErrorModeled::ResourceInUse(ResourceInUse {
-                    message: Some(format!(
-                        "Training job names must be unique within an Amazon Web Services \
-                         account and Region, and \"{}\" already exists.",
-                        input.training_job_name
-                    )),
+                    // The one sentence every job family answers a held name with, over the
+                    // ARN of the job already holding it (`crate::state::job_name`).
+                    message: Some(crate::state::job_name_in_use(&existing.arn)),
                 })
                 .into());
             }

@@ -225,8 +225,9 @@ pub use admission::{
     could_not_access_model_data, could_not_assume_role, could_not_find_model_data,
     execution_role_failure_reason, execution_role_is_unassumable, failed_to_download_model_data,
     names_an_s3_location, no_s3_objects_found, s3_input_prefix_does_not_exist, s3_listing_refusal,
-    transform_input_refusal, vpc_placement_refusal, EXECUTION_ROLE_SESSION,
-    PROCESSING_VALIDATION_SESSION, SECURITY_GROUPS_NOT_SPECIFIED, SERVICE_PRINCIPAL,
+    transform_input_refusal, vpc_placement_is_incomplete, vpc_placement_refusal,
+    EXECUTION_ROLE_SESSION, PROCESSING_VALIDATION_SESSION, SECURITY_GROUPS_NOT_SPECIFIED,
+    SERVICE_PRINCIPAL,
 };
 
 /// The Amazon S3 ACCESS slice: the one reading of an Amazon S3 location a request names and
@@ -1457,6 +1458,11 @@ pub use app::*;
 /// The job slices (training, processing and transform jobs): see `state/jobs.rs`.
 pub mod jobs;
 pub use jobs::*;
+
+/// The one sentence every job family refuses a name the account already holds with: see
+/// `state/job_name.rs`.
+pub mod job_name;
+pub use job_name::*;
 
 /// The server-side RUN of an accepted training job — the training data it reads, the model
 /// it fits, the artifact it writes and the metrics it measures: see `state/training_run.rs`.
