@@ -50,6 +50,53 @@ Corroborating evidence from the SAME replay that the stall is the environment li
 
 Not requirements: the generated application/environment names and ids, VPC/subnet/route-table/internet-gateway ids, IAM role and instance-profile names, the particular solution-stack string chosen, the emulator's host and port, request ids and clock times. The requirements are the Launching -> Ready transition being observable inside a client budget, the 400/InvalidParameterValue refusal with the message template above, and the application and environment surviving that refusal unchanged.
 
+## Resolution (cause 1 fixed: the launch settles and the refusal is served; now pinned over the read a client polls)
+
+Cause 1 is FIXED, not declined. The recorded unit
+`elasticbeanstalk.delete-application-with-running-environment-must-fail` replays and PASSES against
+this code base: every step the report lists is answered, the unforced delete included.
+
+What the emulator does today:
+
+* `CreateEnvironment` answers `Status` `Launching` with `Health` `Grey` / `HealthStatus` `Pending`
+  and arms the move the clock owes it (`PendingStatus::launch_completion`, one
+  `STATUS_TRANSITION_SPAN`, `src/state/environment_launch.rs`, `src/state.rs`); every reporting
+  handler materialises what the clock has already made due before it reads
+  (`Environment::materialize_due`, `src/state/environment_transitions.rs`, reached through
+  `materialize_due_transitions`), so the environment reports `Ready` / `Green` / `Ok` one span later
+  on the clock alone.
+* `DeleteApplication` with `TerminateEnvByForce` absent or `false`, against an application still
+  holding an environment that has not reached `Terminated`, is refused HTTP 400 /
+  `InvalidParameterValue` with `Unable to delete application <ApplicationName> because it has a
+  version that is deployed to a running environment.`, before anything is written
+  (`src/ops/delete_application.rs`, `application_has_running_environment_message`).
+* The refused delete leaves the application described and the environment `Ready`; the identical
+  call with the flag set is served, and an application holding no environment stops being described
+  one span later.
+
+The dimension no suite had varied is WHICH READ a client polls the launch through: every suite that
+drove this sequence polled `DescribeEnvironments`, so all of them would answer exactly as they do
+now if that one read were the only call that answered from a change the clock had made due — and
+orchestration polling the environment's health, its instances' health or its event stream would
+still hang. It is now pinned by
+`services/service-com-amazonaws-elasticbeanstalk-awselasticbeanstalkservice/tests/all/launch_settles_through_the_polled_read.rs`,
+a row per read (`DescribeEnvironments`, `DescribeEnvironmentHealth`, `DescribeInstancesHealth`,
+`DescribeEvents`), each row sending NOTHING but its own read between the launch and the settled
+answer, and then driving the refusal and the forced delete from there. The rest of the rule stays
+pinned by that crate's `application_lifecycle_guard`, `launched_environment_settles_by_tier`,
+`lifecycle_settles_in_a_filled_store`, `delete_application_refusal_names`,
+`refused_application_delete_destroys_nothing` and `state_guard_refusals` suites.
+
+The four other units of this issue's trace cluster
+(`deploy-application-with-source-bundle-version-is-active`,
+`deploy-environment-via-cloudformation-serves-traffic`,
+`describe-instances-health-malformed-request-rejected`,
+`describe-instances-health-unknown-environment-must-fail`) still report the killed-process line.
+None of them is a cause this issue names — the report marks them OWNED and skipped — and they are
+carried by their own open issues, e.g.
+`20261227T013603Z-elasticbeanstalk-3-causes-no-environment-lifecycle-reaches-a.md` and
+`20261226T183500Z-elasticbeanstalk-the-cloudformation-s3-source-bundle-application-version-5e2067.md`.
+
 ## Steps to Reproduce
 1. git_clone the repo, let the behavioral suite build and boot the emulator, then re-replay elasticbeanstalk.delete-application-with-running-environment-must-fail.
 
