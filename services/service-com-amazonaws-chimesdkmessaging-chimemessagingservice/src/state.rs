@@ -3021,6 +3021,14 @@ pub use tagging_refusal::{
     ABSENT_TAGGED_RESOURCE_CODE,
 };
 
+/// The ONE refusal a request that would write or remove a tag key in the namespace the
+/// platform reserves for its OWN tags earns, read by every route of this crate that takes a
+/// caller's tag keys — see [`system_tag_keys`].
+mod system_tag_keys;
+pub use system_tag_keys::{
+    system_tag_mutation_refusal, SYSTEM_TAG_MUTATION_CODE, SYSTEM_TAG_MUTATION_REFUSED,
+};
+
 /// The automatic DELETION a channel's `ExpirationSettings` owe, and the sweep that
 /// materialises the ones the clock has made due — see [`channel_expiry`].
 mod channel_expiry;
