@@ -50,6 +50,46 @@ Corroborating evidence from the SAME replay that the stall is the environment li
 
 Not requirements: the generated application/environment names and ids, VPC/subnet/route-table/internet-gateway ids, IAM role and instance-profile names, the particular solution-stack string chosen, the emulator's host and port, request ids and clock times. The requirements are the observable Launching → Ready transition inside a client budget, the 400 / InvalidParameterValue refusal with the message template above, and the application and environment surviving that refusal unchanged.
 
+## Resolution (cause 1 fixed: the sequence is served, and the refusal's one variable part is now pinned over the names an application may carry)
+
+Cause 1 is FIXED, not declined. The recorded unit
+`elasticbeanstalk.delete-application-with-running-environment-must-fail` replays and PASSES against
+this code base: every step the report lists is answered, the unforced delete included.
+
+What the emulator does today, step by step:
+
+* `CreateEnvironment` answers `Status` `Launching` with `Health` `Grey` / `HealthStatus` `Pending`,
+  and the environment reports `Ready` / `Green` / `Ok` one status-transition span later, on the
+  clock alone — whatever the application deployed on its instances is doing
+  (`src/state/environment_launch.rs`, `src/state/environment_transitions.rs`).
+* `DeleteApplication` with `TerminateEnvByForce` absent or `false`, against an application still
+  holding an environment that has not reached `Terminated`, is refused HTTP 400 /
+  `InvalidParameterValue` with `Unable to delete application <ApplicationName> because it has a
+  version that is deployed to a running environment.` and returns before anything is written
+  (`src/ops/delete_application.rs`).
+* The refused delete leaves the application described and the environment `Ready`; the identical
+  call with the flag set is served and the application stops being described one span later, as
+  does an application that held no environment at all.
+
+The dimension no suite had varied is WHICH NAME that sentence carries — the template's only
+variable part. It is now pinned by
+`services/service-com-amazonaws-elasticbeanstalk-awselasticbeanstalkservice/tests/all/delete_application_refusal_names.rs`,
+which drives the whole sequence over an application named at the modelled minimum of one character,
+one carrying every character XML reserves, one whose own text opens the error envelope's elements,
+and one written outside ASCII — reading each response the way a client reads one, so a name that
+reached the caller altered would fail there. The rest of the rule stays pinned by that crate's
+`application_lifecycle_guard`, `state_guard_refusals`, `delete_application_environment_statuses`,
+`delete_application_guard_scope` and `lifecycle_settles_in_a_filled_store` suites.
+
+The four other units of this issue's trace cluster
+(`deploy-application-with-source-bundle-version-is-active`,
+`deploy-environment-via-cloudformation-serves-traffic`,
+`describe-instances-health-malformed-request-rejected`,
+`describe-instances-health-unknown-environment-must-fail`) still report the killed-process line.
+None of them is a cause this issue names — the report marks them OWNED and skipped — and they are
+carried by their own open issues, e.g.
+`20261226T183500Z-elasticbeanstalk-the-cloudformation-s3-source-bundle-application-version-5e2067.md`.
+
 ## Steps to Reproduce
 1. git_clone the repo, let the behavioral suite build and boot the emulator, then re-replay elasticbeanstalk.delete-application-with-running-environment-must-fail.
 
