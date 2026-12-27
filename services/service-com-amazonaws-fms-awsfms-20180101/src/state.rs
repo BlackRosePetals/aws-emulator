@@ -27,6 +27,14 @@ pub use management_account::*;
 mod organization_roster;
 pub use organization_roster::*;
 
+/// Which organizational units of the caller's organization hold which of its
+/// accounts, and which accounts an `AdminScope`'s `OrganizationalUnitScope`
+/// therefore grants: one concern of this store's own, in its own file,
+/// re-exported so a handler reaches it as `crate::state::…` like everything else
+/// here.
+mod organizational_unit_scope;
+pub use organizational_unit_scope::*;
+
 /// The shape a page boundary of ONE third-party firewall vendor's firewall
 /// policies has, and the decoder that holds a `NextToken` to it: one concern of
 /// this store's own, in its own file, re-exported so a handler reaches it as
@@ -1643,17 +1651,27 @@ impl ComAmazonawsFmsAwsfms20180101State {
     /// so it is left out.
     ///
     /// An administrator `PutAdminAccount` onboarded manages only what its
-    /// `AdminScope` says it may, so it is reported here exactly when its
-    /// `AccountScope` covers the calling account
-    /// ([`admin_scope_manages_account`]) — the store's own answer to "which
-    /// administrators manage this account", rather than a second reading of the
-    /// scopes it holds.
+    /// `AdminScope` says it may, so it is reported here exactly when that scope
+    /// covers the calling account ([`admin_scope_manages_account`] — either its
+    /// `AccountScope` or its `OrganizationalUnitScope` granting it) — the store's
+    /// own answer to "which administrators manage this account", rather than a
+    /// second reading of the scopes it holds.
+    ///
+    /// `organizational_units` is the hierarchy AWS Organizations holds the
+    /// organization's accounts in ([`caller_organization_account_units`]), read
+    /// by the caller BEFORE this store's guard is taken: an administrator
+    /// granted organizational units manages the accounts those units hold, and
+    /// which accounts those are is that service's own state.
     ///
     /// It takes `now` for the same reason [`AdminAccountRecord::is_active_at`]
     /// does: one request decides from ONE reading of a clock that is not
     /// monotonic, so two reads inside one handler cannot straddle a settle
     /// boundary.
-    pub fn managing_admin_accounts(&self, now: SystemTime) -> Vec<String> {
+    pub fn managing_admin_accounts(
+        &self,
+        organizational_units: &AccountOrganizationalUnits,
+        now: SystemTime,
+    ) -> Vec<String> {
         let caller = ::engine::emulator_account_id();
         let mut accounts: BTreeSet<String> = self
             .admin_account
@@ -1666,7 +1684,11 @@ impl ComAmazonawsFmsAwsfms20180101State {
                 .values()
                 .filter(|admin| {
                     admin.status_at(now) == ORGANIZATION_STATUS_ONBOARDING_COMPLETE
-                        && admin_scope_manages_account(&admin.admin_scope, caller)
+                        && admin_scope_manages_account(
+                            &admin.admin_scope,
+                            caller,
+                            organizational_units,
+                        )
                 })
                 .map(|admin| admin.account_id.clone()),
         );
@@ -1778,7 +1800,11 @@ impl ComAmazonawsFmsAwsfms20180101State {
     /// policies to" (`AccountScope`), so an account that scope does not cover
     /// ([`admin_scope_manages_account`]) is an account this administrator's
     /// policies are not applied to: the policy was never evaluated against it,
-    /// whatever its own maps name. That is the account half of `AdminScope` read
+    /// whatever its own maps name. An `OrganizationalUnitScope` grants accounts
+    /// the same way — "the Organizations organizational units (OUs) that the
+    /// specified Firewall Manager administrator can apply policies to" are units
+    /// holding accounts — so the two members are read together, by that one
+    /// predicate. That is the account half of `AdminScope` read
     /// on a policy exactly as its policy-type and Region halves already are
     /// ([`Self::policy_status`]), and through the same one helper that answers
     /// "may this scope apply policies to this account?" for
@@ -1810,8 +1836,18 @@ impl ComAmazonawsFmsAwsfms20180101State {
     /// service holds ([`organization_member_accounts`]) — the one answer every
     /// surface of this crate gives to "is this account a member account of the
     /// organization?".
-    pub fn policy_scope_accounts(&self, policy: &Policy, now: SystemTime) -> BTreeSet<String> {
-        self.policy_scope_accounts_within(policy, self.member_accounts(now), now)
+    pub fn policy_scope_accounts(
+        &self,
+        policy: &Policy,
+        organizational_units: &AccountOrganizationalUnits,
+        now: SystemTime,
+    ) -> BTreeSet<String> {
+        self.policy_scope_accounts_within(
+            policy,
+            self.member_accounts(now),
+            organizational_units,
+            now,
+        )
     }
 
     /// [`Self::policy_scope_accounts`] with the organisation's accounts handed
@@ -1831,6 +1867,7 @@ impl ComAmazonawsFmsAwsfms20180101State {
         &self,
         policy: &Policy,
         organization: BTreeSet<String>,
+        organizational_units: &AccountOrganizationalUnits,
         now: SystemTime,
     ) -> BTreeSet<String> {
         /// The account ids a scope map names, or none when it names no account.
@@ -1867,14 +1904,16 @@ impl ComAmazonawsFmsAwsfms20180101State {
         };
         // The accounts the administrator in force "can apply policies to" are
         // the only ones its policies are applied to, so the policy's own scope
-        // is intersected with its `AccountScope`. With none in force the default
+        // is intersected with the accounts that administrative scope grants —
+        // through its `AccountScope` or through the organizational units its
+        // `OrganizationalUnitScope` grants. With none in force the default
         // administrator's scope governs, and that covers every account.
         let Some(scope) = self.governing_admin_scope(now) else {
             return policy_scope;
         };
         policy_scope
             .into_iter()
-            .filter(|account| admin_scope_manages_account(scope, account))
+            .filter(|account| admin_scope_manages_account(scope, account, organizational_units))
             .collect()
     }
 
@@ -1901,9 +1940,11 @@ impl ComAmazonawsFmsAwsfms20180101State {
         &self,
         policy: &Policy,
         account: &str,
+        organizational_units: &AccountOrganizationalUnits,
         now: SystemTime,
     ) -> bool {
-        self.policy_scope_accounts(policy, now).contains(account)
+        self.policy_scope_accounts(policy, organizational_units, now)
+            .contains(account)
     }
 
     /// The `AdminScope` that narrows what the CALLING account may manage AT
@@ -2976,8 +3017,12 @@ pub fn require_administrator<'store, E>(
 /// all policy types, accounts, organizational units, and Regions"
 /// (`AssociateAdminAccount`), so each of `AdminScope`'s four scopes grants
 /// everything that scope can grant — stated so that this service's own reading
-/// of the document ([`admin_scope_manages_policy_type`] and its siblings) grants
-/// it all back. Nothing can narrow it, so no stored copy can drift from the role.
+/// of the document grants it all back: one reading per scope, and all four exist
+/// ([`admin_scope_manages_account`] over the `AccountScope`,
+/// [`admin_scope_manages_organizational_units`] over the
+/// `OrganizationalUnitScope`, [`admin_scope_manages_policy_type`] and
+/// [`admin_scope_manages_region`]). Nothing can narrow it, so no stored copy can
+/// drift from the role.
 pub fn default_admin_scope() -> AdminScope {
     AdminScope {
         account_scope: Some(AccountScope {
@@ -3032,13 +3077,43 @@ pub fn default_admin_organization_status(role_status: &str) -> &'static str {
 /// Whether an administrator holding `scope` may apply policies to
 /// `account_id`.
 ///
+/// The ONE answer to "may this scope apply policies to this account?", read off
+/// the TWO members of an `AdminScope` that grant accounts. Each is a grant of
+/// its own — `AccountScope` "configures the accounts within the administrator's
+/// Organizations organization that the specified Firewall Manager administrator
+/// can apply policies to" and `OrganizationalUnitScope` "defines the
+/// Organizations organizational units (OUs) that the specified Firewall Manager
+/// administrator can apply policies to", and nothing in the model makes the two
+/// exclusive — so an account EITHER of them covers is an account this scope may
+/// apply policies to:
+///
+/// * the account half, [`account_scope_manages_account`];
+/// * the organizational-unit half,
+///   [`admin_scope_manages_organizational_units`], read over the units the
+///   organization holds this account in.
+///
+/// `organizational_units` is the hierarchy AWS Organizations records
+/// ([`caller_organization_account_units`]), read before this store's guard is
+/// taken; an account it places under no unit is granted by the account half
+/// alone, except by a unit scope that grants the organization wholesale.
+pub fn admin_scope_manages_account(
+    scope: &AdminScope,
+    account_id: &str,
+    organizational_units: &AccountOrganizationalUnits,
+) -> bool {
+    account_scope_manages_account(scope, account_id)
+        || admin_scope_manages_organizational_units(scope, organizational_units.of(account_id))
+}
+
+/// Whether the `AccountScope` of `scope` covers `account_id`.
+///
 /// This is `AccountScope`'s own documented reading, in one place so no reader
 /// re-derives it: `AllAccountsEnabled` covers every account in the
 /// organization; otherwise the listed `Accounts` are the accounts covered, or —
 /// when `ExcludeSpecifiedAccounts` is set — the accounts NOT covered. An
 /// administrator whose scope configures no `AccountScope` at all has been
-/// granted no account, so it covers none.
-pub fn admin_scope_manages_account(scope: &AdminScope, account_id: &str) -> bool {
+/// granted no account through this member, so it covers none.
+fn account_scope_manages_account(scope: &AdminScope, account_id: &str) -> bool {
     let Some(account_scope) = scope.account_scope.as_ref() else {
         return false;
     };
