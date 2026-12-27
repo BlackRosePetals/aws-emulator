@@ -4099,12 +4099,19 @@ pub use parameter_validation::*;
 /// re-exported below, so a handler reaches it as `crate::state::unpublished_value_refusal`
 /// like any helper of this module.
 pub mod member_catalog_refusals;
+/// EC2's own code and sentence for a value outside the `@length`, `@pattern` or `@range` ONE
+/// member publishes — the sibling of the module above, in a file of its own rather than as more
+/// lines here. Everything it declares is re-exported below, so a handler and the request
+/// boundary reach it as `crate::state::is_network_insights_port_member` like any helper of this
+/// module.
+pub mod member_rule_refusals;
 /// The virtual private gateway store, in a file of its own rather than as more lines here.
 /// Everything it declares is re-exported below, so a handler reaches it as
 /// `crate::state::VpnGatewayRecord` like any primitive of this module.
 mod vpn_gateways;
 pub use vpn_gateways::*;
 pub use member_catalog_refusals::*;
+pub use member_rule_refusals::*;
 
 impl ComAmazonawsEc2Amazonec2State {
     /// Whether another IPAM internet registry association fits inside the store's ceiling

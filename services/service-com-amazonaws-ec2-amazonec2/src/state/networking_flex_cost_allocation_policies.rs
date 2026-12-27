@@ -445,10 +445,18 @@ pub fn invalid_flex_cost_allocation_policy_id<E>(fca_policy_id: &str) -> Scaffol
     Scaffolded::service_error(
         INVALID_FLEX_COST_ALLOCATION_POLICY_ID_MALFORMED,
         400,
-        format!(
-            "Invalid flex-cost-allocation-policy id: {}",
-            echoed_resource_id(fca_policy_id)
-        ),
+        flex_cost_allocation_policy_id_malformed_message(fca_policy_id),
+    )
+}
+
+/// The sentence [`invalid_flex_cost_allocation_policy_id`] carries, on its own — the ONE
+/// definition of it, so the refusal the handler gives for an id it could never have issued and
+/// the refusal the request boundary gives for the MODELLED form of that id
+/// (`crate::service::parameter_refusals`) cannot be worded two ways.
+pub fn flex_cost_allocation_policy_id_malformed_message(fca_policy_id: &str) -> String {
+    format!(
+        "Invalid flex-cost-allocation-policy id: {}",
+        echoed_resource_id(fca_policy_id)
     )
 }
 
@@ -487,10 +495,39 @@ pub fn invalid_flex_cost_allocation_policy_document<E>(
     member: &str,
     reason: impl ::std::fmt::Display,
 ) -> Scaffolded<E> {
-    Scaffolded::invalid_parameter_value(format!(
-        "Value for parameter '{member}' is not valid. Reason: {reason}"
+    Scaffolded::invalid_parameter_value(flex_cost_allocation_policy_document_message(
+        member, reason,
     ))
 }
+
+/// The sentence [`invalid_flex_cost_allocation_policy_document`] carries, on its own — the ONE
+/// definition of it, so the refusal a handler gives for a document rule and the refusal the
+/// request boundary gives for the MODELLED half of that same rule cannot be worded two ways
+/// ([`super::flex_cost_allocation_document_rule_message`], which is where the boundary reads it).
+pub fn flex_cost_allocation_policy_document_message(
+    member: &str,
+    reason: impl ::std::fmt::Display,
+) -> String {
+    format!("Value for parameter '{member}' is not valid. Reason: {reason}")
+}
+
+/// The reason EC2 states for a document whose `ReportingGranularity` does not carry exactly one
+/// value: "this parameter is required. Specify exactly one value"
+/// (`NatFlexCostAllocationPolicyDocument$ReportingGranularity`), which the member's own modelled
+/// `@length` of 1..1 states as well.
+///
+/// Named here because BOTH sides of dispatch answer it: the handler that reads a document, and
+/// the request boundary for the `@length` half of the same rule.
+pub const FLEX_COST_ALLOCATION_REPORTING_GRANULARITY_COUNT_REASON: &str =
+    "reportingGranularity is required and must contain exactly one value";
+
+/// The reason EC2 states for a document carrying no cost dimension at all: "this parameter is
+/// required" (`NatFlexCostAllocationPolicyDocument$Dimensions`), which the member's own modelled
+/// `@required` states as well.
+///
+/// Named here for the same reason as the granularity's: both sides of dispatch answer it.
+pub const FLEX_COST_ALLOCATION_DIMENSIONS_COUNT_REASON: &str =
+    "dimensions is required and must contain at least one value";
 
 /// The request member the policy document of `network_resource_type` arrives under: "specify
 /// the policy document that matches the resource type: `NatFcaPolicyDocument` for `natgw`,
@@ -582,33 +619,29 @@ pub fn require_flex_cost_allocation_policy_document<E>(
 
     if document.reporting_granularity.len() != 1 {
         return Err(refuse(
-            "reportingGranularity is required and must contain exactly one value".to_string(),
+            FLEX_COST_ALLOCATION_REPORTING_GRANULARITY_COUNT_REASON.to_string(),
         ));
     }
     let granularities = flex_cost_allocation_granularities(document.network_resource_type);
     let granularity = document.reporting_granularity[0].as_str();
     if !granularities.contains(&granularity) {
-        return Err(refuse(format!(
-            "reportingGranularity {granularity} is not valid for network resource type {}. \
-             Valid values are {}",
+        return Err(refuse(flex_cost_allocation_granularity_reason(
+            granularity,
             document.network_resource_type,
-            granularities.join(", ")
         )));
     }
 
     if document.dimensions.is_empty() {
         return Err(refuse(
-            "dimensions is required and must contain at least one value".to_string(),
+            FLEX_COST_ALLOCATION_DIMENSIONS_COUNT_REASON.to_string(),
         ));
     }
     let dimensions = flex_cost_allocation_dimensions(document.network_resource_type);
     for dimension in document.dimensions {
         if !dimensions.contains(&dimension.as_str()) {
-            return Err(refuse(format!(
-                "dimensions {dimension} is not valid for network resource type {}. Valid values \
-                 are {}",
+            return Err(refuse(flex_cost_allocation_dimension_reason(
+                dimension,
                 document.network_resource_type,
-                dimensions.join(", ")
             )));
         }
     }
@@ -629,27 +662,77 @@ pub fn require_flex_cost_allocation_policy_document<E>(
         )));
     }
     if !FLEX_COST_ALLOCATION_PREFIXES_TYPES.contains(&specifications.prefixes_type.as_str()) {
-        return Err(refuse(format!(
-            "prefixesType {} is not valid. Valid values are {}",
-            echoed_resource_id(&specifications.prefixes_type),
-            FLEX_COST_ALLOCATION_PREFIXES_TYPES.join(", ")
+        return Err(refuse(flex_cost_allocation_prefixes_type_reason(
+            &specifications.prefixes_type,
         )));
     }
     let (fewest, most) = FLEX_COST_ALLOCATION_PREFIX_COUNT;
     if !(fewest..=most).contains(&specifications.prefixes.len()) {
-        return Err(refuse(format!(
-            "prefixes must contain from {fewest} to {most} mappings"
-        )));
+        return Err(refuse(flex_cost_allocation_prefix_count_reason()));
     }
     for prefix in &specifications.prefixes {
         if flex_cost_allocation_cidr_range(&prefix.cidr_range).is_none() {
-            return Err(refuse(format!(
-                "cidrRange {} is not a valid CIDR range",
-                echoed_resource_id(&prefix.cidr_range)
+            return Err(refuse(flex_cost_allocation_cidr_range_reason(
+                &prefix.cidr_range,
             )));
         }
     }
     Ok(())
+}
+
+/// The reason EC2 states for a reporting granularity the document's own resource type does not
+/// publish: the value, the resource type and the words that type takes
+/// ([`flex_cost_allocation_granularities`]).
+///
+/// Named here because BOTH sides of dispatch answer it: the handler, for a word inside the
+/// MODELLED catalog that the resource type does not take, and the request boundary, for a word
+/// outside that catalog altogether ([`super::flex_cost_allocation_document_rule_message`]) — one
+/// rule, so one sentence.
+pub fn flex_cost_allocation_granularity_reason(value: &str, network_resource_type: &str) -> String {
+    format!(
+        "reportingGranularity {} is not valid for network resource type \
+         {network_resource_type}. Valid values are {}",
+        echoed_resource_id(value),
+        flex_cost_allocation_granularities(network_resource_type).join(", "),
+    )
+}
+
+/// The same reason for a cost dimension that resource type does not publish
+/// ([`flex_cost_allocation_dimensions`]).
+pub fn flex_cost_allocation_dimension_reason(value: &str, network_resource_type: &str) -> String {
+    format!(
+        "dimensions {} is not valid for network resource type {network_resource_type}. Valid \
+         values are {}",
+        echoed_resource_id(value),
+        flex_cost_allocation_dimensions(network_resource_type).join(", "),
+    )
+}
+
+/// The reason EC2 states for a prefix kind outside the two words a CIDR range specification
+/// publishes ([`FLEX_COST_ALLOCATION_PREFIXES_TYPES`]).
+pub fn flex_cost_allocation_prefixes_type_reason(value: &str) -> String {
+    format!(
+        "prefixesType {} is not valid. Valid values are {}",
+        echoed_resource_id(value),
+        FLEX_COST_ALLOCATION_PREFIXES_TYPES.join(", ")
+    )
+}
+
+/// The reason EC2 states for a mapping count outside the published range
+/// ([`FLEX_COST_ALLOCATION_PREFIX_COUNT`], which is the `@length` the member carries as well).
+pub fn flex_cost_allocation_prefix_count_reason() -> String {
+    let (fewest, most) = FLEX_COST_ALLOCATION_PREFIX_COUNT;
+    format!("prefixes must contain from {fewest} to {most} mappings")
+}
+
+/// The reason EC2 states for a mapping whose CIDR range is none
+/// ([`flex_cost_allocation_cidr_range`]) — which the member's own `@length` states the width
+/// half of.
+pub fn flex_cost_allocation_cidr_range_reason(value: &str) -> String {
+    format!(
+        "cidrRange {} is not a valid CIDR range",
+        echoed_resource_id(value)
+    )
 }
 
 /// The CIDR range `value` names, or `None` when it is not one a mapping may carry.
