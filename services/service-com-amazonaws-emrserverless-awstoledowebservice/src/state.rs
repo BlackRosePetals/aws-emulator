@@ -2632,7 +2632,10 @@ pub const APPLICATION_NOT_FOUND_MESSAGE: &str = "Application does not exist";
 /// holds no such run, holds it under another application, or does not exist at all —
 /// recorded on a cancel of an absent run, which names the RUN even when the application id
 /// resolves to nothing. [`APPLICATION_NOT_FOUND_MESSAGE`] stays for the operations that
-/// address an application itself.
+/// address an application itself, and the read that MINTS an access grant for the run states
+/// its own refusal for an unresolvable pair instead
+/// ([`JOB_RUN_GRANT_TARGET_MISSING_MESSAGE`]): it has no run to mint a grant for, so it
+/// refuses the request rather than reporting a resource as missing.
 pub const JOB_RUN_NOT_FOUND_MESSAGE: &str = "Job Run with given ID doesn't exist";
 
 /// The same, for a job run ATTEMPT a request names that the run does not have.
@@ -2786,29 +2789,36 @@ pub fn tagged_resource_not_found() -> ResourceNotFoundException {
 /// application the route names holds no such session or does not exist at all, what the
 /// request got wrong is the session it asked for a grant on. The sentence states that by
 /// naming the INPUT MEMBER, carrying neither the id submitted for it nor the
-/// application's. A JOB-RUN reference the other access-grant read cannot resolve is not
-/// worded this way: that read answers the run that is not there
-/// ([`JOB_RUN_NOT_FOUND_MESSAGE`]), the refusal every other read of a run answers.
+/// application's. The JOB-RUN access-grant read answers a reference it cannot resolve in the
+/// same class for the same reason, with the sentence for the run's own resource class
+/// ([`JOB_RUN_GRANT_TARGET_MISSING_MESSAGE`]).
 pub const SESSION_ID_INVALID_MESSAGE: &str = "SessionId is invalid.";
 
-/// The `ValidationException` payload an ACCESS-GRANT read refuses a job-run reference of no
-/// form this service's ids take with.
+/// What a `ValidationException` says when the JOB-RUN access-grant read is given a job-run
+/// reference it cannot resolve.
 ///
-/// Such a read mints the grant FOR the run the request names, and a value that is not an id
-/// of this service at all names nothing to mint one for: the fault is in the REQUEST, which
-/// this service answers as input validation (HTTP 400), with the sentence for the
-/// identifier's resource class as fixed text terminated by a period and with no part of the
-/// request inside it. An id of this service's own FORM that names no stored run is the run
-/// that is not there instead ([`job_run_not_found`]), the refusal every read of a run answers
-/// that condition with. The grant path states no echo of the id either way, where the reports
-/// and the attempts listing echo a malformed one ([`INVALID_ID_LEAD`]).
-pub const JOB_RUN_ID_INVALID_MESSAGE: &str = "Job Run with given ID doesn't exist.";
+/// RECORDED behaviour: the dashboard read of a `jobRunId` inside the modelled `@length` and
+/// `@pattern` that names no run of the application is answered HTTP 400 carrying this whole
+/// sentence. Such a read MINTS a grant FOR the run the route's two labels name together, so a
+/// pair resolving to no stored run leaves nothing to mint one for and the fault is in the
+/// REQUEST — input validation — rather than a resource that went missing, exactly as the
+/// session access-grant read answers a session reference it cannot resolve
+/// ([`SESSION_ID_INVALID_MESSAGE`]). It holds however the reference failed: a value of no
+/// width an id of this service is written to ([`is_resource_id_form`]), an id of that form
+/// naming no run of the application, a run of ANOTHER application, or an `applicationId`
+/// naming no application at all.
+///
+/// The sentence is fixed text for the run's resource class, terminated by a period, with no
+/// part of the request inside it: neither identifier is echoed, where the operations that
+/// REPORT a run or act on it echo a malformed one ([`INVALID_ID_LEAD`]) and answer an
+/// unresolvable pair as the run that is not there ([`JOB_RUN_NOT_FOUND_MESSAGE`]).
+pub const JOB_RUN_GRANT_TARGET_MISSING_MESSAGE: &str = "Job Run with given ID doesn't exist.";
 
-/// The `ValidationException` payload an access-grant read refuses a job-run reference of no
-/// id form with.
-pub fn job_run_id_invalid() -> ValidationException {
+/// The `ValidationException` payload the job-run access-grant read refuses a reference it
+/// cannot resolve with.
+pub fn job_run_grant_target_missing() -> ValidationException {
     ValidationException {
-        message: JOB_RUN_ID_INVALID_MESSAGE.to_string(),
+        message: JOB_RUN_GRANT_TARGET_MISSING_MESSAGE.to_string(),
     }
 }
 
