@@ -1540,30 +1540,75 @@ fn published_refusal(violation: &Violation) -> Option<Refused> {
                 &crate::state::MAX_ANNOTATION_RESULTS_BOUNDS,
             ),
         ),
-        // `PutBucketAcl`'s and `PutObjectAcl`'s `AccessControlPolicy` document: the two members
-        // of it the model confines to a published set are what a grant is made OF —
-        // `Grant$Permission` names the permission granted (`Permission` publishes the five S3
-        // grants) and `Grantee$Type` the kind of grantee it is granted to (`Type` publishes the
-        // three). A value outside its set is no grant S3 can hold, which S3 refuses against the
-        // ACL rather than against the shape of the document: the document validates as a
-        // document and it is the GRANT that is not one, so the code is the one S3 publishes for
-        // an ACL that does not validate ([`crate::state::MALFORMED_ACL_CODE`]) rather than the
-        // schema refusal below, under that code's own FIXED published sentence — the same
-        // refusal the handler's own validator answers these two faults with for a grant named in
-        // the `x-amz-grant-*` headers ([`crate::state::AclRejection::message`]), so the boundary
-        // and the handler cannot word one refusal two ways.
+        // `PutBucketAcl`'s and `PutObjectAcl`'s `AccessControlPolicy` document: a document S3
+        // cannot hold as an access control list is refused against the ACL rather than against
+        // the shape of the document — the code is the one S3 publishes for an ACL that does not
+        // validate ([`crate::state::MALFORMED_ACL_CODE`]) rather than the schema refusal below,
+        // under that code's own FIXED published sentence, which is the same sentence the schema
+        // refusal carries. That covers every rule of this document the model can state: the two
+        // members it confines to a published set — `Grant$Permission` names the permission
+        // granted (`Permission` publishes the five S3 grants) and `Grantee$Type` the kind of
+        // grantee it is granted to (`Type` publishes the three), so a value outside either is no
+        // grant S3 can hold — and a member the published schema REQUIRES that the document
+        // leaves out, `Grantee$Type` above all, which leaves a grantee whose kind nothing
+        // states. It is the same refusal the handler's own validator answers these faults with
+        // for a grant named in the `x-amz-grant-*` headers
+        // ([`crate::state::AclRejection::message`]), and the same one the wrapper in front of
+        // these two calls answers a document the codec could build nothing from
+        // ([`readable_document::unreadable_document_refusal`]), so no layer words one refusal
+        // two ways.
         //
-        // Nothing else in the document is refused here: every other rule it breaks is one the
-        // model cannot state, which the handler refuses itself (the grant count, a grantee
-        // whose `Type` and members disagree, a group URI that is not predefined, and an owner
-        // that does not own the resource).
-        "accessControlPolicy" => {
-            if !matches!(violation.kind, ViolationKind::EnumValue(_)) {
-                return None;
-            }
+        // Every other rule this document breaks is one the model cannot state, which the
+        // handler refuses itself (the grant count, a grantee whose `Type` and members disagree,
+        // a group URI that is not predefined, and an owner that does not own the resource).
+        "accessControlPolicy" => (
+            crate::state::MALFORMED_ACL_CODE,
+            crate::state::MALFORMED_ACL_MESSAGE.to_string(),
+        ),
+        // `PutBucketDefaultStorageClass`'s `DefaultStorageClassConfiguration` document: the one
+        // member of it the model confines to a published set is the class the bucket is to write
+        // new objects into, and `BucketDefaultStorageClass` publishes exactly two of them
+        // ("valid values are STANDARD and INTELLIGENT_TIERING",
+        // `DefaultStorageClassConfiguration$DefaultStorageClass`) — a narrower set than the
+        // `StorageClass` vocabulary a write may name. A value that IS one of this service's
+        // storage classes and is not one of those two names a class this configuration cannot
+        // carry: S3 reports it against the CLASS, in the fixed sentence it publishes for one
+        // that is not valid for this configuration
+        // ([`crate::state::INVALID_DEFAULT_STORAGE_CLASS_MESSAGE`]), with the member and the
+        // value as sent in the `<ArgumentName>` / `<ArgumentValue>` pair beside it
+        // ([`refused_argument`]), because what the caller has to change is the class. Text
+        // naming no storage class of this service at all is the other fault — the element's text
+        // is outside the vocabulary the published schema declares for it, so the DOCUMENT is
+        // what did not validate, which is the refusal this function falls through to
+        // ([`crate::state::default_storage_class_is_unaccepted`] tells the two apart, and the
+        // lifecycle transition's own target class is split the same way above).
+        "defaultStorageClassConfiguration"
+            if matches!(violation.kind, ViolationKind::EnumValue(_))
+                && crate::state::default_storage_class_is_unaccepted(rejected) =>
+        {
             (
-                crate::state::MALFORMED_ACL_CODE,
-                crate::state::MALFORMED_ACL_MESSAGE.to_string(),
+                crate::state::INVALID_ARGUMENT_CODE,
+                crate::state::INVALID_DEFAULT_STORAGE_CLASS_MESSAGE.to_string(),
+            )
+        }
+        // `PutBucketAccelerateConfiguration`'s `AccelerateConfiguration` document: its one member
+        // is the transfer-acceleration STATE the bucket is to be set to, and an element the
+        // document OPENED AND CLOSED around nothing states no state at all — the same thing a
+        // container that names no `Status` states, which S3 reports by naming the element that
+        // must be specified ([`crate::state::ILLEGAL_ACCELERATE_CONFIGURATION_CODE`], under that
+        // code's own fixed sentence) rather than as a document that did not validate. That is
+        // the refusal this operation's own handler answers an absent element with, so the
+        // boundary and the handler cannot word one refusal two ways. A value the element DOES
+        // state that is outside the two `BucketAccelerateStatus` publishes is the other fault:
+        // the element's text is outside the vocabulary the published schema declares for it, so
+        // what did not validate is the DOCUMENT, which is the refusal this function falls
+        // through to.
+        "accelerateConfiguration"
+            if matches!(violation.kind, ViolationKind::EnumValue(_)) && rejected.is_empty() =>
+        {
+            (
+                crate::state::ILLEGAL_ACCELERATE_CONFIGURATION_CODE,
+                crate::state::ILLEGAL_ACCELERATE_CONFIGURATION_MESSAGE.to_string(),
             )
         }
         // The `Tagging` document the two TAG-SET writes carry: `Tag$Key` targets `ObjectKey`,
@@ -2098,6 +2143,23 @@ fn refused_argument(violation: &Violation) -> Option<crate::scaffolded::ErrorDet
             crate::state::ENCODING_TYPE_PARAMETER,
             violation.value.clone().unwrap_or_default(),
         ),
+        // The CLASS a bucket's default storage class configuration states, for the half of that
+        // refusal that is about the class rather than about the document
+        // ([`crate::state::default_storage_class_is_unaccepted`]): the document names the member
+        // the class arrived in ([`crate::state::DEFAULT_STORAGE_CLASS_ARGUMENT`]) and echoes the
+        // class as the document spelled it, exactly as it does for the fields above — the fixed
+        // sentence beside it names neither.
+        "defaultStorageClassConfiguration"
+            if violation
+                .value
+                .as_deref()
+                .is_some_and(crate::state::default_storage_class_is_unaccepted) =>
+        {
+            (
+                crate::state::DEFAULT_STORAGE_CLASS_ARGUMENT,
+                violation.value.clone().unwrap_or_default(),
+            )
+        }
         // `ListObjectAnnotations`' page bound, which the model binds to the query parameter
         // [`crate::state::MAX_ANNOTATION_RESULTS_ARGUMENT`] and bounds with a range of its own,
         // so a value outside that range is refused by the boundary: the document names the

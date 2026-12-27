@@ -1351,6 +1351,61 @@ pub const MALFORMED_XML_MESSAGE: &str =
     "The XML you provided was not well-formed or did not validate against our published \
      schema";
 
+/// The code S3 answers an `AccelerateConfiguration` that states no transfer acceleration
+/// state with: `IllegalAccelerateConfigurationException`, under HTTP 400 (recorded behaviour
+/// of such a put; S3's published error list carries no entry for it).
+///
+/// Distinct from [`MALFORMED_XML_CODE`]: `AccelerateConfiguration$Status` is OPTIONAL
+/// (`smithy_query(query="shape",shape="AccelerateConfiguration")`), so a container naming no
+/// state validates against the published schema and what is wrong with it is that it asks for
+/// no state at all — which S3 reports by naming the element the configuration owes rather than
+/// by reporting the document as one that does not validate.
+pub const ILLEGAL_ACCELERATE_CONFIGURATION_CODE: &str = "IllegalAccelerateConfigurationException";
+
+/// The `<Message>` S3 sends with [`ILLEGAL_ACCELERATE_CONFIGURATION_CODE`]: fixed text naming
+/// the element the configuration has to state, with nothing of the request in it.
+pub const ILLEGAL_ACCELERATE_CONFIGURATION_MESSAGE: &str =
+    "The Accelerate element must be specified";
+
+/// The HTTP status [`ILLEGAL_ACCELERATE_CONFIGURATION_CODE`] is rendered with: 400, the status
+/// every refusal of a configuration S3 cannot apply carries.
+pub const ILLEGAL_ACCELERATE_CONFIGURATION_STATUS: u16 = 400;
+
+/// The `<ArgumentName>` S3 names the class a bucket's DEFAULT storage class configuration
+/// states by: `StorageClass` (recorded behaviour of a put naming a class outside the pair that
+/// configuration accepts).
+///
+/// The sentence beside it states the RULE alone ([`INVALID_DEFAULT_STORAGE_CLASS_MESSAGE`]), so
+/// this pair — with the class as the document spelled it — is the only part of the refusal that
+/// says which value the caller must change.
+pub const DEFAULT_STORAGE_CLASS_ARGUMENT: &str = "StorageClass";
+
+/// The `<Message>` S3 sends with [`INVALID_ARGUMENT_CODE`] for a default storage class outside
+/// the pair that configuration accepts (`BucketDefaultStorageClass`, whose values are
+/// `STANDARD` and `INTELLIGENT_TIERING` — the wider `StorageClass` vocabulary is not this
+/// member's): fixed text about the KIND of value that is not valid, the class itself travelling
+/// in the `<ArgumentValue>` beside it.
+pub const INVALID_DEFAULT_STORAGE_CLASS_MESSAGE: &str =
+    "The storage class specified is not valid for default storage class configuration.";
+
+/// Whether `class` is refused as the ARGUMENT it is rather than as a document that does not
+/// validate, for the class a bucket's DEFAULT storage class configuration states.
+///
+/// Two faults wear one element. A value naming a storage class this service HAS
+/// (`StorageClass`, whose vocabulary is wider than this configuration's) that this
+/// configuration does not accept is a class the caller must CHANGE: the document validates as a
+/// document and it is the class that is not one this subresource takes, which S3 reports as an
+/// invalid argument under [`INVALID_DEFAULT_STORAGE_CLASS_MESSAGE`]. Text naming no storage
+/// class of this service at all is outside the vocabulary the published schema declares for the
+/// element, so what did not validate is the DOCUMENT, which is [`MALFORMED_XML_CODE`] — the same
+/// split S3 makes for the target class of a lifecycle transition, and recorded behaviour of both
+/// puts.
+#[must_use]
+pub fn default_storage_class_is_unaccepted(class: &str) -> bool {
+    !crate::ops::types::BUCKET_DEFAULT_STORAGE_CLASS_VALUES.contains(&class)
+        && crate::ops::types::STORAGE_CLASS_VALUES.contains(&class)
+}
+
 /// The code S3 answers an analytics configuration document that names no storage class
 /// analysis with: `MissingStorageClassAnalysis`, under HTTP 400.
 ///

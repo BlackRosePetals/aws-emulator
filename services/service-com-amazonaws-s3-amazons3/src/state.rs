@@ -1154,16 +1154,18 @@ pub fn is_canonical_user_id(id: &str) -> bool {
     id.len() == CANONICAL_USER_ID_DIGITS && id.bytes().all(|digit| digit.is_ascii_hexdigit())
 }
 
-/// The `<ArgumentName>` S3 names a `Group` grantee's own identity by: the grantee's `Type`
-/// and the `Grantee` member that type is named by ([`GRANTEE_GROUP`] / `URI`).
+/// The `<ArgumentName>` S3 names a `Group` grantee's own identity by: the `Grantee` member
+/// that kind of grantee is named by, spelled the way the sentence beside it names it
+/// (`URI` → `uri`) rather than as a path this emulator composed out of the type and the member.
 ///
 /// The sentence of such a refusal states the RULE alone, so this pair — with the value as the
 /// request spelled it — is the only part of it that says WHICH grantee the caller must change.
-pub const GROUP_URI_ARGUMENT: &str = "Group/URI";
+pub const GROUP_URI_ARGUMENT: &str = "uri";
 
 /// The `<ArgumentName>` S3 names a `CanonicalUser` grantee's own identity by, read the way
-/// [`GROUP_URI_ARGUMENT`] is: [`GRANTEE_CANONICAL_USER`] / `ID`.
-pub const CANONICAL_USER_ID_ARGUMENT: &str = "CanonicalUser/ID";
+/// [`GROUP_URI_ARGUMENT`] is: the `Grantee$ID` member, spelled as the sentence beside it names
+/// it ("Invalid id", [`INVALID_GRANTEE_ID_MESSAGE`]) — recorded behaviour of such a put.
+pub const CANONICAL_USER_ID_ARGUMENT: &str = "id";
 
 /// Who an ACL grant gives its permission to: the `Grantee` of one `Grant`.
 ///
@@ -1385,6 +1387,10 @@ pub enum AclRejection {
     /// An `AccessControlPolicy` document that names no `Owner`: the container the published
     /// ACL schema names the resource's owner in, beside its list of grants.
     PolicyOwnerMissing,
+    /// An `AccessControlPolicy` whose `Owner` names an account that does not own the resource
+    /// the ACL was sent for: an ACL grants permissions, it does not transfer the resource, so a
+    /// document naming another owner is no access control list for this one.
+    PolicyOwnerNotTheOwner { id: String },
     /// An `AmazonCustomerByEmail` grantee in a Region where S3 has discontinued Email
     /// Grantee ACLs ([`EMAIL_GRANTEE_DISCONTINUED_REGIONS`]).
     EmailGranteeDiscontinued { region: String },
@@ -1436,6 +1442,11 @@ impl std::fmt::Display for AclRejection {
                 "an AccessControlPolicy names the resource's owner in its Owner container, \
                  which this document does not carry"
             ),
+            Self::PolicyOwnerNotTheOwner { id } => write!(
+                f,
+                "AccessControlPolicy.Owner.ID names {id:?}, which does not own the resource \
+                 this ACL was sent for"
+            ),
             Self::EmailGranteeDiscontinued { region } => write!(
                 f,
                 "Email Grantee ACLs are no longer supported in {region}; name the grantee \
@@ -1474,6 +1485,7 @@ impl AclRejection {
             | Self::UnknownPermission { .. }
             | Self::UnknownGranteeType { .. }
             | Self::GranteeMemberMissing { .. }
+            | Self::PolicyOwnerNotTheOwner { .. }
             | Self::PolicyOwnerMissing => MALFORMED_ACL_MESSAGE.to_string(),
             Self::UnknownGroupUri { .. } => INVALID_GROUP_URI_MESSAGE.to_string(),
             Self::MalformedCanonicalUserId { .. } => INVALID_GRANTEE_ID_MESSAGE.to_string(),
@@ -1488,7 +1500,7 @@ impl AclRejection {
     /// refused GRANTEE by, and `None` for a rejection whose document carries no such pair.
     ///
     /// The two codes whose sentence is about the grantee's own identity are the two that name
-    /// it: the pair is the grantee's `Type` and the `Grantee` member that type is named by
+    /// it: the pair is the `Grantee` member the refused value arrived in
     /// ([`GROUP_URI_ARGUMENT`], [`CANONICAL_USER_ID_ARGUMENT`]), beside the value as the
     /// request spelled it — which is the whole of what those fixed sentences leave unsaid.
     pub fn argument(&self) -> Option<(&'static str, String)> {
@@ -1529,6 +1541,7 @@ impl AclRejection {
             | Self::UnknownPermission { .. }
             | Self::UnknownGranteeType { .. }
             | Self::GranteeMemberMissing { .. }
+            | Self::PolicyOwnerNotTheOwner { .. }
             | Self::PolicyOwnerMissing => MALFORMED_ACL_CODE,
         }
     }
@@ -1644,11 +1657,20 @@ pub fn validate_acl_grants(grants: &[AclGrant], region: &str) -> Result<(), AclR
 /// is judged here rather than by the request walk — a policy naming no owner is a document that
 /// does not validate against the published schema, whichever resource's ACL it was sent for.
 ///
+/// And so is a policy naming ANOTHER account as the owner: an ACL grants permissions, it does
+/// not transfer the resource, and the owner a reader reports is always the one account this
+/// emulator serves — so such a document is no access control list for the resource it was sent
+/// for, which is the same refusal under the same code rather than a value this service would
+/// silently drop.
+///
 /// The same rule for every ACL a BODY names, so a bucket's ACL and an object's are answered
 /// alike; a canned ACL and the `x-amz-grant-*` headers carry no document and name no owner.
 pub fn validate_acl_policy_owner(owner_id: Option<&str>) -> Result<(), AclRejection> {
     match owner_id.map(str::trim) {
-        Some(id) if !id.is_empty() => Ok(()),
+        Some(id) if id == canonical_user_id() => Ok(()),
+        Some(id) if !id.is_empty() => Err(AclRejection::PolicyOwnerNotTheOwner {
+            id: id.to_string(),
+        }),
         _ => Err(AclRejection::PolicyOwnerMissing),
     }
 }

@@ -1026,7 +1026,7 @@ async fn a_refused_object_acl_changes_nothing() {
                 Some(&foreign_owner),
                 &[GrantXml::user(&owner, PERMISSION_FULL_CONTROL)],
             ),
-            "InvalidArgument",
+            "MalformedACLError",
         ),
     ];
 

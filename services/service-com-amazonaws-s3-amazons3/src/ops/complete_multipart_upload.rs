@@ -450,6 +450,34 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CompleteMultipart
             ));
         }
 
+        // The UPLOAD this completion assembles, resolved BEFORE anything its document states is
+        // judged: "completes a multipart upload by assembling previously uploaded parts" (this
+        // operation's own documentation), so the call is about ONE upload — an id that names no
+        // upload in progress bars it whatever its parts list says, and a refusal about the
+        // document in its place sends the caller to its XML looking for an upload that is not
+        // there. An upload is addressed by its id AND the key it was initiated for, exactly as
+        // it is resolved again below, where the upload itself is read; the guard is taken and
+        // released here and nothing is written in between, so the two readings cannot disagree.
+        // The same order the seam in front of this operation keeps for a request whose document
+        // never reaches it (`crate::service::ahead_of_the_document::completable_upload`).
+        if let Some(state) = crate::state::service_state(&*self.engine) {
+            let store = state.lock();
+            let Some(bucket) = store.bucket(&input.bucket) else {
+                return Err(
+                    CompleteMultipartUploadErrorModeled::NoSuchBucket(NoSuchBucket {}).into(),
+                );
+            };
+            if bucket
+                .multipart_upload(&input.upload_id)
+                .filter(|upload| upload.key == input.key)
+                .is_none()
+            {
+                return Err(
+                    CompleteMultipartUploadErrorModeled::NoSuchUpload(NoSuchUpload {}).into(),
+                );
+            }
+        }
+
         // "In the CompleteMultipartUpload request, you must provide the parts list and
         // ensure that the parts list is complete" (this operation's own documentation), and
         // "if you do not supply a valid Part with your request, the service sends back an
