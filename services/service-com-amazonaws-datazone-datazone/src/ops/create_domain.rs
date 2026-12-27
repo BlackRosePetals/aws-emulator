@@ -422,6 +422,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // An environment profile is created by `CreateEnvironmentProfile`; a freshly
             // created domain holds none.
             environment_profiles: std::collections::BTreeMap::new(),
+            // An environment is created by `CreateEnvironment`; a freshly created domain
+            // holds none.
+            environments: std::collections::BTreeMap::new(),
             // A blueprint's configuration is written by
             // `PutEnvironmentBlueprintConfiguration`; a freshly created domain has had none
             // written, so none of its blueprints carries a configuration until one is.

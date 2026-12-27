@@ -199,6 +199,13 @@ pub use environment_profiles::*;
 mod environment_blueprint_configurations;
 pub use environment_blueprint_configurations::*;
 
+/// ENVIRONMENTS: the record one environment of a project keeps, the status the clock owes
+/// it, and the view every operation that reports one renders it with. A concern of its own,
+/// so it lives in its own module beside this one; everything it declares is re-exported
+/// here, so a handler reaches it as `crate::state::…` like the rest of the store.
+mod environments;
+pub use environments::*;
+
 /// Notebooks: the record one collaborative document of a project keeps, and the create
 /// request a `clientToken` stands for. A concern of its own, so it lives in its own module
 /// beside this one; everything it declares is re-exported here, so a handler reaches it as
@@ -712,6 +719,13 @@ pub struct Domain {
     /// blueprint this domain holds, so this map holds at most one entry per stored
     /// blueprint and inherits [`MAX_ENVIRONMENT_BLUEPRINTS_PER_DOMAIN`].
     pub environment_blueprint_configurations: BTreeMap<String, EnvironmentBlueprintConfiguration>,
+    /// The environments created in this domain, keyed by their `EnvironmentId` — the
+    /// identifier `GetEnvironment` addresses one by, which names no project, so the
+    /// environments of every project in the domain share one namespace and each record
+    /// carries the project it belongs to ([`Environment::project_id`]). A `BTreeMap` so
+    /// every listing iterates in one stable order and a pagination token can resume from a
+    /// key. Bounded by [`MAX_ENVIRONMENTS_PER_DOMAIN`].
+    pub environments: BTreeMap<String, Environment>,
     /// The designations created in this domain, keyed by their `DesignationId` — the
     /// identifier `GetDesignation` addresses one by and a project membership names — so they
     /// go with the domain when it is deleted. A `BTreeMap` so every listing iterates in one
@@ -3883,6 +3897,9 @@ impl ComAmazonawsDatazoneDatazoneState {
             // deploying have moved on: they are being provisioned, or they have landed or
             // failed ([`settle_project_deployments`]).
             settle_project_deployments(domain, now);
+            // And the environment a `CreateEnvironment` accepted has finished being
+            // provisioned ([`settle_environments`]).
+            settle_environments(domain, now);
         }
         // The lineage graph the events whose processing has just completed contribute:
         // owed at the same instant that processing finished, and in a pass of its own
@@ -4252,14 +4269,14 @@ pub fn validate_account_source(
 /// Whether `candidate` is an account id: `AwsAccountId`'s modelled `^\d{12}$`
 /// (smithy_query shape="AwsAccountId"). A Smithy `@pattern` is ECMA-262, where `\d` is
 /// the ASCII digit class.
-fn is_aws_account_id(candidate: &str) -> bool {
+pub fn is_aws_account_id(candidate: &str) -> bool {
     candidate.len() == 12 && candidate.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Whether `candidate` is a Region identifier: `AwsRegion`'s modelled
 /// `^[a-z]{2}-[a-z]{4,10}-\d$` (smithy_query shape="AwsRegion"), read off the pattern
 /// field by field — two lowercase letters, 4..10 lowercase letters, one digit.
-fn is_aws_region(candidate: &str) -> bool {
+pub fn is_aws_region(candidate: &str) -> bool {
     let lowercase = |field: &str, len: std::ops::RangeInclusive<usize>| {
         len.contains(&field.len()) && field.bytes().all(|byte| byte.is_ascii_lowercase())
     };
@@ -4454,6 +4471,7 @@ pub enum ResourceKind {
     LineageEvent,
     LineageNode,
     Notebook,
+    Environment,
     EnvironmentBlueprint,
     ProjectProfile,
     EnvironmentProfile,
@@ -4485,6 +4503,7 @@ impl ResourceKind {
             Self::LineageEvent => "Lineage event",
             Self::LineageNode => "Lineage node",
             Self::Notebook => "Notebook",
+            Self::Environment => "Environment",
             // An environment blueprint, named by its own API type name the way every kind
             // reported with the generic sentence is.
             Self::EnvironmentBlueprint => "Environment blueprint",
