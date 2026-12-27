@@ -99,17 +99,6 @@ const ROWS: &[Row] = &[
     },
 ];
 
-/// Whether the cluster `row` stands up publishes a NAME per node: its nodes are each reached at an
-/// endpoint of their own, which is what a Memcached cluster's nodes are (they replicate nothing),
-/// and it was placed in a VPC of the account where this emulator answers those names.
-fn names_its_nodes(row: &Row) -> bool {
-    row.placed
-        && row
-            .extra
-            .iter()
-            .any(|(member, value)| *member == "Engine" && *value == "memcached")
-}
-
 /// What one node of a cluster reports, as this suite reads it off the control plane's answer.
 #[derive(Debug, Clone)]
 struct Node {
@@ -385,34 +374,24 @@ async fn a_clusters_node_endpoints_are_named_by_the_resolver_of_the_vpc_it_sits_
                         row.case, node.cache_node_id
                     )
                 });
-            // What the control plane PUBLISHED: for a cluster whose nodes are each reached at an
-            // endpoint of their own — a Memcached cluster's — the node's own NAME inside this
-            // VPC, which is the value the resolver below is asked about; a Valkey or Redis OSS
-            // cluster is one socket whose pair every client of the cache is handed.
-            match names_its_nodes(row) {
-                true => assert_eq!(
-                    node.published, name,
-                    "case {:?}: a cluster whose nodes have endpoints of their own publishes the \
-                     name its VPC resolves for each, got {:?}",
+            // What the control plane PUBLISHED: an ADDRESS of this emulator's own, whether the
+            // cluster's nodes are each reached at an endpoint of their own or the cluster is
+            // served at one socket — a client dials exactly what it was handed, and the NAME
+            // below stands beside that address for a client inside this VPC.
+            let parsed: Ipv4Addr = node.published.parse().unwrap_or_else(|_| {
+                panic!(
+                    "case {:?}: a published endpoint is an address a client dials, got the name \
+                     {:?}",
                     row.case, node.published
-                ),
-                false => {
-                    let parsed: Ipv4Addr = node.published.parse().unwrap_or_else(|_| {
-                        panic!(
-                            "case {:?}: a cluster served at one socket publishes the pair that \
-                             socket answers at, got the name {:?}",
-                            row.case, node.published
-                        )
-                    });
-                    assert!(
-                        parsed.is_loopback(),
-                        "case {:?}: that pair is on the interface this emulator's listeners are \
-                         bound on, got {:?}",
-                        row.case,
-                        node.published
-                    );
-                }
-            }
+                )
+            });
+            assert!(
+                parsed.is_loopback(),
+                "case {:?}: that address is on the interface this emulator's listeners are \
+                 bound on, got {:?}",
+                row.case,
+                node.published
+            );
 
             // The node's NAME answers with exactly ONE address: the one this node's own
             // interface holds, inside the subnet of the zone the node sits in.

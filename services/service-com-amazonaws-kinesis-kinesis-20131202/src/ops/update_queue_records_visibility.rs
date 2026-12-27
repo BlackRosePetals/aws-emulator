@@ -262,13 +262,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     }
                     // The sentences the record surface states an unusable handle in, one place
                     // for the whole surface
-                    // ([`crate::state::record_entry_failure_message`]): the one fixed sentence a
-                    // value this queue never issued a handle under earns, and a handle whose record
-                    // the dead-letter operations address. The entry reports the handle it carried
-                    // beside the sentence.
+                    // ([`crate::state::record_entry_failure_message`]): the sentence a value this
+                    // queue never issued a handle under earns for the form it is written in, and
+                    // a handle whose record the dead-letter operations address. The entry reports
+                    // the handle it carried beside the sentence.
                     crate::state::VisibilityChange::HandleNotValid => {
                         let message = crate::state::record_entry_failure_message(
                             crate::state::RecordEntry::HandleNotValid,
+                            &handle,
                         );
                         failed.push(UpdateQueueRecordsVisibilityErrorEntry {
                             receipt_handle: handle,
@@ -295,6 +296,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     crate::state::VisibilityChange::OnTheOtherPath(on) => {
                         let message = crate::state::record_entry_failure_message(
                             crate::state::RecordEntry::OnTheOtherPath(on),
+                            &handle,
                         );
                         failed.push(UpdateQueueRecordsVisibilityErrorEntry {
                             receipt_handle: handle,

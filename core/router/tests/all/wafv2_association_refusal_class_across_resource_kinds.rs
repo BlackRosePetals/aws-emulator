@@ -4,12 +4,10 @@
 //! resource, across the KINDS of resource WAFv2 asks an owner about, on the emulator as it
 //! is assembled.
 //!
-//! RULE: **which refusal WAFv2 answers for a protected resource that is not there follows
-//! from the KIND of resource the ARN names and not from the request: the association
-//! (`AssociateWebACL`), the call that has to RETRIEVE the resource itself, answers HTTP 400
-//! in the class the catalogue of protected-resource forms carries for that kind — the
-//! terminal `WAFNonexistentItemException` for a kind whose owner answers for the resource
-//! itself, the propagation-aware `WAFUnavailableEntityException` for the others — for every
+//! RULE: **a protected resource that is not there is refused by the association
+//! (`AssociateWebACL`), the call that has to RETRIEVE the resource itself, as a target it
+//! could not retrieve: HTTP 400 `WAFUnavailableEntityException`, the propagation-aware class,
+//! whatever KIND of resource the ARN names — for every
 //! documented resource form whose owning service reports that it holds no such resource,
 //! however that service words the report, while the reads of a binding WAFv2 itself holds
 //! (`GetWebACLForResource`, `DisassociateWebACL`) answer HTTP 400
@@ -150,8 +148,8 @@ struct Row {
     resource_type: &'static str,
     /// An ARN of the documented layout for this kind naming a resource nothing created.
     ghost: String,
-    /// The error code the ASSOCIATION refuses an unresolvable ARN of this kind with, which
-    /// is the class the kind carries; each class carries its own fixed sentence, which
+    /// The error code the ASSOCIATION refuses an unresolvable ARN of this kind with; each
+    /// class carries its own fixed sentence, which
     /// [`refused_as`] asserts.
     absent_association: &'static str,
 }
@@ -168,9 +166,9 @@ fn rows(account: &str) -> Vec<Row> {
             resource_type: "API_GATEWAY",
             // `arn:partition:apigateway:region::/restapis/<api-id>/stages/<stage-name>`
             ghost: format!("arn:aws:apigateway:{REGION}::/restapis/a1b2c3d4e5/stages/prod"),
-            // API Gateway answers for the stage itself, so the stage is a resource WAF
-            // reports as not existing rather than as one it could not retrieve.
-            absent_association: NONEXISTENT_ITEM,
+            // An absent association TARGET is a resource WAF could not retrieve, whatever
+            // kind of resource the ARN names.
+            absent_association: UNAVAILABLE_ENTITY,
         },
         Row {
             case: "an App Runner service nothing created",
@@ -203,8 +201,8 @@ fn rows(account: &str) -> Vec<Row> {
     ]
 }
 
-/// The association refuses a resource its owner does not hold in the class that resource's
-/// KIND carries, for EVERY kind WAF can ask an owner about, the binding reads refuse the same
+/// The association refuses a resource its owner does not hold as a target it could not
+/// RETRIEVE, for EVERY kind WAF can ask an owner about, the binding reads refuse the same
 /// ARN with the nonexistent-item class, and the resource its owner DOES hold binds.
 #[tokio::test]
 async fn an_absent_protected_resource_is_refused_the_same_way_whatever_kind_it_is() {

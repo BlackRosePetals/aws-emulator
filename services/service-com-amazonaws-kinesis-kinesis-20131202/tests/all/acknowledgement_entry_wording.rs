@@ -6,10 +6,12 @@
 //! RULE: `AcknowledgeQueueRecords` and `AcknowledgeDeadLetterQueueRecords` answer HTTP 200 and
 //! report such a handle as an entry of `Failed` — never as a refusal of the request — carrying the
 //! handle the entry supplied, the one `ErrorCode` of the four its member documents that is about the
-//! value the entry held (`InvalidArgumentException`), and the ONE sentence this record surface words
-//! that fault with, whichever record path the operation addresses and however the value is written.
-//! That sentence is the one every batch of this surface states, so an acknowledgement never words
-//! this one fault differently from the visibility updates and the restore beside it.
+//! value the entry held (`InvalidArgumentException`), and the sentence this record surface words
+//! that fault with for the FORM the value is written in, whichever record path the operation
+//! addresses: a value written wholly in the alphabet a receive hands a handle out in is quoted back
+//! as no valid receipt handle, and any other value earns the fixed format sentence. Those are the
+//! sentences every batch of this surface states, so an acknowledgement never words this one fault
+//! differently from the visibility updates and the restore beside it.
 //!
 //! The rows span what the rule generalises over: a handle a SIBLING queue of the same data stream
 //! genuinely issued, a value written in the token alphabet that no receive handed out, a value
@@ -39,10 +41,17 @@ use crate::stream_tags::{poll_until, poll_until_active, Emulator, REGION};
 /// that is about that value — the queue the request named WAS found.
 const ENTRY_INVALID_ARGUMENT: &str = "InvalidArgumentException";
 
-/// The sentence an entry earns for a receipt handle the addressed queue holds no record under —
-/// spelled out here, rather than borrowed from the crate, so the case pins the WORDING a client
-/// matches on. Entirely fixed text.
-const HANDLE_NOT_VALID: &str = "The receipt handle is not valid.";
+/// The sentence an entry earns for a value that is no receipt-handle token at all — spelled out
+/// here, rather than borrowed from the crate, so the case pins the WORDING a client matches on.
+/// Entirely fixed text.
+const HANDLE_IS_INVALID: &str = "The input receipt handle is invalid.";
+
+/// The sentence an entry earns for a value written as one of the tokens a receive hands a handle
+/// out in that the addressed queue nonetheless holds no record under: the value is quoted back.
+/// Spelled out here for the same reason.
+fn unissued_handle(handle: &str) -> String {
+    format!("The input receipt handle {handle:?} is not a valid receipt handle.")
+}
 
 /// The `@length` maximum of `ReceiptHandle` (`smithy_query(query="shape",shape="ReceiptHandle")` ->
 /// len 1..1024), which is the longest value an entry may carry at all.
@@ -206,8 +215,8 @@ fn failed_entries(case: &str, response: &Value) -> Vec<(String, String, String)>
 }
 
 /// RULE: both acknowledgement batches report EVERY receipt handle the addressed queue holds no
-/// record under in the one sentence the record surface words that fault with, with the handle
-/// echoed in the entry's own member.
+/// record under in the sentence that value's FORM earns, with the handle echoed in the entry's own
+/// member.
 #[tokio::test]
 async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_does() {
     let emulator = Emulator::new();
@@ -220,41 +229,50 @@ async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_d
     put(&emulator, case, &stream_arn, "delivered").await;
     let issued = one_live_handle(&emulator, case, &issuer).await;
 
-    // (the row, the value the entry carries). The rows span how a value can be written and where it
-    // came from: a handle another queue of the same stream really issued, a complete encoded token
-    // the service never minted, an unterminated group of the same alphabet, a word carrying
-    // characters no encoded token does, a token of the very form a receive mints, one character,
-    // and a value at the longest the member admits.
-    let rows: Vec<(&str, String)> = vec![
-        ("a handle the sibling queue issued", issued.clone()),
+    // (the row, the value the entry carries, the sentence it earns). The rows span how a value can
+    // be written and where it came from: a handle another queue of the same stream really issued, a
+    // complete encoded token the service never minted, an unterminated group of the same alphabet, a
+    // word carrying characters no encoded token does, a token of the very form a receive mints, one
+    // character, and a value at the longest the member admits.
+    let minted_form = aws_smithy_types::base64::encode("f".repeat(64));
+    let longest = "A".repeat(MAX_RECEIPT_HANDLE_LENGTH);
+    let rows: Vec<(&str, String, String)> = vec![
+        (
+            "a handle the sibling queue issued",
+            issued.clone(),
+            unissued_handle(&issued),
+        ),
         (
             "an encoded token no receive handed out",
             "Zm9yZ2VkLWJ5LXRoZS1jYWxsZXI=".to_string(),
+            unissued_handle("Zm9yZ2VkLWJ5LXRoZS1jYWxsZXI="),
         ),
         (
             "an unterminated group of the same alphabet",
             "Zm9yZ2VkLW9uZQ".to_string(),
+            unissued_handle("Zm9yZ2VkLW9uZQ"),
         ),
         (
             "a word no receive ever handed out",
             "handle-this-queue-never-issued".to_string(),
+            HANDLE_IS_INVALID.to_string(),
         ),
         (
             "a token of the form a receive hands out",
-            aws_smithy_types::base64::encode("f".repeat(64)),
+            minted_form.clone(),
+            unissued_handle(&minted_form),
         ),
-        // A value at the member's minimum length, written with a character the sentence itself does
-        // not carry — so the echo check below still says something.
-        ("one character", "~".to_string()),
+        // A value at the member's minimum length, written with a character no encoded token carries.
+        ("one character", "~".to_string(), HANDLE_IS_INVALID.to_string()),
         (
             "a value at the longest the member admits",
-            "A".repeat(MAX_RECEIPT_HANDLE_LENGTH),
+            longest.clone(),
+            unissued_handle(&longest),
         ),
     ];
-    for (row, handle) in rows {
+    for (row, handle, expected) in rows {
         for operation in ACKNOWLEDGEMENTS {
             let case = format!("{case} / {row} / {operation}");
-            let expected = HANDLE_NOT_VALID.to_string();
             let answered = emulator
                 .ok(
                     &case,
@@ -279,23 +297,13 @@ async fn an_acknowledgement_words_an_unresolvable_handle_as_the_record_surface_d
                 )],
                 "case {case:?}: expected the entry reported as {expected:?}, got {answered}"
             );
-            // The same requirement read the other way: the value the caller sent is withheld from
-            // the sentence, which states the class of the fault and nothing of the request.
-            let message = answered["Failed"][0]["ErrorMessage"]
-                .as_str()
-                .unwrap_or_default();
-            assert!(
-                !message.contains(handle.as_str()),
-                "case {case:?}: expected the submitted value to be withheld from the sentence, \
-                 got {message:?}"
-            );
         }
     }
 }
 
 /// RULE, the same one read over a MIXED batch: an entry the queue can act on is still served while
-/// the unresolvable ones beside it are each reported in the sentence their own value earns, so the
-/// sentence belongs to the entry and not to the batch it travelled in.
+/// the unresolvable ones beside it are each reported in the sentence their own value's form earns,
+/// so the sentence belongs to the entry and not to the batch it travelled in.
 #[tokio::test]
 async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serves() {
     let emulator = Emulator::new();
@@ -306,10 +314,17 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
     let live = one_live_handle(&emulator, case, &queue_arn).await;
 
     // One forged value of each FORM a value can take: a token of the alphabet a handle is handed
-    // out in, and a value that is no such token — both earn the one sentence this surface states.
+    // out in, which the sentence quotes back, and a value that is no such token, which earns the
+    // fixed format sentence.
     let forged = [
-        "Zm9yZ2VkLXR3bw==".to_string(),
-        "forged-by-the-caller".to_string(),
+        (
+            "Zm9yZ2VkLXR3bw==".to_string(),
+            unissued_handle("Zm9yZ2VkLXR3bw=="),
+        ),
+        (
+            "forged-by-the-caller".to_string(),
+            HANDLE_IS_INVALID.to_string(),
+        ),
     ];
     let answered = emulator
         .ok(
@@ -318,9 +333,9 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
             &json!({
                 "QueueARN": &queue_arn,
                 "Entries": [
-                    { "ReceiptHandle": &forged[0] },
+                    { "ReceiptHandle": &forged[0].0 },
                     { "ReceiptHandle": &live },
-                    { "ReceiptHandle": &forged[1] },
+                    { "ReceiptHandle": &forged[1].0 },
                 ],
             }),
         )
@@ -334,13 +349,13 @@ async fn an_unresolvable_entry_is_reported_beside_the_live_entries_a_batch_serve
         failed_entries(case, &answered),
         forged
             .iter()
-            .map(|handle| (
+            .map(|(handle, expected)| (
                 handle.clone(),
                 ENTRY_INVALID_ARGUMENT.to_string(),
-                HANDLE_NOT_VALID.to_string(),
+                expected.clone(),
             ))
             .collect::<Vec<_>>(),
-        "case {case:?}: expected each forged entry in the one sentence the surface states, got \
+        "case {case:?}: expected each forged entry in the sentence its own form earns, got \
          {answered}"
     );
 }

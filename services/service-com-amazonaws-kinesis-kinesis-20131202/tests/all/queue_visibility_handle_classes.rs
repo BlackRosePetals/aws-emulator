@@ -54,10 +54,16 @@ const ENTRY_INVALID_ARGUMENT: &str = "InvalidArgumentException";
 /// The modelled parameter error a handler refuses a `QueueARN` it cannot use with.
 const INVALID_ARGUMENT_EXCEPTION: &str = "InvalidArgumentException";
 
-/// The sentence a handle this queue never ISSUED earns — spelled out here, rather than borrowed
-/// from the crate, so the case pins the WORDING a client matches on. Entirely fixed text, on
-/// either record path and whatever the value is written like.
-const HANDLE_NOT_VALID: &str = "The receipt handle is not valid.";
+/// The sentence a handle this queue never ISSUED earns when the value is NO receipt-handle token
+/// at all — spelled out here, rather than borrowed from the crate, so the case pins the WORDING a
+/// client matches on. Entirely fixed text, on either record path.
+const HANDLE_IS_INVALID: &str = "The input receipt handle is invalid.";
+
+/// The sentence the same fault earns when the value IS written as one of the tokens a receive
+/// hands a handle out in: the value is quoted back. Spelled out here for the same reason.
+fn unissued_handle(handle: &str) -> String {
+    format!("The input receipt handle {handle:?} is not a valid receipt handle.")
+}
 
 /// The sentence a handle this queue DID issue whose record has left flight earns. Entirely fixed
 /// text as well: the entry reports the handle it carried in its own member.
@@ -291,21 +297,31 @@ fn unusable_handles(acknowledged: &[String], superseded: &str) -> Vec<(String, S
     ));
     // Values this queue never issued a handle under, spanning how a value can be WRITTEN: a word,
     // a complete encoded token (the codec a handle is handed out through is base64), an
-    // unterminated group of the same alphabet, and a token of the very form a receive mints.
-    for (case, value) in [
-        ("a word no receive ever handed out", "handle-this-queue-never-issued".to_string()),
-        ("an encoded token no receive handed out", "Zm9yZ2VkLWJ5LXRoZS1jYWxsZXI=".to_string()),
-        ("an unterminated group of the same alphabet", "Zm9yZ2VkLW9uZQ".to_string()),
+    // unterminated group of the same alphabet, and a token of the very form a receive mints — the
+    // sentence each earns follows that form.
+    for (case, value, expected) in [
+        (
+            "a word no receive ever handed out",
+            "handle-this-queue-never-issued".to_string(),
+            HANDLE_IS_INVALID.to_string(),
+        ),
+        (
+            "an encoded token no receive handed out",
+            "Zm9yZ2VkLWJ5LXRoZS1jYWxsZXI=".to_string(),
+            unissued_handle("Zm9yZ2VkLWJ5LXRoZS1jYWxsZXI="),
+        ),
+        (
+            "an unterminated group of the same alphabet",
+            "Zm9yZ2VkLW9uZQ".to_string(),
+            unissued_handle("Zm9yZ2VkLW9uZQ"),
+        ),
         (
             "a token of the form a receive hands out",
             aws_smithy_types::base64::encode("f".repeat(64)),
+            unissued_handle(&aws_smithy_types::base64::encode("f".repeat(64))),
         ),
     ] {
-        rows.push((
-            case.to_string(),
-            value.clone(),
-            HANDLE_NOT_VALID.to_string(),
-        ));
+        rows.push((case.to_string(), value.clone(), expected));
     }
     rows
 }
@@ -620,17 +636,17 @@ async fn a_dead_letter_visibility_update_tells_the_same_two_faults_apart() {
         (
             "a handle a sibling queue of the same stream issued".to_string(),
             sibling_handle.clone(),
-            HANDLE_NOT_VALID.to_string(),
+            unissued_handle(&sibling_handle),
         ),
         (
             "a word no receive ever handed out".to_string(),
             "handle-this-queue-never-issued".to_string(),
-            HANDLE_NOT_VALID.to_string(),
+            HANDLE_IS_INVALID.to_string(),
         ),
         (
             "an encoded token no receive handed out".to_string(),
             "Zm9yZ2VkLXR3bw==".to_string(),
-            HANDLE_NOT_VALID.to_string(),
+            unissued_handle("Zm9yZ2VkLXR3bw=="),
         ),
     ];
     each_row_then_the_batch(
@@ -772,7 +788,7 @@ async fn every_queue_arn_clause_states_its_own_form_of_the_refusal() {
         vec![(
             "handle-this-queue-never-issued".to_string(),
             ENTRY_INVALID_ARGUMENT.to_string(),
-            HANDLE_NOT_VALID.to_string(),
+            HANDLE_IS_INVALID.to_string(),
         )],
         "case {case:?}: expected the unissued handle reported per entry, got {answered}"
     );
