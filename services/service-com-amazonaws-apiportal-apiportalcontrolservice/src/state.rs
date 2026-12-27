@@ -12,11 +12,14 @@
 //! [`sharing_policy`]. [`tagging`] owns the rule the ARN-addressed tagging operations
 //! share: which resource an ARN names, and how a tag set is reported. The account's
 //! discovery configuration — the singleton the discovery operations read and write —
-//! lives in [`discovery`]. The portal — the resource that publishes the documentation of
+//! lives in [`discovery`]; the APIs discovery finds for the sources it names — read from
+//! the front-door plane that owns each resource serving one — live in [`api_inventory`].
+//! The portal — the resource that publishes the documentation of
 //! the products it includes — lives in [`portals`], which also owns the forms of its
 //! identifiers, the domains the service assigns it and the resolution an included-product
 //! reference goes through.
 
+mod api_inventory;
 mod discovery;
 mod pages;
 mod portals;
@@ -24,6 +27,7 @@ mod products;
 mod sharing_policy;
 mod tagging;
 
+pub use api_inventory::*;
 pub use discovery::*;
 pub use pages::*;
 pub use portals::*;
