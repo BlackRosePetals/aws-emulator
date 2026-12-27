@@ -239,6 +239,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 outcome: None,
                 data_pull_start_time: None,
                 data_pull_end_time: None,
+                // Nothing is registered in a catalog until the run's work is done.
+                metadata_catalog_details: None,
             });
             let flow_arn = flow.flow_arn.clone();
             let flow_status = flow.flow_status.as_str().to_string();

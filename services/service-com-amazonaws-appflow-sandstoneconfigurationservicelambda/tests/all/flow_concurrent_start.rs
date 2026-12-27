@@ -438,6 +438,7 @@ async fn only_a_start_still_being_served_refuses_the_next_one() {
                 outcome: None,
                 data_pull_start_time: None,
                 data_pull_end_time: None,
+                metadata_catalog_details: None,
             });
             if row.start_in_flight {
                 store.claim_flow_start(flow_name);

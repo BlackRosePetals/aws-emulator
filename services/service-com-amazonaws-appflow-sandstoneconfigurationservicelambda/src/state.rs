@@ -22,7 +22,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::ops::types::{
     ConnectorConfiguration, ConnectorMetadata, DestinationFlowConfig, ErrorInfo, ExecutionDetails,
-    ExecutionResult, FlowDefinition, MetadataCatalogConfig, SourceFlowConfig, Task, TriggerConfig,
+    ExecutionResult, FlowDefinition, MetadataCatalogConfig, MetadataCatalogDetail,
+    SourceFlowConfig, Task, TriggerConfig,
 };
 
 /// WHO a write of a flow is attributed to: the principal the request's credential
@@ -67,6 +68,9 @@ mod flow_encryption_key;
 mod refusals;
 /// The ENTITY a connector exposes, and the data model of the fields it carries.
 mod connector_entities;
+/// What a run REGISTERS in a metadata catalog: the Data Catalog tables a cataloging flow's
+/// output is registered as, and the rule a definition asking for that has to satisfy.
+mod glue_catalog;
 /// The connectors AMAZON WEB SERVICES manages, as a listing of connectors reports them.
 mod connector_catalog;
 
@@ -86,6 +90,7 @@ pub use flow_encryption_key::*;
 pub use refusals::*;
 pub use connector_entities::*;
 pub use connector_catalog::*;
+pub use glue_catalog::*;
 
 /// The region an ARN carries when the request is not SigV4-signed (an anonymous
 /// request names no region). Generated emulators default to `us-east-1`; see
@@ -408,6 +413,10 @@ pub struct ExecutionOutcome {
     /// When the run began and finished reading the source, for a run that read one.
     pub data_pull_start_time: Option<SystemTime>,
     pub data_pull_end_time: Option<SystemTime>,
+    /// What the run REGISTERED in the metadata catalog its flow names, one entry per table
+    /// ([`glue_catalog::register_run_output`]). `None` for a run of a flow that asks for no
+    /// catalog registration at all, which has none to report.
+    pub metadata_catalog_details: Option<Vec<MetadataCatalogDetail>>,
 }
 
 /// One recorded run of a flow, as `StartFlow` appended it.
@@ -431,6 +440,10 @@ pub struct FlowExecution {
     pub outcome: Option<ExecutionOutcome>,
     pub data_pull_start_time: Option<SystemTime>,
     pub data_pull_end_time: Option<SystemTime>,
+    /// The tables this run registered in the metadata catalog its flow names, as the run's own
+    /// `metadataCatalogDetails`. Materialised with the rest of the outcome the clock owed the
+    /// run, so a run still in progress reports none.
+    pub metadata_catalog_details: Option<Vec<MetadataCatalogDetail>>,
 }
 
 impl FlowExecution {
@@ -451,8 +464,9 @@ impl FlowExecution {
             last_updated_at: Some(to_date_time(self.last_updated_at)),
             data_pull_start_time: self.data_pull_start_time.map(to_date_time),
             data_pull_end_time: self.data_pull_end_time.map(to_date_time),
-            // No catalog registration happens: nothing was transferred to catalog.
-            metadata_catalog_details: None,
+            // What this run registered in the metadata catalog its flow names, as the
+            // registration itself reported it.
+            metadata_catalog_details: self.metadata_catalog_details.clone(),
             execution_message,
             // A run that has not finished has no accounting yet; one that has reports it.
             execution_metadata: self.execution_result.as_ref().map(execution_metadata),
@@ -738,6 +752,7 @@ impl Flow {
                     execution.execution_result = Some(outcome.result);
                     execution.data_pull_start_time = outcome.data_pull_start_time;
                     execution.data_pull_end_time = outcome.data_pull_end_time;
+                    execution.metadata_catalog_details = outcome.metadata_catalog_details;
                 }
                 None => {
                     // No data was pulled, so there is no data-pull window to report: both
@@ -897,6 +912,16 @@ impl Flow {
             most_recent_execution_time: Some(to_date_time(last.last_updated_at)),
             most_recent_execution_status: Some(last.execution_status.as_str().to_string()),
         })
+    }
+
+    /// `lastRunMetadataCatalogDetails`, read off the most recent run so a flow's reading of
+    /// its last registration and that run's own reading of it cannot disagree
+    /// ([`FlowExecution::metadata_catalog_details`]).
+    ///
+    /// A flow whose last run registered nothing — one that asks for no catalog, and one whose
+    /// run has not finished — reports none rather than an empty registration.
+    pub fn last_run_metadata_catalog_details(&self) -> Option<Vec<MetadataCatalogDetail>> {
+        self.last_run()?.metadata_catalog_details.clone()
     }
 
     /// The connector type data flows FROM, as the stored source configuration names it.
