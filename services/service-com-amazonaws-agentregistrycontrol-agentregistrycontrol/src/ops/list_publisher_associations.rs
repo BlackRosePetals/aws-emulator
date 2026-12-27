@@ -216,7 +216,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // `associations` is keyed by the associated record's ARN, so iteration is in ARN
         // order and "after the last key of the previous page" is a well-defined resume
         // point. The page is cut to the `maxResults` the request asked for (the model's own
-        // maximum when it named none) with the token the entries left over owe.
+        // maximum when it named none) with the token the entries left over owe. What each
+        // entry reports is the stored association as the MODEL declares it, the placement the
+        // store keeps beside it being this service's own
+        // ([`crate::state::StoredAssociation`]).
         let (page, next_token) = crate::state::take_page(
             crate::state::ASSOCIATIONS_PAGE_SCOPE,
             crate::state::page_size(input.max_results),
@@ -226,7 +229,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         .as_deref()
                         .is_none_or(|after| association.record_arn.as_str() > after)
                 })
-                .cloned(),
+                .map(crate::state::StoredAssociation::reported),
             |association: &PublisherAssociation| association.record_arn.as_str(),
         );
 

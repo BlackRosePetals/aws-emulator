@@ -17,7 +17,7 @@ use ::aws_smithy_types::DateTime;
 use crate::ops::types::{
     ApprovalConfiguration, AutoDetection, AutoDetectionConfiguration,
     CustomMetadataSchemaConfiguration, Descriptors, DiscoveryConfiguration,
-    EncryptionConfiguration, Provenance, PublisherAssociation, RegistryRecordPublisherAssociation,
+    EncryptionConfiguration, Provenance, RegistryRecordPublisherAssociation,
 };
 
 mod artifact;
@@ -842,7 +842,7 @@ pub struct ComAmazonawsAgentregistrycontrolAgentregistrycontrolState {
     /// Every publisher association, keyed by the ARN of the registry record it binds — "a
     /// registry record can have only one publisher association". Ordered for the same reason
     /// as [`Self::publishers`].
-    pub associations: BTreeMap<String, PublisherAssociation>,
+    pub associations: BTreeMap<String, StoredAssociation>,
     /// `<operation>#<clientToken>` -> what that call answered, and the parameters it
     /// answered them for. The operation is part of the key, so one token reused across
     /// two different creates cannot make one replay the other's answer.
@@ -1099,6 +1099,53 @@ impl ComAmazonawsAgentregistrycontrolAgentregistrycontrolState {
         self.associations
             .get(record_arn)
             .map(record_publisher_association)
+    }
+
+    /// The public identifier the association of the record `record_arn` names assigns a
+    /// record named `name` whose type is `record_type`, or `None` where that record holds no
+    /// association.
+    ///
+    /// The identity and kind segments of a public identifier are read off the RECORD, so the
+    /// identifier a record holds follows the record's name and type: an operation that
+    /// changes either asks for the identifier they give and stores it back
+    /// ([`Self::store_public_identifier`]), rather than leaving the association naming values
+    /// the record no longer has.
+    pub fn reminted_public_identifier(
+        &self,
+        record_arn: &str,
+        name: &str,
+        record_type: &str,
+    ) -> Option<String> {
+        self.associations
+            .get(record_arn)
+            .map(|association| association.public_identifier_for(name, record_type))
+    }
+
+    /// The association that already holds `public_identifier`, other than the one the record
+    /// `record_arn` names, or `None` where the identifier is free.
+    ///
+    /// "The public identifier is the record's public-facing name, so two records cannot hold
+    /// one": the ONE place that answers whether an identifier is taken, so making an
+    /// association and changing the name a held identifier is derived from are held to the
+    /// same uniqueness. A record's own association never takes the identifier from it.
+    pub fn public_identifier_holder(
+        &self,
+        public_identifier: &str,
+        record_arn: &str,
+    ) -> Option<&StoredAssociation> {
+        self.associations.values().find(|association| {
+            association.public_identifier == public_identifier
+                && association.record_arn != record_arn
+        })
+    }
+
+    /// Store `public_identifier` as the public identifier of the association the record
+    /// `record_arn` names, where it holds one. The writing half of
+    /// [`Self::reminted_public_identifier`].
+    pub fn store_public_identifier(&mut self, record_arn: &str, public_identifier: String) {
+        if let Some(association) = self.associations.get_mut(record_arn) {
+            association.public_identifier = public_identifier;
+        }
     }
 
     /// The tag set of the resource `addressed` names, to read, or `None` when this state
