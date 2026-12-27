@@ -996,3 +996,128 @@ async fn a_disassociation_takes_away_the_association_the_record_holds() {
         "case {case:?}: expected the proxy to present both certificates again, got {reported:?}"
     );
 }
+
+/// RULE: a listing reports the associations the proxy's OWN record holds, in
+/// certificate-ARN order and at most `maxResults` of them per page, each page resuming
+/// exactly where the one before it stopped and the page that reports the last record
+/// resuming nothing; a `nextToken` this service did not mint names no page to resume and is
+/// refused; and the listing is a read, so what it reports is unchanged by having been read.
+#[tokio::test]
+async fn a_listing_pages_the_stored_associations_and_changes_nothing() {
+    let case = "a paged listing";
+    let emulator = Emulator::new();
+    let proxy = emulator.proxy(case, "listing-proxy").await;
+
+    // Enough associations that a page can stop short of the end, each certificate minted
+    // through the service that HOLDS it — and both issuances are spanned, because an
+    // association is made against the ARN however the certificate came to be there.
+    let mut held = Vec::new();
+    for index in 0..5u32 {
+        let issuance = match index % 2 {
+            0 => Issuance::RequestedOfTheManager,
+            _ => Issuance::ImportedByTheClient,
+        };
+        let certificate_arn = certificate(
+            &emulator,
+            case,
+            issuance,
+            &format!("listed-{index}.example.com"),
+        )
+        .await;
+        let answered = emulator.associate(&proxy, &certificate_arn).await;
+        assert_eq!(
+            answered.status,
+            200,
+            "case {case:?}: AssociateCertificate({certificate_arn}) expected 200, got {} with \
+             body {}",
+            answered.status,
+            answered.render()
+        );
+        held.push(certificate_arn);
+    }
+    held.sort();
+
+    // The rows span the page sizes a caller can ask for: one record per page, a size that
+    // divides the records evenly, one that does not, exactly as many as are held, the
+    // largest the model admits (`maxResults` range 1..100,
+    // `smithy_query(query="operation",operation="ListCertificateAssociations")`), and no
+    // `maxResults` at all.
+    for max_results in [Some(1), Some(2), Some(3), Some(5), Some(100), None] {
+        let page_case = format!("{case}, maxResults {max_results:?}");
+        let reported: Vec<String> = emulator
+            .listed(&page_case, &proxy, max_results)
+            .await
+            .into_iter()
+            .map(|(arn, _)| arn)
+            .collect();
+        assert_eq!(
+            reported, held,
+            "case {page_case:?}: expected every stored association once, in ARN order, got \
+             {reported:?}"
+        );
+    }
+
+    // Page by page: each one carries exactly the records that fit and resumes the rest,
+    // and the page that reports the last record resumes nothing.
+    let mut token = None;
+    let mut pages = Vec::new();
+    loop {
+        let answered = emulator.list(&proxy, Some(2), token.clone()).await;
+        assert_eq!(
+            answered.status,
+            200,
+            "case {case:?}: ListCertificateAssociations expected 200, got {} with body {}",
+            answered.status,
+            answered.render()
+        );
+        let page = answered.output::<ListCertificateAssociationsOutput>(case);
+        pages.push((page.items.len(), page.next_token.is_some()));
+        match page.next_token {
+            Some(next) => token = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(
+        pages,
+        vec![(2, true), (2, true), (1, false)],
+        "case {case:?}: expected {} records over pages of two, got {pages:?}",
+        held.len()
+    );
+
+    // The rows span the ways a token can fail to be one this service minted: text that is
+    // no cursor at all, a cursor cut short, and bytes that decode to no text.
+    for (row, forged) in [
+        ("a nextToken that is no cursor", "not-a-token"),
+        ("a nextToken cut short", "abc"),
+        ("a nextToken that is no text", "ff"),
+    ] {
+        assert_refusal(
+            row,
+            &emulator.list(&proxy, None, Some(forged.to_string())).await,
+            400,
+            "ValidationException",
+            "The nextToken is not a pagination token this service issued.",
+        );
+    }
+
+    // Reading changed nothing a later caller sees: the same records are reported again, and
+    // the service that holds each certificate still reports the proxy as using it.
+    let again: Vec<String> = emulator
+        .listed(case, &proxy, None)
+        .await
+        .into_iter()
+        .map(|(arn, _)| arn)
+        .collect();
+    assert_eq!(
+        again, held,
+        "case {case:?}: expected a second listing to report the same records, got {again:?}"
+    );
+    for certificate_arn in &held {
+        let using = emulator.in_use_by(case, certificate_arn).await;
+        assert!(
+            using.contains(&proxy),
+            "case {case:?}: expected {certificate_arn} to still be reported as used by the \
+             proxy, got {using:?}"
+        );
+    }
+}
