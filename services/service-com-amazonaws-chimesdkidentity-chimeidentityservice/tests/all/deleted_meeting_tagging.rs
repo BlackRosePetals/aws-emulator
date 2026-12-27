@@ -383,3 +383,93 @@ async fn an_arn_naming_no_live_meeting_is_refused_by_whichever_member_serves_the
         assert_refused_by_both(&router, case, &absent).await;
     }
 }
+
+/// An id in the `GuidString` form the Chime SDK Meetings model declares for a `MeetingId`
+/// (`smithy_query(query="shape",shape="GuidString")` —
+/// `@pattern("^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")`) that no create ever
+/// minted.
+const UNMINTED_MEETING_GUID: &str = "7b1f2e4a-3c5d-4e6f-8a90-1b2c3d4e5f60";
+
+#[tokio::test]
+async fn an_absent_meeting_arn_is_refused_by_both_members_before_any_meeting_is_created() {
+    // Freshly mounted, with NO meeting ever created: which resource types a member mints is a
+    // fact about the member, so the family's declared tagging owner — which cannot read the
+    // Chime SDK Meetings store — has to answer an ARN of the meeting type the owner's own way
+    // from the first call onwards. Taking such an ARN at its word reports a meeting nothing ever
+    // created as a live, untagged resource, and lets a tag land under an ARN naming nothing,
+    // while the owning endpoint refuses the very same ARN.
+    let router = router();
+
+    // Every field an ARN carries beside the resource type, varied: an id nothing minted, that id
+    // under another Region, account or partition, either spelling of the resource field, and the
+    // type with no id at all.
+    for (case, absent) in [
+        (
+            "an id nothing ever minted",
+            format!("arn:aws:chime:us-east-1:000000000000:meeting/{UNMINTED_MEETING_GUID}"),
+        ),
+        (
+            "that id under another Region",
+            format!("arn:aws:chime:eu-central-1:000000000000:meeting/{UNMINTED_MEETING_GUID}"),
+        ),
+        (
+            "that id under another account",
+            format!("arn:aws:chime:us-east-1:111122223333:meeting/{UNMINTED_MEETING_GUID}"),
+        ),
+        (
+            "that id under another partition",
+            format!("arn:aws-cn:chime:cn-north-1:000000000000:meeting/{UNMINTED_MEETING_GUID}"),
+        ),
+        (
+            "that id after the colon separator",
+            format!("arn:aws:chime:us-east-1:000000000000:meeting:{UNMINTED_MEETING_GUID}"),
+        ),
+        (
+            "an id in no modelled form",
+            "arn:aws:chime:us-east-1:000000000000:meeting/not-a-guid".to_string(),
+        ),
+        (
+            "the resource type with no id at all",
+            "arn:aws:chime:us-east-1:000000000000:meeting".to_string(),
+        ),
+    ] {
+        assert_refused_by_both(&router, case, &absent).await;
+    }
+
+    // A meeting created AFTERWARDS is served by both members, so what the absent ARNs earned is
+    // about the ARN rather than about the resource type being refused outright.
+    let created = call(
+        &router,
+        "POST",
+        MEETINGS_HOST,
+        "/meetings",
+        Some(&json!({
+            "ClientRequestToken": "tok-after-probes",
+            "MediaRegion": "us-east-1",
+            "ExternalMeetingId": "ext-after-probes",
+        })),
+    )
+    .await;
+    assert_eq!(
+        created.status, 200,
+        "expected CreateMeeting to answer 200, got {} with {:?}",
+        created.status, created.body
+    );
+    let arn = created.body["Meeting"]["MeetingArn"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no MeetingArn in {:?}", created.body))
+        .to_string();
+    for host in [MEETINGS_HOST, EMULATOR_HOST] {
+        for (operation, method, route, body) in tagging_routes(&arn) {
+            let reply = call(&router, method, host, &route, body.as_ref()).await;
+            assert!(
+                reply.status < 300,
+                "({operation} at {host}, a meeting created after the probes): expected it \
+                 served, got {} {:?} with {:?}",
+                reply.status,
+                reply.code,
+                reply.body
+            );
+        }
+    }
+}

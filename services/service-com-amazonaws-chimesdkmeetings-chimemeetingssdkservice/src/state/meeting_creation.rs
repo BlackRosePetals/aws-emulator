@@ -198,10 +198,11 @@ pub fn create_meeting(
     // The meeting's ARN is PUBLISHED as one this service now holds, which is what a SIBLING
     // reads: the family's five members bind the same three tagging routes, a request naming
     // no family endpoint host is served by whichever one owns that shared space, and that
-    // member cannot read this store — so without the publication it takes every ARN of the
-    // meeting resource type at its word and reports a meeting nothing ever created as a live,
-    // untagged resource, while this service refuses the very same ARN. Publishing the type is
-    // what makes one ARN earn one verdict whichever member serves the call.
+    // member cannot read this store — so without the publication it would take this live
+    // meeting's ARN for one of the resource type this service publishes as it is MOUNTED
+    // ([`publish_owned_resource_kinds`]) and holds nothing under, and refuse a tagging call
+    // for a meeting that exists. The two publications together are what make one ARN earn one
+    // verdict whichever member serves the call.
     tags.publish_live_resource(&arn, absent_meeting_refusal);
 
     // The pairs go to the family's shared directory, which is the one place any tagging

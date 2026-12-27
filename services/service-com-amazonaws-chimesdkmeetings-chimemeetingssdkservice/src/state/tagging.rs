@@ -111,12 +111,13 @@ pub fn create_time_tag_refusal(tags: Option<&[Tag]>) -> Option<BadRequestExcepti
 /// resource type that names none of the meetings it holds: the refusal it serves for a
 /// tagging call naming such an ARN.
 ///
-/// ONE value for the two halves of that publication, because it answers one question — this
-/// service holds no meeting under this ARN — however the ARN came to name none: a create
-/// publishes it beside the live ARNs of the meeting type
-/// ([`::service_common::chime_tags::ChimeTagDirectory::publish_live_resource`]), so an ARN of
-/// the type that was NEVER minted earns it, and a delete records it for the ARN it has just
-/// stopped holding
+/// ONE value for every part of that publication, because it answers one question — this
+/// service holds no meeting under this ARN — however the ARN came to name none: the service
+/// states it for the meeting resource type as it is MOUNTED
+/// ([`publish_owned_resource_kinds`]), so an ARN of the type that was NEVER minted earns it
+/// from the first call onwards, a create restates it beside the live ARN it publishes
+/// ([`::service_common::chime_tags::ChimeTagDirectory::publish_live_resource`]), and a delete
+/// records it for the ARN it has just stopped holding
 /// ([`::service_common::chime_tags::ChimeTagDirectory::withdraw`]).
 ///
 /// The class, the `Code` and the sentence are the ones [`invalid_meeting_id`] carries — the
@@ -136,6 +137,33 @@ pub fn absent_meeting_refusal(_resource_arn: &str) -> ::service_common::chime_ta
         BAD_REQUEST_CODE,
         INVALID_MEETING_ID_MESSAGE,
     )
+}
+
+/// State in `directory` that this service MINTS the meeting resource type
+/// ([`MEETING_RESOURCE_TYPE`]), with the refusal it serves for an ARN of that type naming none
+/// of the meetings it holds ([`absent_meeting_refusal`]) — the half of the owner-side
+/// publication the service states as it is MOUNTED.
+///
+/// Which resource types a service mints is a fact about the SERVICE, not about what a caller has
+/// done with it, so it cannot be left to the first create: a publication made only by a create
+/// speaks for an absent ARN of its type only once some OTHER resource of that type exists, so
+/// until then the family member serving the shared tagging routes — which cannot read this store
+/// — takes every ARN of the type at its word and reports a meeting nothing ever created as a
+/// live, untagged resource, while this service's own endpoint refuses the very same ARN.
+/// Stating the type here is what makes "this service holds no meeting under that ARN" an answer
+/// the serving member can give from the first call onwards rather than from the first create
+/// onwards.
+///
+/// Stating a type neither empties it nor publishes any ARN as live, so this is idempotent and
+/// orders freely against the creates and deletes that publish and release the ARNs themselves
+/// ([`::service_common::chime_tags::ChimeTagDirectory::publish_live_resource`],
+/// [`::service_common::chime_tags::ChimeTagDirectory::withdraw`]).
+pub fn publish_owned_resource_kinds(
+    directory: &::engine::ServiceState<::service_common::chime_tags::ChimeTagDirectory>,
+) {
+    directory
+        .lock()
+        .publish_resource_kind(MEETING_RESOURCE_TYPE, absent_meeting_refusal);
 }
 
 /// The refusal a tagging call naming `resource_arn` earns, or `None` when the call may be
