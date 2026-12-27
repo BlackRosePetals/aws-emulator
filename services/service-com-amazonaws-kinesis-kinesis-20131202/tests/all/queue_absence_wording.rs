@@ -53,7 +53,7 @@ const RESOURCE_NOT_FOUND_EXCEPTION: &str = "ResourceNotFoundException";
 
 /// The modelled parameter error the record surface refuses a value it cannot use with, and the
 /// `ErrorCode` a batch entry carries for a handle it cannot act on.
-const INVALID_ARGUMENT_EXCEPTION: &str = "InvalidArgumentException";
+pub(crate) const INVALID_ARGUMENT_EXCEPTION: &str = "InvalidArgumentException";
 
 /// AWS's sentence for a `QueueARN` naming a queue that does not exist on the record surface —
 /// spelled out here, rather than borrowed from the crate, so the case pins the WORDING a client
@@ -92,7 +92,7 @@ fn written_as_a_handle_token(value: &str) -> bool {
 /// updates and the restore — quotes a value written as a token back and otherwise states the fixed
 /// sentence the record path that operation addresses words the fault with; the dead-letter
 /// operations are the four whose names say so.
-fn unissued_handle_message(operation: &str, value: &str) -> String {
+pub(crate) fn unissued_handle_message(operation: &str, value: &str) -> String {
     if written_as_a_handle_token(value) {
         return not_a_valid_handle_message(value);
     }
@@ -199,7 +199,7 @@ fn request(template: &Value, arn: &str) -> Value {
 
 /// One data stream in the on-demand capacity mode queues are supported on, waited for until the
 /// service reports it `ACTIVE`; answers its `StreamARN`.
-async fn on_demand_stream(emulator: &Emulator, case: &str, name: &str) -> String {
+pub(crate) async fn on_demand_stream(emulator: &Emulator, case: &str, name: &str) -> String {
     emulator
         .ok(
             case,
@@ -217,7 +217,12 @@ async fn on_demand_stream(emulator: &Emulator, case: &str, name: &str) -> String
 /// One queue on `stream_arn`, created over the wire and made `ACTIVE` in the STORE rather than
 /// waited for: the instant its create armed the transition for is brought forward, which is what
 /// the clock does for it on its own, so a case never waits a span out.
-async fn active_queue(emulator: &Emulator, case: &str, name: &str, stream_arn: &str) -> String {
+pub(crate) async fn active_queue(
+    emulator: &Emulator,
+    case: &str,
+    name: &str,
+    stream_arn: &str,
+) -> String {
     let created = emulator
         .ok(
             case,
@@ -517,12 +522,36 @@ async fn a_malformed_queue_arn_is_refused_on_its_form() {
     }
 }
 
-/// The sentence is the PATH's and not one batch size's: a batch carrying one entry and one
-/// carrying the ten its member admits report the same `ErrorCode` and the same sentence in every
-/// slot, on every batch operation of the record surface.
+/// The value the slot at `position` of a batch below carries: one the queue holds no record under,
+/// drawn in turn from the two WRITTEN forms this surface tells apart — values carrying a character
+/// no encoded token does (a hyphen, a dot, a space, an underscore) and values written entirely in
+/// the alphabet such a token draws on — each made distinct by the position it sits in.
+///
+/// One batch therefore carries several spellings of each form beside each other, so no slot's report
+/// can turn on the spelling it carried, on the form a SIBLING slot carried, or on where in the batch
+/// it sat: each slot is reported for its own value ([`unissued_handle_message`]).
+fn unissued_slot_handle(position: usize) -> String {
+    match position % 6 {
+        0 => format!("unissued-handle-{position:02}"),
+        1 => format!("unissued.handle.{position:02}"),
+        2 => format!("unissued handle {position:02}"),
+        3 => format!("unissued_handle_{position:02}"),
+        4 => format!("dW5pc3N1ZWRoYW5kbGU{position:02}"),
+        _ => format!(
+            "{}{position:02}",
+            aws_smithy_types::base64::encode("f".repeat(32))
+        ),
+    }
+}
+
+/// The sentence is the PATH's and the VALUE's, and not one batch size's: a batch carrying one entry,
+/// a pair, and the ten its member admits report the same `ErrorCode` and the sentence each slot's own
+/// value earns, on every batch operation of the record surface.
 ///
 /// The rows span what the rule generalises over: the operation, the number of entries the batch
-/// carries (each bound its `@length` 1..10 publishes), and which slot of the batch is read back.
+/// carries (each bound its `@length` 1..10 publishes and a count between them), which slot of the
+/// batch is read back, and how the value in that slot is written
+/// ([`unissued_slot_handle`]).
 #[tokio::test]
 async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carries() {
     let emulator = Emulator::new();
@@ -531,8 +560,9 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
 
     // The bounds `Entries` publishes (`smithy_query(query="shape",
     // shape="UpdateQueueRecordsVisibilityRequestEntries")` -> `@length` 1..10), so the rows sit at
-    // each end of the range the member admits rather than at a count this corpus happened to send.
-    for count in [1_usize, 10] {
+    // each end of the range the member admits, and at a count between them, rather than at a count
+    // this corpus happened to send.
+    for count in [1_usize, 2, 10] {
         for (operation, template) in batch_operations() {
             let case = format!("{operation}/{count} unissued entries");
             let mut body = request(&template, &held);
@@ -540,7 +570,7 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
             let entries: Vec<Value> = (1..=count)
                 .map(|position| {
                     let mut built = entry.clone();
-                    built["ReceiptHandle"] = json!(format!("unissued-handle-{position:02}"));
+                    built["ReceiptHandle"] = json!(unissued_slot_handle(position));
                     built
                 })
                 .collect();
@@ -559,9 +589,10 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
             );
             for position in 1..=count {
                 let slot = &response["Failed"][position - 1];
+                let carried = unissued_slot_handle(position);
                 assert_eq!(
                     slot["ReceiptHandle"].as_str(),
-                    Some(format!("unissued-handle-{position:02}").as_str()),
+                    Some(carried.as_str()),
                     "case {case}: expected slot {position} to name the handle it carried, got \
                      {response}"
                 );
@@ -571,8 +602,7 @@ async fn every_slot_of_a_batch_states_the_one_sentence_whatever_the_batch_carrie
                     "case {case}: expected {INVALID_ARGUMENT_EXCEPTION} in slot {position}, got \
                      {response}"
                 );
-                let expected =
-                    unissued_handle_message(operation, &format!("unissued-handle-{position:02}"));
+                let expected = unissued_handle_message(operation, &carried);
                 assert_eq!(
                     slot["ErrorMessage"].as_str(),
                     Some(expected.as_str()),
