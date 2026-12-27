@@ -69,6 +69,19 @@ pub const EVALUATOR_PROVIDER_CUSTOM: &str = "Custom";
 /// other member, `ALL_DATA`, is the default and returns the whole configuration.
 pub const INCLUDED_DATA_METADATA_ONLY: &str = "METADATA_ONLY";
 
+/// Whether the projection `included_data` asks for reports a member the evaluator's
+/// customer managed key WRAPS, so serving it decrypts that material.
+///
+/// `ALL_DATA` — the default, which is also what a request naming no projection gets —
+/// "returns the full evaluator including decrypted instructions and rating scale"; those two
+/// members are the ones an evaluator's key wraps, and `METADATA_ONLY` is the projection that
+/// "does not require access to the customer's KMS key" because it reports neither
+/// (`smithy_query doc shape=GetEvaluatorRequest member=includedData`).
+#[must_use]
+pub fn evaluator_read_decrypts(included_data: Option<&str>) -> bool {
+    included_data != Some(INCLUDED_DATA_METADATA_ONLY)
+}
+
 /// How long an evaluator whose deletion was accepted stays readable in `DELETING` before the
 /// clock owes its removal.
 ///

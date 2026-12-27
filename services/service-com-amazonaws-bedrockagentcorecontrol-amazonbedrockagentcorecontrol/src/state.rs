@@ -1615,6 +1615,15 @@ pub mod component_configurations;
 /// bundle already holds. Re-exported, so a handler names `crate::state::…` for it exactly
 /// as it does for the records themselves.
 pub mod configuration_bundle_encryption;
+/// What a CUSTOMER MANAGED key a resource names has to be, and who may have this service
+/// use it: the one gate every create, update and key-fenced read of this control plane
+/// puts a caller-supplied key through. Re-exported, so a handler names `crate::state::…`
+/// for it exactly as it does for the records themselves.
+pub mod customer_managed_key;
+/// The KMS grant a policy engine encrypted under a customer managed key holds on that
+/// key, and its retirement when the engine goes. Re-exported, so a handler names
+/// `crate::state::…` for it exactly as it does for the engine record it is about.
+pub mod policy_engine_key_grants;
 /// Which status a gateway has SETTLED in, and the refusal a call on the
 /// gateway's own lifecycle owes while the clock still owes it a transition.
 /// Re-exported, so a handler names `crate::state::…` for it exactly as it does
@@ -1668,6 +1677,8 @@ pub use harness_managed_runtime::*;
 pub use memories::*;
 pub use component_configurations::*;
 pub use configuration_bundle_encryption::*;
+pub use customer_managed_key::*;
+pub use policy_engine_key_grants::*;
 pub use gateway_lifecycle::*;
 pub use wire_timestamps::*;
 pub use delete_idempotency::*;
