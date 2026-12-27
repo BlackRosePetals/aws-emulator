@@ -831,6 +831,10 @@ pub mod iot_job_executions;
 pub mod iot_job_rollout;
 pub mod iot_jobs;
 pub mod iot_mqtt_broker;
+/// The ONE in-process call a service INGESTS an asset property value to IoT SiteWise with, so
+/// that hop — and the fact that it opens no socket — is put together once rather than per
+/// service.
+pub mod iotsitewise_client;
 /// The ONE question put to the AWS IoT control plane about a caller-supplied `ThingArn` —
 /// what thing it names, and whether that plane ANSWERED that it holds no such record — for
 /// every service whose API takes a thing it does not own and refuses a request naming one
