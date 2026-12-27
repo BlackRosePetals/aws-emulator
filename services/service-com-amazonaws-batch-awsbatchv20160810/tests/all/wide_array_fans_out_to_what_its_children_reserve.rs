@@ -106,8 +106,9 @@ fn s3_authorization() -> String {
 /// bucket reads, and the refusal the out-of-scope write gets is that service's own.
 ///
 /// `pub(crate)` for the sibling suites whose containers read and write objects too
-/// ([`crate::array_child_writes_what_its_own_run_composed`]): one mounting of these six services,
-/// so no suite drives a different estate from the one beside it.
+/// ([`crate::array_child_writes_what_its_own_run_composed`],
+/// [`crate::array_children_report_their_own_container`]): one mounting of these six services, so no
+/// suite drives a different estate from the one beside it.
 pub(crate) fn router() -> MultiServiceRouter {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
