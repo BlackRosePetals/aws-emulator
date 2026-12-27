@@ -2427,39 +2427,40 @@ pub fn members_must_not_be_null(member_paths: &[&str]) -> String {
         .unwrap_or_else(|| clauses.concat())
 }
 
-/// [`members_must_not_be_null`] for a surface whose clauses WITHHOLD the value: the same
-/// report with the `Value null ` half of every clause dropped, which is how an operation in
-/// [`crate::service`]'s withholding set states a constraint its request broke.
+/// Glue's own sentence for a member the SERVICE itself requires and whose admissible values
+/// it names in that very sentence, supplied with no value at all:
+/// `<Member> must be <value> or <value>.`
 ///
-/// Reached by the SERVICE rather than by the layer in front of it — an operation that judges
-/// a member the model declares no `@required` trait for, so the validating walk lets a
-/// request carrying none of it through — and carried by that operation's own modelled
-/// `InvalidInputException`, which is the class this service judges a value it was given in.
-/// Everything else is [`members_must_not_be_null`]'s: the clause is the framework's own
-/// rendering of an absent member with its value half dropped by the shared renderer
-/// (`::service_common::validation_message::valueless_clause`), and the counting envelope
-/// around the clauses is the cross-service one, so the two spellings of a null-member clause
-/// cannot drift apart.
-pub fn members_must_not_be_null_withholding(member_paths: &[&str]) -> String {
-    let clauses: Vec<String> = member_paths
-        .iter()
-        .map(|path| {
-            let absent = ::aws_smithy_schema_server::Violation {
-                path: (*path).to_string(),
-                kind: ::aws_smithy_schema_server::ViolationKind::MissingRequiredMember,
-                // A member supplied no value has none for the clause to quote.
-                value: None,
-                sensitive: false,
-            };
-            // The drop is the shared renderer's; a clause it cannot take that half from is
-            // stated whole, which states the same requirement.
-            ::service_common::validation_message::valueless_clause(&absent)
-                .unwrap_or_else(|| absent.message())
-        })
-        .collect();
-    // See [`members_must_not_be_null`] on the envelope's one `None`.
-    ::service_common::validation_message::envelope_over(&clauses)
-        .unwrap_or_else(|| clauses.concat())
+/// RECORDED template: fixed text over two variable parts — the member, spelled as this API
+/// spells it rather than as the framework's walk spells a violation path, and the values it
+/// accepts, listed in the order the model declares them. It quotes nothing of the request,
+/// because a request that supplied no value gave the sentence nothing to quote.
+///
+/// Reached by the OPERATION rather than by the layer in front of it: such a member carries no
+/// `@required` trait, so the validating walk admits a request carrying none of it, and the
+/// operation that reads the member states the requirement in its own modelled
+/// `InvalidInputException` — the class this service judges an input it was given in. That is
+/// the same layering every other requirement this service words itself follows
+/// (`crate::service`'s own sentences for the catalog's name members), and it is NOT the
+/// generic null-member clause: that clause belongs to a value which broke a MODELLED
+/// constraint, not to a member the service itself demands.
+///
+/// The value set comes from the generated values of the enumerated type the member targets
+/// (`crate::ops::types::CATALOG_DISCOVERY_MODE_VALUES` and its siblings), so a value the model
+/// gains reaches this sentence with the model.
+pub fn member_must_be_one_of(member: &str, values: &[&str]) -> String {
+    let admitted = match values.split_last() {
+        // Every value but the last in the model's own order, then the word that states a
+        // choice between them: `A or B`, and `A, B or C` for a longer set.
+        Some((last, listed_first)) if !listed_first.is_empty() => {
+            format!("{} or {last}", listed_first.join(", "))
+        }
+        Some((only, _)) => (*only).to_string(),
+        // Unreachable over a generated value set, which every enumerated type has at least one
+        // of; the sentence still states the member it is about.
+        None => String::new(),
+    };
+    format!("{member} must be {admitted}.")
 }
 
 /// An entity read (`ListEntities`) that names no connection to read the entities of. The
