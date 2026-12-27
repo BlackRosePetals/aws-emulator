@@ -42,3 +42,28 @@ The two preceding assertions passed, so (sum(m1), sum(m2)) equalled the 5XX coun
      {Id: 'rate', Expression: '100 * m1 / m2'}]).
 3. Compare sorted(rate.Timestamps) with sorted(set(m1.Timestamps) & set(m2.Timestamps)) — AWS returns the same set; the emulator returns a superset containing a minute only one operand (or neither) reports.
 4. Then check each shared minute's value: rate[t] == 100 * m1[t] / m2[t].
+
+## Resolution
+
+FIXED. A binary operator over two series aligned them over the UNION of their time stamps, reading
+an operand with no datapoint at a time stamp as 0 there
+(`src/state/metric_math.rs`, `Evaluation::zip_indexed`), so a rate carried a datapoint in a period
+only its denominator reported. The alignment is now bounded by what each operand COVERS — the closed
+span between its first and its last reported datapoint (`reported_span`/`covers`) — so:
+
+* two operands that both report in the window answer exactly the periods they SHARE, which is this
+  check's recording;
+* a HOLE between two reported periods is still inside both spans, so it is answered with the absent
+  side read as 0 and the bucket kept, which is the hole recording of
+  `issues/things-that-now-work/20261215T044239Z-cloudwatch-5-net-new-causes-percentile-alarms-statereasondata.md`
+  (Cause 2);
+* an operand that reports NOTHING over the window spans nothing and so bounds nothing, which is the
+  same issue's never-written-operand recording: an additive expression is the other operand's own
+  series and a multiplicative one is that series valued 0;
+* a covered period whose two values leave the operator no finite number is still counted among the
+  result's dropped points, while a period outside a span is not dropped — no arithmetic was owed
+  there.
+
+The two suites that had pinned the union rule now pin this one, each with rows for the recorded
+shapes beside the new ones (`tests/all/metric_math_operand_alignment.rs`,
+`tests/all/metric_data_plane_identity.rs`).
