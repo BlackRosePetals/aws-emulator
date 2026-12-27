@@ -457,6 +457,16 @@ pub struct PublishedManagedRule {
     /// published in the group's consumed list as well as its available one. Cited
     /// from the vendor's published text, like [`Self::published_label`].
     pub matched_label: Option<&'static str>,
+    /// The verdict of WAF's OWN client-token inspection this rule acts on, fully
+    /// qualified as its publisher states it, where this catalogue cites one; `None` for
+    /// a rule that acts on no token verdict.
+    ///
+    /// A group whose rules act on that inspection publishes its labels beside its own
+    /// ([`ManagedRuleGroupDescriptor::token_labels`]): they state what WAF made of the
+    /// request's token rather than what one of the group's rules inspected, so they sit in
+    /// WAF's own namespace (`awswaf:managed:token:…`) and are cited here already qualified,
+    /// unlike [`Self::matched_label`], which the group's namespace qualifies.
+    pub matched_token_label: Option<&'static str>,
 }
 
 impl PublishedManagedRule {
@@ -478,6 +488,19 @@ impl PublishedManagedRule {
     /// none for it. See [`Self::matched_label`].
     pub fn consumed_label(&self) -> Option<&'static str> {
         self.matched_label
+    }
+
+    /// The client-token verdict this rule acts on, or `None` where this catalogue cites
+    /// none for it. See [`Self::matched_token_label`].
+    pub fn consumed_token_label(&self) -> Option<&'static str> {
+        self.matched_token_label
+    }
+
+    /// Whether this rule belongs to the TARGETED protection level of the group that runs
+    /// it, as the prefix its publisher gives such a rule's name states
+    /// ([`TARGETED_RULE_NAME_PREFIX`]).
+    pub fn is_targeted_level(&self) -> bool {
+        self.name.starts_with(TARGETED_RULE_NAME_PREFIX)
     }
 }
 
@@ -1114,13 +1137,49 @@ pub(super) const fn advanced(
 /// carried was accepted, or that token was rejected. A group whose rules act on that
 /// verdict publishes all three, because the verdict is one of exactly these.
 pub(super) const CLIENT_TOKEN_LABELS: &[&str] = &[
-    "awswaf:managed:token:absent",
-    "awswaf:managed:token:accepted",
-    "awswaf:managed:token:rejected",
+    CLIENT_TOKEN_ABSENT_LABEL,
+    CLIENT_TOKEN_ACCEPTED_LABEL,
+    CLIENT_TOKEN_REJECTED_LABEL,
 ];
+
+/// The verdict WAF's own token inspection states for a request that presented NO token,
+/// fully qualified as its publisher states it (see [`CLIENT_TOKEN_LABELS`]).
+pub const CLIENT_TOKEN_ABSENT_LABEL: &str = "awswaf:managed:token:absent";
+
+/// The verdict for a request whose token the inspection accepted.
+pub const CLIENT_TOKEN_ACCEPTED_LABEL: &str = "awswaf:managed:token:accepted";
+
+/// The verdict for a request whose token the inspection could not verify.
+pub const CLIENT_TOKEN_REJECTED_LABEL: &str = "awswaf:managed:token:rejected";
+
+/// The prefix the Bot Control group's vendor gives the names of the rules it runs only at
+/// the TARGETED inspection level.
+///
+/// `AWSManagedRulesBotControlRuleSet$InspectionLevel` states what the two levels run —
+/// "the targeted level includes all common level rules and adds rules with more advanced
+/// inspection" — and the vendor's rule list names every one of those added rules with this
+/// prefix ([`BOT_CONTROL_RULES`]), so it is what says a rule belongs to the targeted level
+/// rather than to the common one.
+pub const TARGETED_RULE_NAME_PREFIX: &str = "TGT_";
 
 /// The token labels a group that acts on no client token publishes: none.
 pub(super) const NO_TOKEN_LABELS: &[&str] = &[];
+
+/// [`challenge`] for a rule that acts on the verdict WAF's own token inspection stated for
+/// the request, named by `token_label` as its publisher states it
+/// ([`PublishedManagedRule::matched_token_label`]).
+pub(super) const fn challenge_on_token(
+    name: &'static str,
+    token_label: &'static str,
+) -> PublishedManagedRule {
+    PublishedManagedRule {
+        name,
+        action: PublishedRuleAction::Challenge,
+        published_label: None,
+        matched_label: None,
+        matched_token_label: Some(token_label),
+    }
+}
 
 /// One rule of a published group, named `name`, that BLOCKS what it matches.
 pub(super) const fn block(name: &'static str) -> PublishedManagedRule {
@@ -1129,6 +1188,7 @@ pub(super) const fn block(name: &'static str) -> PublishedManagedRule {
         action: PublishedRuleAction::Block,
         published_label: None,
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1140,6 +1200,7 @@ pub(super) const fn count(name: &'static str) -> PublishedManagedRule {
         action: PublishedRuleAction::Count,
         published_label: None,
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1151,6 +1212,7 @@ pub(super) const fn challenge(name: &'static str) -> PublishedManagedRule {
         action: PublishedRuleAction::Challenge,
         published_label: None,
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1163,6 +1225,7 @@ pub(super) const fn block_adding(name: &'static str, label: &'static str) -> Pub
         action: PublishedRuleAction::Block,
         published_label: Some(label),
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1175,6 +1238,7 @@ pub(super) const fn count_matching(name: &'static str, label: &'static str) -> P
         action: PublishedRuleAction::Count,
         published_label: Some(label),
         matched_label: Some(label),
+        matched_token_label: None,
     }
 }
 
@@ -1187,6 +1251,7 @@ pub(super) const fn count_adding(name: &'static str, label: &'static str) -> Pub
         action: PublishedRuleAction::Count,
         published_label: Some(label),
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1197,6 +1262,7 @@ pub(super) const fn block_matching(name: &'static str, label: &'static str) -> P
         action: PublishedRuleAction::Block,
         published_label: Some(label),
         matched_label: Some(label),
+        matched_token_label: None,
     }
 }
 
@@ -1212,6 +1278,7 @@ pub(super) const fn challenge_adding(
         action: PublishedRuleAction::Challenge,
         published_label: Some(label),
         matched_label: None,
+        matched_token_label: None,
     }
 }
 
@@ -1453,9 +1520,12 @@ pub(super) const BOT_CONTROL_RULES: &[PublishedManagedRule] = &[
     ),
     // The rule that acts on a request presenting no WAF token at all. The label it is
     // keyed on is WAF's own token verdict rather than one of this group's
-    // (`awswaf:managed:token:absent`), which the group publishes among its token labels
-    // ([`CLIENT_TOKEN_LABELS`]), so the rule itself publishes no label of its own.
-    challenge("TGT_TokenAbsent"),
+    // ([`CLIENT_TOKEN_ABSENT_LABEL`]), which the group publishes among its token labels
+    // ([`CLIENT_TOKEN_LABELS`]), so the rule itself publishes no detection label of its
+    // own — the label a request it matches carries is the one named after the rule, which
+    // this group's vendor publishes for every rule it runs
+    // ([`ManagedRuleGroupDescriptor::publishes_rule_named_labels`]).
+    challenge_on_token("TGT_TokenAbsent", CLIENT_TOKEN_ABSENT_LABEL),
     challenge_adding(
         "TGT_VolumetricSession",
         "targeted:aggregate:volumetric:session",

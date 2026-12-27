@@ -1973,7 +1973,7 @@ impl Evaluation<'_> {
             if !group_rule.inspection.matches(cx) {
                 continue;
             }
-            if let Some(label) = group_rule.label.as_deref() {
+            for label in &group_rule.labels {
                 cx.add_managed_group_label(namespace, label);
             }
             let decided = effective_group_action(
@@ -2838,18 +2838,18 @@ fn add_label(labels: &mut Vec<String>, namespace: &str, name: &str) {
     }
 }
 
-/// The namespace the labels WAF's own token inspection adds carry.
+/// The verdict WAF's own token inspection labels a request presenting NO token with, and
+/// the one it labels a request whose token it could not verify with.
 ///
-/// They are WAF's, not the web ACL's and not the rule group's: the token labels are added
-/// by the token inspection the intelligent-threat rule groups run, so a rule matching one
-/// is written against this fixed namespace.
-const TOKEN_LABEL_NAMESPACE: &str = "awswaf:managed:token:";
+/// They are WAF's labels, not the web ACL's and not the rule group's: the token labels are
+/// added by the token inspection the intelligent-threat rule groups run, so a rule matching
+/// one is written against the fixed namespace the catalogue publishes them under, which is
+/// where both a group's own token rule ([`ManagedInspection::of_published`]) and a web
+/// ACL's `LabelMatchStatement` read them.
+const TOKEN_ABSENT_LABEL: &str = crate::state::CLIENT_TOKEN_ABSENT_LABEL;
 
-/// The label a request presenting NO WAF token carries: it had none to evaluate.
-const TOKEN_ABSENT_LABEL: &str = "absent";
-
-/// The label a request whose token the inspection could not verify carries.
-const TOKEN_REJECTED_LABEL: &str = "rejected";
+/// See [`TOKEN_ABSENT_LABEL`].
+const TOKEN_REJECTED_LABEL: &str = crate::state::CLIENT_TOKEN_REJECTED_LABEL;
 
 /// Whether the web ACL `web_acl` requires a WAF TOKEN of the requests it decides, which is
 /// what makes WAF inspect one and label the request with what it made of it
@@ -2886,11 +2886,7 @@ fn inspects_tokens(web_acl: &WebACL) -> bool {
 /// Whether one `ManagedRuleGroupConfig` puts a token-requiring rule group in force; see
 /// [`inspects_tokens`].
 fn requires_a_token(config: &ManagedRuleGroupConfig) -> bool {
-    let targeted_bot_control = config
-        .aws_managed_rules_bot_control_rule_set
-        .as_ref()
-        .is_some_and(|bot_control| bot_control.inspection_level.eq_ignore_ascii_case("TARGETED"));
-    targeted_bot_control
+    intelligent_threat::targeted_bot_control(config)
         || config.aws_managed_rules_atp_rule_set.is_some()
         || config.aws_managed_rules_acfp_rule_set.is_some()
 }
@@ -2954,14 +2950,16 @@ struct ManagedGroupRule {
     name: String,
     /// The action the vendor's rule takes, as the catalogue publishes it.
     action: RuleAction,
-    /// The label the rule adds to a matching request, where the catalogue cites one.
+    /// The labels the rule adds to a matching request, each as the rule specifies it.
     ///
-    /// The label its own detection adds, which is what a rule of the group acts on; the
-    /// label a vendor publishes NAMED after one of its rules
-    /// ([`ManagedRuleGroupDescriptor::rule_named_labels`]) is part of what the describe
-    /// publishes for the group, and what the data plane emits for a group's rule is the
-    /// subject of its own report.
-    label: Option<String>,
+    /// The label its own detection adds, where the catalogue cites one, and the label
+    /// NAMED after the rule, where the group's vendor publishes one per rule
+    /// ([`ManagedRuleGroupDescriptor::publishes_rule_named_labels`]) — the same texts the
+    /// describe reports as the group's `AvailableLabels`, "the labels that one or more
+    /// rules in this rule group add to matching web requests", so what a client writes a
+    /// `LabelMatchStatement` against is what a matching request carries
+    /// ([`group_rule_labels`]).
+    labels: Vec<String>,
     /// What the rule inspects for.
     inspection: ManagedInspection,
 }
@@ -2980,6 +2978,12 @@ struct ManagedGroupRule {
 /// on, where the catalogue publishes one for it, and the login endpoint the
 /// intelligent-threat groups are pointed at by their own configuration
 /// ([`ManagedInspection::of_published`]).
+///
+/// A group whose vendor runs its rules at more than one protection level runs the ones the
+/// group's own configuration asks for: the Bot Control group's targeted rules run at
+/// `InspectionLevel` `TARGETED`, whose "targeted level includes all common level rules and
+/// adds rules with more advanced inspection", so the common level runs the group's other
+/// rules alone ([`intelligent_threat::runs_rule`]).
 fn managed_group_rules(managed: &ManagedRuleGroupStatement) -> Vec<ManagedGroupRule> {
     let Some(descriptor) = catalogued(&managed.vendor_name, &managed.name) else {
         return Vec::new();
@@ -2989,13 +2993,27 @@ fn managed_group_rules(managed: &ManagedRuleGroupStatement) -> Vec<ManagedGroupR
     descriptor
         .rules
         .iter()
+        .filter(|published| intelligent_threat::runs_rule(managed, published))
         .map(|published| ManagedGroupRule {
             name: published.name.to_string(),
             action: published.action.rule_action(),
-            label: published.label().map(str::to_string),
+            labels: group_rule_labels(descriptor, published),
             inspection: ManagedInspection::of_published(published, &namespace, login.as_ref()),
         })
         .collect()
+}
+
+/// The labels the group `descriptor` publishes for its rule `published`, as the rule
+/// specifies them ([`ManagedGroupRule::labels`]).
+fn group_rule_labels(
+    descriptor: &ManagedRuleGroupDescriptor,
+    published: &PublishedManagedRule,
+) -> Vec<String> {
+    let mut labels: Vec<String> = published.label().into_iter().map(str::to_string).collect();
+    if descriptor.publishes_rule_named_labels {
+        labels.push(published.name.to_string());
+    }
+    labels
 }
 
 /// The catalogued descriptor of the managed group `vendor_name`/`name` publishes, or
@@ -3065,7 +3083,9 @@ impl ManagedInspection {
     /// Three readings, in the order they decide: a rule the catalogue publishes a CONSUMED
     /// label for acts on that label and on nothing else ("labels that have been added to
     /// the web request by rules that have already run", `LabelMatchStatement`), which is
-    /// how a group's rule acts on what the group's own detection found; the rule that
+    /// how a group's rule acts on what the group's own detection found and how its token
+    /// rules act on what WAF's own token inspection made of the request's token
+    /// ([`MatchContext::add_token_labels`]); the rule that
     /// reports a login request missing a credential inspects the endpoint the configuration
     /// names, and nothing at all where no configuration names one; and every other rule
     /// states its inspection in its own name ([`Self::of_rule_name`]).
@@ -3074,6 +3094,13 @@ impl ManagedInspection {
         namespace: &str,
         login: Option<&intelligent_threat::LoginInspection>,
     ) -> Self {
+        // A rule that acts on the verdict WAF's own token inspection stated for the request
+        // is written against that verdict's label, which sits in WAF's own namespace rather
+        // than the group's ([`PublishedManagedRule::matched_token_label`]), so it is
+        // compared as published.
+        if let Some(verdict) = published.consumed_token_label() {
+            return Self::CarriedLabel(verdict.to_string());
+        }
         if let Some(consumed) = published.consumed_label() {
             return Self::CarriedLabel(format!("{namespace}{consumed}"));
         }
@@ -3464,11 +3491,11 @@ impl MatchContext<'_> {
         if !inspects_tokens(web_acl) {
             return;
         }
-        let name = match self.request.presented_token() {
+        let qualified = match self.request.presented_token() {
             None => TOKEN_ABSENT_LABEL,
             Some(_) => TOKEN_REJECTED_LABEL,
         };
-        self.add_inspection_label(&format!("{TOKEN_LABEL_NAMESPACE}{name}"));
+        self.add_inspection_label(qualified);
     }
 
     /// Add the labels every `GeoMatchStatement` in `statement` adds to the request it
