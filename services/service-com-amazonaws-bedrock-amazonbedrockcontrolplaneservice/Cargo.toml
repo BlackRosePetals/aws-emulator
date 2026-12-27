@@ -30,6 +30,10 @@ tracing = { workspace = true }
 # Reasoning policy's rule expression are read with (see `src/state/automated_reasoning_policies.rs`),
 # in the form the model declares a policy name in.
 regex = "1.13"
+# The maintained S-expression reader an Automated Reasoning policy rule's formal logic is read
+# with, so the scenarios a build enumerates come from the parsed rule rather than from a reader
+# written here (see `src/state/policy_logic.rs`).
+lexpr = "0.2"
 # The digest an Automated Reasoning policy's `definitionHash` is, and its hex rendering.
 sha2 = { workspace = true }
 hex = { workspace = true }

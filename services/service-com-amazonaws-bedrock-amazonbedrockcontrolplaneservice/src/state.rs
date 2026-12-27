@@ -389,6 +389,11 @@ pub use annotations::*;
 mod policy_scenarios;
 pub use policy_scenarios::*;
 
+/// The FORMAL LOGIC of an Automated Reasoning policy's rules: reading a rule's expression and
+/// enumerating the worlds — the assignments of the policy's own variables — that satisfy it.
+mod policy_logic;
+pub use policy_logic::*;
+
 /// The RESULT ASSETS of an Automated Reasoning policy build workflow: the artifacts a completed
 /// build has published, the catalogue that lists them, and the quality report one of them is.
 mod build_result_assets;

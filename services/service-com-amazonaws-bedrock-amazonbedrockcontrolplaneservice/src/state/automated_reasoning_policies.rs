@@ -261,14 +261,15 @@ impl AutomatedReasoningPolicyBuildWorkflowClock {
 }
 
 /// What an operation ADDRESSED BY a `buildWorkflowId` — the read of a build workflow, its
-/// cancel, its delete — answers as its `ResourceNotFoundException` message when this store
-/// holds no such workflow.
+/// cancel, its delete, the read of its annotations — answers as its
+/// `ResourceNotFoundException` message when this store holds no such workflow.
 ///
 /// RECORDED behaviour, and a message with NO variable parts: Amazon Bedrock names neither
 /// the policy the request addressed nor the workflow id it carried, so the wording is the
 /// whole requirement and is shared by every operation that ADDRESSES the resource.
 ///
-/// The TEST surface words the same miss differently
+/// The surfaces that put the workflow to WORK — the test surface, and the read of the next
+/// test scenario — word the same miss differently
 /// ([`REQUEST_BUILD_WORKFLOW_NOT_FOUND`]), as the two guardrail sentences differ
 /// ([`GUARDRAIL_NOT_FOUND`] against [`REQUEST_GUARDRAIL_NOT_FOUND`]): a resource a request
 /// is addressed by and a resource a request NAMES as the subject of other work are reported
@@ -302,16 +303,18 @@ pub fn build_workflow_execution_not_found_message(
     )
 }
 
-/// What the TEST surface — `StartAutomatedReasoningPolicyTestWorkflow` and
-/// `GetAutomatedReasoningPolicyTestResult`, whose requests NAME the build workflow the tests
-/// are run against — answers as its `ResourceNotFoundException` message when the named
-/// workflow is not there.
+/// What the surfaces that put a build workflow to WORK — `StartAutomatedReasoningPolicyTestWorkflow`
+/// and `GetAutomatedReasoningPolicyTestResult`, whose requests NAME the build workflow the
+/// tests are run against, and `GetAutomatedReasoningPolicyNextScenario`, which reads the next
+/// scenario to validate the policy that workflow built — answer as their
+/// `ResourceNotFoundException` message when that workflow is not there.
 ///
 /// RECORDED behaviour, and wholly FIXED: Amazon Bedrock names the resource in the words its
 /// own API spells it with and carries neither the policy ARN nor the id the request sent. It
-/// is a different sentence from the one an operation addressed BY a workflow id answers
+/// is a different sentence from the one an operation addressed BY a workflow id as the
+/// resource it reads, cancels, deletes or annotates answers
 /// ([`build_workflow_not_found_message`]) — the same split the guardrail has — so a caller
-/// learns which half of its request named the missing workflow.
+/// learns which part of the service could not find the workflow.
 pub const REQUEST_BUILD_WORKFLOW_NOT_FOUND: &str = "Build workflow not found";
 
 /// What `StartAutomatedReasoningPolicyBuildWorkflow` answers as its `ValidationException`
