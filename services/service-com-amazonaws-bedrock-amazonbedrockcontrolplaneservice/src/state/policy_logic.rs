@@ -5,8 +5,11 @@
 //! assignments of those concepts that SATISFY it.
 //!
 //! One file per concern of this service's store: what a build DOES with those assignments —
-//! the test scenarios it publishes — lives in [`super::policy_scenarios`], and the question
-//! "is this definition a policy at all" is answered where the definition itself is validated
+//! the test scenarios it publishes — lives in [`super::policy_scenarios`], what a CHECK of a
+//! test's content does with one rule — deciding it under the values that content states, which
+//! assigns some of the policy's concepts and leaves the rest open — lives in
+//! [`super::policy_decision`], and the question "is this definition a policy at all" is
+//! answered where the definition itself is validated
 //! ([`super::automated_reasoning_policies`]). Here is only the logic: a rule's `expression` is
 //! "the formal logic expression of the rule"
 //! (`smithy_query(query="shape",shape="AutomatedReasoningPolicyDefinitionRule")`), so a rule
@@ -18,7 +21,9 @@
 //! propositional logic. An expression this fragment does not cover — arithmetic over an `int`
 //! or `real` variable, a quantifier, an operator nothing here defines — is reported as
 //! UNREADABLE rather than guessed at: a condition nothing decided is a condition no caller may
-//! be told anything about.
+//! be told anything about. The READING is shared with [`super::policy_decision`], which covers
+//! a wider fragment of the same language ([`Term`], [`read_expression`]), so one text is read
+//! one way whichever question is put to it.
 
 use std::collections::BTreeMap;
 
@@ -100,9 +105,13 @@ impl LogicValue {
 pub type LogicAssignment = Vec<(String, LogicValue)>;
 
 /// One term of a rule's expression: a name, a literal, or an operator applied to terms.
+///
+/// Shared with [`super::policy_decision`]: both the enumeration here and the decision there
+/// are put to the same text, so the text is READ once, one way.
 #[derive(Debug, Clone)]
-enum Term {
-    /// A bare word: a variable's name, a type value's name, or a truth literal.
+pub enum Term {
+    /// A bare word: a variable's name, a type value's name, a numeric literal, or a truth
+    /// literal.
     Atom(String),
     /// A parenthesised group: its first term is the operator and the rest are its operands.
     Group(Vec<Term>),
@@ -208,7 +217,7 @@ fn named_variables<'a>(
 }
 
 /// Every bare word of `term`, in the order the term states them.
-fn collect_atoms<'a>(term: &'a Term, words: &mut Vec<&'a str>) {
+pub fn collect_atoms<'a>(term: &'a Term, words: &mut Vec<&'a str>) {
     match term {
         Term::Atom(word) => words.push(word.as_str()),
         Term::Group(terms) => {
@@ -413,7 +422,7 @@ fn truths(operands: &[LogicValue]) -> Option<Vec<bool>> {
 /// is no longer than a rule's expression may be ([`MAX_EXPRESSION_CHARS`]) and nested no deeper
 /// than [`MAX_EXPRESSION_DEPTH`], so neither the reading nor the decision walks a structure a
 /// caller can make arbitrarily large or deep.
-fn read_expression(expression: &str) -> Option<Term> {
+pub fn read_expression(expression: &str) -> Option<Term> {
     let text = expression.trim();
     if text.chars().count() > MAX_EXPRESSION_CHARS {
         return None;
@@ -433,7 +442,7 @@ const MAX_EXPRESSION_CHARS: usize = 2048;
 /// The deepest nesting a rule's expression may carry and still be read: a condition stated
 /// deeper than this is one this service does not reason over, which keeps the depth of both the
 /// reading and the decision bounded whatever text a caller writes.
-const MAX_EXPRESSION_DEPTH: usize = 64;
+pub const MAX_EXPRESSION_DEPTH: usize = 64;
 
 /// How deep `text` nests, where it is ONE parenthesised group: it opens with `(`, and the `)`
 /// that closes that group is its last character. `None` where it is not.
@@ -462,11 +471,20 @@ fn one_group_depth(text: &str) -> Option<usize> {
 }
 
 /// One parsed S-expression as a [`Term`], or `None` for a datum this fragment does not read —
-/// a number, a string, an improper list, the empty list.
+/// an improper list, the empty list.
+///
+/// A NUMBER and a quoted STRING are read as the atoms they are written as: the connectives
+/// above decide nothing about either (a connective applied to one states nothing, and an
+/// equality against one holds only where the same literal stands on both sides), while the
+/// decision in [`super::policy_decision`] compares them as the quantities and the type values
+/// they are. So the reading covers the text a rule may carry and each question decides the part
+/// of it that it can.
 fn term_of(value: &lexpr::Value) -> Option<Term> {
     match value {
         lexpr::Value::Symbol(word) => Some(Term::Atom(word.to_string())),
         lexpr::Value::Bool(truth) => Some(Term::Atom(truth.to_string())),
+        lexpr::Value::Number(number) => Some(Term::Atom(number.to_string())),
+        lexpr::Value::String(text) => Some(Term::Atom(text.to_string())),
         lexpr::Value::Cons(cons) => {
             let (items, tail) = cons.clone().into_vec();
             if !tail.is_null() {

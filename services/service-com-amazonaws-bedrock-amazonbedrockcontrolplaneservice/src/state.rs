@@ -405,6 +405,17 @@ pub use build_result_assets::*;
 mod policy_check;
 pub use policy_check::*;
 
+/// DECIDING one rule of an Automated Reasoning policy under the values a check's claims
+/// assign: three-valued, because a check's claims assign some of the policy's concepts and
+/// leave the rest open.
+mod policy_decision;
+pub use policy_decision::*;
+
+/// Reading the prose an Automated Reasoning policy test carries as statements about that
+/// policy's own concepts — the claims a check decides and the premises it decides them under.
+mod policy_translation;
+pub use policy_translation::*;
+
 /// What a build-workflow start's `clientRequestToken` is bound to: the start it accepted,
 /// and the digest of the request it accepted it under.
 mod build_workflow_requests;

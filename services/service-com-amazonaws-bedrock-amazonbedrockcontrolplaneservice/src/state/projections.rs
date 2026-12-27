@@ -451,15 +451,20 @@ pub fn automated_reasoning_policy_test_case(
 /// still owes its completion has reached nothing yet, and every one of the three is an
 /// OPTIONAL member
 /// (`smithy_query(query="shape",shape="AutomatedReasoningPolicyTestResult")`), so a result
-/// that carries no finding yet is one the shape admits. What a completed run reports —
-/// including why it reports the finding it does — is [`automated_reasoning_policy_check`],
-/// and the run passed when what it reached is the result the stored test expects.
+/// that carries no finding yet is one the shape admits. What a completed run reports — the
+/// finding it reached by checking the test's content against the policy the build workflow
+/// under test built — is [`automated_reasoning_policy_check`], and the run passed when what it
+/// reached is the result the stored test expects.
 #[must_use]
 pub fn automated_reasoning_policy_test_result(
     run: &AutomatedReasoningPolicyTestRunRecord,
     test_case: &AutomatedReasoningPolicyTestCaseRecord,
+    policy: &AutomatedReasoningPolicyUnderTest,
+    steps: &mut u32,
 ) -> AutomatedReasoningPolicyTestResult {
-    let check = (run.status == TEST_RUN_STATUS_COMPLETED).then(automated_reasoning_policy_check);
+    let check = (run.status == TEST_RUN_STATUS_COMPLETED)
+        .then(|| automated_reasoning_policy_check(policy, test_case, steps));
+
     AutomatedReasoningPolicyTestResult {
         test_case: automated_reasoning_policy_test_case(test_case),
         policy_arn: run.policy_arn.clone(),

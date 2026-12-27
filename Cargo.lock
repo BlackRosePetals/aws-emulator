@@ -13404,6 +13404,7 @@ dependencies = [
  "http",
  "lexpr",
  "regex",
+ "rust-stemmers",
  "serde_json",
  "service-com-amazonaws-bedrockdataautomation-amazonbedrockkeystonebuildtimeservice",
  "service-com-amazonaws-bedrockruntime-amazonbedrockfrontendservice",
@@ -13416,6 +13417,7 @@ dependencies = [
  "service-common",
  "sha2 0.10.9",
  "smithy-model-embed",
+ "stop-words 0.8.1",
  "tokio",
  "tracing",
 ]
