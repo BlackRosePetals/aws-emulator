@@ -37,7 +37,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 use crate::ops::types::{
-    BlueprintFilter, BlueprintItem, BlueprintSummary, CustomConfiguration,
+    AccessDeniedException, BlueprintFilter, BlueprintItem, BlueprintSummary, CustomConfiguration,
     EncryptionConfiguration, ExtractionConfiguration, GenerativeConfiguration, ProjectFilter,
     ProjectSummary, ResourceNotFoundException, SensitiveDataConfiguration, SplitterConfiguration,
     ValidationException,
@@ -158,6 +158,20 @@ pub const BLUEPRINT_NOT_FOUND_MESSAGE: &str = "The requested blueprint was not f
 /// that is the resource the sentence names.
 pub const BLUEPRINT_VERSION_NOT_FOUND_MESSAGE: &str =
     "The requested blueprint version was not found.";
+
+/// The `AccessDeniedException` message a job SUBMIT answers for a blueprint it cannot run
+/// under.
+///
+/// Asking for work to be done under a blueprint is asking to USE one, and a caller is told
+/// whether it may: a blueprint reference such a submit cannot resolve to a blueprint this
+/// caller may use is an authorization failure rather than a report that the resource is
+/// absent, and the one sentence that failure is stated with names neither the blueprint nor
+/// which of the two it was — so a submit cannot be used to find out which blueprints exist.
+/// An operation that ADDRESSES a blueprint the caller already holds the ARN of — a read, an
+/// update, a delete — discloses nothing by answering that the requested blueprint was not
+/// found ([`BLUEPRINT_NOT_FOUND_MESSAGE`]), and answers that instead.
+pub const BLUEPRINT_NOT_USABLE_MESSAGE: &str =
+    "Not authorized to use the blueprint or it does not exist.";
 
 /// The `ConflictException` message a create answers when the name it asks for is already
 /// another project's.
@@ -335,6 +349,16 @@ pub fn blueprint_not_found() -> ResourceNotFoundException {
 pub fn blueprint_version_not_found() -> ResourceNotFoundException {
     ResourceNotFoundException {
         message: Some(BLUEPRINT_VERSION_NOT_FOUND_MESSAGE.to_string()),
+        code: None,
+    }
+}
+
+/// The modelled refusal for a blueprint a job SUBMIT cannot run under: see
+/// [`BLUEPRINT_NOT_USABLE_MESSAGE`].
+#[must_use]
+pub fn blueprint_not_usable() -> AccessDeniedException {
+    AccessDeniedException {
+        message: Some(BLUEPRINT_NOT_USABLE_MESSAGE.to_string()),
         code: None,
     }
 }
