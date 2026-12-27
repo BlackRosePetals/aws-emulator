@@ -1955,8 +1955,12 @@ pub struct StoredEnvironment {
     pub vcf_version: String,
     /// The caller's confirmation that it holds the required VCF licenses.
     pub terms_accepted: bool,
-    /// The KMS key the VCF credential secrets are encrypted with, when given.
-    pub kms_key_id: Option<String>,
+    /// The KMS key the VCF credential secrets are encrypted with: the key the create
+    /// named, or — when it named none — the Amazon Web Services Secrets Manager managed
+    /// key, which is the key "Amazon EVS use" in that case
+    /// ([`crate::state::secret_resources::resolved_kms_key_id`]). Never empty: the secrets
+    /// are encrypted under some key, so every `Environment` projection names one.
+    pub kms_key_id: String,
     /// The Broadcom Site ID, when given.
     pub site_id: Option<String>,
     /// The VCF license keys, when given.
@@ -2956,7 +2960,7 @@ impl StoredEnvironment {
             checks: (!self.checks.is_empty()).then(|| self.checks.clone()),
             connectivity_info: self.connectivity_info.clone(),
             vcf_hostnames: self.vcf_hostnames.clone(),
-            kms_key_id: self.kms_key_id.clone(),
+            kms_key_id: Some(self.kms_key_id.clone()),
             service_access_security_groups: self.service_access_security_groups.clone(),
             credentials: None,
         }
