@@ -443,6 +443,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         }
 
+        // A build RESTORES and SAVES its cache at the location it runs with, so a cache
+        // override has to name the bucket a cache held in the account's object store is held
+        // in (`crate::state::cache_location_violation`, the rule `CreateProject` applies to
+        // the cache a project stores) — refused before any state of this project is touched:
+        // neither a build id nor a build number is spent on a build AWS never created.
+        if let Some(message) = input
+            .cache_override
+            .as_ref()
+            .and_then(crate::state::cache_location_violation)
+        {
+            return Err(StartBuildErrorModeled::InvalidInputException(
+                InvalidInputException {
+                    message: Some(message.to_string()),
+                },
+            )
+            .into());
+        }
+
         // A build UPLOADS its output artifacts to the destinations it is started with, so
         // an artifacts override has to describe a destination a build could upload to:
         // artifacts bound for a bucket must name one (the rule in
