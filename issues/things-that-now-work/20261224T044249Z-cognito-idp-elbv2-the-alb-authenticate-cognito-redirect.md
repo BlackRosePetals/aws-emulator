@@ -10,6 +10,30 @@ Issue-Commit: dceaa425fc5f7b878b8c29137234ded1afe90906
 
 # cognito-idp__elbv2: the ALB authenticate-cognito redirect sends the client to <prefix>.auth.<region>.amazoncognito.com, a hosted-UI host the emulator does not serve, so no sign-in can be driven
 
+## Resolution note
+
+The reachability defect this issue titles is fixed: for a user pool THIS emulator holds, the
+`authenticate-cognito` redirect is now built from the address the user-pools service serves that
+pool's hosted authorization server at — read from that service
+(`UserPool::served_hosted_ui_base` / `hosted_domain_authorization_server`) rather than composed
+from Amazon Cognito's public DNS name — so a client that follows the 302 reaches the emulator and
+the whole hosted-UI leg (`/oauth2/authorize` -> `/login` -> the sign-in POST -> the callback
+carrying `code` and the ALB's `state` -> the sealed session and the signed claims the target is
+told) is drivable. A pool the emulator does not hold keeps Amazon Cognito's own published name,
+which is the only address there is for it.
+
+What is NOT met is the host SHAPE this report also asks for: the redirect's authority is the
+emulator's own origin and carries no `<prefix>.auth.<region>` labels in front of it, so the two
+replay keys above still fail — now on the checks' own assertion about those labels rather than on
+the published-URL refusal recorded below. Both labelled forms were tried and the harness refuses
+each, because no resolver on this machine answers a name composed under the loopback interface the
+emulator's listeners are bound on: `<prefix>.auth.<region>.<loopback address>:<port>` is refused as
+a name under an IP address that no resolver answers, and `<prefix>.auth.<region>.localhost:<port>`
+as a host that is not one of the emulator's own. A per-resource listener publishes that same
+loopback address on another port, so it cannot carry the labels either. An emulator reached under a
+name of its own (an operator-chosen host rather than an address) is where that half becomes
+servable.
+
 > _Note: this issue was identified against the code base at commit `dceaa425fc5f7b878b8c29137234ded1afe90906`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation

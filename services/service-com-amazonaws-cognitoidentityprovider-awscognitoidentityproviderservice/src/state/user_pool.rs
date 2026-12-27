@@ -874,6 +874,37 @@ pub fn serves_hosted_domain<Eng: Send + Sync + 'static>(engine: &Eng, domain: &s
     pools.domain_reached_as(domain.trim()).is_some()
 }
 
+/// WHERE this emulator serves the hosted authorization server of the user pool reached under
+/// the hosted-UI domain `domain` ([`UserPool::served_hosted_ui_base`]) — the ORIGIN its
+/// `/oauth2/authorize`, `/login`, `/logout` and `/oauth2/token` paths answer under — and
+/// `None` when this emulator holds no pool reached under that domain, or holds one it serves
+/// at no endpoint of its own.
+///
+/// The question a service OTHER than this one asks before it SENDS A CLIENT to a pool's hosted
+/// sign-in: an Application Load Balancer rule that authenticates users against a user pool
+/// answers an unauthenticated request by redirecting the client to that server, and a client
+/// FOLLOWS the address it is handed — so for a pool this emulator holds, the address is the
+/// one this emulator answers that pool's hosted pages at, and not the host Amazon Cognito
+/// publishes the server on, which resolves nowhere near this process. A domain naming no pool
+/// of this emulator names a provider outside it, whose own published host is the only address
+/// there is for it ([`serves_hosted_domain`], the sibling reading for whether the pool is here
+/// at all).
+///
+/// The DOMAIN resolves a pool by every name it is reached under, exactly as
+/// [`serves_hosted_domain`] does, so one action's domain names one pool for both readings.
+///
+/// LOCK ORDER: this takes THIS service's state lock and nothing else, as
+/// [`published_pool_issuer`] does.
+pub fn hosted_domain_authorization_server<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    domain: &str,
+) -> Option<String> {
+    let pools = service_state(engine)?;
+    let pools = pools.lock();
+    let reached = pools.domain_reached_as(domain.trim())?;
+    pools.pool(&reached.user_pool_id)?.served_hosted_ui_base()
+}
+
 /// Whether `issuer` and `other` are token issuers of the SAME user pool this emulator
 /// serves — the reading that joins two spellings of one pool's issuer.
 ///
