@@ -714,10 +714,11 @@ pub fn communication_time_violation(
 // side of that line its check is on and points back here, and whether a union-borne
 // helper is needed at all is decided in this one place.
 // `tests/all/union_borne_checks_are_one_rule.rs` pins both
-// halves end to end, through an operation of each: a leaf behind a structure arm is stated
-// in the SAME refusal as a violation of another member of the request — which only a walk
-// that reached both could have weighed — while a bare-string arm's ARN and a map key are
-// not, so they are stated only once that other member is admissible.
+// halves end to end, through every operation that makes such a check: a leaf behind a
+// structure arm is stated in the SAME refusal as a violation of another member of the
+// request — which only a walk that reached both could have weighed — while a bare-string
+// arm's ARN, a union member's own `@length` and a map key are not, so they are stated only
+// once that other member is admissible.
 
 /// The modelled `Arn` rules, from `smithy_query(query="shape", shape="Arn")`:
 /// `@length(min: 20, max: 500)` with the ARN `@pattern`.
