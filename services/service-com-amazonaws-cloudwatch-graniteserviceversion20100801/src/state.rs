@@ -118,6 +118,13 @@ pub mod anomaly_detector_reads;
 
 pub use anomaly_detector_reads::*;
 
+/// Deleting an anomaly detection model, and the window that delete opens before an alarm whose
+/// threshold is drawn from the model's band creates one again. Re-exported below, so a handler
+/// reaches them as `crate::state::…` like every other part of this store.
+pub mod anomaly_detector_deletions;
+
+pub use anomaly_detector_deletions::*;
+
 /// The Contributor Insights rule syntax a `RuleDefinition` carries, evaluated over the log
 /// events ingested into the log groups a rule names, and the report `GetInsightRuleReport`
 /// answers from what that evaluation collected.
@@ -2523,6 +2530,15 @@ pub struct ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// than adding a second one. The identifier a read reports is the model's own, minted for it
     /// by the write that created it ([`minted_anomaly_detector_id`]).
     pub anomaly_detectors: HashMap<String, StoredAnomalyDetector>,
+    /// The windows the deletes of this store have opened, by the key the deleted model was held
+    /// under ([`AnomalyDetectorForm::detector_key`]) and the instant an alarm whose threshold is
+    /// drawn from that metric's band may create a model for it again
+    /// ([`anomaly_detector_deletions::BAND_MODEL_RECREATION_DELAY_SECS`]).
+    ///
+    /// One entry per delete of the last span, dropped as the next delete opens its own window:
+    /// what it holds is why a delete is observable at all, and nothing reads it once the window
+    /// it records has passed.
+    pub band_model_recreations_due: HashMap<String, f64>,
     /// Dashboards by dashboard name.
     ///
     /// Not keyed by Region: "All dashboards in your account are global, not region-specific."

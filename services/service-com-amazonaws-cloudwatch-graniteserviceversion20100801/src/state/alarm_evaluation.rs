@@ -1709,6 +1709,11 @@ impl State {
     /// deletes it here too — nothing but an alarm's own evaluation puts one back, so a model no
     /// alarm's threshold is drawn from stays deleted.
     ///
+    /// That re-creation is the alarm's own and ASYNCHRONOUS, so it waits out the window the
+    /// delete opened
+    /// ([`super::anomaly_detector_deletions::BAND_MODEL_RECREATION_DELAY_SECS`]): the delete is
+    /// observable, and the model that comes back comes back after it rather than inside it.
+    ///
     /// The model this creates carries no training configuration and no metric characteristics:
     /// the alarm names only the metric and statistic its band is drawn from. Its identifier is
     /// minted for it like any other model's, so a client can tell the model that came back from
@@ -1719,6 +1724,7 @@ impl State {
             let detector_key = form.detector_key();
             if self.anomaly_detectors.contains_key(&detector_key)
                 || self.anomaly_detectors.len() >= super::MAX_ANOMALY_DETECTORS
+                || self.band_model_recreation_withheld(&detector_key, now_secs)
             {
                 continue;
             }
