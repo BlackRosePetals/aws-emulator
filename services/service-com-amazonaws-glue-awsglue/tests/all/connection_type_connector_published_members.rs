@@ -386,8 +386,8 @@ async fn the_shared_credential_members_carry_the_published_wording_and_requireme
         let validation = &secret["Validations"][0];
         assert_eq!(
             validation.get("Description").and_then(Value::as_str),
-            Some("Entry must be in IAM ARN format"),
-            "case {connection_type}: the stored secret states the form of an ARN of this cloud, \
+            Some("Entry must be in SecretsManager ARN format"),
+            "case {connection_type}: the stored secret states the form of a secret's own ARN, \
              got {secret}"
         );
         let patterns = string_list(validation, "Patterns");

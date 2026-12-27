@@ -1097,14 +1097,21 @@ impl ConnectionFamily {
                 "The path on the endpoint that is read or written.",
             )],
             Self::AwsService | Self::RestSource => vec![
-                scoped(
+                // The entity a job works on is addressed by the name the source's own API gives
+                // it, and such a name has a FORM — so the option is published with the pattern a
+                // client matches the value against, exactly as a connector naming the entity of
+                // its own product publishes it ([`in_entity_name_form`]).
+                in_entity_name_form(scoped(
                     required_input(ENTITY_NAME_OPTION, ENTITY_NAME_DESCRIPTION),
                     &self
                         .supported_data_operations()
                         .iter()
                         .map(String::as_str)
                         .collect::<Vec<&str>>(),
-                ),
+                )),
+                // The version of the provider's API is published with the operations it applies
+                // to by the CONNECTOR that records the versions it reads through ([`api_version`]);
+                // a type whose row records none publishes the shared descriptor alone.
                 optional_input(
                     "API_VERSION",
                     "The version of the data source's API the entity is read through.",
@@ -1294,6 +1301,19 @@ fn sized_in_whole_megabytes(mut property: Property) -> Property {
         WHOLE_MEGABYTES_VALIDATION,
     )]);
     property
+}
+
+/// The same option, whose value is the NAME of an entity of the source's own API: the form such
+/// a name is written in, published as the pattern a client matches the value against before
+/// sending it. One form, wherever the document publishes that option — a connector naming the
+/// entity of its own product publishes the same one ([`entity_name`]), so the two cannot state
+/// different forms for one value.
+fn in_entity_name_form(mut option: Property) -> Property {
+    option.validations = Some(vec![regex_validation(
+        ENTITY_NAME_PATTERN,
+        ENTITY_NAME_VALIDATION,
+    )]);
+    option
 }
 
 /// The form a size published in whole megabytes is written in: a count of megabytes, which is a
@@ -1511,7 +1531,11 @@ fn secret_arn_property(
             } else {
                 SECRET_ARN_PATTERN
             },
-            description: ARN_VALIDATION_DESCRIPTION,
+            // The value this property holds is the ARN of a SECRETS MANAGER secret — that is
+            // what the pattern published beside it admits — so what the form requires of the
+            // value is stated as that service's own ARN and not as the ARN form of the role a
+            // connection is reached as ([`ARN_VALIDATION_DESCRIPTION`]).
+            description: SECRETS_MANAGER_ARN_VALIDATION,
         });
     property.validations = Some(vec![regex_validation(form.pattern, form.description)]);
     ordered(property, SECRET_ARN_ORDER)
@@ -1552,16 +1576,16 @@ const REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME: &str = "AWS Secret";
 /// credentials that type calls for.
 const SECRET_ARN_ORDER: i32 = 3;
 
-/// What the validation of an ARN-valued property requires of the value: an IAM ARN, which is
-/// the form the catalog publishes for every ARN this document carries — the role a connection
-/// is reached as ([`role_arn_property`]) and the secret its credentials are held in
-/// ([`secret_arn_property`]) alike.
+/// What the validation of the ROLE a connection is reached as requires of the value: an IAM
+/// ARN, which is the form the catalog publishes for the one property of this document whose
+/// value names a resource of that service ([`role_arn_property`]).
 const ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in IAM ARN format";
 
-/// What the validation of the stored secret requires of the value on a connector whose row
-/// records the SECRET's own form rather than the ARN form every ARN of this document carries
-/// ([`ConnectorProfile::secret_form`]): the ARN of a Secrets Manager secret, named after the
-/// service that holds it.
+/// What the validation of the STORED SECRET requires of the value: the ARN of a Secrets Manager
+/// secret, named after the service that holds it. Published for that property wherever the
+/// document reports it — the value is a secret of that service whichever connector the read
+/// answers, which is what the pattern beside it admits ([`SECRET_ARN_PATTERN`]) — and a row
+/// recording the form of its own states it over this one ([`ConnectorProfile::secret_form`]).
 pub(super) const SECRETS_MANAGER_ARN_VALIDATION: &str =
     "Entry must be in SecretsManager ARN format";
 

@@ -367,7 +367,9 @@ struct SecretRow {
 
 /// One row per thing a connector's row records about the stored secret: one recording its own
 /// label, requirement and form, and two recording none of the three — a connector the catalog
-/// publishes as a REST integration and one it catalogues itself.
+/// publishes as a REST integration and one it catalogues itself. Whichever of the three a row
+/// records, the FORM is the one the stored secret carries wherever the document reports it: the
+/// ARN of a secret of the service that holds it.
 const SECRET_ROWS: &[SecretRow] = &[
     SecretRow {
         case: "a row recording its own label, requirement and form",
@@ -381,14 +383,14 @@ const SECRET_ROWS: &[SecretRow] = &[
         connection_type: "TYPEFORM",
         display_name: "AWS Secret",
         required: false,
-        validation: "Entry must be in IAM ARN format",
+        validation: "Entry must be in SecretsManager ARN format",
     },
     SecretRow {
         case: "a connector the catalog catalogues itself, whose row records none of the three",
         connection_type: "FRESHSALES",
         display_name: "AWS Secret Manager ARN",
         required: false,
-        validation: "Entry must be in IAM ARN format",
+        validation: "Entry must be in SecretsManager ARN format",
     },
 ];
 

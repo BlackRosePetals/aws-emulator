@@ -741,7 +741,7 @@ async fn a_published_label_carries_the_abbreviation_the_key_spells() {
     let validation = &secret["Validations"][0];
     assert_eq!(
         validation.get("Description").and_then(Value::as_str),
-        Some("Entry must be in IAM ARN format"),
+        Some("Entry must be in SecretsManager ARN format"),
         "case the stored secret: the validation states what the value must be, got {validation}"
     );
     let pattern = validation["Patterns"][0].as_str().unwrap_or_default();

@@ -120,8 +120,9 @@ const AUTHENTICATION_ROWS: &[AuthenticationRow] = &[
 ];
 
 /// The data operations a property applies to, or the empty list where the answer reports none
-/// — a key that applies to every operation of the type reports no scopes at all.
-fn scopes_of(descriptor: &Value) -> Vec<String> {
+/// — a key that applies to every operation of the type reports no scopes at all. Shared with the
+/// suites beside this one, so one read of that member is written once.
+pub(crate) fn scopes_of(descriptor: &Value) -> Vec<String> {
     descriptor["DataOperationScopes"]
         .as_array()
         .map(|scopes| {

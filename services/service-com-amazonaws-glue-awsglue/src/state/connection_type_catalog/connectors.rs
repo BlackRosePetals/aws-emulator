@@ -933,9 +933,11 @@ const HOST_LABEL_PATTERN: &str = r"^[a-zA-Z0-9-]{1,63}$";
 const HOST_LABEL_VALIDATION: &str = "Entry must be in valid subdomain format";
 
 /// What the API version option of a SaaS connector IS, as that connector's catalog publishes
-/// it: the version of THAT product's API, named as the product names it.
+/// it: the version of THAT product's API, named as the product names it, applying to the
+/// operation it is read through — the same scope the shared descriptor of that option carries
+/// ([`ConnectionFamily::listed_connection_options`]).
 const fn api_version(description: &'static str) -> PropertySpec {
-    PropertySpec::new("API_VERSION", description)
+    PropertySpec::new("API_VERSION", description).scoped_to(&[DATA_OPERATION_READ])
 }
 
 /// What the ENTITY option of a SaaS connector IS, as that connector's catalog publishes it:
@@ -953,10 +955,10 @@ const fn entity_name(description: &'static str) -> PropertySpec {
 /// The form the name of an entity of a SaaS product is written in: the name the product's own
 /// API addresses the entity by, written as its words and the separators a nested one is
 /// addressed through.
-const ENTITY_NAME_PATTERN: &str = r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$";
+pub(super) const ENTITY_NAME_PATTERN: &str = r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$";
 
 /// What that form requires of the value.
-const ENTITY_NAME_VALIDATION: &str = "Entry must be in entity name format";
+pub(super) const ENTITY_NAME_VALIDATION: &str = "Entry must be in entity name format";
 
 /// The create properties a relational engine this service ships both a runtime driver and a
 /// FEDERATED-CATALOG connector for publishes: the server it runs on and the port it listens
@@ -1563,8 +1565,14 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         ])
         .options(&[api_version("Select the Datadog API version.")
             .required()
-            .admitting(&[value("v1"), value("v2")])
-            .defaulting_to("v2")]),
+            .admitting(&[
+                described_value("v1", "The v1 release of the Datadog API."),
+                described_value("v2", "The v2 release of the Datadog API."),
+            ])
+            .defaulting_to("v2")])
+        // The credentials this connector's own provider issues are held in a secret of this
+        // cloud, which every create of such a connection names.
+        .requiring_the_stored_secret(),
     profile("DYNATRACE").credentials(&[PropertySpec::new(
         "apiToken",
         "Your Dynatrace instance's REST API token.",
@@ -1617,13 +1625,23 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // The delivery platform whose API is called with the token the account issues, sent under
     // the key that provider names its token header by — which is the key the connector defines
     // and the one a create states the credential under.
-    profile("CIRCLECI").credentials(&[PropertySpec::new(
-        "Circle-Token",
-        "Your CircleCI personal API token.",
-    )
-    .required()
-    .credential()
-    .located_in(PROPERTY_LOCATION_HEADER)]),
+    profile("CIRCLECI")
+        .credentials(&[PropertySpec::new(
+            "Circle-Token",
+            "Your CircleCI personal API token.",
+        )
+        .required()
+        .credential()
+        .located_in(PROPERTY_LOCATION_HEADER)])
+        // The one version of the provider's API a job reads this platform through, published
+        // with what that version is and as the version a job that names none reads through.
+        .options(&[api_version("Select the CircleCI API version.")
+            .required()
+            .admitting(&[described_value("v2", "The v2 release of the CircleCI API.")])
+            .defaulting_to("v2")])
+        // The token this provider issues is held in a secret of this cloud, which every create
+        // of such a connection names.
+        .requiring_the_stored_secret(),
     // The work-tracking platform reached either through its own authorization server or with a
     // PERSONAL ACCESS TOKEN the account issues, which is what that provider calls the
     // credential its connector defines the key of — and what its catalog publishes the custom
@@ -2146,10 +2164,7 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             "AuthorizationCodeUrl",
             "Select an authentication code URL to access DocusignMonitor instance.",
         )])
-        .token_urls(&[described_value(
-            "https://account.docusign.com/oauth/token",
-            "Docusign Monitor token URL.",
-        )])
+        .token_urls(DOCUSIGN_TOKEN_URLS)
         .asking_for("extended"),
     // The payments platform whose provider authorizes the client APPLICATION rather than a user,
     // so the grant its token is obtained by is the client-credentials one and every conditional
@@ -2228,7 +2243,10 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // The provider issues the client application of the account itself, so a connection
         // authorized through the caller's own application names that application's id on every
         // create that uses it.
-        .requiring(&[("UserManagedClientApplicationClientId", true)]),
+        .requiring(&[("UserManagedClientApplicationClientId", true)])
+        // The credentials this connector is authorized with are held in a secret of this cloud,
+        // which every create of such a connection names.
+        .requiring_the_stored_secret(),
     profile("BLACKBAUD")
         .properties(&[PropertySpec::new(
             "SUBSCRIPTION_KEY",
@@ -3605,6 +3623,26 @@ const DOCUSIGN_AUTHORIZATION_URLS: &[PublishedValue] = &[
     described_value(
         "https://account-d.docusign.com/oauth/auth",
         "Docusign Monitor Developer auth code URL.",
+    )
+    .named(DEVELOPER_ENVIRONMENT),
+];
+
+/// The addresses of the Docusign TOKEN endpoint, one per environment of the product an account
+/// lives on and under the same labels its authorization server is published under
+/// ([`DOCUSIGN_AUTHORIZATION_URLS`]): the token of a connection is obtained from the environment
+/// that authorized it, so the catalog publishes one address per environment here too and the
+/// caller writes which of the two its own account lives on.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const DOCUSIGN_TOKEN_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://account.docusign.com/oauth/token",
+        "Docusign Monitor Production token URL.",
+    )
+    .named(PRODUCTION_ENVIRONMENT),
+    described_value(
+        "https://account-d.docusign.com/oauth/token",
+        "Docusign Monitor Developer token URL.",
     )
     .named(DEVELOPER_ENVIRONMENT),
 ];
