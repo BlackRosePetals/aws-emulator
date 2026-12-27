@@ -1451,19 +1451,34 @@ pub(super) fn request_query(uri: &str) -> &str {
 /// the cased spelling answers `InvalidRequest` for a request AWS serves — and a value that is no
 /// mode at all is still refused, because only the CASE is folded here.
 ///
+/// `x-amz-checksum-type` names which of two COMPOSITIONS the checksum of a multipart object is
+/// ("determines how part-level checksums are combined to create an object-level checksum",
+/// `CreateMultipartUploadRequest$ChecksumType`), and the two spellings that member publishes
+/// differ in more than case, so folding the case cannot turn one composition into the other. S3
+/// settles the composition the client named however it cased it (recorded behaviour: an initiation
+/// whose `x-amz-checksum-type` arrives lower case is served 200 and reports the composition it
+/// named), where refusing the cased spelling answers `InvalidRequest` for a request AWS serves —
+/// and a value naming NEITHER composition is still refused, because only the CASE is folded here.
+///
+/// NOT its sibling `x-amz-checksum-algorithm`, the algorithm a copy or an initiation asks S3 to
+/// COMPUTE a checksum under: no recorded response shows how S3 reads a cased value there, so that
+/// header keeps the reading the model's own value set gives it.
+///
 /// No other value is accepted either way: a mode the model does not list is still refused,
 /// because only the CASE is folded here.
 ///
 /// Source: the permitted spellings are the GENERATED value sets the model's own enums produced
 /// ([`crate::ops::types::CHECKSUM_MODE_VALUES`], `["ENABLED"]`,
 /// [`crate::ops::types::TRANSITION_DEFAULT_MINIMUM_OBJECT_SIZE_VALUES`],
-/// [`crate::ops::types::CHECKSUM_ALGORITHM_VALUES`] and
-/// [`crate::ops::types::SESSION_MODE_VALUES`]), so a value an enum gains cannot drift from
+/// [`crate::ops::types::CHECKSUM_ALGORITHM_VALUES`],
+/// [`crate::ops::types::SESSION_MODE_VALUES`] and
+/// [`crate::ops::types::CHECKSUM_TYPE_VALUES`]), so a value an enum gains cannot drift from
 /// this fold; each header name is the `@httpHeader` the operations that bind the member carry
 /// (`GetObject`, `HeadObject` and `GetObjectAnnotation` for the first,
 /// `PutBucketLifecycleConfiguration` for the second, every operation the model marks
-/// `httpChecksum {requestAlgorithmMember: ChecksumAlgorithm}` for the third, and `CreateSession`
-/// for the fourth), and the fold below is applied only where the operation's own input binds it.
+/// `httpChecksum {requestAlgorithmMember: ChecksumAlgorithm}` for the third, `CreateSession`
+/// for the fourth, and `CreateMultipartUpload` and `CompleteMultipartUpload` for the last), and
+/// the fold below is applied only where the operation's own input binds it.
 const MODE_HEADER_VALUES: &[(&str, &[&str])] = &[
     (
         CHECKSUM_MODE_HEADER,
@@ -1480,6 +1495,10 @@ const MODE_HEADER_VALUES: &[(&str, &[&str])] = &[
     (
         crate::state::SESSION_MODE_HEADER,
         crate::ops::types::SESSION_MODE_VALUES,
+    ),
+    (
+        CHECKSUM_TYPE_HEADER,
+        crate::ops::types::CHECKSUM_TYPE_VALUES,
     ),
 ];
 
@@ -1505,26 +1524,34 @@ fn mode_headers_folded(request: &Request, input_schema: &Schema) -> Option<Vec<(
                 .is_some_and(|header| header.value().eq_ignore_ascii_case(name))
         })
     };
-    let folded = |name: &str, value: &str| {
-        MODE_HEADER_VALUES
-            .iter()
-            .filter(|(header, _)| header.eq_ignore_ascii_case(name))
-            .flat_map(|(_, modelled)| modelled.iter())
-            .find(|modelled| **modelled != value && modelled.eq_ignore_ascii_case(value))
-            .copied()
-    };
     let mut headers = request_headers(request);
     let mut changed = false;
     for (name, value) in &mut headers {
         if !bound(name) {
             continue;
         }
-        if let Some(modelled) = folded(name, value) {
+        if let Some(modelled) = folded_mode_value(name, value) {
             *value = modelled.to_string();
             changed = true;
         }
     }
     changed.then_some(headers)
+}
+
+/// The spelling [`MODE_HEADER_VALUES`] gives the value `value` of the header `name`, when the
+/// request spells that value in ANOTHER case — `None` for a value spelled as the model spells
+/// it, a value naming none of the published ones, and a header the fold does not cover.
+///
+/// The one reading of a cased mode value, so the fold applied to the headers the codec is
+/// handed ([`mode_headers_folded`]) and the judgement a HANDLER makes of the same header
+/// ([`unpublished_header_violation`]) cannot disagree about which values a request may carry.
+pub(crate) fn folded_mode_value(name: &str, value: &str) -> Option<&'static str> {
+    MODE_HEADER_VALUES
+        .iter()
+        .filter(|(header, _)| header.eq_ignore_ascii_case(name))
+        .flat_map(|(_, modelled)| modelled.iter())
+        .find(|modelled| **modelled != value && modelled.eq_ignore_ascii_case(value))
+        .copied()
 }
 
 /// The INPUT member `input_schema` binds to the request header `name`, or `None` for a
@@ -1753,6 +1780,10 @@ pub(crate) const OBJECT_LOCK_EVENT_HOLD_HEADER: &str = "x-amz-object-lock-event-
 /// reported ([`HEADERS_JUDGED_IN_THE_WRITE_ORDER`] is what withholds it), so the refusal a
 /// handler answers it with is worded by the boundary's own table rather than by a second copy
 /// of it (`crate::service::withheld_header_refusal` is what words it).
+///
+/// A value a MODE-valued header states in another case NAMES a published value
+/// ([`folded_mode_value`], the fold the codec's own headers go through), so it is no violation:
+/// the request stated that value, however it cased it.
 pub(crate) fn unpublished_header_violation(
     parts: &::http::request::Parts,
     input_schema: &Schema,
@@ -1764,7 +1795,7 @@ pub(crate) fn unpublished_header_violation(
         .and_then(|value| value.to_str().ok())?;
     let member = header_member(input_schema, header)?;
     let permitted = permitted_values(member)?;
-    if permitted.contains(&value) {
+    if permitted.contains(&value) || folded_mode_value(header, value).is_some() {
         return None;
     }
     Some(Violation {
@@ -1975,9 +2006,16 @@ pub(crate) fn rejected_checksum_mode<'p>(
 /// ([`unreadable_header_value`] reads the type, not a catalog), because the two lexical forms
 /// are all such a member can hold and S3 publishes one refusal for every header that holds
 /// neither ([`crate::scaffolded::Scaffolded::invalid_boolean_header`]).
-const HEADER_VALUES_READ_BY_THE_HANDLER: [&str; 2] = [
+///
+/// The SIZE a completion declares the assembled object with is the third
+/// (`CompleteMultipartUploadRequest$MpuObjectSize`, "the expected total object size of the
+/// multipart upload request"): text that is no count at all is a header S3 refuses by naming
+/// it and the text it carried ([`crate::state::unreadable_size_header_message`]), where the
+/// codec could only report that the text is not an `i64`.
+const HEADER_VALUES_READ_BY_THE_HANDLER: [&str; 3] = [
     crate::state::IF_MATCH_SIZE_CONDITION,
     crate::state::IF_MATCH_LAST_MODIFIED_TIME_CONDITION,
+    crate::state::MP_OBJECT_SIZE_HEADER,
 ];
 
 /// Whether `name` is one of [`HEADER_VALUES_READ_BY_THE_HANDLER`].

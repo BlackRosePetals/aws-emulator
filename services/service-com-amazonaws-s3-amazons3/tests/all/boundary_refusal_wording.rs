@@ -99,7 +99,10 @@ fn header_rows(bucket_name: &str, key: &str) -> Vec<HeaderRow> {
         code: "InvalidRequest",
         message: invalid_header_value_message(mode),
     });
-    for value in ["PER_PART", "composite", "WHOLE_OBJECT"] {
+    // A `ChecksumType` differing from a published value only in CASE names that type rather
+    // than standing outside the set, so it is not a row here (see
+    // `super::multipart_checksum_type`).
+    for value in ["PER_PART", "WHOLE_OBJECT"] {
         rows.push(HeaderRow {
             case: "a checksum type outside ChecksumType on CreateMultipartUpload",
             method: "POST",

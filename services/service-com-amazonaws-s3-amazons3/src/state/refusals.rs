@@ -529,6 +529,27 @@ pub fn invalid_header_value_message(header: &str) -> String {
     format!("Value for {header} header is invalid.")
 }
 
+/// The `<Message>` S3 sends for a request HEADER bound to a SIZE whose value is no count at
+/// all, and the one it sends for a count BELOW ZERO.
+///
+/// One sentence each for every such header, naming the HEADER the caller has to change and the
+/// text it carried — which is what tells a caller with several of them which value to re-spell,
+/// the size headers carrying no `<ArgumentName>` pair. Recorded behaviour for the size a
+/// completion declares the assembled object with ([`crate::state::MP_OBJECT_SIZE_HEADER`]);
+/// stated here, beside [`invalid_header_value_message`], so a header's two faults cannot be
+/// worded in two places.
+pub fn unreadable_size_header_message(header: &str, value: &str) -> String {
+    format!("Value for {header} header is invalid: '{value}'")
+}
+
+/// See [`unreadable_size_header_message`] — a size "is the expected total object size"
+/// (`CompleteMultipartUploadRequest$MpuObjectSize`), a count of bytes, so a negative one
+/// describes no object and the sentence says so rather than reporting a mismatch against what
+/// the parts came to.
+pub fn negative_size_header_message(header: &str, value: &str) -> String {
+    format!("Value for {header} header is less than zero: '{value}'")
+}
+
 /// The `<Message>` the PART-SCOPED read sends — with [`INVALID_ARGUMENT_CODE`] rather than
 /// [`INVALID_REQUEST_CODE`] — for a request HEADER whose value it cannot use at all.
 ///
@@ -586,7 +607,15 @@ pub const BOOLEAN_ARGUMENT_MESSAGE: &str = "Value should be either 'true' or 'fa
 /// size-valued conditional header with and whether the operation refuses it, so the two can
 /// never disagree; the same role [`states_a_boolean`] plays for a boolean-valued one.
 pub fn states_an_object_size(value: &str) -> bool {
-    value.parse::<i64>().is_ok()
+    stated_object_size(value).is_some()
+}
+
+/// The SIZE in bytes `value` states, or `None` for text that states none — the one place that
+/// text is read, so the judgement [`states_an_object_size`] makes and the one a handler makes of
+/// the same header (`crate::ops::complete_multipart_upload`, which also reports a count BELOW
+/// ZERO) read it once and identically.
+pub fn stated_object_size(value: &str) -> Option<i64> {
+    value.parse::<i64>().ok()
 }
 
 /// Whether `value` states a PAGE BOUND larger than the member it is bound to can hold.
