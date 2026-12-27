@@ -214,10 +214,11 @@ fn holds_only_the_identifier_alphabet(value: &str) -> bool {
 /// Recorded behaviour: the grammar check that runs before a cluster lookup is a
 /// validator shared with the rest of the RDS family, and the name it reports the
 /// offending parameter under differs by the path that judged it — the member's
-/// own name on the cluster-scoped reads, and the RDS-family name on
-/// `DescribeClusters`. The message is what a caller matches on, so the name is a
-/// per-operation attribute rather than one the member decides, which is why each
-/// call site names the one its own recording carries.
+/// own name on most paths, and the RDS-family name, in the spelling that path's
+/// validator carries, on the ones judged by the family's own check. The message
+/// is what a caller matches on, so the name is a per-operation attribute rather
+/// than one the member decides, which is why each call site names the one its own
+/// recording carries.
 #[derive(Debug, Clone, Copy)]
 pub enum ClusterIdentifierParameter {
     /// The input member's own name, `ClusterIdentifier`.
@@ -225,6 +226,15 @@ pub enum ClusterIdentifierParameter {
     /// `DBInstanceIdentifier`, the name the shared RDS-family validator carries
     /// a cluster identifier under.
     RdsFamily,
+    /// `DBInstanceIdentifer`, the RDS-family name one character short of
+    /// [`Self::RdsFamily`]'s spelling, as the validator behind `RebootCluster`
+    /// reports it — the one operation whose recorded refusal carries this
+    /// spelling.
+    ///
+    /// Recorded behaviour: that path's validator spells the parameter without
+    /// the second `i`, and the sentence is what a caller matches on, so the
+    /// spelling is reproduced as the service answers it rather than corrected.
+    RdsFamilyAsMisspelled,
 }
 
 impl ClusterIdentifierParameter {
@@ -233,6 +243,7 @@ impl ClusterIdentifierParameter {
         match self {
             Self::AsNamed => CLUSTER_IDENTIFIER_RULE.member,
             Self::RdsFamily => "DBInstanceIdentifier",
+            Self::RdsFamilyAsMisspelled => "DBInstanceIdentifer",
         }
     }
 }
