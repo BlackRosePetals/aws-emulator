@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use service_com_amazonaws_cloudwatch_graniteserviceversion20100801 as cloudwatch;
 use service_com_amazonaws_ec2_amazonec2 as ec2;
 use service_com_amazonaws_route53_awsdnsv20130401::ops::types::R_R_TYPE_VALUES;
 use smithy_server_runtime::MultiServiceRouter;
@@ -60,6 +61,21 @@ pub(crate) const FIXTURE_VPCS: &[(&str, &str)] = &[
     (crate::vpc_associations::CREATION_VPC, "us-east-1"),
 ];
 
+/// Every CloudWatch alarm the account holds under the plain [`router`].
+///
+/// Creating an alarm-reading (`CLOUDWATCH_METRIC`) health check names a CloudWatch alarm,
+/// and Route 53 resolves that name against CloudWatch's own alarm store before
+/// configuring the check with it — an alarm nothing created is no alarm of the account —
+/// so the alarms the suites of this target name in such a create are registered here. A
+/// suite whose subject is the resolution itself, or the settings a check copies off an
+/// alarm, writes its own alarms through `PutMetricAlarm` instead.
+pub(crate) const FIXTURE_ALARMS: &[&str] = &[
+    "endpoint-unhealthy",
+    "endpoint-latency",
+    "latency-high",
+    "unhealthy",
+];
+
 /// The IPv4 block every VPC [`router_holding_vpcs`] registers carries. The block
 /// itself is immaterial to Route 53 — nothing here reads it — but a VPC of the
 /// account has one, so the record is stored as Amazon EC2 would report it.
@@ -99,11 +115,40 @@ fn mounted_on_a_fresh_engine(
 ) -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     hold_vpcs(&engine, vpcs);
+    hold_alarms(&engine, FIXTURE_ALARMS);
     let mut router = MultiServiceRouter::new();
     router.register_service(
         service_com_amazonaws_route53_awsdnsv20130401::EmulatedService::new(Arc::clone(&engine)),
     );
     (router, engine)
+}
+
+/// Register each alarm of `alarms` in `engine`'s CloudWatch alarm store, so the account
+/// HOLDS them.
+///
+/// Which alarms an account has is a fact of CloudWatch's own store — the one
+/// `DescribeAlarms` answers from — and it is what Route 53 resolves the alarm a health
+/// check names against, so a suite whose alarm-reading create must be SERVED registers
+/// that alarm here first. Written into the CloudWatch store directly, as
+/// [`hold_vpcs`] writes the Amazon EC2 one, because a suite that mounts only this
+/// service has no `PutMetricAlarm` to send: what these suites need is that the alarm
+/// EXISTS, not what it watches.
+pub(crate) fn hold_alarms(engine: &engine::InMemoryEngine, alarms: &[&str]) {
+    let state = cloudwatch::state::service_state(engine)
+        .expect("the shared engine must carry the CloudWatch store");
+    let mut store = state.lock();
+    for name in alarms {
+        store.alarms.insert(
+            (*name).to_string(),
+            cloudwatch::state::StoredAlarm {
+                alarm: cloudwatch::ops::types::MetricAlarm {
+                    alarm_name: Some((*name).to_string()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
 }
 
 /// Register each `(VPCId, VPCRegion)` of `vpcs` in `engine`'s Amazon EC2 VPC

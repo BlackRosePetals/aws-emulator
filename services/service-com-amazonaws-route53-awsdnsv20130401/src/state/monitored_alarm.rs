@@ -174,20 +174,26 @@ fn alarm_configuration(
         namespace: alarm.namespace.clone()?,
         statistic,
         // The dimension set the alarm's metric is identified by, in the order
-        // CloudWatch holds it; an alarm on an undimensioned metric reports no
-        // dimension list at all.
-        dimensions: alarm
-            .dimensions
-            .as_ref()
-            .filter(|dimensions| !dimensions.is_empty())
-            .map(|dimensions| {
-                dimensions
-                    .iter()
-                    .map(|dimension| Dimension {
-                        name: dimension.name.clone(),
-                        value: dimension.value.clone(),
-                    })
-                    .collect()
-            }),
+        // CloudWatch holds it. "A metric is uniquely defined by a name, a
+        // namespace, and zero or more dimensions", and `Dimensions` admits a list
+        // of none (`@length` 0..10), so an alarm on an undimensioned metric is
+        // copied as the list it names rather than as no list at all: a client
+        // reading the configuration back cannot tell an empty dimension set from
+        // an absent one, and the metric it describes HAS a dimension set.
+        dimensions: Some(
+            alarm
+                .dimensions
+                .as_ref()
+                .map(|dimensions| {
+                    dimensions
+                        .iter()
+                        .map(|dimension| Dimension {
+                            name: dimension.name.clone(),
+                            value: dimension.value.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
     })
 }

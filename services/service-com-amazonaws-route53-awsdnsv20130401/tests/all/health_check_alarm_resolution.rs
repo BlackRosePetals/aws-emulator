@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! End-to-end coverage of the CloudWatch alarm an `UpdateHealthCheck` NAMES being
+//! End-to-end coverage of the CloudWatch alarm a health check is configured with being
 //! resolved before anything is written.
 //!
 //! The rule under test: configuring a health check with a CloudWatch alarm resolves
 //! that alarm against CloudWatch — an `AlarmIdentifier` whose name the account's
 //! alarms do not answer to is refused with `InvalidInput` (HTTP 400) and the request
-//! changes nothing at all (the stored configuration, the copy of the alarm's settings
-//! and the `HealthCheckVersion` are exactly as they were), while a name the account
-//! does hold is applied, bumping the version and taking a fresh copy of that alarm's
-//! settings.
+//! changes nothing at all (no health check is created and no caller reference taken on
+//! the create path; the stored configuration, the copy of the alarm's settings and the
+//! `HealthCheckVersion` are exactly as they were on the update path), while a name the
+//! account does hold is applied, bumping the version and taking a fresh copy of that
+//! alarm's settings.
 //!
-//! So the table below drives the rule over a SET of names rather than one: a name no
-//! alarm ever had, the held alarm's name in another letter case, a prefix of it, a
-//! name whose alarm was deleted out from under the health check, a name that is held
-//! by a second alarm of the account, and the name the check already monitors. Each
-//! refused row names its own Region, so the sentence the refusal carries is asserted
-//! to take BOTH of its variable parts from the request rather than from one recorded
-//! example; each applied row is proved by a `GetHealthCheck` read, and each refused
-//! one by the health check reading back unchanged and by the very next update — the
-//! same request naming the alarm the account does hold — being applied.
+//! So the tables below drive the rule over a SET of names rather than one, through BOTH
+//! operations that configure a check with an alarm: a name no alarm ever had, the held
+//! alarm's name in another letter case, a prefix of it, a name whose alarm was deleted
+//! out from under the health check, a name at `AlarmName`'s own length maximum, a name
+//! that is held by a second alarm of the account, and the name the check already
+//! monitors. Each refused row names its own Region, so the sentence the refusal carries
+//! is asserted to take BOTH of its variable parts from the request rather than from one
+//! recorded example; each applied row is proved by a `GetHealthCheck` read, and each
+//! refused one by the health check reading back unchanged (or by no health check
+//! existing at all) and by the very next request — the same one naming the alarm the
+//! account does hold — being served.
 //!
 //! The alarm belongs to CloudWatch, so this suite mounts both services on ONE engine
 //! and writes and deletes each alarm through CloudWatch's own operations, exactly as
@@ -363,4 +366,83 @@ async fn an_update_that_names_no_alarm_is_applied_whatever_became_of_the_one_the
         "case {case:?}: the update must have been applied; body {}",
         read.body
     );
+}
+
+/// The caller-reference-free retry one refused create is followed by: the SAME reference,
+/// naming the alarm the account does hold.
+///
+/// `CallerReference` is `CreateHealthCheck`'s idempotency token, and a refused create takes
+/// none — so the create the caller MEANT to make is served with that reference rather than
+/// refused as a duplicate of a health check the service never created.
+async fn create_is_served(router: &MultiServiceRouter, case: &str, reference: &str, config: &str) {
+    let created = create_health_check(router, reference, config).await;
+    assert_eq!(
+        created.status, 201,
+        "case {case:?}: expected 201 from CreateHealthCheck for {reference:?}, got {} with body \
+         {}",
+        created.status, created.body
+    );
+}
+
+#[tokio::test]
+async fn a_create_naming_an_alarm_the_account_does_not_hold_is_refused_and_creates_nothing() {
+    // The same resolution on the CREATE path, over the same table of names: the refusal
+    // carries both of its variable parts from the request, announces no resource, and leaves
+    // the caller reference free for the create that names an alarm the account holds.
+    let case = "a create naming an unresolved alarm";
+    let (router, _, _) = account_with_one_alarm_backed_check(case).await;
+
+    for (index, row) in ROWS.iter().enumerate() {
+        let case = row.case;
+        let reference = format!("alarm-create-{index}");
+        let created =
+            create_health_check(&router, &reference, &alarm_reader(row.region, row.alarm)).await;
+        if row.held {
+            assert_eq!(
+                created.status, 201,
+                "case {case:?}: an alarm the account holds must be configured, got {} with body \
+                 {}",
+                created.status, created.body
+            );
+            assert_eq!(
+                created.first("AlarmIdentifier/Name"),
+                Some(row.alarm),
+                "case {case:?}: the created check must report the alarm it was configured with; \
+                 body {}",
+                created.body
+            );
+            continue;
+        }
+        assert_eq!(
+            (created.status, created.error_code()),
+            (400, INVALID_INPUT),
+            "case {case:?}: expected 400 {INVALID_INPUT} for an alarm the account does not hold, \
+             got {} {:?} with body {}",
+            created.status,
+            created.error_code(),
+            created.body
+        );
+        let message = created.first("Error/Message").unwrap_or_default();
+        let expected = unresolved_alarm_message(row.alarm, row.region);
+        assert_eq!(
+            message, expected,
+            "case {case:?}: expected the refusal {expected:?}, got {message:?}; body {}",
+            created.body
+        );
+        assert!(
+            created.location.is_none(),
+            "case {case:?}: a refused create announces no resource, got {:?}; body {}",
+            created.location,
+            created.body
+        );
+        // Nothing was created and nothing was consumed: the same reference, naming the alarm
+        // the account DOES hold, is served.
+        create_is_served(
+            &router,
+            case,
+            &reference,
+            &alarm_reader("us-east-1", HELD_ALARM),
+        )
+        .await;
+    }
 }

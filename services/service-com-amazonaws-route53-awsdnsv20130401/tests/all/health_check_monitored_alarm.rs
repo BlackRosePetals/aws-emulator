@@ -16,12 +16,17 @@
 //! alarms differing in metric, namespace, statistic, period, evaluation periods,
 //! threshold, comparison operator and dimension count (none, one, two), an alarm
 //! on an extended statistic and one comparing by an operator outside this
-//! service's own `ComparisonOperator` value list, a health check naming an alarm
-//! nobody created, and a health check of a type that monitors no alarm at all.
+//! service's own `ComparisonOperator` value list, and a health check of a type
+//! that monitors no alarm at all.
 //! Every row is asserted through `GetHealthCheck`, and through the create and the
 //! listing that report the same health check, so the three readers cannot
 //! disagree; `GetHealthCheck` is a report, so the table also asserts that reading
 //! it twice says the same thing and leaves the account as it was.
+//!
+//! A health check can only be configured with an alarm the account HOLDS, so a check
+//! naming one nobody created is no row of this table at all: the refusal that makes it
+//! so is asserted in the suite that owns that rule
+//! (`health_check_alarm_resolution`).
 //!
 //! Route 53 reads the alarm from the CloudWatch emulator's own store, so this
 //! suite mounts both services on ONE engine and writes each alarm through
@@ -233,7 +238,7 @@ pub(crate) fn reported(reply: &Reply, case: &str) -> Option<Configuration> {
 struct Row {
     case: &'static str,
     /// The `PutMetricAlarm` members the alarm is created with, or `None` for a
-    /// row whose health check names an alarm nobody creates.
+    /// row whose health check monitors no alarm at all.
     alarm: Option<Value>,
     /// The `HealthCheckConfig` members beyond the alarm this row's health check
     /// monitors, used as given when the row names no alarm at all.
@@ -380,12 +385,6 @@ fn rows() -> Vec<Row> {
             expected: None,
         },
         Row {
-            case: "a health check monitoring an alarm nobody created",
-            alarm: None,
-            config: None,
-            expected: None,
-        },
-        Row {
             case: "a health check that monitors no alarm at all",
             alarm: None,
             config: Some(
@@ -456,6 +455,19 @@ async fn a_health_check_reports_the_configuration_of_the_alarm_it_monitors() {
             "case {case:?}: GetHealthCheck must report the alarm's configuration; body {}",
             read.body
         );
+        // "A metric is uniquely defined by a name, a namespace, and zero or more
+        // dimensions", and `Dimensions` admits a list of none, so a reported
+        // configuration carries the metric's dimension SET whether or not the metric
+        // has any — an empty element rather than an absent one, which is a difference
+        // the dimension pairs above cannot see.
+        if row.expected.is_some() {
+            assert!(
+                read.body.contains("<Dimensions"),
+                "case {case:?}: a reported configuration must carry the metric's dimension \
+                 set, empty or not; body {}",
+                read.body
+            );
+        }
 
         // A report, so reading it again says the same thing.
         let again = get_health_check(&router, &id).await;
