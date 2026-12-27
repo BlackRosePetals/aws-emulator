@@ -16,6 +16,45 @@ Issue-Commit: 0f2cd397f530138402af43e441f8c824666ce8c5
 
 # artifact 200 list bodies are not the recorded resource state: inquiry queries and the report catalog (2 causes)
 
+## Resolution
+
+Cause 1's reported symptom — "the served `queries` array is empty" — does NOT hold on this
+checkout. `ListComplianceInquiryQueries` serves one `QuerySummary` per unit of work the
+submitted content carried, each with `queryIdentifier`, the submitted query text, the modelled
+terminal status/statusMessage pair, a rendered `createdAt` and the `response` with the
+`citations` it is made of, all read off the stored query. That is pinned end to end over HTTP,
+across a table of submission forms and page sizes, by
+`services/service-com-amazonaws-artifact-artifact/tests/all/inquiry_query_history_source_handles.rs`.
+
+What WAS wrong inside that record is what the answer was quoted from, and it is fixed: the
+corpus row for the one published source this emulator holds verbatim carried a passage that
+restates the compliance-validation statement of that service's own user guide — a document the
+corpus holds under its own row — so an answer quoted that restatement under an article that
+does not publish it (`src/state/compliance_sources.rs`). The rule behind it — no two published
+documents carry one statement, because a citation names the document its passage was read out
+of — is asserted over every pair of corpus rows in
+`tests/all/compliance_citation_locators.rs`, which fails with that passage present (it reports
+42 words shared with the row that publishes the statement).
+
+Cause 1 is therefore DECLINED in one part only: the replay's remaining element-level key
+`$.queries[0]` carries no member key beside it, and the member that still differs is
+`response` — the prose AWS's own generative model produced for one recorded run. No rule of
+the service, of the request or of stored state yields it, so it is not reproduced; what this
+emulator reports instead is quoted from the published material, inside the member's modelled
+`@length(1,2048)` / `^[^<>]*$` bounds, and stable across reads. The issue's further claim that
+an unknown `complianceInquiryId` must be refused `ResourceNotFoundException` 404 is
+contradicted by this API's recorded behaviour (a well-formed id naming no resource the account
+holds is refused 401 `UnauthorizedException` ahead of the state lookup), which the service
+already implements.
+
+Cause 2 (ListReports) is DECLINED here and is not this issue's replay key: the replay reports
+its keys as other causes, owned by the open issues
+`20261225T143416Z-artifact-listreports-omits-most-published-reports-and-misassigns.md` and
+`20261226T153703Z-artifact-get-v1-report-list-answers-200-with.md`. Satisfying it means
+serving several hundred particular report ids together with each document's published name,
+description and period boundaries — values no AWS rule produces, reachable only by
+transcribing one recording. Nothing in this change touches the report catalog.
+
 > _Note: this issue was identified against the code base at commit `0f2cd397f530138402af43e441f8c824666ce8c5`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
