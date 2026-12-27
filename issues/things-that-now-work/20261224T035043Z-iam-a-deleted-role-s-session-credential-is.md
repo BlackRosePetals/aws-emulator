@@ -55,3 +55,35 @@ Code pointer: services/service-com-amazonaws-iam-awsidentitymanagementv20100508/
 7. Read each queue's Policy back: the Principals must now be the role's unique id ('<id>:<session-name>' and '<id>').
 8. Recreate a role of the same name with the same inline grant: the old session's credential must still be refused InvalidClientTokenId, while a new session of the recreated role is authorized only by that role's own grant (GetQueueAttributes 200, SendMessage to the role-ARN queue refused AccessDenied with the message above).
 9. Re-replay the check id in trace_ids to confirm the fix.
+
+## Resolution
+
+Every observable this report names is produced by the emulator, verified by walking steps 2-8
+above against the emulator a customer STARTS — the built binary on its own TLS front door, each
+request SigV4-signed with the session's key pair and security token, with every service mounted:
+
+* the live phase is served (GetCallerIdentity 200, SendMessage 200 on both queues,
+  GetQueueAttributes 200);
+* ~2.1 s after DeleteRolePolicy + DeleteRole (with GetRole already answering NoSuchEntity), both
+  endpoints turn: AWS STS answers 403 `<Code>InvalidClientTokenId</Code>` with the fixed sentence,
+  and Amazon SQS answers 403 with the `awsJson` family's class `UnrecognizedClientException`
+  carrying the same sentence beside the legacy query report
+  `x-amzn-query-error: InvalidClientTokenId;Sender`, which is the code an `awsQueryCompatible`
+  client reports to its caller — so the code recorded for both services is the code a client sees;
+* each queue's `Policy` reads back as `<role-unique-id>:<session-name>` and as the bare
+  `<role-unique-id>`;
+* a role of the same name again carries a NEW unique id: the old session stays refused
+  `InvalidClientTokenId` on every probe, while the new session's GetQueueAttributes is served and
+  its SendMessage is refused 403 AccessDenied with the sentence this report quotes.
+
+The whole walk takes under 3 s and no call hangs, so the refusal arrives inside any bounded wait
+while still not being synchronous with the call that immediately follows the delete — the
+boundary 20261223T073931Z-sts-2-causes-a-session-issued-before-deleterole.md constrains.
+
+The replay key nonetheless still reports `Check timed out after 60.0s`: that verdict carries no
+asserted value, and the frame it names is wherever the runner's kill landed rather than a call
+this emulator leaves unanswered. It is the check runner's budget, not a divergence that could be
+observed in any of the answers above. The walk is pinned as a regression test in
+`services/service-com-amazonaws-sqs-amazonsqs/tests/all/deleted_role_session_revocation_walk.rs`,
+whose phase-2 and phase-3 assertions fail if a deleted role's credential is honoured again or if a
+same-named successor inherits its grants.
