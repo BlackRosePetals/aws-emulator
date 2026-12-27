@@ -221,18 +221,47 @@ pub const EXTENDED_SUPPORT_SOURCE: &str = "ACCOUNT";
 /// its budget.
 pub const LIFECYCLE_TRANSITION: Duration = Duration::from_millis(500);
 
-/// How long a submitted job run whose own work answers at once is NON-TERMINAL for, in all:
-/// the span this emulator CHOOSES for a job run's admission, from the submit to the state
-/// the run comes to rest in.
+/// How long a submitted job run spends in EACH of the states it passes through on the way to
+/// rest: ONE state change of the clock's, and the span this emulator CHOOSES for it.
 ///
 /// `PENDING`, `QUEUED` and `SCHEDULED` are states a run is ADMITTED through —
 /// `JobRun$queuedDurationMilliseconds` is "the total time for a job in the QUEUED state",
 /// `startedAt` is "the date and time when the job moved to the RUNNING state" and `endedAt`
-/// is "when the job was terminated" — so each of them is a state a run LEAVES, and what a
-/// client submits work for is the state it comes to rest in. The emulator chooses how long
-/// the admission takes, and it is ONE span of the clock rather than one per state: a client
-/// that submits a job run and then waits for its outcome waits out a transition this service
-/// owes, and a run whose work has answered has nothing left to wait for.
+/// is "when the job was terminated" — so each of them is a state a run is READ in and then
+/// LEAVES, which makes every move out of one a change of its own rather than a share of a
+/// single one.
+///
+/// It is therefore the span a client watching the run has to be able to READ it in that state
+/// over, and it is sized for the interval such a client watches on: a job run's lifecycle is
+/// driven by polling `GetJobRun`, or by listing the runs filtered on the non-terminal states,
+/// on an interval of SECONDS, so a state that lasts a fraction of one is a state no client is
+/// ever told the run is in — and a whole ladder of states squeezed into one such span leaves
+/// the run's entire in-flight window unobservable, so that a dashboard listing what is
+/// running now, a submit-then-watch driver, or a gate counting the runs in flight before it
+/// submits another, is answered as if nothing had been submitted at all. EMR Serverless keeps
+/// a run non-terminal for tens of seconds to minutes while the application brings up capacity,
+/// so this is the short end of what the service itself takes.
+///
+/// Deliberately not zero, so a caller acting straight after the submit still observes the run
+/// in flight and the state errors of a run that has not finished. The due instants are stored
+/// on the record and materialised by whichever later call reads it — nothing sleeps, and no
+/// call is held for any of it.
+pub const JOB_RUN_STAGE_TRANSITION: Duration = Duration::from_secs(JOB_RUN_STAGE_SECONDS);
+
+/// The whole seconds [`JOB_RUN_STAGE_TRANSITION`] is, which [`JOB_RUN_SETTLING_SPAN`] is a
+/// whole multiple of.
+const JOB_RUN_STAGE_SECONDS: u64 = 3;
+
+/// How long a submitted job run whose own work answers at once is NON-TERMINAL for, in all:
+/// one [`JOB_RUN_STAGE_TRANSITION`] for every state change a run's admission owes, from the
+/// submit to the state the run comes to rest in.
+///
+/// A run's admission is a LADDER of state changes the clock owes one after the other — every
+/// stage of [`JOB_RUN_STAGES`], and then the state the run's own execution answered, which
+/// falls due one such span after the last of them
+/// ([`spark_job_run::JobRunRecord::record_execution`]) — and each rung is a state a client
+/// reads the run in, so the admission takes one span per rung rather than one span divided
+/// between them.
 ///
 /// A run stays non-terminal PAST this for exactly one reason — its own work is still in
 /// flight ([`spark_job_run`]) — which is the reason AWS keeps one non-terminal too, so the
@@ -241,27 +270,17 @@ pub const LIFECYCLE_TRANSITION: Duration = Duration::from_millis(500);
 ///
 /// The due instants are stored on the record and materialised by whichever later call
 /// reads it — nothing sleeps, and no call is held for any of it.
-pub const JOB_RUN_SETTLING_SPAN: Duration = Duration::from_secs(3);
-
-/// How long a submitted job run spends in EACH of the states it passes through on the way to
-/// rest: [`JOB_RUN_SETTLING_SPAN`] shared between the stages of [`JOB_RUN_STAGES`] and the
-/// state the run's own execution answered, which falls due one such span after the last of
-/// them ([`spark_job_run::JobRunRecord::record_execution`]) — so the whole of a run's
-/// admission is that one span however many states it is spelt in.
-///
-/// Deliberately not zero, so a caller acting straight after the submit still observes the run
-/// in flight and the state errors of a run that has not finished.
-pub const JOB_RUN_STAGE_TRANSITION: Duration =
-    Duration::from_nanos((JOB_RUN_SETTLING_SPAN.as_nanos() / JOB_RUN_STATES_TO_REST) as u64);
+pub const JOB_RUN_SETTLING_SPAN: Duration =
+    Duration::from_secs(JOB_RUN_STAGE_SECONDS * JOB_RUN_STATES_TO_REST);
 
 /// How many states a submitted job run passes through before it is at rest: every stage of
 /// [`JOB_RUN_STAGES`], and the state its own execution answered.
-const JOB_RUN_STATES_TO_REST: u128 = JOB_RUN_STAGES.len() as u128 + 1;
+const JOB_RUN_STATES_TO_REST: u64 = JOB_RUN_STAGES.len() as u64 + 1;
 
 /// How long a submitted job run is NON-TERMINAL for at the least: one
 /// [`JOB_RUN_STAGE_TRANSITION`] per stage of [`JOB_RUN_STAGES`], plus the one the state
 /// the run's own execution answered falls due after the last of them
-/// ([`spark_job_run::JobRunRecord::record_execution`]) — which together are the one
+/// ([`spark_job_run::JobRunRecord::record_execution`]) — which together are the
 /// [`JOB_RUN_SETTLING_SPAN`] a run's admission takes.
 ///
 /// A run whose workload is still in flight stays non-terminal past this; this is the
@@ -3258,21 +3277,20 @@ mod tests {
         }
     }
 
-    /// The span a submitted job run's whole ADMISSION takes — from the submit to the state
-    /// the run comes to rest in, for a run whose own work has answered — and the span it
-    /// spends in each state on the way.
+    /// The span a submitted job run spends in EACH state on the way to rest, and the span its
+    /// whole ADMISSION therefore takes — from the submit to the state the run comes to rest
+    /// in, for a run whose own work has answered.
     ///
-    /// Written out here rather than imported, so a ladder in `src/` that holds a run
-    /// non-terminal for longer than the one span this service chooses cannot make this test
-    /// pass.
-    const CHOSEN_SETTLING_SPAN: Duration = Duration::from_secs(3);
-    const CHOSEN_STATE_SPAN: Duration = Duration::from_millis(600);
+    /// Written out here rather than imported, so a ladder in `src/` that moves a run out of a
+    /// state faster than a client watching it on an interval of seconds can read it there
+    /// cannot make this test pass.
+    const CHOSEN_STATE_SPAN: Duration = Duration::from_secs(3);
+    const CHOSEN_SETTLING_SPAN: Duration = Duration::from_secs(15);
 
     /// RULE: the non-terminal `JobRunState` values are states a submitted run is ADMITTED
-    /// through and LEAVES, so the whole ladder of them falls due inside the one span this
-    /// service chooses for a run's admission: a run whose own work has answered is at REST
-    /// one such span after its submit — carrying the instants its transitions stamp
-    /// (`startedAt` at the move to `RUNNING`, `endedAt` at the termination,
+    /// through and LEAVES, each of them for one span of the clock, so a run whose own work has
+    /// answered is at REST one such span per state after its submit — carrying the instants its
+    /// transitions stamp (`startedAt` at the move to `RUNNING`, `endedAt` at the termination,
     /// `queuedDurationMilliseconds` for the span it was queued and
     /// `totalExecutionDurationSeconds` for the span it executed) — and a run stays
     /// non-terminal past that only while its own work is still in flight.
@@ -3388,12 +3406,17 @@ mod tests {
         }
     }
 
-    /// RULE: the states a submitted job run passes through SHARE the one span this service
-    /// chooses for a run's admission — one per stage plus the one the state its own
-    /// execution answered falls due after them — so the window even the smallest run of all
-    /// is non-terminal for is that span and not a multiple of it.
+    /// RULE: every state a submitted job run passes through lasts one whole span of the clock
+    /// — one per stage, plus the one the state its own execution answered falls due after them
+    /// — so the window even the smallest run of all is non-terminal for is that span once per
+    /// state and not one span divided between them.
     #[test]
-    fn the_states_a_run_passes_through_share_one_settling_span() {
+    fn each_state_a_run_passes_through_lasts_one_whole_span() {
+        assert_eq!(
+            JOB_RUN_STAGE_TRANSITION, CHOSEN_STATE_SPAN,
+            "each state a run passes through must last {CHOSEN_STATE_SPAN:?}, got {:?}",
+            JOB_RUN_STAGE_TRANSITION
+        );
         assert_eq!(
             non_terminal_job_run_window(),
             CHOSEN_SETTLING_SPAN,
@@ -3402,14 +3425,20 @@ mod tests {
             non_terminal_job_run_window()
         );
         assert_eq!(
-            JOB_RUN_STAGE_TRANSITION, CHOSEN_STATE_SPAN,
-            "each state a run passes through lasts a share of that span, got {:?}",
-            JOB_RUN_STAGE_TRANSITION
+            JOB_RUN_SETTLING_SPAN, CHOSEN_SETTLING_SPAN,
+            "the span a run's admission takes is one state span per state it passes through, \
+             got {:?}",
+            JOB_RUN_SETTLING_SPAN
         );
         assert_eq!(
-            JOB_RUN_SETTLING_SPAN, CHOSEN_SETTLING_SPAN,
-            "the span a run's admission takes is the one this service chooses, got {:?}",
-            JOB_RUN_SETTLING_SPAN
+            JOB_RUN_SETTLING_SPAN,
+            CHOSEN_STATE_SPAN * (u32::try_from(JOB_RUN_STAGES.len()).unwrap_or(1) + 1),
+            "the admission is one span per stage of {:?} and one for the state the run's own \
+             execution answered, got {JOB_RUN_SETTLING_SPAN:?}",
+            JOB_RUN_STAGES
+                .iter()
+                .map(|(state, _details)| *state)
+                .collect::<Vec<&str>>()
         );
     }
 
