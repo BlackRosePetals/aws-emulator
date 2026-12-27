@@ -35,16 +35,18 @@
 //! registry, another registry), whether the registry EXISTS, and the identifier form the
 //! request names it with.
 //!
-//! The last two tables are about what this decision does NOT pre-empt: whether a request is
-//! well formed is a property of the REQUEST, so a request outside a modelled bound, and one
-//! carrying a resumption token this service did not issue for the registry it names, is
-//! refused `400 ValidationException` whoever asked and whatever the store holds.
+//! The last three tables are about what this decision does NOT pre-empt: whether a request is
+//! well formed is a property of the REQUEST, so a request outside a modelled bound, one
+//! narrowing a single-valued filter dimension to more than one value, and one carrying a
+//! resumption token this service did not issue for the registry it names, is refused
+//! `400 ValidationException` whoever asked and whatever the store holds.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{json, Value};
+use service_com_amazonaws_agentregistry_agentregistry::ops::types::REGISTRY_RECORD_FILTER_NAME_VALUES;
 use service_com_amazonaws_agentregistry_agentregistry::EmulatedService;
 use service_com_amazonaws_iam_awsidentitymanagementv20100508::state as iam;
 use service_com_amazonaws_sts_awssecuritytokenservicev20110615::state as sts;
@@ -57,6 +59,13 @@ use crate::discovery_read_path::{encode_label, list_path, seed_record, Seeded};
 // class of refused token takes, so the two suites cannot drift.
 use crate::registry_read_refusals::{
     REASON_CANNOT_PARSE, REASON_FIELD_VALIDATION_FAILED, TOKEN_NOT_ISSUED, TOKEN_OTHER_REGISTRY,
+};
+// The values each filter dimension admits, how many values one of its entries may narrow it
+// to, the modelled maximum such an entry may carry and the sentence a wider entry of a
+// single-valued dimension is refused with: all owned by the suite that pins the filter
+// vocabulary from the model, so the two suites cannot drift.
+use crate::registry_read_refusals::{
+    admits_a_set_of_values, dimension_values, exactly_one_value, MOST_FILTER_VALUES,
 };
 
 /// The Region every call below is signed for, and so the Region of the registry ARN each
@@ -939,6 +948,120 @@ async fn a_malformed_request_is_refused_before_the_authorization_decision() {
             "ValidationException",
             "case {case:?}: expected ValidationException, got {answer}"
         );
+    }
+}
+
+/// RULE: how many values a `filters` entry narrows its dimension to is a property of the
+/// REQUEST, so an entry naming a dimension a record has exactly ONE value in with any other
+/// number of values is refused `400 ValidationException` — one sentence naming that filter and
+/// quoting none of its values — whoever asked and whatever the store holds, and is never
+/// pre-empted by the 403 of a caller no policy allows or the 404 of a registry this service
+/// does not hold. The contrast rows are the entries that ARE well formed — one value of either
+/// dimension, and every count the modelled list admits of the dimension a record carries a SET
+/// of values in — which do meet the caller's own 403 and then the store's own answer.
+///
+/// The rows span what the rule generalises over: both members of `RegistryRecordFilterName`,
+/// the value counts `DiscoverableFilterValues` (`@length{min:1,max:10}`) admits — one, two and
+/// its published maximum — a registry this store holds and one it does not, and a caller
+/// allowed every action of this service beside one no policy allows. Which modelled shape the
+/// refusal takes, and that it is worded alike at every position of a filter list,
+/// `tests/all/registry_read_refusals.rs` pins.
+#[tokio::test]
+async fn a_multi_value_filter_is_refused_before_the_caller_is_authorized_or_the_registry_is_resolved(
+) {
+    let allow_all = allow(json!("agent-registry:*"));
+    // (case, the document in force on the caller, whether it allows this read)
+    let callers: [(&str, Option<&Value>, bool); 2] = [
+        (
+            "a caller allowed every action of this service",
+            Some(&allow_all),
+            true,
+        ),
+        ("a caller no policy allows", None, false),
+    ];
+
+    for filter_name in REGISTRY_RECORD_FILTER_NAME_VALUES.iter().copied() {
+        let values = dimension_values(filter_name);
+        for count in [1_usize, 2, MOST_FILTER_VALUES] {
+            let carried: Vec<&str> = (0..count).map(|at| values[at % values.len()]).collect();
+            // A dimension a record has ONE value in is narrowed to one value, so every wider
+            // entry of it is refused; the dimension a record carries a SET of values in takes
+            // every count the modelled list admits.
+            let refused = !admits_a_set_of_values(filter_name) && count != 1;
+            for (registry, held) in [(REGISTRY, true), (ABSENT_REGISTRY, false)] {
+                for (caller_case, document, allowed) in callers {
+                    // The one place this suite states the list read's name and route.
+                    let [(operation, route, _, served_member), _, _] = reads_of(registry);
+                    let case = format!(
+                        "{filter_name} carrying {count} value(s) {carried:?} against a registry \
+                         the store {} as {caller_case}",
+                        if held { "holds" } else { "does not hold" }
+                    );
+                    let (router, engine) = router_with_identity();
+                    given_session(&engine);
+                    given_role_policy(&engine, document);
+                    let (status, answer) = call_as(
+                        &router,
+                        SESSION_KEY_ID,
+                        &route,
+                        &json!({ "filters": [{ "name": filter_name, "values": carried }] }),
+                    )
+                    .await;
+
+                    if refused {
+                        assert_eq!(
+                            (status, error_code(&answer), stated(&answer)),
+                            (
+                                400,
+                                "ValidationException".to_string(),
+                                exactly_one_value(filter_name),
+                            ),
+                            "case {case:?}: the filter's own refusal is what is reported, got \
+                             {status} {answer}"
+                        );
+                        // The refusal reports no page and nothing of the registry's existence.
+                        assert!(
+                            answer.get(served_member).is_none(),
+                            "case {case:?}: a refused read must report no {served_member}, got \
+                             {answer}"
+                        );
+                        continue;
+                    }
+
+                    if !allowed {
+                        assert_refusal(
+                            &case,
+                            status,
+                            &answer,
+                            &refusal_message(
+                                operation,
+                                registry,
+                                &session_arn(),
+                                Refusal::DefaultDeny,
+                            ),
+                        );
+                    } else if held {
+                        assert_eq!(
+                            status, 200,
+                            "case {case:?}: a well-formed filter must be served, got {status} \
+                             {answer}"
+                        );
+                        assert!(
+                            answer.get(served_member).is_some(),
+                            "case {case:?}: a served page must report {served_member}, got \
+                             {answer}"
+                        );
+                    } else {
+                        assert_eq!(
+                            (status, error_code(&answer)),
+                            (404, "ResourceNotFoundException".to_string()),
+                            "case {case:?}: expected the registry's own 404, got {status} \
+                             {answer}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
