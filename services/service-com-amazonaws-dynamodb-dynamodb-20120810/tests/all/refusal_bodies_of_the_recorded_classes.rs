@@ -239,7 +239,7 @@ async fn a_cursor_that_is_no_key_of_the_schema_states_the_fixed_sentence_alone()
 }
 
 #[tokio::test]
-async fn a_combining_member_outside_its_set_names_the_member_and_the_value_on_every_write() {
+async fn a_combining_member_outside_its_set_is_refused_as_each_write_words_it() {
     let router = seeded().await;
 
     // The maps a single-item write states its intent through: two entries, so the member HAS
@@ -269,10 +269,20 @@ async fn a_combining_member_outside_its_set_names_the_member_and_the_value_on_ev
                 _ => request["Key"] = json!({"pk": {"S": "one"}, "sk": {"N": "1"}}),
             }
             let (status, body) = call(&router, operation, request).await;
-            let expected = format!(
-                "1 validation error detected: Value '{value}' at 'conditionalOperator' failed \
-                 to satisfy constraint: Member must satisfy enum value set: [AND, OR]"
-            );
+            // The keyed update and the keyed delete name the member path and the value they
+            // refused; the single-item put states the requirement alone, over the set THAT
+            // form publishes (`tests/all/legacy_conditional_operator_refusals.rs` reads the
+            // two forms back side by side).
+            let expected = if operation == "PutItem" {
+                "1 validation error detected: Failed to satisfy constraint: Member must satisfy \
+                 enum value set: [ALL, OR]"
+                    .to_string()
+            } else {
+                format!(
+                    "1 validation error detected: Value '{value}' at 'conditionalOperator' failed \
+                     to satisfy constraint: Member must satisfy enum value set: [AND, OR]"
+                )
+            };
             assert_eq!(
                 (status, error_code(&body).as_str(), message(&body).as_str()),
                 (400, "ValidationException", expected.as_str()),
