@@ -54,8 +54,9 @@ pub use rulesets::{
     unbound_substitution_message, RulesetRecord,
 };
 pub use tagged_resources::{
-    addressed_resource, resource_arn_not_a_resource_message, AddressedResource, ResourceKind,
-    EVERY_RESOURCE_KIND,
+    addressed_resource, resource_arn_not_a_resource_message, tag_count_after,
+    too_many_tags_message, AddressedResource, ResourceKind, EVERY_RESOURCE_KIND,
+    MAX_TAGS_PER_RESOURCE,
 };
 
 /// The forms DataBrew words a NOT-FOUND refusal in, each the whole sentence around the
@@ -84,6 +85,10 @@ enum NotFoundForm {
     /// That same sentence without its terminating period (`The project orders wasn't
     /// found`).
     ArticlePredicate,
+    /// The whole sentence FIXED: the refusal is about the resource a caller-supplied ARN
+    /// addressed, and it names neither the kind nor the identifier that ARN carries
+    /// (`Resource was not found`), with no terminating period.
+    AddressedResourceFixed,
 }
 
 impl NotFoundForm {
@@ -100,7 +105,8 @@ impl NotFoundForm {
             NotFoundForm::ShortPredicate
             | NotFoundForm::KindPredicate
             | NotFoundForm::KindPastPredicate
-            | NotFoundForm::ArticlePredicate => false,
+            | NotFoundForm::ArticlePredicate
+            | NotFoundForm::AddressedResourceFixed => false,
         }
     }
 }
@@ -120,6 +126,9 @@ fn stated_not_found(form: NotFoundForm, kind: &str, identifier: &str) -> String 
         NotFoundForm::ArticlePredicate => {
             format!("The {} {identifier} wasn't found", kind.to_lowercase())
         }
+        // Neither the kind nor the identifier is interpolated: this form IS the whole
+        // sentence, which is why a site worded in it reports nothing the request carried.
+        NotFoundForm::AddressedResourceFixed => "Resource was not found".to_string(),
     }
 }
 
@@ -204,19 +213,44 @@ pub fn not_found_message(kind: &str, identifier: &str) -> String {
 /// `POST /jobs/{Name}/jobRun/{RunId}/stopJobRun`); an operation bound at the job itself
 /// (`/jobs/{Name}`, `POST /jobs/{Name}/startJobRun`) is no run site and keeps the job
 /// kind's own sentence.
-const SITE_NOT_FOUND_FORMS: [(&str, &str, NotFoundForm); 8] = [
-    ("PublishRecipe", "Recipe", NotFoundForm::KindPredicate),
-    ("DescribeJobRun", "Job", NotFoundForm::ArticleSentence),
-    ("ListJobRuns", "Job", NotFoundForm::ArticleSentence),
-    ("StopJobRun", "Job", NotFoundForm::ArticlePredicate),
+///
+/// The TAG-plane sites are the operations the model binds at `/tags/{ResourceArn}`: they
+/// address their resource by ARN rather than by name, and their refusal is the fixed
+/// sentence about the resource that ARN addressed, naming neither the kind nor the name the
+/// ARN carries. A row's kind is therefore `None` — the form answers for EVERY kind an ARN
+/// can address, since the kind is no part of what it states.
+const SITE_NOT_FOUND_FORMS: [(&str, Option<&str>, NotFoundForm); 11] = [
+    ("PublishRecipe", Some("Recipe"), NotFoundForm::KindPredicate),
+    ("DescribeJobRun", Some("Job"), NotFoundForm::ArticleSentence),
+    ("ListJobRuns", Some("Job"), NotFoundForm::ArticleSentence),
+    ("StopJobRun", Some("Job"), NotFoundForm::ArticlePredicate),
     (
         "StartProjectSession",
-        "Project",
+        Some("Project"),
         NotFoundForm::ArticlePredicate,
     ),
-    ("CreateRuleset", "Dataset", NotFoundForm::KindPastPredicate),
-    ("ListRulesets", "Dataset", NotFoundForm::KindPastPredicate),
-    ("CreateProfileJob", "Dataset", NotFoundForm::KindPredicate),
+    (
+        "CreateRuleset",
+        Some("Dataset"),
+        NotFoundForm::KindPastPredicate,
+    ),
+    (
+        "ListRulesets",
+        Some("Dataset"),
+        NotFoundForm::KindPastPredicate,
+    ),
+    (
+        "CreateProfileJob",
+        Some("Dataset"),
+        NotFoundForm::KindPredicate,
+    ),
+    (
+        "ListTagsForResource",
+        None,
+        NotFoundForm::AddressedResourceFixed,
+    ),
+    ("TagResource", None, NotFoundForm::AddressedResourceFixed),
+    ("UntagResource", None, NotFoundForm::AddressedResourceFixed),
 ];
 
 /// The message the refusal STATED BY `operation` about `kind`'s `identifier` answers with:
@@ -226,11 +260,14 @@ const SITE_NOT_FOUND_FORMS: [(&str, &str, NotFoundForm); 8] = [
 /// `operation` is the modelled operation name the refusal is stated by. An operation whose
 /// refusal of a kind is worded like every other lookup of that kind needs no row and calls
 /// [`not_found_message`] directly, so the few sites recorded saying something else are the
-/// only ones that name themselves.
+/// only ones that name themselves. A row that names no kind words every kind's miss alike,
+/// which is what a site addressing its resource by ARN states.
 pub fn not_found_message_stated_by(operation: &str, kind: &str, identifier: &str) -> String {
     let form = SITE_NOT_FOUND_FORMS
         .iter()
-        .find(|(stated_by, about, _)| *stated_by == operation && *about == kind)
+        .find(|(stated_by, about, _)| {
+            *stated_by == operation && about.is_none_or(|about| about == kind)
+        })
         .map_or_else(|| kind_not_found_form(kind), |(_, _, form)| *form);
     stated_not_found(form, kind, identifier)
 }
@@ -1382,7 +1419,14 @@ const RUN_ID_RANDOM_BYTES: usize = 32;
 
 /// The fixed prefix every DataBrew `RunId` carries, ahead of its 64 hexadecimal
 /// characters.
-const RUN_ID_PREFIX: &str = "db_";
+///
+/// `jr_`, the prefix this API's own answers carry for a job run: a `RunId` DataBrew hands
+/// out is `jr_` followed by the 64 hexadecimal characters of its variable part, which is
+/// what a client matching an id against the shape of this service's run ids — or carrying
+/// one it read from another of this service's answers — reads. The model states no pattern
+/// for `JobRunId` (`smithy_query(query="shape", shape="JobRunId")` reports `len 1..255`
+/// alone), so the form is the recorded one.
+const RUN_ID_PREFIX: &str = "jr_";
 
 /// How many times [`ComAmazonawsDatabrewAwsgluedatabrewState::mint_run_id`] draws again
 /// when the id it drew is one the store already holds. A 32-byte draw collides with
@@ -1418,7 +1462,7 @@ impl ComAmazonawsDatabrewAwsgluedatabrewState {
         Ok(record)
     }
 
-    /// Mint a run id: the `db_` prefix and 64 lowercase hexadecimal characters, which is
+    /// Mint a run id: the `jr_` prefix and 64 lowercase hexadecimal characters, which is
     /// the form of every DataBrew `RunId` (model: `JobRunId`, len 1..255, states no
     /// pattern). It is the id the run is stored under, so a `DescribeJobRun` with it
     /// resolves.
