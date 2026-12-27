@@ -38,6 +38,18 @@ use crate::ops::types::{
 /// carry it is refused rather than stored.
 pub const CUSTOM_CONNECTION_TYPE_PREFIX: &str = "REST-";
 
+/// Whether `connection_type` names a type in the CUSTOM namespace, i.e. the one an account's
+/// own registration writes into: the namespace is exactly the names carrying the prefix the
+/// member requires ([`CUSTOM_CONNECTION_TYPE_PREFIX`]), so a name outside it is one of the
+/// connectors the service itself ships or no connection type at all.
+///
+/// One reading, shared by every surface that has to tell the two halves of the advertised set
+/// apart — which namespace a read of one type misses in, and which half a type's publication is
+/// read from ([`published_compute_environments`]).
+pub fn is_custom_connection_type(connection_type: &str) -> bool {
+    connection_type.starts_with(CUSTOM_CONNECTION_TYPE_PREFIX)
+}
+
 /// The ARN resource-type segment of a registered connection type
 /// (`connectionType/<name>`), spelled as the camel-cased resource type AWS names this kind
 /// of Glue resource by — the convention this crate's other segments with no modelled
@@ -58,7 +70,7 @@ pub const MAX_REGISTERED_CONNECTION_TYPES: usize = 1_000;
 /// descriptors that follow from the way the source is reached — the Spark connection
 /// options, the compute environments and the physical placement — exactly as it does for a
 /// shipped connector; what the REGISTRATION states is the type's own data.
-const CUSTOM_CONNECTION_FAMILY: ConnectionFamily = ConnectionFamily::RestSource;
+pub(crate) const CUSTOM_CONNECTION_FAMILY: ConnectionFamily = ConnectionFamily::RestSource;
 
 /// One custom connection type this account registered: the whole configuration the
 /// registration stated, so a later read answers what was registered and not a description

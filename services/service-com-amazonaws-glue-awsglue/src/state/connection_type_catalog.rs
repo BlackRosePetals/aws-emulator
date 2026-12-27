@@ -31,11 +31,17 @@
 //! None of this is per-account state: these are the connectors the service itself ships, so
 //! every caller is served the same description of them. A CUSTOM connection type is the
 //! other kind — an account-level record written by `RegisterConnectionType`, carrying its
-//! own REST configuration — and is described from that record, not from here.
+//! own REST configuration — and is described from that record, not from here. The one thing
+//! this module states about such a type is what follows from the way the custom namespace
+//! reaches a source at all, which is a property of that namespace rather than of any account's
+//! record ([`published_compute_environments`]).
 
 use std::collections::HashMap;
 
-use super::{AUTHENTICATION_TYPE_BASIC, AUTHENTICATION_TYPE_CUSTOM, AUTHENTICATION_TYPE_OAUTH2};
+use super::{
+    is_custom_connection_type, AUTHENTICATION_TYPE_BASIC, AUTHENTICATION_TYPE_CUSTOM,
+    AUTHENTICATION_TYPE_OAUTH2, CUSTOM_CONNECTION_FAMILY,
+};
 use crate::ops::types::{
     AllowedValue, AuthConfiguration, Capabilities, ComputeEnvironmentConfiguration,
     ConnectorAuthenticationConfiguration, Property, RestConfiguration, Validation,
@@ -345,15 +351,43 @@ pub fn carries_no_credentials(connection_type: &str, stated: Option<&str>) -> bo
     }
 }
 
+/// The compute environments the service PUBLISHES for `connection_type`
+/// (`Capabilities$SupportedComputeEnvironments`, which both connection-type reads answer), or
+/// `None` for a name outside both namespaces the service publishes a connection type in.
+///
+/// The published set is read off the type wherever that type is recorded, because the set the
+/// service advertises has two halves: a connector the service SHIPS publishes its own recorded
+/// value ([`ConnectionTypeEntry::compute_environments`]), and a connector an ACCOUNT registered
+/// publishes what the way its source is reached allows
+/// ([`ConnectionFamily::supported_compute_environments`]) — a registration declares no
+/// environment of its own, and every type in the custom namespace
+/// ([`is_custom_connection_type`]) reaches its source the one way that namespace admits.
+///
+/// So the answer for a name in the CUSTOM namespace is the namespace's, not one account's
+/// record: this states what a connection of such a type is usable from, which is the same for
+/// every registration, and it answers nothing about whether this account holds a registration
+/// under that name. Whether the type EXISTS is resolved where that question belongs — the
+/// registry a read of one type and the admission check of a create both consult
+/// (`crate::state::registered_connection_type`) — so no caller learns existence from here.
+pub fn published_compute_environments(connection_type: &str) -> Option<Vec<String>> {
+    match connection_type_entry(connection_type) {
+        Some(entry) => Some(published_values(entry.compute_environments)),
+        None if is_custom_connection_type(connection_type) => {
+            Some(CUSTOM_CONNECTION_FAMILY.supported_compute_environments())
+        }
+        None => None,
+    }
+}
+
 /// The compute environments a connection of `connection_type` is compatible with
 /// (`Connection$CompatibleComputeEnvironments`, "a list of compute environments compatible
 /// with the connection"), or `None` for a type published as usable from none at all.
 ///
-/// What a connection is used FROM is a Glue runtime: the environments the catalog publishes
-/// the type's connector for ([`ConnectionTypeEntry::compute_environments`]), with the
-/// federated-catalog one dropped where the type is published for ANOTHER environment beside
-/// it. A federated catalog reaches such a source through the catalog federation registered
-/// for it rather than through the connection, so that environment is published for the TYPE
+/// What a connection is used FROM is a Glue runtime: the environments the service publishes
+/// the type's connector for ([`published_compute_environments`]), with the federated-catalog
+/// one dropped where the type is published for ANOTHER environment beside it. A federated
+/// catalog reaches such a source through the catalog federation registered for it rather than
+/// through the connection, so that environment is published for the TYPE
 /// (`DescribeConnectionType` / `ListConnectionTypes` report it in their `Capabilities`, with
 /// the properties a federated query spills through) and is not one a connection of a type
 /// usable from a Glue runtime too is reported compatible with.
@@ -362,11 +396,10 @@ pub fn carries_no_credentials(connection_type: &str, stated: Option<&str>) -> bo
 /// reachable only that way, so a connection of it reports that one environment rather than
 /// none — a connection is compatible with no fewer environments than its type is usable from.
 pub fn compatible_compute_environments(connection_type: &str) -> Option<Vec<String>> {
-    let published = connection_type_entry(connection_type)?.compute_environments;
+    let published = published_compute_environments(connection_type)?;
     if published.is_empty() {
         return None;
     }
-    let published = published_values(published);
     let beside_the_federation: Vec<String> = published
         .iter()
         .filter(|environment| *environment != COMPUTE_ENVIRONMENT_ATHENA)
