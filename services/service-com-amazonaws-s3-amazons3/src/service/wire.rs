@@ -4386,6 +4386,22 @@ impl ServerProtocol for UnwrappedXmlRestXml {
             super::sigv4::query_parameter(request_query(request.uri()), UPLOAD_ID_PARAMETER)
                 .as_deref(),
         );
+        // And the PART of that upload it addresses, for the `<PartNumber>` a part-scoped error
+        // document names the part that was not there by — the `partNumber` query parameter the
+        // part-scoped operations bind that member from
+        // (`smithy_query(query="operation",operation="GetPart")` reports
+        // `PartNumber: {httpQuery: "partNumber"}`). Recorded under the same discipline, and only
+        // where the value states a number at all: text that is no part number addresses no part
+        // of any upload and is refused for the value itself
+        // (`crate::state::part_number_addresses_a_part`), so nothing of it belongs in an element
+        // that names a part.
+        crate::state::addressed_bucket::remember_part(
+            super::sigv4::query_parameter(
+                request_query(request.uri()),
+                crate::state::PART_NUMBER_ARGUMENT,
+            )
+            .and_then(|value| value.parse::<i32>().ok()),
+        );
         // And the DOCUMENT it carried, for a refusal that has to echo a value AS THE REQUEST
         // SPELLED IT once the codec has parsed it ([`spelled_in_request`]). Only a request
         // whose body IS an XML document carries one; every other request records nothing,

@@ -68,6 +68,23 @@ pub fn no_such_upload_message(bucket: &str) -> &'static str {
     surface_worded_message(NO_SUCH_UPLOAD_CODE, Some(bucket)).unwrap_or(NO_SUCH_UPLOAD_MESSAGE)
 }
 
+/// [`NO_SUCH_UPLOAD_MESSAGE`] as a PART-SCOPED read words it: the same condition about the same
+/// id, ending "aborted or deleted" where every other multipart call ends "aborted or completed".
+///
+/// Recorded behaviour of that one read: the general purpose endpoint words this class per
+/// operation, and the model can say nothing about it (the shape declares no members and carries
+/// the Zonal prose, [`DIRECTORY_BUCKET_NO_SUCH_UPLOAD_MESSAGE`]). Fixed text in full, like the
+/// sentence above: no bucket, key, upload id or part number is interpolated into it. The handler
+/// that answers it is what words it, because the sentence belongs to the OPERATION and the
+/// serializer sees only the code.
+pub const PART_READ_NO_SUCH_UPLOAD_MESSAGE: &str = "The specified upload does not exist. The \
+                                                    upload ID may be invalid, or the upload may \
+                                                    have been aborted or deleted.";
+
+/// The status every entry of the `NoSuchUpload` class is answered under — HTTP 404, the
+/// `httpError` the shape itself declares.
+pub const NO_SUCH_UPLOAD_STATUS: u16 = 404;
+
 /// The wire codes whose sentence the DIRECTORY bucket surface words differently from the
 /// general purpose one, each paired with the directory-bucket wording. The general purpose
 /// wording is the one documented for the code
@@ -1974,11 +1991,23 @@ pub fn withholds_part_number(value: &str) -> bool {
 pub const RANGE_AND_PART_NUMBER_MESSAGE: &str =
     "Cannot specify both Range header and partNumber query parameter";
 
-/// The request field a `Range` header refused on a COPY is reported against — the header as
-/// HTTP spells it, which is how S3's `InvalidArgument` document names it: no member of a copy
-/// binds it (`smithy_query(query="operation",operation="CopyObject")` binds no `Range`), so
-/// the header's own name is the whole of what the caller has to drop.
+/// The request field a `Range` header S3 refuses is reported against — the header as HTTP
+/// spells it, which is how S3's `InvalidArgument` document names it: on a COPY no member binds
+/// it at all (`smithy_query(query="operation",operation="CopyObject")` binds no `Range`), and
+/// on a part read the header's own name is what the caller has to change, so in both the
+/// header's name is the whole of what the refusal can point at.
 pub const RANGE_ARGUMENT: &str = "Range";
+
+/// The `<Message>` S3 sends with [`INVALID_ARGUMENT_CODE`] for a `Range` header that states no
+/// ONE span of what the read addresses: several ranges at once, or a specifier that is no range
+/// at all.
+///
+/// Fixed text stating that the range asked for is not a valid one, with nothing of the request
+/// in it — the header and the value it carried travel in the `<ArgumentName>` /
+/// `<ArgumentValue>` pair of the same document. It is not [`INVALID_RANGE_MESSAGE`], which is
+/// about a well-formed range the representation cannot satisfy: this one is about a value that
+/// states no range to satisfy.
+pub const UNREADABLE_RANGE_MESSAGE: &str = "The requested range is not valid.";
 
 /// The `<Message>` S3 sends with [`INVALID_ARGUMENT_CODE`] for a COPY that carries a `Range`
 /// header.

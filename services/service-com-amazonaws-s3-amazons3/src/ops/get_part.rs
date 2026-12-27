@@ -458,8 +458,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // stretch of the part, not of the object the part belongs to — through the one reading
         // of an HTTP range this tree shares ([`crate::state::requested_range`]). A read naming
         // none is of the whole part and reports no range at all; a range asking for bytes the
-        // part does not have is `InvalidRange` (416), and a header this emulator serves no
-        // single span for is ignored, which RFC 9110 allows and S3 does.
+        // part does not have is `InvalidRange` (416), and a header that states no ONE span of
+        // the part is refused as the bad argument it is, below.
         let total = part.body.len();
         let span = match input.range.as_deref() {
             Some(header) => match crate::state::requested_range(header, total) {
@@ -470,10 +470,35 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         i64::try_from(total).unwrap_or(i64::MAX),
                     ))
                 }
-                crate::state::RangeRequest::Ignored => None,
+                // A `Range` that states no single span of this part — a unit other than
+                // `bytes`, SEVERAL ranges at once, or a specifier that is no range at all —
+                // asks this read for an answer it has no form for, and the part is the whole of
+                // what it addresses. So the header is refused rather than dropped: a client that
+                // sent a multi-range by mistake is told its argument is bad instead of being
+                // handed the whole part to treat as the slice it asked for (recorded behaviour,
+                // and [`crate::state::UNREADABLE_RANGE_MESSAGE`] is the sentence that refusal
+                // publishes). An OBJECT read of the same header is served the whole
+                // representation instead — "a server MAY ignore the Range header field" (RFC
+                // 9110) — which is the one place the two readers of a `Range` differ.
+                crate::state::RangeRequest::Ignored => {
+                    return Err(crate::scaffolded::Scaffolded::invalid_argument(
+                        crate::state::RANGE_ARGUMENT,
+                        Some(header),
+                        crate::state::UNREADABLE_RANGE_MESSAGE,
+                    ))
+                }
             },
             None => None,
         };
+        // Whether this response carries ALL the bytes the part holds: a read naming no range,
+        // and a range that names every one of them — "if the last-byte-pos value is absent, or
+        // greater than or equal to the current length of the representation data, the byte range
+        // is interpreted as the remaining bytes of the representation" (RFC 9110), so a window
+        // from the first byte that reaches the last is the whole part however it was spelled.
+        // The same reading a narrowed OBJECT read is answered under
+        // ([`crate::state::Object::checksum_of_span`] asks it of the object's bytes).
+        let carries_the_whole_part =
+            span.is_none_or(|span| span.first() == 0 && span.len() >= total);
         // A response carries its bytes in this process's memory, and a part a server-side copy
         // recorded is as large as that copy says it is, so a read of more bytes than this
         // process can carry is refused rather than attempted
@@ -495,13 +520,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         //
         // And only to a read that carries the WHOLE part: each `Checksum*` member is "the
         // Base64 encoded … checksum of the part" (`GetPartOutput$ChecksumSHA256` and its
-        // siblings), so a response narrowed to a stretch of the part advertises no checksum
-        // rather than one describing bytes it does not carry — the rule a narrowed object read
-        // is answered under ([`crate::state::Object::checksum_of_span`]).
+        // siblings), so the value advertised has to describe the bytes the response CARRIES —
+        // a read narrowed to a stretch of the part advertises no checksum, and a read whose
+        // range names every byte of the part carries the whole part and so reports the part's
+        // own digest (`carries_the_whole_part` above is that one reading, the rule a narrowed
+        // object read is answered under — [`crate::state::Object::checksum_of_span`]).
         let reported = crate::state::reported_checksums(
             part.checksum
                 .as_ref()
-                .filter(|_| input.checksum_mode.is_some() && span.is_none()),
+                .filter(|_| input.checksum_mode.is_some() && carries_the_whole_part),
         );
 
         // The bytes this response carries, materialised through the one place that bounds how
@@ -633,23 +660,43 @@ fn addressed_part(
     }
 
     let Some(object) = bucket.completed_multipart_upload(&input.key, &input.upload_id) else {
-        return Err(GetPartErrorModeled::NoSuchUpload(NoSuchUpload {}).into());
+        return Err(no_such_upload());
     };
-    // "For completed multipart uploads, `GetPart` does not support retrieving a part from an
-    // object that is stored in the S3 Glacier Flexible Retrieval storage class, the S3 Glacier
-    // Deep Archive storage class, or the S3 Intelligent-Tiering storage class. Such requests
-    // will return an `InvalidObjectState` error. Restoring is not supported for `GetPart`"
-    // (this operation's own documentation) — so the bar is the CLASS alone, and a restored copy
-    // does not lift it, which is what tells this refusal from the one an object read answers.
-    // The code is modelled but the `<Message>` is the sentence S3 words for a call barred by
-    // the storage class the bytes are in, so it goes out through the unmodelled channel, with
-    // the object's own class in the member that error declares for it.
+    // `InvalidObjectState` states that the "object is archived and inaccessible until
+    // restored" (the shape's own documentation), so what it is answered for is a storage class
+    // whose objects are not immediately retrievable at all
+    // ([`CLASSES_WITHOUT_RETRIEVABLE_PARTS`]); a class that serves its objects straight away
+    // bars no part read of them. A restored copy does not lift THIS bar ("restoring is not
+    // supported for `GetPart`", this operation's own documentation), which is what tells this
+    // refusal from the one an object read answers. The code is modelled but the `<Message>` is
+    // the sentence S3 words for a call barred by the storage class the bytes are in, so it goes
+    // out through the unmodelled channel, with the object's own class in the member that error
+    // declares for it.
     if CLASSES_WITHOUT_RETRIEVABLE_PARTS.contains(&object.storage_class.as_str()) {
         return Err(crate::scaffolded::Scaffolded::invalid_object_state(
             crate::state::INVALID_OBJECT_STATE_READ_MESSAGE,
             &object.storage_class,
         ));
     }
+    // An upload is readable part-wise only where the numbers it was assembled from ARE the
+    // positions of the object's parts ([`crate::state::Object::parts_are_numbered_by_position`]
+    // carries that rule): "a part number uniquely identifies a part and also defines its
+    // position within the object being created" (this operation's own documentation), so a
+    // completion that left a number out assembled an object whose parts carry numbers that are
+    // not their positions, and a part number would have to mean both at once to reach one.
+    // Recorded behaviour: EVERY part number of such an upload is refused, the ones it really did
+    // carry parts under included — so no number addresses a part of it, which is the first
+    // clause `NoSuchPart` states ("either the part has not been uploaded, or the part number
+    // exceeds the number of parts in the completed object").
+    if !object.parts_are_numbered_by_position() {
+        return Err(GetPartErrorModeled::NoSuchPart(NoSuchPart {}).into());
+    }
+    // WHICH part of the completed object a number addresses, and when it addresses none, are
+    // the two clauses `NoSuchPart` itself states: "either the part has not been uploaded, or the
+    // part number exceeds the number of parts in the completed object" (the shape's own
+    // documentation). A number addresses the part the completion recorded UNDER it
+    // ([`crate::state::Object::part_span`]), so a number its list did not name has no part
+    // uploaded under it and a number above the count it assembled exceeds that count.
     let Some(span) = object.part_span(input.part_number) else {
         return Err(GetPartErrorModeled::NoSuchPart(NoSuchPart {}).into());
     };
@@ -686,6 +733,24 @@ fn addressed_part(
     })
 }
 
+/// The refusal this read answers an upload id it reaches no readable upload by: the
+/// `NoSuchUpload` code at the status that shape declares, carrying the sentence THIS read words
+/// the class with ([`crate::state::PART_READ_NO_SUCH_UPLOAD_MESSAGE`]) — which is why it travels
+/// on the unmodelled channel, the one that carries a message of the handler's own: the code is
+/// modelled but its wording here is the operation's. The `<UploadId>` the document names the id
+/// by is written from the request's own address, for the code, exactly as it is for a refusal
+/// that travels modelled (`crate::scaffolded::UPLOAD_SCOPED_ERROR_CODES`).
+///
+/// One place, so both addresses this read answers it for — an id no state holds, and a completed
+/// upload no part-level read can reach into — are worded identically.
+fn no_such_upload() -> GetPartError {
+    crate::scaffolded::Scaffolded::unmodeled(
+        crate::state::NO_SUCH_UPLOAD_CODE,
+        crate::state::NO_SUCH_UPLOAD_STATUS,
+        crate::state::PART_READ_NO_SUCH_UPLOAD_MESSAGE,
+    )
+}
+
 /// The `MultipartUploadStatus` of an upload `CompleteMultipartUpload` has not been called for,
 /// as the model spells it ([`MULTIPART_UPLOAD_STATUS_VALUES`]).
 const IN_PROGRESS_STATUS: &str = "IN_PROGRESS";
@@ -694,15 +759,18 @@ const IN_PROGRESS_STATUS: &str = "IN_PROGRESS";
 /// model spells it ([`MULTIPART_UPLOAD_STATUS_VALUES`]).
 const COMPLETED_STATUS: &str = "COMPLETED";
 
-/// The storage classes a COMPLETED upload's parts cannot be retrieved from, as this
-/// operation's own documentation names them: the S3 Glacier Flexible Retrieval class
-/// (`GLACIER`), the S3 Glacier Deep Archive class (`DEEP_ARCHIVE`) and the S3
-/// Intelligent-Tiering class (`INTELLIGENT_TIERING`) — each spelled as
-/// `StorageClass` spells it ([`STORAGE_CLASS_VALUES`]).
+/// The storage classes a COMPLETED upload's parts cannot be retrieved from: the two whose
+/// objects are not retrievable at all until a restore has been run — the S3 Glacier Flexible
+/// Retrieval class (`GLACIER`) and the S3 Glacier Deep Archive class (`DEEP_ARCHIVE`), each
+/// spelled as `StorageClass` spells it ([`STORAGE_CLASS_VALUES`]) — because
+/// `InvalidObjectState` states exactly that condition ("object is archived and inaccessible
+/// until restored", the shape's own documentation).
 ///
-/// It is not [`crate::state::ARCHIVED_STORAGE_CLASSES`], the pair an object READ is barred by:
-/// that bar is lifted by a restore and this one is not ("restoring is not supported for
-/// `GetPart`"), and Intelligent-Tiering bars a part read while an object read of the same
-/// version is served.
-const CLASSES_WITHOUT_RETRIEVABLE_PARTS: [&str; 3] =
-    ["GLACIER", "DEEP_ARCHIVE", "INTELLIGENT_TIERING"];
+/// The S3 Intelligent-Tiering class is NOT one of them, though this operation's own note lists
+/// it: that class serves its objects immediately, and recorded behaviour is that a part of such
+/// an upload is served and reports `INTELLIGENT_TIERING` as its class, in both upload states.
+///
+/// They are the classes an object READ is barred by ([`crate::state::ARCHIVED_STORAGE_CLASSES`])
+/// read as a bar on a PART read: the same two classes, judged by the class alone, because that
+/// bar is lifted by a restore and this one is not ("restoring is not supported for `GetPart`").
+const CLASSES_WITHOUT_RETRIEVABLE_PARTS: [&str; 2] = crate::state::ARCHIVED_STORAGE_CLASSES;
