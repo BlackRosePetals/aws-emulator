@@ -64,3 +64,36 @@ Model evidence (smithy_query, services/service-com-amazonaws-kinesisvideosignali
 3. Cause 1 - at step task#5 (and task#6), POST /v1/get-ice-server-config with a GetIceServerConfigRequest that violates a modeled member constraint (e.g. a ChannelARN that does not match ^arn:aws:kinesisvideo:[a-z0-9-]+:[0-9]+:[a-z]+/[a-zA-Z0-9_.-]+/[0-9]+$, a ClientId/Username longer than 256 chars or containing a character outside [a-zA-Z0-9_.-], or a Service value other than TURN). Observe HTTP 400 with response header x-amzn-errortype: BadRequestException; expected x-amzn-ErrorType: InvalidArgumentException (and body __type com.amazonaws.kinesisvideosignaling#InvalidArgumentException).
 4. Cause 2 - at step task#8, POST /v1/send-alexa-offer-to-master with a SendAlexaOfferToMasterRequest violating a modeled constraint (MessagePayload outside ^[a-zA-Z0-9+/=]+$ or longer than 10000, SenderClientId outside ^[a-zA-Z0-9_.-]+$ or longer than 256, malformed/absent ChannelARN). Observe HTTP 400 with x-amzn-errortype: BadRequestException; expected InvalidArgumentException.
 5. In both cases assert that x-amzn-ErrorType names one of the operation's modeled errors and that the body's __type/Message match the InvalidArgumentException shape.
+
+## Resolution
+
+Both causes are ONE root cause in one component, as this report says. A request that breaks a
+modelled input-member constraint this endpoint applies is now refused under the error shape the
+model declares for an invalid input value - `InvalidArgumentException`, httpError 400, a
+service-common error of both operations - whichever layer of the endpoint notices the value
+first, because a restJson1 client resolves the failure's shape from `x-amzn-errortype` and can
+resolve only a shape its model declares. `src/service/body_rejection.rs` announces the shared
+body validator's refusal under that shape and keeps the validator's own class selection and its
+one fixed sentence; the status, the sentence `Invalid request body` under the lowercase
+`message` member, the absent `__type` and the bare-name header form are all unchanged, and the
+service's own layers already named that shape for the same class.
+
+The report's claim that the body should carry `__type` and AWS's `<n> validation error(s)
+detected: ...` template is NOT followed: the corpus asserts `$.message` literally as `Invalid
+request body` for these steps (it reported `$.message: value_mismatch` when this emulator served
+that template - report 20261127T095945Z), that member matches, and under restJson1 the shape
+travels in the header rather than in a body discriminator.
+
+Residual replay key, recorded here so a later sweep does not read it as a regression: both
+`...|4xx->4xx|$headers.x-amzn-errortype` keys still report `shape_mismatch`. The corpus masks the
+recorded header (`expected '<shaped-not-asserted>'`), and the verdict does not track the error
+IDENTITY: SIX distinct values have now been served on this key and every one reports
+`shape_mismatch` - `BadRequestException`, `BadRequestException:http://internal.amazon.com/coral/com.amazonaws.kinesisvideosignaling/`
+(20261213T015420Z), `InvalidArgumentException` with that same locator (20261215T195408Z), the
+bare `InvalidArgumentException` (20261217T202116Z, measured again after this change) and the
+Smithy shape-id form `com.amazonaws.kinesisvideosignaling#InvalidArgumentException` (measured
+here). The status, the body member and the sentence of those steps match and are reported as
+matching, so what is left is a header value the corpus does not disclose and that no choice of
+error type reproduces; the model is then the only thing that decides it, and it admits only a
+shape it declares. A future sweep re-filing this key should change the behaviour only on
+evidence that is not another untried spelling of the same header.
