@@ -859,6 +859,21 @@ impl Provisioner {
                 ))
                 .await
             }
+            // `CreateParallelData` answers the resource `CREATING` — "when the parallel data is
+            // ready for you to use, the status is `ACTIVE`" — so its creation is finished once
+            // Amazon Translate reports it ACTIVE ([`super::translate_resources`]). A custom
+            // terminology reports no state at all and is ready as its import answers, which
+            // that arm answers without asking anything. Boxed, as the arms that reach a service
+            // through another of this emulator's own are.
+            Self::TranslateResource(kind) => {
+                Box::pin(translate_resource_readiness(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
             _ => Ok(Readiness::Ready),
         }
     }
@@ -1324,6 +1339,21 @@ impl Provisioner {
             // emulator's own are.
             Self::TranscribeResource(kind) => {
                 Box::pin(transcribe_ready_attributes(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
+            // The `Status` a parallel data resource publishes is Amazon Translate's own report
+            // of an import that has finished, which the create — answering the resource
+            // CREATING — could not carry, so it and the languages beside it are read off that
+            // service once it reports the import ACTIVE
+            // ([`super::translate_resources::translate_ready_attributes`]). Boxed, as the arms
+            // that reach a service through another of this emulator's own are.
+            Self::TranslateResource(kind) => {
+                Box::pin(translate_ready_attributes(
                     ctx,
                     region,
                     kind,

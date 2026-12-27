@@ -1961,6 +1961,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Both Amazon Translate deletes address their resource by the NAME it was created
+            // under, which is the one its physical id carries. Boxed, as the arms that reach a
+            // service through another of this emulator's own are.
+            Self::TranslateResource(kind) => {
+                Box::pin(delete_translate_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }

@@ -2380,6 +2380,17 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Both Amazon Translate types publish `Tags`, and both of their creates take the
+            // `[{Key, Value}]` list that model's own `Tag` shape spells, so a resource a stack
+            // creates there carries the tags CloudFormation gives it beside the ones its
+            // declaration asks for. Boxed, as the arms that reach a service through another of
+            // this emulator's own are.
+            Self::TranslateResource(kind) => {
+                Box::pin(create_translate_resource(
+                    ctx, region, kind, resource, propagated,
+                ))
+                .await
+            }
         }
     }
 

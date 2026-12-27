@@ -1823,6 +1823,12 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_MEDICAL_VOCABULARY,
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_VOCABULARY,
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_VOCABULARY_FILTER,
+    // Amazon Translate. The parallel data resource and the custom terminology are each created
+    // in the owning service (`super::provisioner::translate_resources`), through that service's
+    // own `CreateParallelData` and `ImportTerminology`, and removed by its matching `Delete…`;
+    // both type names live beside those arms.
+    crate::state::provisioner::translate_resources::TRANSLATE_PARALLEL_DATA,
+    crate::state::provisioner::translate_resources::TRANSLATE_TERMINOLOGY,
     // AWS Transfer Family
     "AWS::Transfer::Agreement",
     "AWS::Transfer::Certificate",

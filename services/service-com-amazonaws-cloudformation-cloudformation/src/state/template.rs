@@ -3907,6 +3907,11 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_MEDICAL_VOCABULARY,
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_VOCABULARY_FILTER,
     crate::state::provisioner::transcribe_resources::TRANSCRIBE_CALL_ANALYTICS_CATEGORY,
+    // Amazon Translate's two resources, each publishing the ARN its `Ref` returns — the one
+    // that service reports for the resource — with the languages it read off the imported file
+    // beside it, and the import's own status for the parallel data resource.
+    crate::state::provisioner::translate_resources::TRANSLATE_PARALLEL_DATA,
+    crate::state::provisioner::translate_resources::TRANSLATE_TERMINOLOGY,
     TRANSFER_SERVER,
     // The four AWS Transfer Family resources beside the server, each publishing the
     // identifier that service assigned and the ARN it built around it.

@@ -242,6 +242,16 @@ pub(in crate::state) fn service_assigned_document(name: &str, attribute: &str) -
 /// resolves to the empty list, where elements carried one per indexed key
 /// ([`list_attribute_element`]) can only carry a list that has some.
 pub fn published_list_attribute_names(resource_type: &str) -> &'static [&'static str] {
+    // Both Amazon Translate types publish the TARGET LANGUAGES that service read off the
+    // imported file as a list ("all possible target languages are returned as an array"), so a
+    // template that wants one of them reads the entries with `Fn::Select`. Resolved ahead of
+    // the table, so the type is read once and a type that is not one of that family's falls
+    // through to it.
+    let translate =
+        crate::state::provisioner::translate_resources::translate_list_attributes(resource_type);
+    if !translate.is_empty() {
+        return translate;
+    }
     match resource_type {
         ELB_LOAD_BALANCER => &["SecurityGroups"],
         ELB_TARGET_GROUP => &["LoadBalancerArns"],
@@ -342,6 +352,16 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
     // them, and every later call on the resource takes it
     // ([`crate::state::provisioner::datazone_resources`]).
     crate::state::provisioner::datazone_resources::resource_of(resource_type).is_some()
+        // An `AWS::Translate::Terminology` is one: the ARN Amazon Translate names a custom
+        // terminology by carries a REVISION beside the name
+        // (`…:terminology/<name>/<revision>`), derived from the imported FILE rather than from
+        // anything the declaration states, and that ARN is what the type's `Ref` returns — so
+        // no naming rule could compute it and the one the import answered is the identifier in
+        // force ([`crate::state::provisioner::translate_resources`]). (An
+        // `AWS::Translate::ParallelData` is NOT one: its ARN is `…:parallel-data/<name>`,
+        // which any deployment recomputes identically from the declared name.)
+        || resource_type
+            == crate::state::provisioner::translate_resources::TRANSLATE_TERMINOLOGY
         // Every `AWS::ImageBuilder::*` type is one too: EC2 Image Builder MINTS the ARN every
         // call on a component, a recipe, an infrastructure or distribution configuration and an
         // image pipeline takes, and each type's `Ref` returns it. The ARN carries a NORMALIZED

@@ -4985,6 +4985,11 @@ pub(crate) fn return_values(
         other if crate::state::provisioner::transcribe_resources::resource_of(other).is_some() => {
             transcribe::transcribe_return_values(other, region, name, attributes)
         }
+        // Amazon Translate's own control plane: the parallel data resource and the custom
+        // terminology, whose rows live beside each other ([`translate`]).
+        other if crate::state::provisioner::translate_resources::resource_of(other).is_some() => {
+            translate::translate_return_values(other, region, name, attributes)
+        }
         _ => (name.to_string(), attributes),
     }
 }

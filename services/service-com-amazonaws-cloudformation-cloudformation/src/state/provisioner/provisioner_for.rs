@@ -761,6 +761,12 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
             .or_else(|| {
                 transcribe_resources::resource_of(resource_type)
                     .map(Provisioner::TranscribeResource)
+            })
+            // Amazon Translate's two types are catalogued beside their own arms the same way
+            // ([`translate_resources`]).
+            .or_else(|| {
+                translate_resources::resource_of(resource_type)
+                    .map(Provisioner::TranslateResource)
             }),
     }
 }

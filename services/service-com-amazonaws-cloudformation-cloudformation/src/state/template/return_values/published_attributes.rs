@@ -35,6 +35,16 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
     {
         return names;
     }
+    // Amazon Translate's two types each publish the languages that service read off the file
+    // the resource was imported from, with the import's own status beside them for a parallel
+    // data resource and the file's format for a custom terminology. Each type's `Ref` returns
+    // the resource's ARN rather than a name, so the ARN is the physical id rather than an
+    // attribute. Resolved ahead of the table for the reason the family above it is.
+    if let Some(names) =
+        crate::state::provisioner::translate_resources::translate_attribute_names(resource_type)
+    {
+        return names;
+    }
     match resource_type {
         // The newer Lake Formation permission type publishes the two halves of its composite
         // primary identifier, and nothing else: the principal the grant was made to and the

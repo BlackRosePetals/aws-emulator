@@ -2872,6 +2872,14 @@ pub(super) enum Provisioner {
     /// four the declaration is travels with the variant, the four sharing one set of arms
     /// ([`transcribe_resources::Resource`]).
     TranscribeResource(transcribe_resources::Resource),
+    /// One of the two Amazon Translate types [`translate_resources`] creates in that service:
+    /// the parallel data resource and the custom terminology. Each is made by that service's
+    /// own create — `CreateParallelData` and `ImportTerminology` — read back by its own `Get…`
+    /// and removed by its own `Delete…`, and both take the NAME the declaration states rather
+    /// than minting an identifier, so what the stack publishes for one is the ARN that service
+    /// reports for it. Which of the two the declaration is travels with the variant, the two
+    /// sharing one set of arms ([`translate_resources::Resource`]).
+    TranslateResource(translate_resources::Resource),
 }
 
 // ---------------------------------------------------------------------------
@@ -4003,6 +4011,17 @@ pub(in crate::state) mod transcribe_resources;
 use transcribe_resources::{
     create_transcribe_resource, delete_transcribe_resource, describe_transcribe_resource,
     transcribe_ready_attributes, transcribe_resource_readiness, update_transcribe_resource,
+};
+
+/// The Amazon Translate family — the parallel data resource and the custom terminology a
+/// template declares — whose arms are [`translate_resources`]'s. Visible to the rest of this
+/// service's state because both types' own NAMES live there, beside the arms that provision
+/// them, and the catalogue of declarable types, the return-value catalogue and the naming rules
+/// key their entries for them by those names.
+pub(in crate::state) mod translate_resources;
+use translate_resources::{
+    create_translate_resource, delete_translate_resource, describe_translate_resource,
+    translate_ready_attributes, translate_resource_readiness,
 };
 
 /// The AWS End User Messaging SMS and Voice family — the configuration set, the opt-out

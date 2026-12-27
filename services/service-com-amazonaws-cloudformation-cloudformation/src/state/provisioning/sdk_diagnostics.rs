@@ -1225,6 +1225,23 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
     // ([`provisioning::step_functions_state_machine`] and
     // [`provisioning::step_functions_versions_and_aliases`]).
     ("states", "Sfn", SdkDiagnostic::Attempts),
+    // Amazon Translate's SDK names it `Translate` — that model's own `sdkId`
+    // (`smithy_query(query="service_info")` on that service's model), which is also its
+    // `awsService.cloudFormationName` and the middle segment of the type names of its
+    // resources. It words its diagnostic with the refused OPERATION and that service's error
+    // code in it, as the recorded `ResourceStatusReason` of a failed
+    // `AWS::Translate::ParallelData` carries it (in the behavioral corpus
+    // `simparity-behavioral-aws-v1`, check `cloudformation__s3__translate.deploy-translate-\
+    // parallel-data-missing-s3-key-rejected-and-rolled-back`, whose reason reads `<the
+    // service's sentence> (Service: Translate; Operation: CreateParallelData; Status Code: 400;
+    // Error Code: InvalidRequestException; Request ID: …)` with `HandlerErrorCode:
+    // InvalidRequest`). Both resource types this emulator provisions over this signing name are
+    // that service's ([`crate::state::provisioner::translate_resources`]).
+    (
+        crate::state::provisioner::translate_resources::TRANSLATE_SIGNING_NAME,
+        "Translate",
+        SdkDiagnostic::Operation,
+    ),
     // AWS Transfer Family's SDK names it `Transfer` — that model's own `sdkId`, which is also
     // its `awsService.cloudFormationName` and the middle segment of the type names of its
     // resources (`smithy_query(query="service_info")` on that service's model: `sdkId:

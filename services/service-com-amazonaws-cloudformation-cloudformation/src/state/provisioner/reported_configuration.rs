@@ -2000,6 +2000,19 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Amazon Translate's own read of the resource this physical id names — its `Get…`
+            // of the one kind the declaration is, addressed by the name inside that identifier.
+            // Boxed, as the arms that reach a service through another of this emulator's own
+            // are.
+            Self::TranslateResource(kind) => {
+                Box::pin(describe_translate_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }
