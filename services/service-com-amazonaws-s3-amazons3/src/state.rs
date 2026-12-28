@@ -2291,6 +2291,12 @@ pub fn destination_permissions_detail(destination: NotificationDestination) -> S
 
 /// The same detail for a destination the service that owns it does not hold at all, which
 /// is a different reason and so reads differently.
+///
+/// The QUEUE is the destination this is stated for: S3 READS a queue's attributes, and Amazon
+/// SQS answers a read of a queue it does not hold with its own not-found, so the absence is a
+/// fact S3 has. A topic's absence is not (the per-destination detail in
+/// [`notifications`] says why), and a function is judged by one
+/// check whichever way it failed ([`function_invoke_detail`]).
 pub fn destination_absent_detail(destination: NotificationDestination) -> String {
     format!("The destination {} does not exist", destination.noun())
 }
@@ -2523,20 +2529,14 @@ impl BucketNotificationConfiguration {
 pub enum NotificationConfigurationRejection {
     /// The DOCUMENT the configuration arrived in does not validate against the schema S3
     /// publishes for it: an element the schema does not declare where it arrived, a container
-    /// repeating a child it declares once, or bytes no XML reader can walk
-    /// ([`notification_document_rejection`] decides it). S3 answers that the document did not
-    /// validate rather than reporting whatever the configuration parsed out of it says, since
-    /// a codec reads an element it does not know by IGNORING it.
+    /// repeating a child it declares once, a configuration whose `Id` is longer than the
+    /// [`MAX_NOTIFICATION_ID_CHARS`] that schema allows the element, or bytes no XML reader can
+    /// walk ([`notification_document_rejection`] decides it). S3 answers that the document did
+    /// not validate rather than reporting whatever the configuration parsed out of it says,
+    /// since a codec reads an element it does not know by IGNORING it — and a value a published
+    /// RESTRICTION of that schema rules out is as much a document that does not validate as a
+    /// name the schema does not declare.
     MalformedDocument,
-    /// A configuration whose `Id` is longer than [`MAX_NOTIFICATION_ID_CHARS`]: "an optional
-    /// unique identifier for configurations in a notification configuration"
-    /// (`NotificationId`), bounded by nothing in the model, so this is what refuses one past
-    /// the published limit. The sentence states that limit and the id travels in the
-    /// `<ArgumentValue>` beside it ([`NotificationConfigurationRejection::argument`]).
-    ConfigurationIdTooLong {
-        /// The identifier, as the request spelled it.
-        id: String,
-    },
     /// An event outside [`EVENT_VALUES`]. The sentence S3 sends for this is FIXED text, so
     /// the value is not interpolated into it: it travels in the `<ArgumentValue>` beside the
     /// pair's `Event` ([`NotificationConfigurationRejection::argument`]).
@@ -2650,10 +2650,6 @@ impl std::fmt::Display for NotificationConfigurationRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MalformedDocument => f.write_str(MALFORMED_XML_MESSAGE),
-            Self::ConfigurationIdTooLong { .. } => write!(
-                f,
-                "ID length exceeded allowed limit of {MAX_NOTIFICATION_ID_CHARS}"
-            ),
             Self::UnsupportedEvent { .. } => f.write_str(UNSUPPORTED_EVENT_MESSAGE),
             Self::NoEvents { member } => write!(
                 f,
@@ -2766,9 +2762,6 @@ impl NotificationConfigurationRejection {
             Self::DuplicateConfigurationId { id } => {
                 Some((CONFIGURATION_ID_ARGUMENT, Some(id.as_str())))
             }
-            Self::ConfigurationIdTooLong { id } => {
-                Some((CONFIGURATION_ID_ARGUMENT, Some(id.as_str())))
-            }
             _ => None,
         }
     }
@@ -2805,10 +2798,12 @@ const CONFIGURATION_ID_ARGUMENT: &str = "Id";
 /// How long one configuration's `Id` may be, in characters.
 ///
 /// "An optional unique identifier for configurations in a notification configuration"
-/// (`NotificationId`), which the model bounds by nothing — the shape carries no `@length`
-/// (`smithy_query(query="shape",shape="NotificationId")`) — so the limit is the one S3's own
-/// refusal of a longer identifier states
-/// ([`NotificationConfigurationRejection::ConfigurationIdTooLong`]).
+/// (`NotificationId`), which the MODEL bounds by nothing — the shape carries no `@length`
+/// (`smithy_query(query="shape",shape="NotificationId")`) — so the limit is the one the schema
+/// S3 publishes for the document declares on that element: recorded behaviour, where an
+/// identifier longer than this is answered as a document that did not validate against that
+/// schema ([`NotificationConfigurationRejection::MalformedDocument`]) rather than as a value the
+/// member could not accept.
 pub const MAX_NOTIFICATION_ID_CHARS: usize = 255;
 
 impl std::error::Error for NotificationConfigurationRejection {}
@@ -3164,20 +3159,17 @@ pub fn validate_notification_configuration(
     }
 
     // The `Id` LENGTH first, over every configuration the container carries, before anything
-    // any of them asks FOR is read: an `Id` is what names the configuration a caller has to
-    // change, and S3 reports a container carrying one past the published limit against that
-    // member whatever the configurations carrying it ask for
-    // ([`notification_document_rejection`] keeps the same order over the bytes).
+    // any of them asks FOR is read: the length the published schema allows that element is a
+    // restriction of the SCHEMA, so an `Id` past it is a document that does not validate
+    // against it whatever the configurations carrying it ask for
+    // ([`notification_document_rejection`] keeps the same order over the bytes, and this
+    // function, not the wire, is what guards the STORE).
     for (destination, target) in configuration.targets() {
         let member = destination.arn_member();
 
         if let Some(id) = target.id.as_deref() {
             if id.chars().count() > MAX_NOTIFICATION_ID_CHARS {
-                return Err(
-                    NotificationConfigurationRejection::ConfigurationIdTooLong {
-                        id: id.to_string(),
-                    },
-                );
+                return Err(NotificationConfigurationRejection::MalformedDocument);
             }
         }
 

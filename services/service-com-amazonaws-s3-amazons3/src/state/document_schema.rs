@@ -296,8 +296,10 @@ fn document_fault_of(
             },
             // Text inside an element the schema types as a NUMBER: the one judgement this walk
             // makes about an element's CONTENT rather than about its name.
-            ::quick_xml::events::Event::Text(text) => {
-                let spelled = text.xml10_content().unwrap_or_default();
+            ref event @ (::quick_xml::events::Event::Text(_)
+            | ::quick_xml::events::Event::CData(_)
+            | ::quick_xml::events::Event::GeneralRef(_)) => {
+                let spelled = character_data(event);
                 // The CONTENT is accumulated only where a repeat is judged by it: everywhere
                 // else this walk records names alone, exactly as it did before that reading
                 // existed, so no document pays for a rule its own schema does not ask for.
@@ -321,6 +323,42 @@ fn document_fault_of(
             }
             _ => {}
         }
+    }
+}
+
+/// The CHARACTER DATA `event` carries, for the three XML forms an element's value is spelled
+/// in, and the empty string for every other event.
+///
+/// An element's value is the character data between its tags, and XML 1.0 writes that data in
+/// three forms: plain text, a CDATA section (§2.7 — "CDATA sections … are used to escape
+/// blocks of text containing characters which would otherwise be recognized as markup"), and a
+/// character or entity reference (§4.1), which the reader behind this walk reports as events of
+/// their own. All three state the same value, so a reader that notes only plain text reads an
+/// element whose value is written in either other form as an element carrying NOTHING — and a
+/// document that does state a value is then refused for stating none, or accepted for stating
+/// nothing.
+///
+/// ONE reading for every walk of this module's documents, so no two of them disagree about what
+/// an element carries. A reference is resolved by the reader's own escaping rules rather than by
+/// a table here; a CDATA section is taken verbatim, being the form that escapes nothing.
+pub(super) fn character_data(event: &::quick_xml::events::Event<'_>) -> String {
+    match event {
+        ::quick_xml::events::Event::Text(text) => {
+            text.xml10_content().unwrap_or_default().into_owned()
+        }
+        ::quick_xml::events::Event::CData(data) => {
+            String::from_utf8_lossy(data.as_ref()).into_owned()
+        }
+        ::quick_xml::events::Event::GeneralRef(reference) => reference
+            .decode()
+            .ok()
+            .and_then(|name| {
+                ::quick_xml::escape::unescape(&format!("&{name};"))
+                    .ok()
+                    .map(::std::borrow::Cow::into_owned)
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
