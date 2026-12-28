@@ -383,10 +383,16 @@ async fn a_refused_write_names_the_resource_whose_ceiling_bound() {
         // costs the table and each index exactly what storing them did.
         let (status, refused) = updated_until_refused(&router, &row).await;
         assert_eq!(
-            (status, error_code(&refused), reasons_of(&refused)),
+            (
+                status,
+                error_code(&refused),
+                message(&refused),
+                reasons_of(&refused)
+            ),
             (
                 400,
                 "ProvisionedThroughputExceededException".to_string(),
+                row.sentence.to_string(),
                 expected.clone()
             ),
             "case {:?} on UpdateItem: the same ceiling names the same resource, got {status} \
@@ -395,10 +401,16 @@ async fn a_refused_write_names_the_resource_whose_ceiling_bound() {
         );
         let (status, refused) = deleted_until_refused(&router, &row, &landed).await;
         assert_eq!(
-            (status, error_code(&refused), reasons_of(&refused)),
+            (
+                status,
+                error_code(&refused),
+                message(&refused),
+                reasons_of(&refused)
+            ),
             (
                 400,
                 "ProvisionedThroughputExceededException".to_string(),
+                row.sentence.to_string(),
                 expected
             ),
             "case {:?} on DeleteItem: the same ceiling names the same resource, got {status} \
