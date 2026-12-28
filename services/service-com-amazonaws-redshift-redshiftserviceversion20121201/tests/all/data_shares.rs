@@ -392,6 +392,11 @@ async fn an_authorization_change_validates_the_consumer_identifier_first() {
     let (emulator, namespace) = harness("consumer-identifier-cluster").await;
     seed_data_share(&emulator, HELD_DATASHARE, &namespace);
 
+    // The consumer a producer's `GRANT USAGE ON DATASHARE … TO ACCOUNT
+    // '<account>' VIA DATA CATALOG` names, for this emulator's own account: the
+    // account reaching the share through its Glue Data Catalog.
+    let own_catalog = format!("DataCatalog/{}", ::engine::emulator_account_id());
+
     // The forms a consumer IS named by: an account identifier, the managing
     // entity keyword the model names (`smithy_query(query="doc",
     // shape="AuthorizeDataShareMessage", member="ConsumerIdentifier")` — "an
@@ -410,6 +415,10 @@ async fn an_authorization_change_validates_the_consumer_identifier_first() {
             "the Glue Data Catalog of an account, which is how a consumer that reaches a \
              datashare through its catalog is named",
             DATA_CATALOG_CONSUMER,
+        ),
+        (
+            "this emulator's own account through its catalog",
+            own_catalog.as_str(),
         ),
         (
             "a namespace ARN of this control plane that no cluster carries",
@@ -437,7 +446,15 @@ async fn an_authorization_change_validates_the_consumer_identifier_first() {
             "a Data Catalog consumer whose account is no account identifier",
             "DataCatalog/12345",
         ),
+        (
+            "a Data Catalog consumer whose account is one digit short",
+            "DataCatalog/00000000001",
+        ),
         ("a Data Catalog consumer naming no account at all", "DataCatalog/"),
+        (
+            "the Data Catalog prefix written in another case",
+            "datacatalog/000000000001",
+        ),
     ];
 
     // Both halves are driven against a datashare that EXISTS and one that does
