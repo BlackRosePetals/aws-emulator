@@ -397,6 +397,27 @@ Issue-Commit: cdba6db6ff02efde3fdbe1345343f6d8cbdfd154
 
 > _Note: this issue was identified against the code base at commit `cdba6db6ff02efde3fdbe1345343f6d8cbdfd154`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+## Resolution
+
+Cause 3 is CLOSED: the `/aws/service/global-infrastructure/services` level now publishes the
+whole set of namespaces AWS offers a service under — the data-plane halves, the second
+spellings, the offerings whose API belongs to another service and the ones AWS has retired
+and goes on publishing — instead of a hand-seeded subset of it, so the roughly 250 absent
+namespaces resolve by name and appear in a walk of the level
+(`services/service-com-amazonaws-ssm-amazonssm/src/state/global_infrastructure.rs`, covered by
+`tests/all/published_service_namespaces.rs`).
+
+Causes 1, 2, 4, 5, 6, 7 and 8 are DECLINED and still open behaviour: each asks for the content
+of AWS's published patch or document catalogue — a record's catalogue GUID, its vendor title,
+article prose and release date, a document's publication day, the further builds a publisher
+publishes under a release level — values that no rule produces and that are not per-run, so the
+only way to serve them is to copy one recording's rows into the crate. What IS derivable in
+those catalogues is already derived (a patch's `ContentUrl` from its own `KbNumber`, its product
+family and patch set from the published product metadata; a published document's
+`DocumentFormat`, `SchemaVersion`, description, parameters and platform types from its own
+body), and the `Categories` member cause 4 asks for is absent from the on-disk model, so no
+response of this service can carry it.
+
 ## Operation
 DescribeAvailablePatches
 
