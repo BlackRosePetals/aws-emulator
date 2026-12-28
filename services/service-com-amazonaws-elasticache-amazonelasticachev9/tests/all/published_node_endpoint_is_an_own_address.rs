@@ -338,8 +338,8 @@ async fn a_served_nodes_published_endpoint_is_an_address_this_emulator_answers_a
         for cluster in row.clusters {
             for (node, address, port) in published_nodes(&emulator, row.case, cluster).await {
                 let what = format!("{cluster}'s node {node}");
-                // A node publishes the address its own plane answers at, whether or not its
-                // cache was placed in a VPC of the account.
+                // A node publishes the host its own plane answers at, whether that is the name its
+                // VPC resolves or an address of this emulator's own.
                 assert_published_node_host(row, &what, &address);
                 let endpoint = format!("{address}:{port}");
                 let elsewhere = across.insert(endpoint.clone(), what.clone());

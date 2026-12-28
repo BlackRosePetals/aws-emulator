@@ -5,9 +5,12 @@
 //!
 //! RULE: an endpoint of a cache that AWS addresses PER NODE — a replication group's members and
 //! its two role endpoints, a Memcached cluster's nodes and its `.cfg` configuration endpoint — is
-//! published at an ADDRESS this emulator answers at (`Endpoint$Address`, "the DNS hostname of the
-//! cache node"), because a client dials exactly what it was handed. For a cache placed in a VPC of
-//! the account that VPC's own resolver answers a NAME for each of those endpoints beside it: a
+//! published at a value a client dials exactly as it was handed it (`Endpoint$Address`, "the DNS
+//! hostname of the cache node"): the NAME its own VPC resolves, where a resolver of this emulator
+//! answers one and this emulator serves the cache AT it — a standalone cluster placed in that VPC,
+//! whose nodes and configuration endpoint each have a socket of their own — and an ADDRESS this
+//! emulator answers at otherwise. For a cache placed in a VPC of the account, that VPC's own
+//! resolver answers a NAME for each of those endpoints: a
 //! node's name answers exactly ONE `A` record, the private address the node's own interface holds in
 //! the subnet of the node's Availability Zone and distinct per node; and this emulator ACCEPTS the
 //! cache's connections at that address and port, so a client that resolves the name and

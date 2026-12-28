@@ -419,8 +419,10 @@ impl CacheClusterRecord {
     /// has answers:
     ///
     /// * a node served by a socket of its OWN — every node of a Memcached cluster, which
-    ///   replicate nothing — publishes the address that socket's plane answers at
-    ///   ([`Self::publish_served_node_endpoint`] wrote it);
+    ///   replicate nothing — publishes, for a cluster placed in a VPC of the account, the NAME
+    ///   that VPC's own resolver answers for it ([`Self::names_endpoints_in_the_vpc`], which
+    ///   [`Self::publish_served_node_endpoint`] read), and the address that socket's plane
+    ///   answers at for a cluster in no VPC;
     /// * a node of a cluster served by ONE socket is published at the address that plane
     ///   answers at ([`CacheClusterRecord::served_endpoint`], the pair
     ///   [`crate::state::open_cache_data_plane`] resolved), carrying the port its cache's

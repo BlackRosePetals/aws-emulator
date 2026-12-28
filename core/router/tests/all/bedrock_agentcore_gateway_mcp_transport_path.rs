@@ -512,7 +512,8 @@ async fn joining_the_transport_path_onto_the_published_url_reaches_the_same_endp
 
 /// RULE, on the authorizer: the gateway's `AWS_IAM` authorizer applies to every address its
 /// endpoint answers on, so an unsigned request is refused at a joined path exactly as at
-/// the published one.
+/// the published one — and every one of those addresses serves JSON-RPC, so the refusal is the
+/// JSON-RPC authentication error under the id the refused call carried.
 #[tokio::test]
 async fn an_unsigned_request_is_refused_at_every_address_of_the_endpoint() {
     for (caller, name) in [
@@ -546,10 +547,14 @@ async fn an_unsigned_request_is_refused_at_every_address_of_the_endpoint() {
                  carrying no credential as unauthenticated, got {status} ({answer})"
             );
             assert_eq!(
-                text(&answer, "__type"),
-                "UnauthorizedException",
-                "case {case:?} (unsigned POST {path}): expected the unauthenticated envelope, \
-                 got {answer}"
+                (
+                    answer["jsonrpc"].clone(),
+                    answer["id"].clone(),
+                    answer["error"]["code"].clone()
+                ),
+                (json!("2.0"), json!(1), json!(-32001)),
+                "case {case:?} (unsigned POST {path}): expected the JSON-RPC authentication \
+                 error under the call's own id, got {answer}"
             );
         }
     }
