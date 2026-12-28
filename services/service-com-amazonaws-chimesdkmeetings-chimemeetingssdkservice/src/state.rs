@@ -10,10 +10,10 @@
 //! `ListAttendees`/`GetAttendee` to reach another meeting's attendees.
 //!
 //! The derivations beside the map — the GUID minting, the `MediaPlacement` endpoints (in
-//! [`media_endpoints`]), the ARN, the documented capability defaults and the documented
-//! attendee ceiling — live here rather than in a handler because several operation files
-//! share them, and a second copy of any of them would let two operations disagree about one
-//! meeting.
+//! [`media_endpoints`]), the ARN, the documented capability defaults (in
+//! [`capability_defaults`]) and the documented attendee ceiling — live here rather than in a
+//! handler because several operation files share them, and a second copy of any of them
+//! would let two operations disagree about one meeting.
 //!
 //! # Every store here is bounded
 //!
@@ -93,6 +93,11 @@ pub use attendee_max_count::*;
 /// single attendee inside a meeting.
 mod attendee_lookup;
 pub use attendee_lookup::*;
+
+/// WHICH capability set an attendee created with none of its own takes from its meeting's
+/// `MeetingFeatures`, which the three operations that create attendees share.
+mod capability_defaults;
+pub use capability_defaults::*;
 
 /// The `arnNamespace` this service's ARNs carry (`OPERATIONS.md`, `## Wire protocol`).
 pub const ARN_NAMESPACE: &str = "chime";
@@ -1066,41 +1071,6 @@ fn sends_or_receives(capability: &str) -> bool {
 /// Whether a `MediaCapabilities` value asks to RECEIVE media.
 fn receives(capability: &str) -> bool {
     capability == CAPABILITY_SEND_RECEIVE || capability == CAPABILITY_RECEIVE
-}
-
-/// The capabilities an attendee created without any gets, for a meeting with `features`.
-///
-/// From `AttendeeCapabilities`: "If meeting features is defined as
-/// `Video:MaxResolution:None` but `Content:MaxResolution` is defined as something other
-/// than `None` and attendee capabilities are not defined in the API request, then the
-/// default attendee video capability is set to `Receive` and attendee content capability
-/// is set to `SendReceive`. This is because content `SendReceive` requires video to be at
-/// least `Receive`." Every other meeting defaults all three to `SendReceive`.
-///
-/// A meeting whose CONTENT resolution is `None` is the case the documentation does not
-/// name. Its default content capability is `None` here, because a default the service
-/// picks has to be a value a request could have supplied — and
-/// [`capability_problem`] refuses `Send`/`Receive`/`SendReceive` content for exactly
-/// that meeting.
-pub fn default_capabilities(features: Option<&MeetingFeaturesConfiguration>) -> AttendeeCapabilities {
-    let video_none = video_max_resolution(features) == RESOLUTION_NONE;
-    let content_none = content_max_resolution(features) == RESOLUTION_NONE;
-    let content = if content_none {
-        CAPABILITY_NONE
-    } else {
-        CAPABILITY_SEND_RECEIVE
-    };
-    let video = match (video_none, content_none) {
-        // Documented: content `SendReceive` requires video to be at least `Receive`.
-        (true, false) => CAPABILITY_RECEIVE,
-        (true, true) => CAPABILITY_NONE,
-        (false, _) => CAPABILITY_SEND_RECEIVE,
-    };
-    AttendeeCapabilities {
-        audio: CAPABILITY_SEND_RECEIVE.to_string(),
-        video: video.to_string(),
-        content: content.to_string(),
-    }
 }
 
 /// Why REQUEST-SUPPLIED `capabilities` cannot hold for a meeting with `features`, or
