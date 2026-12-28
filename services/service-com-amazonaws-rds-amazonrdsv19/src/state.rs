@@ -241,6 +241,9 @@ mod capacity_reservations;
 // because a reserved DB instance is a BILLING commitment over a DB instance class rather
 // than capacity held in an Availability Zone.
 mod reserved_instances;
+// The published PRICE LIST the offering catalogue above is priced from: one price per DB
+// instance class and engine, read rather than computed per request.
+mod reserved_offering_prices;
 mod shard_groups;
 mod snapshots;
 // The tenant databases a DB snapshot CAPTURED, beside the snapshot records themselves:
@@ -269,6 +272,7 @@ pub use event_subscriptions::*;
 pub use event_notifications::*;
 pub use capacity_reservations::*;
 pub use reserved_instances::*;
+pub use reserved_offering_prices::*;
 pub use engine_settings::*;
 pub use option_groups::*;
 pub use parameter_groups::*;
