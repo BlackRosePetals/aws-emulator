@@ -42,3 +42,37 @@ Fixed text of the requirement: member names and the parameter names themselves (
 1. Boot the emulator and replay fixture rds-catalog-describe-engine-default-cluster-parameters.
 2. At step task#1 the client calls DescribeEngineDefaultClusterParameters for the recorded DBParameterGroupFamily.
 3. Compare EngineDefaults.Parameters against the recorded response: the apg_write_forward.connect_timeout entry has no ParameterValue, apg_write_forward.consistency_mode is absent, and every subsequent list index is shifted by one.
+
+## Resolution
+
+What this report documents is served, and what remains of the cluster it was filed against is
+recorded here rather than left implicit.
+
+* The two published records the report reveals are now the catalog's. The write-forwarding
+  layer of the Aurora PostgreSQL build publishes a setting per property of the connections it
+  opens, and each of them runs at the value that layer is configured with: its connect timeout
+  now reports that value (`ParameterValue` `30`, as the report's expected row for it states)
+  instead of no member at all, and the read consistency a forwarded session is served at is a
+  published entry of the catalog — a static string over `off,eventual,session,global` running at
+  `session`, with no sentence of its own — where it was absent before. Both are reported under
+  the source a value the service around the engine supplies carries, exactly as the
+  MySQL-compatible spelling of that same facility already was, so the two engines' views of one
+  facility no longer disagree. The entry is published by that build's families alone, since the
+  community server has no setting of the name. With the entry in place the published list is no
+  longer short by one at that position, so the rows the report shows shifted are back in the
+  recorded order.
+* One member of that new row is stated rather than left implicit: the published list carries no
+  sentence for it, and this front door reports a textless published entry as an EMPTY
+  `Description` element rather than as no member at all — the reading the resolved report on the
+  per-instance door of the same catalogs pinned, where the recording carries empty `Description`
+  elements for `big_tables` and `bind_address`. No sentence of this emulator's own is written for
+  the row either way.
+* The MEMBERSHIP of the rest of the list is still short: this front door publishes 55 of the
+  recorded family's 129 cluster rows, which is what the catalog's own module header states it is
+  — a sample of a list that runs past a hundred rows per family and moves with every engine
+  release. This report reveals a published record for two of those rows and none for the others,
+  and the earlier report on the same step,
+  `issues/things-that-now-work/20261216T232132Z-rds-read-only-reference-catalogs-serve-emulator-authored.md`,
+  records the same conclusion for the same reason: rows filled in from the one recording would be
+  the emulator-authored catalog these reports are about. They are left for a report that reveals
+  their published records.

@@ -756,6 +756,10 @@ const PARAMETERS_OF_ONE_ENGINE: &[(&str, &str)] = &[
         crate::state::AURORA_POSTGRESQL_ENGINE,
     ),
     (
+        "apg_write_forward.consistency_mode",
+        crate::state::AURORA_POSTGRESQL_ENGINE,
+    ),
+    (
         "ansi_force_foreign_key_checks",
         crate::state::AURORA_POSTGRESQL_ENGINE,
     ),
