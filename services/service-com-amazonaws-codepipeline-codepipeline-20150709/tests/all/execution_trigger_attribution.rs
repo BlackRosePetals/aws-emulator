@@ -7,14 +7,16 @@
 //! that started a pipeline execution, such as the webhook ARN of the webhook that
 //! triggered the pipeline execution or the user ARN for a user-initiated
 //! start-pipeline-execution CLI command"
-//! (`smithy_query query="shape" shape="ExecutionTrigger"`), so for an execution a
-//! CALLER's own request started the detail is the identity of THAT request — the principal
-//! `sts:GetCallerIdentity` answers the same request with — and never a value fixed in this
-//! emulator. One rule for every call that starts an execution, so the same reading holds
-//! for a start and for the rollback that starts a run of its own, each reported beside the
-//! `TriggerType` its own call carries. WHICH execution a rollback restored is a different
-//! fact with a modelled member of its own (`PipelineExecution$rollbackMetadata`), asserted
-//! here beside the trigger so the two are not confused for one another.
+//! (`smithy_query query="shape" shape="ExecutionTrigger"`), so the detail IDENTIFIES that
+//! event in the terms of the `TriggerType` it is recorded under, and never a value fixed
+//! in this emulator: for an execution a caller's own `StartPipelineExecution` started the
+//! event is that request, so the detail is the identity of THAT request — the principal
+//! `sts:GetCallerIdentity` answers the same request with — while for a `ManualRollback`
+//! the event is the rollback of a stage to one earlier run of it, so the detail is the
+//! execution the stage was restored to (`RollbackStage$targetPipelineExecutionId`), which
+//! is what a reader of a rollback reconstructs its provenance from. WHICH execution a
+//! rollback restored also has a modelled member of its own
+//! (`PipelineExecution$rollbackMetadata`), asserted here beside the trigger.
 //!
 //! The rows differ along what the rule generalises over: which call started the execution
 //! (`StartPipelineExecution`, `RollbackStage`), which principal signed it (the
@@ -418,14 +420,22 @@ async fn an_execution_is_attributed_to_the_principal_whose_call_started_it() {
                 reported["trigger"]["triggerType"].clone(),
                 reported["trigger"]["triggerDetail"].clone()
             ),
-            (json!("ManualRollback"), json!(expected)),
+            (json!("ManualRollback"), json!(target)),
             "case {case:?}: a rollback-started execution names the rollback and the \
-             principal that made it, got {reported}"
+             execution the stage was restored to, got {reported}"
         );
-        // WHICH execution the stage was restored to is the other half of what a reader of a
-        // rollback needs, and it is reported where the model puts it rather than in the
-        // detail of the event: a client can therefore both attribute the rollback and
-        // correlate it with the execution it restored.
+        // ... and never the principal that asked for it: the detail of a rollback is the
+        // run it went back to, which is a different value from the identity a start's own
+        // detail carries.
+        assert_ne!(
+            reported["trigger"]["triggerDetail"],
+            json!(expected),
+            "case {case:?}: the rollback's detail is its target rather than the calling \
+             principal, got {reported}"
+        );
+        // WHICH execution the stage was restored to is also reported where the model puts
+        // it, so a client can correlate the rollback with the execution it restored
+        // whether it reads the trigger or the metadata.
         assert_eq!(
             reported["rollbackMetadata"],
             json!({"rollbackTargetPipelineExecutionId": target}),

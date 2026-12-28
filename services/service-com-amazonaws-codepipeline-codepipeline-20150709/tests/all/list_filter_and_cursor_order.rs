@@ -11,10 +11,9 @@
 //!   answered with the unfiltered catalog;
 //! * a pagination cursor this service never issued describes no page of any resource, so
 //!   it is refused before the resource the page would be read from is resolved;
-//! * an execution id that arrived in a FILTER is resolved to an execution before the
-//!   not-found sentence is formatted, so the sentence reports the execution that was
-//!   resolved — none — rather than the value the filter asked for, while an operation
-//!   whose own member addresses the execution reports it as sent.
+//! * an execution id that arrived in a FILTER is reported back in the not-found sentence
+//!   as the request carried it, exactly as the id an operation's own member addresses the
+//!   execution with is.
 
 use serde_json::{json, Value};
 
@@ -268,10 +267,9 @@ async fn an_unissued_cursor_is_refused_before_the_resource_the_page_names() {
     }
 }
 
-/// RULE: an execution id a request carries in a FILTER is resolved to an execution before
-/// `PipelineExecutionNotFoundException`'s sentence is formatted, so a filter that
-/// resolves to no execution reports an unresolved execution in the id slot, while an
-/// operation whose own member addresses the execution reports the id as sent.
+/// RULE: an execution id a request carries in a FILTER is reported back in
+/// `PipelineExecutionNotFoundException`'s sentence as the request carried it, exactly as
+/// the id an operation's own member addresses the execution with is.
 ///
 /// The rows differ in the id (one nothing minted, the all-zero id, and a REAL execution of
 /// ANOTHER pipeline), in the filter member it arrived on (`pipelineExecutionId` and
@@ -279,7 +277,7 @@ async fn an_unissued_cursor_is_refused_before_the_resource_the_page_names() {
 /// presented with it; the pipeline's OWN execution is still served, so the rule is the
 /// lookup and not a refusal of every filter.
 #[tokio::test]
-async fn an_execution_id_a_filter_named_is_reported_as_the_execution_it_resolved_to() {
+async fn an_execution_id_a_filter_named_is_reported_as_the_request_carried_it() {
     let emulator = Emulator::new();
     for name in ["filtered", "elsewhere"] {
         emulator
@@ -329,17 +327,18 @@ async fn an_execution_id_a_filter_named_is_reported_as_the_execution_it_resolved
                     (
                         400,
                         "PipelineExecutionNotFoundException".to_string(),
-                        "Pipeline Execution with id 'null' does not exist in pipeline with \
-                         name 'filtered'"
-                            .to_string()
+                        format!(
+                            "Pipeline Execution with id '{id}' does not exist in pipeline \
+                             with name 'filtered'"
+                        )
                     ),
                     "case {id_case:?} on {filter_case} via {operation}: the sentence reports \
-                     the execution the filter resolved to, got {refusal:?}"
+                     the execution id the request carried, got {refusal:?}"
                 );
                 assert!(
-                    !refusal.2.contains(id.as_str()),
+                    refusal.2.contains(id.as_str()),
                     "case {id_case:?} on {filter_case} via {operation}: the filtered id is \
-                     not echoed back, got {:?}",
+                     named back, got {:?}",
                     refusal.2
                 );
             }

@@ -160,10 +160,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // materialised before the request is judged.
         crate::state::advance(&*self.engine, ctx, &input.pipeline_name).await;
         let now = ::std::time::SystemTime::now();
-        // WHOSE call rolled the stage back, resolved BEFORE this service's store is
-        // locked, so the STS and IAM stores the resolution reads are never reached while
-        // this service's own guard is held.
-        let caller = crate::state::caller_identity_arn(&*self.engine, ctx);
 
         let execution_id = {
             let mut state = state.lock();
@@ -338,15 +334,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     // that started a pipeline execution, such as the webhook ARN of the
                     // webhook that triggered the pipeline execution or the user ARN for a
                     // user-initiated `start-pipeline-execution` CLI command": the detail
-                    // of an event that IS a caller's own command is the principal that
-                    // made it, and rolling a stage back is such a command, so it is the
-                    // ARN of the principal this request resolves to
-                    // ([`crate::state::caller_identity_arn`]) rather than a value fixed
-                    // here. WHICH execution the stage was rolled back to is a different
-                    // fact, and the model has its own member for it
-                    // (`PipelineExecution$rollbackMetadata`), which this record fills
-                    // below.
-                    trigger_detail: Some(caller),
+                    // IDENTIFIES the event, in the terms of the trigger type it is
+                    // recorded under — the webhook a delivery arrived on, the rule an event
+                    // came from, the principal behind a start command. The event here is
+                    // the restoration of one stage to one earlier run of it, which no
+                    // principal identifies — a rollback asked for twice by two callers is
+                    // the same event — so the detail names the run it went back to, the
+                    // only thing the event is about, and a reader of a `ManualRollback`
+                    // execution can reconstruct the rollback's provenance from the trigger
+                    // it is reported with. The same fact is reported where the model also
+                    // puts it (`PipelineExecution$rollbackMetadata`), filled below.
+                    trigger_detail: Some(input.target_pipeline_execution_id.clone()),
                 },
                 execution_mode,
                 execution_type: crate::state::EXECUTION_TYPE_ROLLBACK.to_string(),

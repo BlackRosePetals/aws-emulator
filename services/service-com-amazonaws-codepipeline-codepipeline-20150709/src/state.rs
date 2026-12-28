@@ -4103,17 +4103,6 @@ pub fn pipeline_name_in_use_message(name: &str) -> String {
     )
 }
 
-/// The execution id slot's content when the id a refusal reports was never resolved to
-/// an execution at all.
-///
-/// An id a request carries in a FILTER is resolved to an execution before the sentence
-/// is formatted, and the sentence is formatted from THAT execution's id: an id that
-/// resolves to nothing leaves the reference unset, so the slot carries the rendering of
-/// an unset reference rather than the value the filter asked for. The id the request
-/// itself addresses (a `pipelineExecutionId` member of the operation) is not resolved
-/// first and is reported as sent.
-pub const UNRESOLVED_EXECUTION_ID: &str = "null";
-
 /// Which role the execution a refusal could not resolve played in the request.
 ///
 /// One modelled error — 400, `PipelineExecutionNotFoundException`, `errorKind=client`
@@ -4124,9 +4113,8 @@ pub const UNRESOLVED_EXECUTION_ID: &str = "null";
 pub enum PipelineExecutionNotFoundWording {
     /// The operations whose request names exactly ONE execution, the one they report on
     /// or act on (`pipelineExecutionId`): `GetPipelineExecution`, `RetryStageExecution`,
-    /// and the execution listings' filter member (whose id slot is
-    /// [`UNRESOLVED_EXECUTION_ID`], since the filter is resolved before the sentence is
-    /// formatted).
+    /// and the execution listings' filter member, whose id is reported as the request
+    /// carried it too.
     Named,
     /// The operations whose request names the execution to go back TO — a `target…`
     /// member beside the execution the call itself mints (`RollbackStage`'s
