@@ -1615,14 +1615,44 @@ impl Record {
     /// This record's `RecordStatus` at `now`: the non-terminal one until the clock
     /// owes the transition, and afterwards the terminal one its OUTCOME names — the
     /// operation did not happen, or it did ([`Record::failure`]).
+    ///
+    /// An operation ANOTHER service performs is complete when that service's work is: such a
+    /// record is in flight until that service has answered for it
+    /// ([`Record::awaits_its_automation`]), whatever span this service's own clock owed,
+    /// because the instant its completion falls due is the one that work ended at and
+    /// nothing knows that instant before then.
     pub fn status(&self, now: SystemTime) -> &'static str {
-        if now < self.completed_at {
+        if self.in_flight(now) {
             RECORD_STATUS_CREATED
         } else if self.failure.is_some() {
             RECORD_STATUS_FAILED
         } else {
             RECORD_STATUS_SUCCEEDED
         }
+    }
+
+    /// Whether the operation this record describes has not completed at `now`: the instant
+    /// its completion falls due has not arrived, or the service that performs it has not
+    /// answered for it yet ([`Record::awaits_its_automation`]).
+    ///
+    /// The ONE reading of "still in flight" in this service, so the status a record reports,
+    /// the instant it was last updated and the tags recording what it went through cannot
+    /// disagree about whether its operation has been carried out.
+    pub fn in_flight(&self, now: SystemTime) -> bool {
+        now < self.completed_at || self.awaits_its_automation()
+    }
+
+    /// Whether the operation this record describes is still in flight because the service
+    /// that PERFORMS it has not answered for it yet: the execution of a self-service action
+    /// whose automation Systems Manager started and has not reported ended
+    /// ([`ServiceActionExecution::awaits_its_automation`]).
+    ///
+    /// Every other record answers `false`: its operation's completion is owed by this
+    /// service's own clock alone.
+    pub fn awaits_its_automation(&self) -> bool {
+        self.service_action
+            .as_ref()
+            .is_some_and(ServiceActionExecution::awaits_its_automation)
     }
 
     /// "The errors that occurred" on the operation this record describes, at `now`.
@@ -1677,7 +1707,7 @@ impl Record {
     /// while the operation is still in flight, and the instant the operation
     /// completed once the clock owes that transition.
     pub fn updated_time(&self, now: SystemTime) -> SystemTime {
-        if now < self.completed_at {
+        if self.in_flight(now) {
             self.created_time
         } else {
             self.completed_at
@@ -1735,7 +1765,7 @@ impl Record {
         let performed = self
             .launch_graph
             .as_ref()
-            .filter(|_| now >= self.completed_at);
+            .filter(|_| !self.in_flight(now));
         record_tag_list(performed, &self.tags)
     }
 }

@@ -527,6 +527,39 @@ pub(crate) fn text_input(inputs: &Map<String, Value>, member: &str) -> Option<St
         .map(str::to_string)
 }
 
+/// The input document ONE call of an action that carries ANOTHER API's parameters travels
+/// with: everything the step declared besides `action_inputs`, the action's own, stated as the
+/// called API's own model declares each member.
+///
+/// A runbook's step inputs are the TEXT its document carries — a `{{ … }}` reference resolves
+/// to the text of what the execution holds for it — while the API the step names declares
+/// every member of its request as a TYPE. So a step that writes the text of a truth for a
+/// member that API declares a boolean, the text of a number for one it declares a number, or
+/// ONE value for one it declares a list is calling that API with those values, and this is
+/// where each is stated as the type that API declares
+/// (`::service_com_amazonaws_lambda_awsgirapiservice::state::execution::typed_inputs`, the one
+/// reading of a called service's own model this workspace holds — the same place the rest of
+/// the client half of such a call is done). A value that reading cannot place travels exactly
+/// as the runbook wrote it, for the called API to judge.
+pub(crate) fn called_api_document(
+    inputs: &Map<String, Value>,
+    action_inputs: &[&str],
+    service: &str,
+    api: &str,
+) -> String {
+    let mut parameters = Map::new();
+    for (member, value) in inputs {
+        if !action_inputs.contains(&member.as_str()) {
+            parameters.insert(member.clone(), value.clone());
+        }
+    }
+    let body = Value::Object(parameters).to_string();
+    ::service_com_amazonaws_lambda_awsgirapiservice::state::execution::typed_inputs::as_the_api_declares(
+        service, api, &body,
+    )
+    .unwrap_or(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
