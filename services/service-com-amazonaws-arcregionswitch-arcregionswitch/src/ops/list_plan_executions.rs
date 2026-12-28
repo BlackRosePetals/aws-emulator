@@ -87,13 +87,18 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // here — hence the `ListPlanExecutionsError` alias below. An operation that models no errors
 // generates an UNINHABITED enum here, which is correct and expected: there is nothing
 // to construct until the model says otherwise.
+// `InternalServerException` and `IllegalArgumentException` — shapes the SERVICE models,
+// which this operation does not list — are widened in through `extra_errors`, so an
+// unreachable shared store has a modelled server failure to answer with, and a `nextToken`
+// this service never issued is refused with the shape it models for an invalid argument.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlanExecutions",
-    extra_errors = ["InternalServerException"]
+    extra_errors = ["IllegalArgumentException", "InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum ListPlanExecutionsErrorModeled {
     AccessDeniedException(AccessDeniedException),
+    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
     ResourceNotFoundException(ResourceNotFoundException),
 }
@@ -164,9 +169,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The token is a position in the selected list; the only ones this service hands
         // out are positions strictly inside it, so anything else is a value it cannot
-        // recover a page from — refused in this service's one wording for that.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref())
-            .map_err(crate::scaffolded::Scaffolded::validation)?;
+        // recover a page from — an invalid argument, refused with the shape this service
+        // models for one, in this service's one wording for that.
+        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+            |message| {
+                ListPlanExecutionsErrorModeled::IllegalArgumentException(
+                    IllegalArgumentException { message },
+                )
+            },
+        )?;
         // `maxResults` is `@range(1..100)` with `@default: 100`, so a deserialized input
         // always carries a page size inside that range.
         let page_size = crate::state::page_size(Some(input.max_results));
@@ -211,11 +222,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // issued either, so it is refused in the same wording rather than answered with
         // an empty page.
         if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(crate::scaffolded::Scaffolded::validation(
-                crate::state::undecodable_next_token_message(
-                    input.next_token.as_deref().unwrap_or_default(),
-                ),
-            ));
+            return Err(ListPlanExecutionsErrorModeled::IllegalArgumentException(
+                IllegalArgumentException {
+                    message: crate::state::undecodable_next_token_message(
+                        input.next_token.as_deref().unwrap_or_default(),
+                    ),
+                },
+            )
+            .into());
         }
         let end = offset.saturating_add(page_size).min(total);
         let items: Vec<AbbreviatedExecution> = selected

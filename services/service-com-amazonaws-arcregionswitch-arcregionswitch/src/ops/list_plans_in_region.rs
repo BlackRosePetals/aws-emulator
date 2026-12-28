@@ -76,16 +76,18 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // here — hence the `ListPlansInRegionError` alias below. An operation that models no errors
 // generates an UNINHABITED enum here, which is correct and expected: there is nothing
 // to construct until the model says otherwise.
-// `InternalServerException` — a shape the SERVICE models, which this operation does not
-// list — is widened in through `extra_errors`, so an unreachable shared store has a
-// modelled server failure to answer with.
+// `InternalServerException` and `IllegalArgumentException` — shapes the SERVICE models,
+// which this operation does not list — are widened in through `extra_errors`, so an
+// unreachable shared store has a modelled server failure to answer with, and a `nextToken`
+// this service never issued is refused with the shape it models for an invalid argument.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlansInRegion",
-    extra_errors = ["InternalServerException"]
+    extra_errors = ["IllegalArgumentException", "InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum ListPlansInRegionErrorModeled {
     AccessDeniedException(AccessDeniedException),
+    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
 }
 
@@ -170,9 +172,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The token is a position in the listing; the only ones this service hands out are
         // positions strictly inside it, so anything else is a value it cannot recover a
-        // page from — refused in this service's one wording for that.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref())
-            .map_err(crate::scaffolded::Scaffolded::validation)?;
+        // page from — an invalid argument, refused with the shape this service models for
+        // one, in this service's one wording for that.
+        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+            |message| {
+                ListPlansInRegionErrorModeled::IllegalArgumentException(IllegalArgumentException {
+                    message,
+                })
+            },
+        )?;
 
         // `@readonly`: the only write is `settle`, which materialises the state changes the
         // clock already made due — owed at the same instant whether or not anybody called.
@@ -186,11 +194,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .lock()
             .page_of_plans(offset, page_size, |record| record.is_available_in_region(&region))
         else {
-            return Err(crate::scaffolded::Scaffolded::validation(
-                crate::state::undecodable_next_token_message(
-                    input.next_token.as_deref().unwrap_or_default(),
-                ),
-            ));
+            return Err(ListPlansInRegionErrorModeled::IllegalArgumentException(
+                IllegalArgumentException {
+                    message: crate::state::undecodable_next_token_message(
+                        input.next_token.as_deref().unwrap_or_default(),
+                    ),
+                },
+            )
+            .into());
         };
 
         Ok(ListPlansInRegionOutput {

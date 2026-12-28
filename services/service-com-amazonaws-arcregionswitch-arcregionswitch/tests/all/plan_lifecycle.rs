@@ -1610,8 +1610,8 @@ async fn get_plan_execution_refuses_a_next_token_it_never_issued() {
         );
         assert_eq!(
             error_code(&body),
-            "ValidationException",
-            "case {case:?}: expected ValidationException, got {body}"
+            "IllegalArgumentException",
+            "case {case:?}: expected IllegalArgumentException, got {body}"
         );
     }
 

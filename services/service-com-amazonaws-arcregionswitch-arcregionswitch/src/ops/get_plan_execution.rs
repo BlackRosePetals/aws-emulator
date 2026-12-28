@@ -113,16 +113,19 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // here — hence the `GetPlanExecutionError` alias below. An operation that models no errors
 // generates an UNINHABITED enum here, which is correct and expected: there is nothing
 // to construct until the model says otherwise.
-// The operation's MODELED errors. `InternalServerException` — a shape the SERVICE models,
-// which this operation does not list — is widened in through `extra_errors`, so an
-// unreachable shared store has a modelled server failure to answer with.
+// The operation's MODELED errors. `InternalServerException` and `IllegalArgumentException`
+// — shapes the SERVICE models, which this operation does not list — are widened in through
+// `extra_errors`, so an unreachable shared store has a modelled server failure to answer
+// with, and a `nextToken` this service never issued is refused with the shape it models
+// for an invalid argument.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#GetPlanExecution",
-    extra_errors = ["InternalServerException"]
+    extra_errors = ["IllegalArgumentException", "InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum GetPlanExecutionErrorModeled {
     AccessDeniedException(AccessDeniedException),
+    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
     ResourceNotFoundException(ResourceNotFoundException),
 }
@@ -193,9 +196,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `stepStates` pages by position in the execution's step list; the token is that
         // position. A value that is not one is a token this service cannot recover a page
-        // from.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref())
-            .map_err(crate::scaffolded::Scaffolded::validation)?;
+        // from — an invalid argument, refused with the shape this service models for one.
+        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+            |message| {
+                GetPlanExecutionErrorModeled::IllegalArgumentException(IllegalArgumentException {
+                    message,
+                })
+            },
+        )?;
         let page_size = crate::state::page_size(Some(input.max_results));
 
         let now = ::std::time::SystemTime::now();
@@ -219,11 +227,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let total = execution.step_states.len();
         if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(crate::scaffolded::Scaffolded::validation(
-                crate::state::undecodable_next_token_message(
-                    input.next_token.as_deref().unwrap_or_default(),
-                ),
-            ));
+            return Err(GetPlanExecutionErrorModeled::IllegalArgumentException(
+                IllegalArgumentException {
+                    message: crate::state::undecodable_next_token_message(
+                        input.next_token.as_deref().unwrap_or_default(),
+                    ),
+                },
+            )
+            .into());
         }
         let end = offset.saturating_add(page_size).min(total);
         let step_states = execution

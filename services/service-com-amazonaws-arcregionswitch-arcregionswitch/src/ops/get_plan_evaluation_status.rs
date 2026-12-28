@@ -115,14 +115,17 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // here — hence the `GetPlanEvaluationStatusError` alias below. One shape this
 // operation does not declare but the SERVICE models (and other operations declare) is
 // widened in through `extra_errors`: `InternalServerException`, for an unreachable
-// shared store — a failure of the service, not of the request.
+// shared store — a failure of the service, not of the request — and
+// `IllegalArgumentException`, the shape this service models for a request carrying an
+// invalid argument, for a `nextToken` this service never issued.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#GetPlanEvaluationStatus",
-    extra_errors = ["InternalServerException"]
+    extra_errors = ["IllegalArgumentException", "InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum GetPlanEvaluationStatusErrorModeled {
     AccessDeniedException(AccessDeniedException),
+    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
     ResourceNotFoundException(ResourceNotFoundException),
 }
@@ -204,10 +207,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         // The token is a position in the plan's warning list; the only ones this service
-        // hands out are positions strictly inside it. This operation models no
-        // client-input error, so a token it never issued is the 400 the wrapper carries.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref())
-            .map_err(crate::scaffolded::Scaffolded::validation)?;
+        // hands out are positions strictly inside it, so a token it never issued is an
+        // invalid argument, refused with the shape this service models for one.
+        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+            |message| {
+                GetPlanEvaluationStatusErrorModeled::IllegalArgumentException(
+                    IllegalArgumentException { message },
+                )
+            },
+        )?;
         // `maxResults` is constrained `@range(1..100)`; an absent one asks for as many as
         // that range allows.
         let page_size = crate::state::page_size(input.max_results);
@@ -246,11 +254,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let evaluation_state = crate::state::evaluation_state(&warnings);
         let total = warnings.len();
         if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(crate::scaffolded::Scaffolded::validation(
-                crate::state::undecodable_next_token_message(
-                    input.next_token.as_deref().unwrap_or_default(),
-                ),
-            ));
+            return Err(
+                GetPlanEvaluationStatusErrorModeled::IllegalArgumentException(
+                    IllegalArgumentException {
+                        message: crate::state::undecodable_next_token_message(
+                            input.next_token.as_deref().unwrap_or_default(),
+                        ),
+                    },
+                )
+                .into(),
+            );
         }
         let end = offset.saturating_add(page_size).min(total);
         let page: Vec<ResourceWarning> =

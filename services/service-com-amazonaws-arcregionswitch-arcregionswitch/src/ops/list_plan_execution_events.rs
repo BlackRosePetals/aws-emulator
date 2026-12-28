@@ -74,16 +74,19 @@ use super::types::*;
 // `ListPlanExecutionEventsError` enum is never produced.
 smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregionswitch.json");
 
-// The operation's MODELED errors. `InternalServerException` — a shape the SERVICE models,
-// which this operation does not list — is widened in through `extra_errors`, so an
-// unreachable shared store has a modelled server failure to answer with.
+// The operation's MODELED errors. `InternalServerException` and `IllegalArgumentException`
+// — shapes the SERVICE models, which this operation does not list — are widened in through
+// `extra_errors`, so an unreachable shared store has a modelled server failure to answer
+// with, and a `nextToken` this service never issued is refused with the shape it models
+// for an invalid argument.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlanExecutionEvents",
-    extra_errors = ["InternalServerException"]
+    extra_errors = ["IllegalArgumentException", "InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum ListPlanExecutionEventsErrorModeled {
     AccessDeniedException(AccessDeniedException),
+    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
     ResourceNotFoundException(ResourceNotFoundException),
 }
@@ -153,9 +156,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         // The token is a position in the filtered timeline; the only ones this service
-        // hands out are positions strictly inside it.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref())
-            .map_err(crate::scaffolded::Scaffolded::validation)?;
+        // hands out are positions strictly inside it, so anything else is an invalid
+        // argument, refused with the shape this service models for one.
+        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+            |message| {
+                ListPlanExecutionEventsErrorModeled::IllegalArgumentException(
+                    IllegalArgumentException { message },
+                )
+            },
+        )?;
         let page_size = crate::state::page_size(Some(input.max_results));
 
         let now = ::std::time::SystemTime::now();
@@ -191,11 +200,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let total = timeline.len();
         if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(crate::scaffolded::Scaffolded::validation(
-                crate::state::undecodable_next_token_message(
-                    input.next_token.as_deref().unwrap_or_default(),
-                ),
-            ));
+            return Err(
+                ListPlanExecutionEventsErrorModeled::IllegalArgumentException(
+                    IllegalArgumentException {
+                        message: crate::state::undecodable_next_token_message(
+                            input.next_token.as_deref().unwrap_or_default(),
+                        ),
+                    },
+                )
+                .into(),
+            );
         }
         let end = offset.saturating_add(page_size).min(total);
         let items: Vec<ExecutionEvent> = timeline
