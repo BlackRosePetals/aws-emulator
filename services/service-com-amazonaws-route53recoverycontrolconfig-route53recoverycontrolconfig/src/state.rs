@@ -51,6 +51,15 @@ pub mod request_fingerprint;
 
 pub use request_fingerprint::RequestFingerprint;
 
+/// How a page of a list operation carries its position from one call to the next: the
+/// opaque, authenticated `NextToken` every list operation of this service mints and
+/// resolves, and the cut of one page out of an ordered projection.
+pub mod page_cursor;
+
+pub use page_cursor::{
+    creation_position, page_scope, page_token, paginate, paginate_records, Page,
+};
+
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -889,6 +898,11 @@ pub struct ComAmazonawsRoute53recoverycontrolconfigRoute53recoverycontrolconfigS
     id_seed: u64,
     /// Advanced once per created resource, giving each record its creation order.
     seq_counter: u64,
+    /// The secret this store's page tokens are authenticated under, drawn from the
+    /// system's randomness when the store is created and never reported
+    /// ([`page_cursor`]), so a continuation token names a position only in the store
+    /// that issued it.
+    page_token_key: ::service_common::page_tokens::PageTokenKey,
 }
 
 /// A convenient alias for this service's store, which the handlers name a lot.
@@ -1184,6 +1198,16 @@ impl ComAmazonawsRoute53recoverycontrolconfigRoute53recoverycontrolconfigState {
         self.idempotency.len()
     }
 
+    /// The secret this store's page tokens are authenticated under, for a list operation
+    /// about to mint one or to read one back ([`page_cursor`]).
+    ///
+    /// Handed back as a COPY, so a read takes the key off the store and goes on to borrow
+    /// the records it is about to report in the same call. The key itself is never
+    /// reported: it leaves this store only as the authenticator over a cursor.
+    pub fn page_token_key(&self) -> ::service_common::page_tokens::PageTokenKey {
+        self.page_token_key
+    }
+
     /// Whether this store holds a resource of ANY kind under `arn`.
     ///
     /// The one ARN -> record resolution across every kind is [`Self::tags_of`], which the
@@ -1282,45 +1306,6 @@ pub fn service_state<Eng: Send + Sync + 'static>(
     (engine as &dyn ::std::any::Any)
         .downcast_ref::<::engine::InMemoryEngine>()
         .map(::engine::InMemoryEngine::state::<ComAmazonawsRoute53recoverycontrolconfigRoute53recoverycontrolconfigState>)
-}
-
-/// One page of a list operation: the items to return and the `NextToken` that resumes
-/// after them (`None` when this page is the last one).
-#[derive(Debug)]
-pub struct Page<'a, T> {
-    pub items: Vec<&'a T>,
-    pub next_token: Option<String>,
-}
-
-/// Cut the page `next_token` and `max_results` select out of `ordered`.
-///
-/// The cursor is the KEY of the first item of the next page, not an index, so it needs
-/// no server-side bookkeeping — a list call stays a pure read — and an item created or
-/// deleted between two pages never shifts an already-returned item into view twice.
-/// `None` when `next_token` names no item in `ordered`, which the caller answers with
-/// the list operation's modelled client error.
-pub fn paginate<'a, T, K>(
-    ordered: &[&'a T],
-    key: K,
-    next_token: Option<&str>,
-    max_results: Option<i32>,
-) -> Option<Page<'a, T>>
-where
-    K: Fn(&T) -> &str,
-{
-    let start = match next_token {
-        None => 0,
-        Some(token) => ordered.iter().position(|item| key(item) == token)?,
-    };
-    let page_size = match max_results {
-        Some(n) if n > 0 => n as usize,
-        _ => DEFAULT_PAGE_SIZE,
-    };
-    let end = start.saturating_add(page_size).min(ordered.len());
-    Some(Page {
-        items: ordered[start..end].to_vec(),
-        next_token: ordered.get(end).map(|item| key(item).to_string()),
-    })
 }
 
 /// The noun a cluster is named by in a not-found diagnosis ([`not_found_message`]).

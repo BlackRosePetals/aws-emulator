@@ -3047,3 +3047,281 @@ async fn every_list_operation_publishes_its_parents_records_in_creation_order() 
         }
     }
 }
+
+/// One listing whose paged walk is resumed after the item its `NextToken` named is gone.
+struct ResumedWalk {
+    /// The operation this row drives.
+    label: &'static str,
+    /// Its request path, the parent or filter that scopes it included.
+    path: String,
+    /// The output member one page's items arrive under.
+    member: &'static str,
+    /// How an entry of that page names the item it reports: the ARN of a record, the id of
+    /// a health check.
+    id_of: fn(&Value) -> String,
+    /// How the item the cursor names is removed between two pages.
+    removal: Removal,
+}
+
+/// How the item a cursor names leaves a listing between two of its pages.
+#[derive(Debug, Clone, Copy)]
+enum Removal {
+    /// This service's own delete of that kind of resource, whose route is
+    /// `/<segment>/{Arn}`.
+    Own(&'static str),
+    /// Route 53's `DeleteHealthCheck`: a health check is that service's resource, which
+    /// this service only reports.
+    HealthCheckInRoute53,
+}
+
+/// The id a listed health check is reported as — the item itself, not a member of one.
+fn listed_health_check_id(entry: &Value) -> String {
+    entry.as_str().unwrap_or_default().to_string()
+}
+
+/// Remove the item `id` names, through the API that owns it.
+async fn remove_listed_item(router: &MultiServiceRouter, removal: Removal, id: &str) {
+    match removal {
+        Removal::Own(segment) => {
+            let (status, body) =
+                call(router, "DELETE", &format!("/{segment}/{}", enc(id)), None).await;
+            assert_eq!(
+                status, 200,
+                "case delete /{segment} {id}: expected 200, got {status} {body:?}"
+            );
+        }
+        Removal::HealthCheckInRoute53 => {
+            let (status, body) =
+                route53_call(router, "DELETE", &format!("/healthcheck/{id}"), "").await;
+            assert_eq!(
+                status, 200,
+                "case DeleteHealthCheck {id}: expected 200, got {status} {body}"
+            );
+        }
+    }
+}
+
+/// One page of `case`: `(status, NextToken, the items it reports)`.
+async fn resumed_page(
+    router: &MultiServiceRouter,
+    case: &ResumedWalk,
+    max_results: Option<i32>,
+    token: Option<&str>,
+) -> (u16, Option<String>, Vec<String>) {
+    let mut query: Vec<String> = Vec::new();
+    if let Some(max) = max_results {
+        query.push(format!("MaxResults={max}"));
+    }
+    if let Some(token) = token {
+        query.push(format!("NextToken={token}"));
+    }
+    let mut path = case.path.clone();
+    if !query.is_empty() {
+        path.push(if path.contains('?') { '&' } else { '?' });
+        path.push_str(&query.join("&"));
+    }
+    let (status, body) = call(router, "GET", &path, None).await;
+    let items = body[case.member]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(case.id_of)
+        .collect();
+    (
+        status,
+        body["NextToken"].as_str().map(str::to_string),
+        items,
+    )
+}
+
+/// A fixture of at least three items for every listing of this service, created over the
+/// API: three clusters of the account, a cluster's control panels, a panel's routing
+/// controls, a panel's safety rules, and the Route 53 health checks that follow one routing
+/// control.
+///
+/// The clusters are created FIRST and hold nothing but the default panel their create makes,
+/// so the one a cursor of the account-wide listing names can be deleted on its own.
+async fn resumed_walk_rows(router: &MultiServiceRouter) -> Vec<ResumedWalk> {
+    for n in 0..3 {
+        create_cluster(router, json!({ "ClusterName": format!("resumed-cluster-{n}") })).await;
+    }
+
+    // A cluster whose listing of panels holds its default panel and three more.
+    let cluster = create_cluster(router, json!({ "ClusterName": "resumed-panels" })).await;
+    let panels_cluster_arn = cluster["ClusterArn"].as_str().unwrap_or_default().to_string();
+    for n in 0..3 {
+        create_control_panel(
+            router,
+            json!({
+                "ClusterArn": panels_cluster_arn,
+                "ControlPanelName": format!("resumed-panel-{n}")
+            }),
+        )
+        .await;
+    }
+
+    let (controls_panel_arn, _) = panel_with_controls(router, "resumed-controls", 3).await;
+
+    // Three assertion rules over one control of their own panel.
+    let (rules_panel_arn, asserted) = panel_with_controls(router, "resumed-rules", 1).await;
+    for n in 0..3 {
+        let (status, body) = call(
+            router,
+            "POST",
+            "/safetyrule",
+            Some(json!({
+                "AssertionRule": {
+                    "AssertedControls": [asserted[0]],
+                    "ControlPanelArn": rules_panel_arn,
+                    "Name": format!("resumed-rule-{n}"),
+                    "RuleConfig": { "Inverted": false, "Threshold": 1, "Type": "ATLEAST" },
+                    "WaitPeriodMs": 5000
+                }
+            })),
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "case create resumed-rule-{n}: expected 200, got {status} {body:?}"
+        );
+    }
+
+    // Three Route 53 health checks following one routing control of a third panel.
+    let (_, followed) = panel_with_controls(router, "resumed-checks", 1).await;
+    for n in 0..3 {
+        follow_routing_control(router, &format!("resumed-check-{n}"), &followed[0]).await;
+    }
+
+    vec![
+        ResumedWalk {
+            label: "ListClusters",
+            path: "/cluster".to_string(),
+            member: "Clusters",
+            id_of: listed_cluster_arn,
+            removal: Removal::Own("cluster"),
+        },
+        ResumedWalk {
+            label: "ListControlPanels scoped to one cluster",
+            path: format!("/controlpanels?ClusterArn={}", enc(&panels_cluster_arn)),
+            member: "ControlPanels",
+            id_of: listed_control_panel_arn,
+            removal: Removal::Own("controlpanel"),
+        },
+        ResumedWalk {
+            label: "ListRoutingControls",
+            path: format!("/controlpanel/{}/routingcontrols", enc(&controls_panel_arn)),
+            member: "RoutingControls",
+            id_of: listed_routing_control_arn,
+            removal: Removal::Own("routingcontrol"),
+        },
+        ResumedWalk {
+            label: "ListSafetyRules",
+            path: format!("/controlpanel/{}/safetyrules", enc(&rules_panel_arn)),
+            member: "SafetyRules",
+            id_of: listed_safety_rule_arn,
+            removal: Removal::Own("safetyrule"),
+        },
+        ResumedWalk {
+            label: "ListAssociatedRoute53HealthChecks",
+            path: format!(
+                "/routingcontrol/{}/associatedRoute53HealthChecks",
+                enc(&followed[0])
+            ),
+            member: "HealthCheckIds",
+            id_of: listed_health_check_id,
+            removal: Removal::HealthCheckInRoute53,
+        },
+    ]
+}
+
+/// RULE: a `NextToken` a list operation issued names a POSITION in that listing's own order
+/// and not the item that happened to sit there, so when that item is removed between two
+/// calls the continuation reports the items that REMAIN at or after the position — the rest
+/// of the walk stays reachable instead of the token becoming a refusal.
+///
+/// The rows are the listings the rule holds for, each over a different kind of item and a
+/// different way of removing it: the account's clusters, a cluster's control panels, a
+/// panel's routing controls, its safety rules, and the Route 53 health checks that follow a
+/// routing control — the last removed in Route 53, which never tells this service.
+#[tokio::test]
+async fn a_paged_walk_resumes_after_the_item_its_cursor_named_was_removed() {
+    let router = router_with_route53();
+
+    for case in resumed_walk_rows(&router).await {
+        // The order this listing publishes, read whole: the paged walk below must reproduce
+        // it, minus the item removed half way.
+        let (status, next, items) = resumed_page(&router, &case, None, None).await;
+        assert_eq!(
+            (status, next.is_none()),
+            (200, true),
+            "case {}: expected the whole listing in one page, got {status} {next:?}",
+            case.label
+        );
+        assert!(
+            items.len() >= 3,
+            "case {}: a resumable walk needs at least three items, got {items:?}",
+            case.label
+        );
+
+        // One item per page: the first page stops at the first item, and its token resumes
+        // at the second.
+        let (status, token, first) = resumed_page(&router, &case, Some(1), None).await;
+        assert_eq!(
+            (status, first.as_slice()),
+            (200, &items[..1]),
+            "case {}: expected the first item alone, got {status} {first:?}",
+            case.label
+        );
+        let token = token.unwrap_or_else(|| {
+            panic!(
+                "case {}: expected a NextToken beside a truncated page",
+                case.label
+            )
+        });
+
+        // The item that token resumes at is removed before the continuation is asked for.
+        remove_listed_item(&router, case.removal, &items[1]).await;
+
+        let (status, _, resumed) = resumed_page(&router, &case, Some(1), Some(&token)).await;
+        assert_eq!(
+            (status, resumed.as_slice()),
+            (200, &items[2..3]),
+            "case {}: resuming at a position whose item is gone must report the next item \
+             that remains ({}), got {status} {resumed:?}",
+            case.label,
+            items[2]
+        );
+
+        // And the whole walk from that same token reports every remaining item once.
+        let mut walked: Vec<String> = Vec::new();
+        let mut cursor = Some(token);
+        while let Some(token) = cursor {
+            let (status, next, page) = resumed_page(&router, &case, Some(1), Some(&token)).await;
+            assert_eq!(
+                status, 200,
+                "case {}: expected 200 resuming at {token}, got {status}",
+                case.label
+            );
+            walked.extend(page);
+            assert!(
+                walked.len() <= items.len(),
+                "case {}: the walk must terminate, got {walked:?}",
+                case.label
+            );
+            cursor = next;
+        }
+        assert_eq!(
+            walked.as_slice(),
+            &items[2..],
+            "case {}: expected every item after the cursor, got {walked:?}",
+            case.label
+        );
+        assert!(
+            !walked.contains(&items[1]),
+            "case {}: {} was removed and must not be reported",
+            case.label,
+            items[1]
+        );
+    }
+}
