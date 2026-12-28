@@ -31,16 +31,21 @@ use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 
 use crate::ops::types::{
-    AccessPoint, Address, BusinessChain, Category, ContactDetails, Contacts, Country, FilterCircle,
-    FoodType, Highlight, OpeningHours, Region, StreetComponents, SubRegion, TimeZone,
-    ValidationException, ValidationExceptionField,
+    AccessPoint, Address, BusinessChain, Category, ContactDetails, Contacts, Country, CrossReference,
+    FilterCircle, FoodType, Highlight, OpeningHours, PhonemeDetails, Region, StreetComponents,
+    SubRegion, TimeZone, ValidationException, ValidationExceptionField,
 };
+mod cross_references;
+pub use cross_references::*;
 mod naming;
 pub use naming::*;
 mod page;
 pub use page::*;
 mod postal;
 pub use postal::*;
+/// How a name is PRONOUNCED: the module is public because it carries no name of
+/// its own, only the projection it adds to [`PlaceRecord`].
+pub mod pronunciation;
 mod query_id;
 pub use query_id::*;
 mod seed;
@@ -239,6 +244,12 @@ pub const FEATURE_ACCESS: &str = "Access";
 pub const FEATURE_CONTACT: &str = "Contact";
 /// See [`FEATURE_ACCESS`].
 pub const FEATURE_TIME_ZONE: &str = "TimeZone";
+/// See [`FEATURE_ACCESS`]. The feature that asks for how the result's own name and
+/// the components of its address are PRONOUNCED ([`pronunciation`]).
+pub const FEATURE_PHONEMES: &str = "Phonemes";
+/// See [`FEATURE_ACCESS`]. The feature that asks for the third-party suppliers'
+/// identifiers for the result ([`CrossReferenceRecord`]).
+pub const FEATURE_CROSS_REFERENCES: &str = "CrossReferences";
 /// See [`FEATURE_ACCESS`]. The feature that asks for the places RELATED to a
 /// result by their secondary designators ([`RelatedPlaces`]).
 pub const FEATURE_SECONDARY_ADDRESSES: &str = "SecondaryAddresses";
@@ -296,6 +307,26 @@ impl<'a> RequestedFeatures<'a> {
     /// [`FEATURE_TIME_ZONE`].
     pub fn time_zone(&self, place: &PlaceRecord) -> Option<TimeZone> {
         self.gate(FEATURE_TIME_ZONE, || place.time_zone_modeled())
+    }
+
+    /// `Phonemes` of `place` AS THIS REQUEST RENDERS IT — the names the result
+    /// itself reports, under its political view and language — reported only when
+    /// the request asked for [`FEATURE_PHONEMES`].
+    pub fn phonemes(
+        &self,
+        place: &PlaceRecord,
+        political_view: Option<&str>,
+        language: ResultLanguage<'_>,
+    ) -> Option<PhonemeDetails> {
+        self.gate(FEATURE_PHONEMES, || {
+            place.phonemes_modeled_in(political_view, language)
+        })
+    }
+
+    /// `CrossReferences` of `place`, reported only when the request asked for
+    /// [`FEATURE_CROSS_REFERENCES`].
+    pub fn cross_references(&self, place: &PlaceRecord) -> Option<Vec<CrossReference>> {
+        self.gate(FEATURE_CROSS_REFERENCES, || place.cross_references_modeled())
     }
 
     /// The gating itself: a member the request did not ask the feature for is
@@ -2025,6 +2056,10 @@ pub struct PlaceRecord {
     pub opening_hours: Vec<String>,
     pub access_points: Vec<[f64; 2]>,
     pub time_zone: Option<TimeZoneRecord>,
+    /// The third-party suppliers' identifiers for this place, carried on the
+    /// record's own row the way its contacts are ([`CrossReferenceRecord`]). A
+    /// place the place data names no supplier reference for carries none.
+    pub cross_references: Vec<CrossReferenceRecord>,
     /// The normalized tokens free-form text queries match against, derived from the
     /// record's own text by [`index_terms`].
     pub search_terms: Vec<String>,
@@ -2074,6 +2109,7 @@ impl PlaceRecord {
             opening_hours: Vec::new(),
             access_points: Vec::new(),
             time_zone: None,
+            cross_references: Vec::new(),
             search_terms: Vec::new(),
             completion_terms: Vec::new(),
             places_covered: 0,
@@ -2215,11 +2251,23 @@ impl PlaceRecord {
     /// that request resolves to selects ([`PlaceRecord::name_language`]), or the
     /// record's own where it holds none in that language.
     pub fn name_in<'a>(&'a self, language: ResultLanguage<'a>) -> Option<&'a str> {
-        let name = self.name()?;
-        Some(
-            lookup_language(&self.titles_by_language, self.name_language(language))
-                .map_or(name, |(_, localized)| localized.as_str()),
-        )
+        self.name()?;
+        Some(self.title_rendered_in(language))
+    }
+
+    /// This place's OWN name as one request renders it, whatever the place's type:
+    /// the localized name the tag that request resolves to selects
+    /// ([`PlaceRecord::name_language`]), or the record's own where it holds none in
+    /// that language.
+    ///
+    /// Unlike [`PlaceRecord::name_in`] this is the name of a place of ANY type —
+    /// what the record calls the place, rather than the name that LEADS a postal
+    /// label — so it is also the name an address or an administrative area is
+    /// pronounced by ([`pronunciation`]) even though its reported `Title` is the
+    /// assembled label naming it.
+    pub fn title_rendered_in<'a>(&'a self, language: ResultLanguage<'a>) -> &'a str {
+        lookup_language(&self.titles_by_language, self.name_language(language))
+            .map_or(self.title.as_str(), |(_, localized)| localized.as_str())
     }
 
     /// The BCP 47 language tag this place's own name is rendered under for one

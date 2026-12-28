@@ -13,19 +13,22 @@
 //! applies where this request names no such member of its own, so the retained
 //! search area places the query only when the request names no area itself.
 //!
-//! Two things this request asks for that this catalog holds no data to answer
-//! with:
+//! One thing this request asks for that this catalog holds no data to answer with:
+//! `TravelMode` "is used to improve the relevance of search results". The catalog
+//! holds no road network, so no mode of mobility reaches a record the others do
+//! not, and every mode answers the same places in the same order. A value outside
+//! the enumeration is still refused rather than ignored, the way every other
+//! enumerated member of this request is.
 //!
-//! * `TravelMode` "is used to improve the relevance of search results". The catalog
-//!   holds no road network, so no mode of mobility reaches a record the others do
-//!   not, and every mode answers the same places in the same order. A value outside
-//!   the enumeration is still refused rather than ignored, the way every other
-//!   enumerated member of this request is.
-//! * `AdditionalFeatures` values `Phonemes` and `CrossReferences` ask for data no
-//!   record holds (no transcription, no other data source's id), so those members
-//!   stay absent whether or not they are asked for; `Contact`, `Access` and
-//!   `TimeZone` report what the records hold
-//!   ([`crate::state::RequestedFeatures`]).
+//! `AdditionalFeatures` (TimeZone | Phonemes | Access | Contact | CrossReferences)
+//! asks for the members this result gates behind it, each reported only when the
+//! request named its value and the record holds something for it
+//! ([`crate::state::RequestedFeatures`]): `Contact`, `Access` and `TimeZone` report
+//! the contact methods, the access points and the time zone the record holds,
+//! `Phonemes` how the result's own name and the components of the address it
+//! reports are pronounced ([`crate::state::pronunciation`]), and `CrossReferences`
+//! the third-party suppliers' identifiers for the place
+//! ([`crate::state::CrossReferenceRecord`]).
 //!
 //! ## Shape of an operation
 //!
@@ -632,6 +635,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     contacts: features.contacts(place),
                     access_points: features.access_points(place),
                     time_zone: features.time_zone(place),
+                    phonemes: features.phonemes(place, view, language),
+                    cross_references: features.cross_references(place),
                     political_view: political_view.clone(),
                     ..SearchTextResultItem::default()
                 }
