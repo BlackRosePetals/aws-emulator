@@ -1731,6 +1731,18 @@ impl Provisioner {
             Self::DetectiveGraph => {
                 delete_detective_graph(ctx, region, physical_resource_id).await
             }
+            // Each Global Accelerator resource is addressed by the ARN that service minted for
+            // it, which is this resource's physical id; an accelerator is disabled before it is
+            // removed, which is what makes it deletable at all.
+            Self::GlobalAccelerator(resource_kind) => {
+                Box::pin(delete_global_accelerator_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // A profiling group is addressed by the name it was created under, which is this
             // resource's physical id.
             Self::CodeGuruProfilerProfilingGroup => {

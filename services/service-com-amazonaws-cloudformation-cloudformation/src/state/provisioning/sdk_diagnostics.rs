@@ -784,6 +784,24 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
     // HandlerErrorCode: InvalidRequest)`). Both resource types this emulator provisions over
     // this signing name are that service's ([`provisioner::gamelift_resources`]).
     ("gamelift", "GameLift", SdkDiagnostic::Attempts),
+    // AWS Global Accelerator's SDK names it `AWSGlobalAccelerator` — the name that service's
+    // own SDK client carries, which is neither its signing name (`globalaccelerator`) nor its
+    // `sdkId` (`Global Accelerator`, `smithy_query(query="service_info")` on that service's
+    // model). The shape is the PROXIED one, naming the error code and closing with the proxy
+    // the call was made through, as the recorded `ResourceStatusReason` of an
+    // `AWS::GlobalAccelerator::Listener` whose declared port range names its ports the wrong way
+    // round carries it (in the behavioral corpus `simparity-behavioral-aws-v1`, check
+    // `cloudformation__globalaccelerator.cfn-globalaccelerator-listener-invalid-port-range-\
+    // rejected-and-rolled-back`, whose reason reads `Resource handler returned message: "<the
+    // service's sentence> (Service: AWSGlobalAccelerator; Status Code: …; Error Code: …;
+    // Request ID: …; Proxy: null)" (RequestToken: …, HandlerErrorCode: InvalidRequest)`). The
+    // four resource types this emulator provisions over this signing name are all that
+    // service's ([`crate::state::provisioner::global_accelerator`]).
+    (
+        "globalaccelerator",
+        "AWSGlobalAccelerator",
+        SdkDiagnostic::Proxied,
+    ),
     ("iam", "Iam", SdkDiagnostic::Attempts),
     // AWS IoT SiteWise's SDK names it `IoTSiteWise` — that model's own `sdkId`
     // (`smithy_query(query="service_info")` on that service's model), which is also the

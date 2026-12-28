@@ -1698,6 +1698,17 @@ impl Provisioner {
             Self::DetectiveGraph => {
                 describe_detective_graph(ctx, region, physical_resource_id).await
             }
+            // Global Accelerator's own read of each resource, by the ARN that service minted
+            // for it.
+            Self::GlobalAccelerator(resource_kind) => {
+                Box::pin(describe_global_accelerator_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // Amazon CodeGuru Profiler's own read of ONE profiling group, by the name that is
             // this resource's physical id.
             Self::CodeGuruProfilerProfilingGroup => {

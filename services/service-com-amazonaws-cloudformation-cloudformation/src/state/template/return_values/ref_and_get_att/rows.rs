@@ -2921,6 +2921,19 @@ pub(crate) fn return_values(
                 attributes,
             )
         }
+        // AWS Global Accelerator's own control plane: the accelerator, one of its listeners,
+        // one of that listener's endpoint groups and a cross-account attachment, whose rows
+        // live beside each other ([`global_accelerator_rows`]) rather than inline here.
+        other if crate::state::provisioner::global_accelerator::resource_of(other).is_some() => {
+            global_accelerator_rows::global_accelerator_return_values(
+                resource_type,
+                properties,
+                name,
+                scope,
+                budget,
+                attributes,
+            )
+        }
         // AWS Security Hub's V2 control plane: the subscription, the account's cross-Region
         // aggregator and one automation rule of that subscription, whose rows live beside each
         // other ([`securityhub_v2_rows`]) rather than inline here.

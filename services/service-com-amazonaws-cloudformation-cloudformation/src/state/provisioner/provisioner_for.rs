@@ -535,6 +535,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         SYNTHETICS_CANARY => Some(Provisioner::SyntheticsCanary),
         SYNTHETICS_GROUP => Some(Provisioner::SyntheticsGroup),
         DETECTIVE_GRAPH => Some(Provisioner::DetectiveGraph),
+        // The four AWS Global Accelerator types, which share one set of arms: the variant
+        // carries which of them the declaration is.
+        other if global_accelerator::resource_of(other).is_some() => {
+            global_accelerator::resource_of(other).map(Provisioner::GlobalAccelerator)
+        }
         CODEGURUPROFILER_PROFILING_GROUP => Some(Provisioner::CodeGuruProfilerProfilingGroup),
         internetmonitor_monitors::INTERNETMONITOR_MONITOR => {
             Some(Provisioner::InternetMonitorMonitor)

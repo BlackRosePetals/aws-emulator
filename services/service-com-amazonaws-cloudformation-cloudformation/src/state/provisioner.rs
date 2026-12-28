@@ -2508,6 +2508,13 @@ pub(super) enum Provisioner {
     /// its one published `Fn::GetAtt` attribute and the handle every call on a graph takes —
     /// so the ARN it answered is the resource's physical id ([`detective_graphs`]).
     DetectiveGraph,
+    /// The four `AWS::GlobalAccelerator::*` types: the accelerator, one of its listeners, one
+    /// of that listener's endpoint groups, and a cross-account attachment. Each create takes
+    /// no identifier for the resource and answers the ARN Global Accelerator MINTED — which is
+    /// what the type's `Ref` returns, its own published ARN attribute and the handle every
+    /// later call on the resource takes — so the variant carries which of the four the
+    /// declaration is ([`global_accelerator`]).
+    GlobalAccelerator(global_accelerator::Resource),
     /// `AWS::CodeGuruProfiler::ProfilingGroup`: the profiling group Amazon CodeGuru Profiler's
     /// own `CreateProfilingGroup` makes under the name the declaration states and
     /// `DeleteProfilingGroup` removes. "Ref returns the profiling group name" — the
@@ -3162,6 +3169,13 @@ mod cleanrooms_ml_training_datasets;
 /// created in the service that owns it so a client's own `ListGraphs`, `ListTagsForResource`
 /// and every member call resolve the ARN the stack publishes.
 mod detective_graphs;
+/// The AWS GLOBAL ACCELERATOR arms: the accelerator, the listener, the endpoint group and the
+/// cross-account attachment the four `AWS::GlobalAccelerator::*` types declare, each created
+/// in the service that owns it so a client's own `DescribeAccelerator`, `ListListeners`,
+/// `DescribeEndpointGroup` and `DescribeCrossAccountAttachment` resolve the ARN the stack
+/// publishes. Visible to the rest of this service's state because the registry of recognised
+/// resource types and the return-value catalogue each key an entry by these type names.
+pub(in crate::state) mod global_accelerator;
 /// The AMAZON CODEGURU PROFILER arms: the profiling group an
 /// `AWS::CodeGuruProfiler::ProfilingGroup` declares, created in the service that owns it so a
 /// client's own `DescribeProfilingGroup`, `ListProfilingGroups` and `ListTagsForResource`
@@ -3900,6 +3914,10 @@ use bcm_dashboards::*;
 use application_signals::*;
 use cleanrooms_ml_training_datasets::*;
 use detective_graphs::*;
+use global_accelerator::{
+    create_global_accelerator_resource, delete_global_accelerator_resource,
+    describe_global_accelerator_resource,
+};
 use codeguruprofiler_profiling_groups::*;
 use internetmonitor_monitors::{
     create_internetmonitor_monitor, delete_internetmonitor_monitor,

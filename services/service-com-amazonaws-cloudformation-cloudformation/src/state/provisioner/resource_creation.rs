@@ -2088,6 +2088,21 @@ impl Provisioner {
             Self::DetectiveGraph => {
                 create_detective_graph(ctx, region, resource, propagated).await
             }
+            // Each `AWS::GlobalAccelerator::*` type's properties are its create's own members,
+            // named identically on both sides; the two taggable ones publish `Tags` as the
+            // `[{Key, Value}]` list `CreateAccelerator` and `CreateCrossAccountAttachment`
+            // each take, so an accelerator and an attachment a stack creates carry the tags
+            // CloudFormation gives them beside the ones their declaration asks for.
+            Self::GlobalAccelerator(resource_kind) => {
+                Box::pin(create_global_accelerator_resource(
+                    ctx,
+                    region,
+                    resource_kind,
+                    resource,
+                    propagated,
+                ))
+                .await
+            }
             // `AWS::CodeGuruProfiler::ProfilingGroup` publishes `Tags` as a MAP, which is the
             // shape `CreateProfilingGroup`'s own `tags` member takes, so a profiling group a
             // stack creates carries exactly the tags its declaration asks for.

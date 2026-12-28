@@ -252,6 +252,16 @@ pub fn published_list_attribute_names(resource_type: &str) -> &'static [&'static
     if !translate.is_empty() {
         return translate;
     }
+    // An accelerator's two static ADDRESS SETS, each published as the one value carrying the
+    // whole list: "Ipv4Addresses: the array of IPv4 addresses in the IP address set" and the
+    // IPv6 set beside it, which is what the owning service reports for the resource
+    // (`smithy_query(query="shape",shape="Accelerator")`'s `IpSets`). Resolved ahead of the
+    // table for the reason the family above it is.
+    let global_accelerator =
+        crate::state::provisioner::global_accelerator::list_attribute_names(resource_type);
+    if !global_accelerator.is_empty() {
+        return global_accelerator;
+    }
     match resource_type {
         ELB_LOAD_BALANCER => &["SecurityGroups"],
         ELB_TARGET_GROUP => &["LoadBalancerArns"],
@@ -405,6 +415,14 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
         // `Name` such a declaration states is only what the create asks the resource to be
         // called ([`crate::state::provisioner::imagebuilder_resources`]).
         || crate::state::provisioner::imagebuilder_resources::resource_of(resource_type).is_some()
+        // Every `AWS::GlobalAccelerator::*` type is one as well: no create of that family takes
+        // an identifier for the resource it makes — a listener is addressed by its accelerator,
+        // an endpoint group by its listener — and each answers the ARN Global Accelerator
+        // MINTED, carrying a uuid for an accelerator and an attachment and hexadecimal
+        // identifiers for the two resources nested under one. That ARN is what each type's
+        // `Ref` returns and the handle every later call on the resource takes, so no naming
+        // rule could compute it ([`crate::state::provisioner::global_accelerator`]).
+        || crate::state::provisioner::global_accelerator::resource_of(resource_type).is_some()
         // An EC2 Instance Connect Endpoint is one more: `CreateInstanceConnectEndpoint` takes no
         // identifier and answers the `eice-…` id Amazon EC2 assigned, "Ref returns the ID of the
         // EC2 Instance Connect Endpoint", and every call on one takes that id — the type

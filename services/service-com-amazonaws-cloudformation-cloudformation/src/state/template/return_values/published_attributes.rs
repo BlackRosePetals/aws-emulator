@@ -45,6 +45,15 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
     {
         return names;
     }
+    // Each of the four AWS Global Accelerator types publishes the ARN that service mints for
+    // the resource, with an accelerator publishing the DNS name it announces and the second one
+    // a dual-stack accelerator also has beside it. Resolved ahead of the table for the reason
+    // the two families above it are.
+    if let Some(names) =
+        crate::state::provisioner::global_accelerator::attribute_names(resource_type)
+    {
+        return names;
+    }
     match resource_type {
         // The newer Lake Formation permission type publishes the two halves of its composite
         // primary identifier, and nothing else: the principal the grant was made to and the

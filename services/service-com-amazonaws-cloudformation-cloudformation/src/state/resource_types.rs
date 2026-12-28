@@ -104,6 +104,9 @@ use super::provisioner::client_vpn::{
     EC2_CLIENT_VPN_AUTHORIZATION_RULE, EC2_CLIENT_VPN_ENDPOINT,
 };
 use super::provisioner::enclave_certificate_associations::EC2_ENCLAVE_CERTIFICATE_IAM_ROLE_ASSOCIATION;
+// The four AWS Global Accelerator type names, under the module they live in beside the arms
+// that provision each resource.
+use super::provisioner::global_accelerator;
 use super::provisioner::ec2_instance_connect_endpoints::EC2_INSTANCE_CONNECT_ENDPOINT;
 use super::provisioner::neptune_relational::{
     NEPTUNE_DB_CLUSTER, NEPTUNE_DB_CLUSTER_PARAMETER_GROUP, NEPTUNE_DB_PARAMETER_GROUP,
@@ -1121,9 +1124,10 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     GAMELIFT_MATCHMAKING_RULE_SET,
     GAMELIFT_SCRIPT,
     // AWS Global Accelerator
-    "AWS::GlobalAccelerator::Accelerator",
-    "AWS::GlobalAccelerator::EndpointGroup",
-    "AWS::GlobalAccelerator::Listener",
+    global_accelerator::GLOBALACCELERATOR_ACCELERATOR,
+    global_accelerator::GLOBALACCELERATOR_CROSS_ACCOUNT_ATTACHMENT,
+    global_accelerator::GLOBALACCELERATOR_ENDPOINT_GROUP,
+    global_accelerator::GLOBALACCELERATOR_LISTENER,
     // AWS Glue
     "AWS::Glue::Classifier",
     "AWS::Glue::Connection",

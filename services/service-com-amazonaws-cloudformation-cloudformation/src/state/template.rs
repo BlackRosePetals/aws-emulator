@@ -3445,6 +3445,13 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     // The Amazon Detective behavior graph, publishing the one value its type returns: the ARN
     // Detective draws for it, which is also what its `Ref` resolves to.
     DETECTIVE_GRAPH,
+    // The four AWS Global Accelerator types, each publishing the ARN that service mints for it
+    // — what its `Ref` resolves to as well — and the accelerator publishing the DNS name it
+    // announces beside the second one a dual-stack accelerator also has.
+    crate::state::provisioner::global_accelerator::GLOBALACCELERATOR_ACCELERATOR,
+    crate::state::provisioner::global_accelerator::GLOBALACCELERATOR_CROSS_ACCOUNT_ATTACHMENT,
+    crate::state::provisioner::global_accelerator::GLOBALACCELERATOR_ENDPOINT_GROUP,
+    crate::state::provisioner::global_accelerator::GLOBALACCELERATOR_LISTENER,
     // The three Amazon AppStream 2.0 APPLICATION-and-IDENTITY estate types that publish a
     // read-only value: the app block and the application, each publishing the ARN that service
     // builds around their name — what either `Ref` resolves to as well — beside the instant it
