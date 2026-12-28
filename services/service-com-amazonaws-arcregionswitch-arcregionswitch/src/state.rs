@@ -735,11 +735,37 @@ pub fn no_ongoing_execution_message(plan_arn: &str) -> String {
 /// modelled shape's.
 pub const IN_REGION_NOT_FOUND_STATUS: u16 = 400;
 
+/// Every operation of this service that pages, and so the set the pagination rules of
+/// this module govern.
+///
+/// The set is the operations this service's model marks `@paginated` — each with
+/// `maxResults` as its `pageSize` and `nextToken` as both its input and its output token
+/// (`smithy_query(query="digest", model_path="services/service-com-amazonaws-arcregionswitch-arcregionswitch/smithy-model/com-amazonaws-arcregionswitch-arcregionswitch.json")`).
+/// It is written here ONCE, named by the trait that defines it rather than by a reading
+/// of which handlers happen to call a helper, and checked against the shipped model by
+/// this crate's `paginated_operation_census` suite — so what the pagination rules govern
+/// cannot drift from what pages.
+///
+/// A change to [`page_size`], [`next_token_offset`], [`next_token_resumes_inside`] or
+/// [`undecodable_next_token_message`] is a change to every operation named here.
+pub const PAGINATED_OPERATIONS: [&str; 9] = [
+    "GetPlanEvaluationStatus",
+    "GetPlanExecution",
+    "ListPlanExecutionEvents",
+    "ListPlanExecutions",
+    "ListPlans",
+    "ListPlansInRegion",
+    "ListRoute53HealthChecks",
+    "ListRoute53HealthChecksInRegion",
+    "ListServiceQuotaWarnings",
+];
+
 /// The page size a paginated operation of this service serves.
 ///
-/// `ListPlans`, `GetPlanExecution`, `ListPlanExecutionEvents` and `ListPlanExecutions`
-/// all constrain `maxResults` to `@range(1..100)`; an absent one asks for as many as
-/// that range allows. One helper so the rule is written once.
+/// Every operation in [`PAGINATED_OPERATIONS`] constrains `maxResults` to
+/// `@range(1..100)` — three of them carry `@default: 100` besides; an absent one asks for
+/// as many as that range allows. One helper so the rule is written once, for the whole of
+/// that set.
 pub fn page_size(requested: Option<i32>) -> usize {
     const MAX_PAGE_SIZE: i32 = 100;
     let clamped = requested.unwrap_or(MAX_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
@@ -757,10 +783,8 @@ pub fn page_size(requested: Option<i32>) -> usize {
 /// it carried it — nothing about the list, the page or the resource is interpolated,
 /// since the service never decoded the token far enough to know any of it.
 ///
-/// One function so the wording is written once, for every operation that pages:
-/// `ListPlans`, `ListPlansInRegion`, `ListPlanExecutions`, `ListPlanExecutionEvents`,
-/// `GetPlanExecution`, `GetPlanEvaluationStatus`, `ListRoute53HealthChecks` and
-/// `ListRoute53HealthChecksInRegion`. Each keeps the error shape its own model binds —
+/// One function so the wording is written once, for every operation that pages — the
+/// whole of [`PAGINATED_OPERATIONS`]. Each keeps the error shape its own model binds —
 /// the message is the service's, the code is the operation's.
 pub fn undecodable_next_token_message(next_token: &str) -> String {
     format!("Failed to decrypt or deserialize the token: {next_token}")
