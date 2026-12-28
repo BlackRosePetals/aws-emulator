@@ -28,7 +28,10 @@
 //!   the call that took it away (`certificate_associations`);
 //! * how far each update submitted against a proxy has got, which the clock carries on
 //!   whether or not anybody reads it, and which a newer update can overtake
-//!   (`proxy_updates`).
+//!   (`proxy_updates`);
+//! * the value each attribute this service defines reports, which is the one written for it
+//!   where a write named it and the attribute's own default everywhere else, so the stored
+//!   map holds only what a caller wrote (`proxy_attributes`).
 //!
 //! The `configurationMetadata` a read reports is derived too, from the configuration the
 //! proxy HOLDS ([`Proxy::configuration_metadata`]): each hash is taken over the bytes the
@@ -40,6 +43,7 @@ mod certificate_consumers;
 mod certificate_holder;
 mod ip_addressing;
 mod network_placement;
+mod proxy_attributes;
 mod proxy_updates;
 mod published_dns_name;
 mod tags;
@@ -49,6 +53,7 @@ pub use certificate_consumers::*;
 pub use certificate_holder::*;
 pub use ip_addressing::*;
 pub use network_placement::*;
+pub use proxy_attributes::*;
 pub use proxy_updates::*;
 pub use published_dns_name::*;
 pub use tags::*;
@@ -534,8 +539,9 @@ pub struct Proxy {
     /// The updates submitted against this proxy, by update id. Bounded by
     /// [`MAX_UPDATES_PER_PROXY`].
     pub updates: BTreeMap<String, ProxyUpdate>,
-    /// The proxy's attributes, by key, for `GetProxyAttributes` and
-    /// `UpdateProxyAttributes` to read and write when they are written.
+    /// The attributes a caller has WRITTEN on this proxy, by key: what a create stored and
+    /// `UpdateProxyAttributes` writes. Every attribute this service defines is reported
+    /// from it, the ones nobody wrote at their own defaults (`proxy_attributes`).
     pub attributes: BTreeMap<String, String>,
     /// The proxy's tags, by key: what a create stored and `TagResource` writes, and what
     /// `ListTagsForResource` reports — reached through `tags`. Removed with the proxy by

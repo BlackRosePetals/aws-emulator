@@ -487,7 +487,7 @@ async fn a_created_proxy_is_reported_by_every_read_from_the_record_it_stored() {
             config_archive: None,
             customer_kms_key_arn: None,
             tags: &[("env", "dev"), ("owner", "platform")],
-            attributes: &[("access_logs.s3.enabled", "false")],
+            attributes: &[("waf.fail_open.enabled", "false")],
             client_token: Some("tok-1"),
         },
         LifecycleCase {
