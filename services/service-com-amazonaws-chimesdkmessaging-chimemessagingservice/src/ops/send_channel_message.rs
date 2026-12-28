@@ -236,18 +236,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             })
         })?;
 
-        if !CHANNEL_MESSAGE_TYPE_VALUES.contains(&input.r#type.as_str()) {
-            return Err(bad_request(format!(
-                "Type must be one of {CHANNEL_MESSAGE_TYPE_VALUES:?}; got {:?}",
-                input.r#type
-            )));
-        }
-        if !CHANNEL_MESSAGE_PERSISTENCE_TYPE_VALUES.contains(&input.persistence.as_str()) {
-            return Err(bad_request(format!(
-                "Persistence must be one of {CHANNEL_MESSAGE_PERSISTENCE_TYPE_VALUES:?}; got {:?}",
-                input.persistence
-            )));
-        }
         // The message TYPE decides the payload a message carries, in both the halves the
         // published sentence about it states: how many UTF-8 BYTES of `Content` it may
         // carry — a control message is a small signalling payload and a standard message a

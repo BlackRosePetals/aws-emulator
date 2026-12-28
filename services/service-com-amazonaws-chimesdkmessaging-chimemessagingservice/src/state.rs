@@ -60,7 +60,7 @@ use crate::ops::types::{
     ChannelMessageStatusStructure, ChannelMessageSummary, ChannelModerator,
     ChannelModeratorSummary, ChannelSummary, ElasticChannelConfiguration, ExpirationSettings,
     Identity, MessageAttributeValue, Processor, StreamingConfiguration, SubChannelSummary,
-    Target, FALLBACK_ACTION_VALUES, INVOCATION_TYPE_VALUES,
+    Target,
 };
 
 /// How many `CreateChannel` idempotency records this emulator keeps.
@@ -471,7 +471,7 @@ pub fn message_payload_refusal(
 /// message would report back to every later read — is refused; a `STANDARD` message's
 /// metadata is arbitrary and bounded only by the modelled `Metadata` length. A
 /// `message_type` outside the modelled `ChannelMessageType` catalog is refused by the
-/// catalog check first.
+/// request boundary first.
 ///
 /// Private, so [`message_payload_refusal`] is the only way in and no writer can enforce
 /// one half of the rule by reaching for this half alone.
@@ -486,7 +486,7 @@ fn metadata_refusal(message_type: &str, metadata: Option<&str>) -> Option<&'stat
 /// `str::len` is the count the ceiling is stated in: the number of UTF-8 BYTES the content
 /// encodes to, so a body short in characters and long in bytes is over the limit. A
 /// `message_type` outside the modelled `ChannelMessageType` catalog carries no ceiling
-/// here — the catalog check refuses it first.
+/// here — the request boundary refuses it first.
 ///
 /// One function so every operation that stores a message's content — the send and the
 /// edit — holds it to the same ceiling; reached through [`message_payload_refusal`], which
@@ -3041,7 +3041,7 @@ pub use channel_flow_processing::{
 mod paged_views;
 pub use paged_views::{
     not_in_view_message, not_this_view_message, ordered_by_cursor, page_of, page_refusal_error,
-    view_identity, Page, PageRefusal,
+    page_size, view_identity, Page, PageRefusal, MAX_RESULTS_MAX,
 };
 
 /// The ONE refusal a tagging call earns for an ARN of this service that names no resource it
@@ -3628,34 +3628,6 @@ const LAMBDA_ARN_VENDOR: &str = "lambda";
 /// channel flow's processors — so the two sides of one rule cannot drift.
 pub const UNINVOKABLE_PROCESSOR_LAMBDA: &str =
     "One or more resource Arn provided in the request are invalid as lambda function cannot be invoked";
-
-/// Why a channel flow cannot carry these processors as declared, or `None` when every one
-/// of them names only values the model declares.
-///
-/// `FallbackAction` and `InvocationType` are modelled as enums but arrive as plain strings,
-/// so the catalog the model declares for each is checked here rather than by the boundary
-/// validator — the same reading `CreateChannel` applies to `Mode` and `Privacy`. Both
-/// operations that declare a channel flow's processors (`CreateChannelFlow` and
-/// `UpdateChannelFlow`) refuse on this with the modelled `BadRequestException`, so the two
-/// writes of one resource accept exactly the same processor lists.
-pub fn unmodelled_processor_value(processors: &[Processor]) -> Option<String> {
-    for processor in processors {
-        if !FALLBACK_ACTION_VALUES.contains(&processor.fallback_action.as_str()) {
-            return Some(format!(
-                "Processors[{}].FallbackAction must be one of {FALLBACK_ACTION_VALUES:?}; got {:?}",
-                processor.name, processor.fallback_action
-            ));
-        }
-        let invocation_type = &processor.configuration.lambda.invocation_type;
-        if !INVOCATION_TYPE_VALUES.contains(&invocation_type.as_str()) {
-            return Some(format!(
-                "Processors[{}].Configuration.Lambda.InvocationType must be one of {INVOCATION_TYPE_VALUES:?}; got {invocation_type:?}",
-                processor.name
-            ));
-        }
-    }
-    None
-}
 
 /// Why a channel flow's processors cannot be stored because one of their Lambda functions
 /// cannot be resolved, or `None` when the flow may be written.

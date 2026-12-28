@@ -279,19 +279,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         // `Mode` and `Privacy` default to what the Chime SDK Messaging model documents
-        // for an omitted member: an unrestricted, publicly discoverable channel.
+        // for an omitted member: an unrestricted, publicly discoverable channel. A value
+        // outside either `@enum` catalog is refused by the boundary validator before this
+        // handler runs, so the only reading left here is what an ABSENT member means.
         let mode = input.mode.unwrap_or_else(|| "UNRESTRICTED".to_string());
-        if !CHANNEL_MODE_VALUES.contains(&mode.as_str()) {
-            return Err(bad_request(format!(
-                "Mode must be one of {CHANNEL_MODE_VALUES:?}; got {mode:?}"
-            )));
-        }
         let privacy = input.privacy.unwrap_or_else(|| "PUBLIC".to_string());
-        if !CHANNEL_PRIVACY_VALUES.contains(&privacy.as_str()) {
-            return Err(bad_request(format!(
-                "Privacy must be one of {CHANNEL_PRIVACY_VALUES:?}; got {privacy:?}"
-            )));
-        }
 
         // An ELASTIC channel keeps its messages in its sub-channels, so it has no
         // last-message instant to expire on: a create that pairs that criterion with an
