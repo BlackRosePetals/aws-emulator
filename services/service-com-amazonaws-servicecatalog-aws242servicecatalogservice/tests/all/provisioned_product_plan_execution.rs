@@ -1028,14 +1028,30 @@ async fn an_unknown_plan_cannot_be_executed() {
     }
 }
 
+/// How the provisioned product the row's plan names came to be held — if it was held at
+/// all — by the time that plan is created: what the execution of the plan then carries out
+/// is the one thing the record type discriminates on.
+#[derive(Clone, Copy, Debug)]
+enum AlreadyHeld {
+    /// Nothing holds the name, so the plan registers the provisioned product itself and
+    /// executing it provisions the product.
+    Nothing,
+    /// A `ProvisionProduct` launch provisioned it, so the plan plans a change to it.
+    AProvisionedProduct,
+    /// An EARLIER plan's execution provisioned it, so this plan plans a change to it too:
+    /// the row that proves the type follows what is provisioned NOW rather than how the
+    /// provisioned product was first registered.
+    AnEarlierPlansExecution,
+}
+
 /// One row of the reported-record-type table.
 struct RecordTypeCase {
     case: &'static str,
     /// The `ProductType` of the product the row plans a provisioning of.
     product_type: &'static str,
-    /// Whether this account already holds the provisioned product when the plan is
-    /// created.
-    provisioned_first: bool,
+    /// How this account came to hold the provisioned product the plan names, if it holds
+    /// it at all when the plan is created.
+    already_held: AlreadyHeld,
     /// The `RecordType` of the record the execution opens: the one type every reader of it
     /// reports — the request that executes the plan, a repeat of that request,
     /// `DescribeRecord` and `ListRecordHistory` — whatever state the reader finds it in.
@@ -1095,6 +1111,52 @@ async fn record_history_detail(
         .clone()
 }
 
+/// Create a plan over `launch` for the provisioned product `provisioned_name`, naming the
+/// bucket its template declares `bucket`, and answer `(PlanId, ProvisionProductId)` once
+/// the plan has settled at `CREATE_SUCCESS`.
+///
+/// `token` distinguishes one plan of a row from the next, so a row can plan twice over the
+/// same provisioned product.
+async fn plan_a_change(
+    router: &MultiServiceRouter,
+    case: &str,
+    launch: &Launch,
+    provisioned_name: &str,
+    bucket: &str,
+    token: &str,
+) -> (String, String) {
+    let planned = vec![("BucketName".to_string(), bucket.to_string())];
+    let (status, created) = call(
+        router,
+        "CreateProvisionedProductPlan",
+        &json!({
+            "PlanName": format!("{token}-plan"),
+            "PlanType": PLAN_TYPE,
+            "ProductId": launch.product_id,
+            "ProvisionedProductName": provisioned_name,
+            "ProvisioningArtifactId": launch.artifact_id,
+            "PathId": launch.path_id,
+            "ProvisioningParameters": plan_parameters(&planned),
+            "IdempotencyToken": format!("{token}-plan-token"),
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected the plan to be created, got {status} with {created}"
+    );
+    let plan_id = created["PlanId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no PlanId in {created}"))
+        .to_string();
+    let provision_product_id = created["ProvisionProductId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no ProvisionProductId in {created}"))
+        .to_string();
+    plan_settles_to(router, case, &plan_id, CREATE_SUCCESS).await;
+    (plan_id, provision_product_id)
+}
+
 /// The record a plan's execution opens carries ONE `RecordType` — the operation the
 /// execution carries out: the provisioning of the product the plan registered, or the
 /// change to the provisioned product this account already held. Every reader of that
@@ -1104,25 +1166,32 @@ async fn record_history_detail(
 #[tokio::test]
 async fn a_plan_execution_s_record_carries_one_type_for_every_reader() {
     // The rows differ along the one thing the record type discriminates on — whether this
-    // account already holds the provisioned product the plan names — and, so the rule is not
-    // read off one product shape, along the product type planned.
+    // account already holds the provisioned product the plan names, and, where it does,
+    // whether a launch or an earlier plan's execution provisioned it — and, so the rule is
+    // not read off one product shape, along the product type planned.
     let cases = [
         RecordTypeCase {
             case: "a plan for a provisioned product this account does not hold",
             product_type: "CLOUD_FORMATION_TEMPLATE",
-            provisioned_first: false,
+            already_held: AlreadyHeld::Nothing,
             record_type: PROVISION_PRODUCT,
         },
         RecordTypeCase {
-            case: "a plan for a provisioned product this account already holds",
+            case: "a plan for a provisioned product a launch provisioned",
             product_type: "CLOUD_FORMATION_TEMPLATE",
-            provisioned_first: true,
+            already_held: AlreadyHeld::AProvisionedProduct,
+            record_type: UPDATE_PROVISIONED_PRODUCT,
+        },
+        RecordTypeCase {
+            case: "a plan for a provisioned product an earlier plan's execution provisioned",
+            product_type: "CLOUD_FORMATION_TEMPLATE",
+            already_held: AlreadyHeld::AnEarlierPlansExecution,
             record_type: UPDATE_PROVISIONED_PRODUCT,
         },
         RecordTypeCase {
             case: "a Marketplace product's plan for a provisioned product it does not hold",
             product_type: "MARKETPLACE",
-            provisioned_first: false,
+            already_held: AlreadyHeld::Nothing,
             record_type: PROVISION_PRODUCT,
         },
     ];
@@ -1133,60 +1202,85 @@ async fn a_plan_execution_s_record_carries_one_type_for_every_reader() {
         let slug = format!("rectype-{row}");
         let launch = seed_launch(&router, &slug, case.product_type, &one_bucket_template()).await;
         let provisioned_name = format!("{slug}-pp");
-        let planned = vec![("BucketName".to_string(), format!("{slug}-planned"))];
 
-        if case.provisioned_first {
-            let already = vec![("BucketName".to_string(), format!("{slug}-before"))];
-            let (status, provisioned) = call(
-                &router,
-                "ProvisionProduct",
-                &json!({
-                    "ProductId": launch.product_id,
-                    "ProvisioningArtifactId": launch.artifact_id,
-                    "ProvisionedProductName": provisioned_name,
-                    "ProvisioningParameters": provisioning_parameters(&already),
-                    "ProvisionToken": format!("{slug}-provision"),
-                }),
-            )
-            .await;
-            assert_eq!(
-                status, 200,
-                "case {:?}: expected the product to be provisioned first, got {status} with \
-                 {provisioned}",
-                case.case
-            );
-            provisioned_product_settles_to(&router, case.case, &provisioned_name, AVAILABLE).await;
+        match case.already_held {
+            AlreadyHeld::Nothing => {}
+            AlreadyHeld::AProvisionedProduct => {
+                let already = vec![("BucketName".to_string(), format!("{slug}-before"))];
+                let (status, provisioned) = call(
+                    &router,
+                    "ProvisionProduct",
+                    &json!({
+                        "ProductId": launch.product_id,
+                        "ProvisioningArtifactId": launch.artifact_id,
+                        "ProvisionedProductName": provisioned_name,
+                        "ProvisioningParameters": provisioning_parameters(&already),
+                        "ProvisionToken": format!("{slug}-provision"),
+                    }),
+                )
+                .await;
+                assert_eq!(
+                    status, 200,
+                    "case {:?}: expected the product to be provisioned first, got {status} \
+                     with {provisioned}",
+                    case.case
+                );
+                provisioned_product_settles_to(&router, case.case, &provisioned_name, AVAILABLE)
+                    .await;
+            }
+            AlreadyHeld::AnEarlierPlansExecution => {
+                let (earlier_plan, _) = plan_a_change(
+                    &router,
+                    case.case,
+                    &launch,
+                    &provisioned_name,
+                    &format!("{slug}-before"),
+                    &format!("{slug}-first"),
+                )
+                .await;
+                let (status, executed) = call(
+                    &router,
+                    "ExecuteProvisionedProductPlan",
+                    &json!({
+                        "PlanId": earlier_plan,
+                        "IdempotencyToken": format!("{slug}-first-exec-token"),
+                    }),
+                )
+                .await;
+                assert_eq!(
+                    status, 200,
+                    "case {:?}: expected the earlier plan to be executed, got {status} with \
+                     {executed}",
+                    case.case
+                );
+                provisioned_product_settles_to(&router, case.case, &provisioned_name, AVAILABLE)
+                    .await;
+                // "You can create one plan for each provisioned product", so the plan whose
+                // execution provisioned it is deleted before the row plans a change to it.
+                let (status, deleted) = call(
+                    &router,
+                    "DeleteProvisionedProductPlan",
+                    &json!({"PlanId": earlier_plan}),
+                )
+                .await;
+                assert_eq!(
+                    status, 200,
+                    "case {:?}: expected the executed plan to be deleted, got {status} with \
+                     {deleted}",
+                    case.case
+                );
+            }
         }
 
-        let (status, created) = call(
+        let (plan_id, provision_product_id) = plan_a_change(
             &router,
-            "CreateProvisionedProductPlan",
-            &json!({
-                "PlanName": format!("{slug}-plan"),
-                "PlanType": PLAN_TYPE,
-                "ProductId": launch.product_id,
-                "ProvisionedProductName": provisioned_name,
-                "ProvisioningArtifactId": launch.artifact_id,
-                "PathId": launch.path_id,
-                "ProvisioningParameters": plan_parameters(&planned),
-                "IdempotencyToken": format!("{slug}-plan-token"),
-            }),
+            case.case,
+            &launch,
+            &provisioned_name,
+            &format!("{slug}-planned"),
+            &slug,
         )
         .await;
-        assert_eq!(
-            status, 200,
-            "case {:?}: expected the plan to be created, got {status} with {created}",
-            case.case
-        );
-        let plan_id = created["PlanId"]
-            .as_str()
-            .unwrap_or_else(|| panic!("case {:?}: no PlanId in {created}", case.case))
-            .to_string();
-        let provision_product_id = created["ProvisionProductId"]
-            .as_str()
-            .unwrap_or_else(|| panic!("case {:?}: no ProvisionProductId in {created}", case.case))
-            .to_string();
-        plan_settles_to(&router, case.case, &plan_id, CREATE_SUCCESS).await;
 
         let execution = json!({
             "PlanId": plan_id,
@@ -1210,7 +1304,7 @@ async fn a_plan_execution_s_record_carries_one_type_for_every_reader() {
         );
 
         // The record Service Catalog KEEPS, as its two readers serve it, and the answer a
-        // repeat of the execution request is given.
+        // repeat of the execution request is given — one record, one type.
         let (status, described) =
             call(&router, "DescribeRecord", &json!({"Id": record_id})).await;
         assert_eq!(
