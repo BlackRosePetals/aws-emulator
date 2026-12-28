@@ -26,13 +26,20 @@
 //! name rather than by occurrence; a reported member that is a scalar, a structure and a list; and
 //! shapes that are wholly this service's, which the model declares no shape for and which
 //! therefore contribute no census member at all.
+//!
+//! THE SECOND RULE UNDER TEST: a header states a property as its shape's ALONE only when that
+//! property holds of exactly one of this crate's hand-written wire modules, and where more than
+//! one module has it each of their headers names the others. Whether a module has the property is
+//! measured from the model as well, so the rows for that rule span a module that has it and
+//! states its census, and one that does not have it at all — `event_load_wire.rs`, which writes a
+//! member list the model declares every entry of.
 
 use std::collections::BTreeSet;
 
 use aws_smithy_schema::Schema;
 use serde_json::Value;
 use service_com_amazonaws_supplychain_galaxypublicapigateway::ops::types::{
-    flow_execution_wire, flow_wire, instance_wire,
+    event_load_wire, flow_execution_wire, flow_wire, instance_wire,
 };
 
 /// The model this crate is built from: the very file `smithy_macros::smithy_model!` reads, so what
@@ -57,6 +64,10 @@ const NUMERALS: [&str; 11] = [
 
 /// The phrase a wire-module header states its census with.
 const CENSUS_PHRASE: &str = "such member";
+
+/// The phrase a wire-module header claims a property as its shape's ALONE with; the clause naming
+/// the property claimed follows it.
+const UNIQUENESS_CLAIM: &str = "the one structure of this service whose WIRE form";
 
 /// The wholly recorded shapes' schemas, held in a static each so a row can name them beside the
 /// schema statics the modules declare for their modelled shapes.
@@ -100,6 +111,36 @@ fn cases() -> Vec<Case> {
             ],
         },
     ]
+}
+
+/// Every module in `src/ops/types` that hand-writes a shape's schema and codec because that
+/// shape's wire form and the model's member list differ: the census modules, plus the one whose
+/// difference is a member the model declares `@required` and the wire leaves out.
+fn wire_modules() -> Vec<Case> {
+    let mut modules = cases();
+    modules.push(Case {
+        file: "event_load_wire.rs",
+        schemas: vec![event_load_wire::DATA_INTEGRATION_EVENT_DATASET_TARGET_DETAILS_SCHEMA],
+    });
+    modules
+}
+
+/// One property a hand-written wire module's shapes can have: the clause a header names it with
+/// after [`UNIQUENESS_CLAIM`], and whether it holds of a module, measured from the model.
+struct Property {
+    /// The clause a header states the property with.
+    clause: &'static str,
+    /// Whether a module's shapes have the property.
+    holds: fn(&Value, &Case) -> bool,
+}
+
+/// The property a wire-module header can state as its shape's alone and that is measurable from
+/// the member lists the modules write: reporting a member the model does not declare.
+fn properties() -> Vec<Property> {
+    vec![Property {
+        clause: "carries members the on-disk model does not declare",
+        holds: |model, case| !reported_beyond_the_model(model, case).is_empty(),
+    }]
 }
 
 /// The model, parsed.
@@ -205,6 +246,25 @@ fn reported_beyond_the_model(model: &Value, case: &Case) -> BTreeSet<String> {
         }
     }
     reported
+}
+
+/// The modules whose shapes have `property`, measured from the model.
+fn holders_of<'a>(model: &Value, modules: &'a [Case], property: &Property) -> Vec<&'a str> {
+    modules
+        .iter()
+        .filter(|case| (property.holds)(model, case))
+        .map(|case| case.file)
+        .collect()
+}
+
+/// The modules whose header claims `property` as its own shape's alone.
+fn claimants_of<'a>(modules: &'a [Case], property: &Property) -> Vec<&'a str> {
+    let claim = format!("{UNIQUENESS_CLAIM} {}", property.clause);
+    modules
+        .iter()
+        .filter(|case| header(case).contains(&claim))
+        .map(|case| case.file)
+        .collect()
 }
 
 /// RULE: the census a wire module's header states is the number of distinct member names the
@@ -322,6 +382,61 @@ fn a_member_beyond_the_model_comes_after_every_member_the_model_declares() {
                     "case {file:?}: on {local}, expected every member beyond the model after \
                      every member the model declares, got one beyond it at position {first} and \
                      one the model declares at position {last} in {names:?}"
+                );
+            }
+        }
+    }
+}
+
+/// RULE: a wire module's header states a property as its shape's ALONE only when that property
+/// holds of exactly one of this crate's hand-written wire modules — so the census a reader works
+/// from sends them to every module that has it, not to one of several.
+#[test]
+fn a_property_is_claimed_as_one_shapes_alone_only_when_one_module_has_it() {
+    let model = model();
+    let modules = wire_modules();
+    for property in properties() {
+        let clause = property.clause;
+        let holders = holders_of(&model, &modules, &property);
+        let claimants = claimants_of(&modules, &property);
+        for claimant in &claimants {
+            assert!(
+                holders.contains(claimant),
+                "case {claimant:?}: its header claims to be the one structure that {clause}, but \
+                 measured against the model its shapes do not; the modules that do are {holders:?}"
+            );
+        }
+        assert!(
+            claimants.is_empty() || holders.len() == 1,
+            "case {claimants:?}: {} module(s) {clause} ({holders:?}), so expected no header to \
+             claim it as one shape's alone, got {} claiming it",
+            holders.len(),
+            claimants.len()
+        );
+    }
+}
+
+/// RULE: when more than one wire module has a property, each of those modules' headers names the
+/// other modules that have it, so a reader following the census from any one of them reaches all
+/// of them.
+#[test]
+fn a_module_sharing_a_property_names_every_other_module_that_has_it() {
+    let model = model();
+    let modules = wire_modules();
+    for property in properties() {
+        let clause = property.clause;
+        let holders = holders_of(&model, &modules, &property);
+        if holders.len() < 2 {
+            continue;
+        }
+        for case in modules.iter().filter(|case| holders.contains(&case.file)) {
+            let file = case.file;
+            let prose = header(case);
+            for other in holders.iter().filter(|other| **other != file) {
+                assert!(
+                    prose.contains(other),
+                    "case {file:?}: {other:?} {clause} too, so expected this header to name it, \
+                     got {prose:?}"
                 );
             }
         }

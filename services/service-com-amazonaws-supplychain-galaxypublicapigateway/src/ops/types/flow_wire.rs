@@ -11,7 +11,8 @@
 //! `triggerOptions` on the flow itself, and `datasetId`/`datasetType` on each dataset end of
 //! its pipeline — so the schema and the codec for the shapes that carry them are written out
 //! here, exactly as the derive would emit them, from a member list that can be longer than
-//! the model's. The same module as `types/instance_wire.rs` does for `Instance`.
+//! the model's. The same module as `types/instance_wire.rs` and
+//! `types/flow_execution_wire.rs` are for their shapes.
 //!
 //! WHICH read answers which of them is recorded behaviour too, so a member no recorded
 //! response of an operation carries is an `Option` here, left `None` by that operation's
