@@ -58,7 +58,9 @@
 //!   presents as a bearer credential, bounded by the attributes the app client that token was
 //!   issued for may read — the same bound `GetUser` applies to the same user.
 //! * **revoke** (`POST`): revokes the sign-in the presented refresh token belongs to, which is
-//!   the same revocation `RevokeToken` performs.
+//!   the same revocation `RevokeToken` performs — and only for the app client the token was
+//!   issued to, since an app client that does not hold the token may not end another's
+//!   sign-ins ([`revoke`]).
 //!
 //! Every refusal is the OAuth2 error of its endpoint: the `error` code of RFC 6749 §5.2 and
 //! RFC 7009 §2.2.1 for the token and revocation endpoints, and the `invalid_token` of RFC 6750
@@ -1109,9 +1111,13 @@ fn bearer_challenge(realm: Option<&str>, code: &str) -> String {
 ///
 /// "The authorization server responds with HTTP status code 200 if the token has been revoked
 /// successfully or if the client submitted an invalid token" (RFC 7009 §2.2), so a value this
-/// app client issued no token for is served and revokes nothing. An app client whose token
-/// revocation is off revokes no token at all, which is the `unsupported_token_type` of RFC
-/// 7009 §2.2.1.
+/// authorization server issued NO token for is served and revokes nothing. A value it DID
+/// issue a token for, to another app client than the one the request authenticated as, is a
+/// token this caller may not act on at all: the app-client credential is refused
+/// `invalid_client` with the `401` of RFC 6749 §5.2 (RFC 7009 §2.2.1 defers to it) and nothing
+/// is revoked, the same reading the modelled `RevokeToken` applies to the same request. An app
+/// client whose token revocation is off revokes no token at all, which is the
+/// `unsupported_token_type` of RFC 7009 §2.2.1.
 fn revoke(
     state: &mut State,
     user_pool_id: &str,
@@ -1136,12 +1142,30 @@ fn revoke(
     let Some(token) = field(fields, TOKEN_FIELD) else {
         return error(400, INVALID_REQUEST);
     };
-    let revoked = state
-        .token(token)
-        .filter(|record| {
-            record.user_pool_id == user_pool_id && record.client_id == credential.client_id
-        })
-        .map(|record| record.origin.clone());
+    // WHOSE the presented token is decides whether this caller may act on it at all. A token
+    // this service DID issue, for an app client other than the one the request authenticated
+    // as, is not a token this request revokes: the client presenting it did not authenticate as
+    // the client the token belongs to, so the app-client credential is what is refused — the
+    // `invalid_client` of RFC 6749 §5.2, which RFC 7009 §2.2.1 defers to, with the `401` §5.2
+    // gives a client whose authentication failed, exactly as the modelled `RevokeToken` refuses
+    // the same request `UnauthorizedException`. Nothing is revoked by it: otherwise any app
+    // client of the pool could end another's sign-ins.
+    let presented = state.token(token).map(|record| {
+        (
+            record.user_pool_id == user_pool_id && record.client_id == credential.client_id,
+            record.origin.clone(),
+        )
+    });
+    let revoked = match presented {
+        Some((false, _)) => return error(401, INVALID_CLIENT),
+        // The token the request names is one this app client holds: the sign-in it belongs to
+        // is what the revocation ends.
+        Some((true, origin)) => Some(origin),
+        // "The authorization server responds with HTTP status code 200 ... if the client
+        // submitted an invalid token" (RFC 7009 §2.2): a value this emulator issued no token
+        // for is served and revokes nothing.
+        None => None,
+    };
     if let Some(origin) = revoked {
         state.revoke_token_lineage(user_pool_id, &origin);
     }
