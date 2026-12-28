@@ -49,3 +49,32 @@ Actual (emulator): none of the above was observed — the check process was kill
 5. ecs.RegisterTaskDefinition(family, networkMode='bridge', container 'app' image busybox, memory 128, essential true).
 6. ecs.RunTask(cluster=<cluster>, taskDefinition=<family>, count=1, capacityProviderStrategy=[{capacityProvider: <provider>, weight: 1}]) — expect failures == [] and a task that settles RUNNING with launchType 'EC2' on that container instance ARN.
 7. Re-replay the check id in trace_ids.
+
+## Resolution
+
+FIXED — the one refusal this emulator still owned on the deploy-and-register path: a
+`CreateCluster` the store's own bound turned down although the account held NO cluster, because
+that bound counted the INACTIVE tombstones `DeleteCluster` leaves beside the clusters the account
+holds. The bound now counts what the account HOLDS (`state::cluster_scope`), a tombstone yields
+its place to the next create (and the longest-dead goes first, so the map stays bounded by
+`MAX_CLUSTERS` as before), and the figure itself was raised to the same order as this store's
+other bounds. It matters for exactly this report's shape: the cluster of this estate is created by
+a CloudFormation stack, and a create refused there reaches no client — the stack simply has no
+cluster, so nothing registers as capacity in it and every read the client then polls waits for a
+state that can never arrive. Pinned by
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/cluster_bound_counts_what_the_account_holds.rs`.
+
+The estate the report describes — an `AWS::ECS::CapacityProvider` over an Auto Scaling group with
+`AWS::ECS::ClusterCapacityProviderAssociations`, the container instance the group's machine
+registers (`ACTIVE`, agent-connected), and `RunTask` placing an `EC2` task on it through that
+provider's strategy — is implemented and driven end to end, including over the STARTED binary's own
+front door, by `core/router/tests/all/ecs_capacity_provider_stack_is_usable_for_run_task.rs`, by the
+CloudFormation crate's `ecs_capacity_provider_stack_registers_its_container_instance.rs` table and
+by this crate's `asg_backed_provider_capacity_runs_a_task.rs`; each passes in seconds. The one shape
+of the reported scenario none of them carried — a revision naming NO command at all, on an image
+nothing states a program for, placed through the provider's strategy — is now pinned too, by
+`tests/all/provider_capacity_carries_a_command_less_definition.rs`.
+
+The two traces still end as "the check timed out: its process outlived its 60s budget and was
+killed", with NOTHING graded: they report no divergent status, error code or value of this
+emulator, and the replay places no cause for them.
