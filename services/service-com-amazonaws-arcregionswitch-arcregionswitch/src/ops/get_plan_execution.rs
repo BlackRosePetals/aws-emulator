@@ -194,10 +194,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         };
 
-        // `stepStates` pages by position in the execution's step list; the token is that
-        // position. A value that is not one is a token this service cannot recover a page
-        // from — an invalid argument, refused with the shape this service models for one.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+        // `stepStates` pages over the step list this execution PINNED at its start, which
+        // never gains or loses a step, so a step IS its place in that list and the token
+        // names that step. A value this service did not serialise names none of them — an
+        // invalid argument, refused with the shape this service models for one.
+        let resume_after = crate::state::next_token_key(input.next_token.as_deref()).map_err(
             |message| {
                 GetPlanExecutionErrorModeled::IllegalArgumentException(IllegalArgumentException {
                     message,
@@ -225,24 +226,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         };
 
-        let total = execution.step_states.len();
-        if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(GetPlanExecutionErrorModeled::IllegalArgumentException(
-                IllegalArgumentException {
-                    message: crate::state::undecodable_next_token_message(
-                        input.next_token.as_deref().unwrap_or_default(),
-                    ),
-                },
-            )
-            .into());
-        }
-        let end = offset.saturating_add(page_size).min(total);
-        let step_states = execution
-            .step_states
-            .get(offset..end)
-            .unwrap_or_default()
-            .to_vec();
-        let next_token = (end < total).then(|| end.to_string());
+        let (page, next_token) = crate::state::page_after(
+            &execution.step_states,
+            &crate::state::ordinal_keys(execution.step_states.len()),
+            resume_after.as_deref(),
+            page_size,
+            crate::state::KeyOrder::Ascending,
+        );
+        let step_states = page.to_vec();
 
         Ok(GetPlanExecutionOutput {
             plan_arn: execution.plan_arn.clone(),

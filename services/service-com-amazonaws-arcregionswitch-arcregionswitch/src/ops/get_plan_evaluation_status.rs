@@ -206,10 +206,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             );
         };
 
-        // The token is a position in the plan's warning list; the only ones this service
-        // hands out are positions strictly inside it, so a token it never issued is an
-        // invalid argument, refused with the shape this service models for one.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+        // The warnings are DERIVED from the plan's configuration in one deterministic
+        // order, so a warning is its place in that derivation and the token names that
+        // warning. A value this service did not serialise names none of them — an invalid
+        // argument, refused with the shape this service models for one.
+        let resume_after = crate::state::next_token_key(input.next_token.as_deref()).map_err(
             |message| {
                 GetPlanEvaluationStatusErrorModeled::IllegalArgumentException(
                     IllegalArgumentException { message },
@@ -252,22 +253,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // state as one reading the first.
         let warnings = record.evaluation_warnings(execution_role_refusal);
         let evaluation_state = crate::state::evaluation_state(&warnings);
-        let total = warnings.len();
-        if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(
-                GetPlanEvaluationStatusErrorModeled::IllegalArgumentException(
-                    IllegalArgumentException {
-                        message: crate::state::undecodable_next_token_message(
-                            input.next_token.as_deref().unwrap_or_default(),
-                        ),
-                    },
-                )
-                .into(),
-            );
-        }
-        let end = offset.saturating_add(page_size).min(total);
-        let page: Vec<ResourceWarning> =
-            warnings.into_iter().skip(offset).take(page_size).collect();
+        let (page, next_token) = crate::state::page_after(
+            &warnings,
+            &crate::state::ordinal_keys(warnings.len()),
+            resume_after.as_deref(),
+            page_size,
+            crate::state::KeyOrder::Ascending,
+        );
+        let page: Vec<ResourceWarning> = page.to_vec();
 
         Ok(GetPlanEvaluationStatusOutput {
             plan_arn: record.plan.arn.clone(),
@@ -284,7 +277,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             warnings: Some(page),
             // A token only when a further page exists, so a caller paginating until the
             // token is null terminates.
-            next_token: (end < total).then(|| end.to_string()),
+            next_token,
         })
     }
 }

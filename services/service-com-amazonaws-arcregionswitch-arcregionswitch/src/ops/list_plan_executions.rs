@@ -167,11 +167,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         };
 
-        // The token is a position in the selected list; the only ones this service hands
-        // out are positions strictly inside it, so anything else is a value it cannot
-        // recover a page from — an invalid argument, refused with the shape this service
-        // models for one, in this service's one wording for that.
-        let offset = crate::state::next_token_offset(input.next_token.as_deref()).map_err(
+        // The token names the execution the walk last served; a value this service did not
+        // serialise carries no such execution, so it is an invalid argument, refused with
+        // the shape this service models for one, in this service's one wording for that.
+        let resume_after = crate::state::next_token_key(input.next_token.as_deref()).map_err(
             |message| {
                 ListPlanExecutionsErrorModeled::IllegalArgumentException(
                     IllegalArgumentException { message },
@@ -217,31 +216,30 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             })
             .collect();
 
-        let total = selected.len();
-        // A position at or past the end of the selected list is no token this service
-        // issued either, so it is refused in the same wording rather than answered with
-        // an empty page.
-        if !crate::state::next_token_resumes_inside(offset, total) {
-            return Err(ListPlanExecutionsErrorModeled::IllegalArgumentException(
-                IllegalArgumentException {
-                    message: crate::state::undecodable_next_token_message(
-                        input.next_token.as_deref().unwrap_or_default(),
-                    ),
-                },
-            )
-            .into());
-        }
-        let end = offset.saturating_add(page_size).min(total);
-        let items: Vec<AbbreviatedExecution> = selected
-            .get(offset..end)
-            .unwrap_or_default()
+        // The listing reports the history newest first, so its keys — the order the
+        // executions were started in — run the other way, and the page resumes at the
+        // first execution the listing reports after the one the token named. An execution
+        // started or evicted between two pages of a walk therefore costs no other
+        // execution its place in it.
+        let keys: Vec<String> = selected
+            .iter()
+            .map(|execution| execution.listing_key())
+            .collect();
+        let (page, next_token) = crate::state::page_after(
+            &selected,
+            &keys,
+            resume_after.as_deref(),
+            page_size,
+            crate::state::KeyOrder::Descending,
+        );
+        let items: Vec<AbbreviatedExecution> = page
             .iter()
             .map(|execution| execution.as_abbreviated_execution())
             .collect();
 
         Ok(ListPlanExecutionsOutput {
             items: Some(items),
-            next_token: (end < total).then(|| end.to_string()),
+            next_token,
         })
     }
 }
