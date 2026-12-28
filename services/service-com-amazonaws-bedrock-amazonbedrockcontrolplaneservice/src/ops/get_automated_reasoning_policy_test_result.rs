@@ -252,6 +252,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     &rule_version_arns,
                 ),
                 &mut steps,
+                // The read of ONE result is the call that serves a finding's translation and
+                // the rules that support or contradict it; a listing reports the verdict
+                // without them.
+                crate::state::TestFindingsDetail::Reported,
             ),
         })
     }

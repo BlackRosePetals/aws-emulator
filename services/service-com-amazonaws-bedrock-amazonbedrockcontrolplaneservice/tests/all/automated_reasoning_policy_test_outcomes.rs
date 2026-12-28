@@ -277,7 +277,16 @@ async fn completed_test_result(
             status, SCHEDULED,
             "case {case:?}: a run is either scheduled or completed here, got {result:?}"
         );
-        for member in ["testFindings", "testRunResult", "aggregatedTestFindingsResult"] {
+        // A result always reports the findings it has produced, as a list: a run that has not
+        // completed has produced none, so the member is PRESENT and empty rather than absent,
+        // while the two members a run REACHES carry nothing until it has reached them.
+        assert_eq!(
+            result.get("testFindings").and_then(Value::as_array),
+            Some(&Vec::new()),
+            "case {case:?}: a run that has not completed must report an empty testFindings, \
+             got {result:?}"
+        );
+        for member in ["testRunResult", "aggregatedTestFindingsResult"] {
             assert!(
                 result.get(member).is_none(),
                 "case {case:?}: a run that has not completed must report no {member}, got \

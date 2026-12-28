@@ -6,8 +6,10 @@
 //! `StartAutomatedReasoningPolicyTestWorkflow` scheduled in [`crate::state`], reported as a
 //! read of that one result reports it — the ONE mapping in
 //! [`crate::state::automated_reasoning_policy_test_result`], so a listed result and a read
-//! result agree member for member — and, for a test this build workflow has never run, the run
-//! it has not had ([`crate::state::automated_reasoning_policy_test_result_not_started`]). So a
+//! result agree member for member save the finding DETAIL, which a listing withholds
+//! ([`crate::state::TestFindingsDetail`]) — and, for a test this build workflow has never run,
+//! the run it has not had
+//! ([`crate::state::automated_reasoning_policy_test_result_not_started`]). So a
 //! listing reports one result per test the policy holds, which is what tells a caller which of
 //! them are still to run.
 //!
@@ -318,6 +320,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     test_case,
                     &policy,
                     &mut steps,
+                    // A LISTING reports each result's status, aggregate and verdict with the
+                    // findings list empty: the detail of a finding is what the read of ONE
+                    // result serves.
+                    crate::state::TestFindingsDetail::Withheld,
                 ),
                 None => crate::state::automated_reasoning_policy_test_result_not_started(
                     &input.policy_arn,
