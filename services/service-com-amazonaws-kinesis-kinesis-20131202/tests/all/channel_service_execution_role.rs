@@ -24,9 +24,10 @@
 //! The rows differ along what the rules generalise over: whether this account's IAM holds the
 //! role at all, what its trust policy says (this principal admitted, admitted beside another,
 //! admitted through an action wildcard, another principal only, this principal denied, this
-//! principal granted some other action), which destination members the request carries, and
-//! what state the source stream the request names is in (held and active, held and still
-//! creating, held nowhere at all).
+//! principal granted some other action), which destination members the request carries, what
+//! state the source stream the request names is in (held and active, held and still
+//! creating, held nowhere at all), and — for the sentence a stream nothing holds earns — the
+//! FORM of the name that sentence has to interpolate.
 //!
 //! Every Kinesis case drives the real awsJson1_1 request path (`POST /` with `X-Amz-Target:
 //! Kinesis_20131202.<Operation>`), IAM its awsQuery one, through
@@ -664,6 +665,129 @@ async fn the_destination_rule_is_judged_before_the_role_is_resolved() {
         assert!(
             !emulator.lists_channel(case, case).await,
             "case {case}: a refused create leaves no channel behind"
+        );
+    }
+}
+
+/// A create body naming `role` and `source` whose destination is a STREAMING TABLE that names
+/// no partitioning specification: a destination the create can resolve nothing from, so the
+/// required-member refusal it earns is the one this service states for that configuration —
+/// which it reaches only once the source streams have been resolved.
+fn tables_create_body(name: &str, role: &str, source: &str) -> Value {
+    json!({
+        "ChannelName": name,
+        "ServiceExecutionRoleARN": role,
+        "StreamConfigurationList": [stream_configuration(source, "JSON", None)],
+        "S3TablesDestinationConfiguration": {
+            "DeadLetterQueueS3Configuration": dead_letter_queue(
+                "channel-role-missing-stream-dlq",
+                "errors/",
+            ),
+            "S3TablesConfigurationList": [{
+                "TableBucketARN": table_bucket_arn("channel-role-missing-stream-tables"),
+                "Namespace": "events",
+                "TableName": "records",
+                "CompressionType": "ZSTD",
+            }],
+        },
+    })
+}
+
+/// The missing-stream refusal NAMES the stream the request named, whatever FORM that name
+/// takes and whatever the destination beside it leaves out: the sentence's variable part is
+/// read out of the `StreamARN` the `StreamConfigurationList` entry carried rather than fixed,
+/// so every name a create can address a stream by is reported as itself.
+///
+/// The rows differ along the two things the one above holds constant: the LENGTH and spelling
+/// of the name the ARN carries in its `stream/<name>` segment — one character, a middling name
+/// carrying each separator a stream name is spelled with, the 128 characters a stream's own
+/// name is held to and one character past them (`smithy_query(query="shape",
+/// shape="com.amazonaws.kinesis#StreamName")`: `@length` 1..128, `@pattern`
+/// `^[a-zA-Z0-9_.-]+$`; `StreamARN` itself admits any non-space segment, so the longer name
+/// names no stream either way) — and the DESTINATION the create names, a general purpose
+/// bucket and a streaming table naming no partitioning specification, whose own
+/// required-member refusal the create takes only after the sources resolve. Each row names a
+/// role of a different standing, so no row's answer can be the role's.
+#[tokio::test]
+async fn a_missing_source_stream_is_named_whatever_its_form_and_destination() {
+    let emulator = Emulator::new();
+    let trusted_role = emulator
+        .role(
+            "channel-role-missing-stream-trusted",
+            "channel-role-missing-stream-trusted",
+            &trusted_by_kinesis(),
+        )
+        .await;
+    let untrusting_role = emulator
+        .role(
+            "channel-role-missing-stream-untrusting",
+            "channel-role-missing-stream-untrusting",
+            &trust("Allow", json!(OTHER_PRINCIPAL), json!("sts:AssumeRole")),
+        )
+        .await;
+    let absent_role = role_arn_of("channel-role-missing-stream-absent");
+
+    // The 128 characters a stream's own name is held to, and the one character past them.
+    let longest: String = std::iter::repeat_n('n', 128).collect();
+    let past_longest: String = std::iter::repeat_n('n', 129).collect();
+
+    // (case, the name nothing holds a stream under, the role beside it, whether the
+    // destination is the streaming table one).
+    let rows: [(&str, &str, &String, bool); 6] = [
+        ("the shortest name", "k", &trusted_role, false),
+        (
+            "a name carrying each separator the pattern admits",
+            "Channel_role.missing-SOURCE-9",
+            &untrusting_role,
+            false,
+        ),
+        ("the longest name", longest.as_str(), &trusted_role, false),
+        (
+            "one character past the longest name",
+            past_longest.as_str(),
+            &absent_role,
+            false,
+        ),
+        (
+            "the shortest name, streaming table destination naming no partitioning",
+            "k",
+            &untrusting_role,
+            true,
+        ),
+        (
+            "the longest name, streaming table destination naming no partitioning",
+            longest.as_str(),
+            &trusted_role,
+            true,
+        ),
+    ];
+
+    for (index, (case, stream_name, role, streaming_table)) in rows.into_iter().enumerate() {
+        let source = stream_arn(REGION, stream_name);
+        let name = format!("channel-role-missing-stream-{index}");
+        let body = if streaming_table {
+            tables_create_body(&name, role, &source)
+        } else {
+            create_body(&name, role, &source)
+        };
+        let (status, response) = emulator.call("CreateChannel", &body).await;
+        assert_eq!(
+            (status, error_code(&response).as_str()),
+            (400, "ResourceNotFoundException"),
+            "case {case:?}: expected the missing-stream refusal, got {status} with body \
+             {response}"
+        );
+        // The sentence the service states for a stream this account holds nothing for, with
+        // the NAME this row named read out of the ARN the request carried.
+        assert_eq!(
+            error_message(&response),
+            stream_not_found_message(&source),
+            "case {case:?}: expected the stream {stream_name:?} named in the refusal, got {}",
+            error_message(&response)
+        );
+        assert!(
+            !emulator.lists_channel(case, &name).await,
+            "case {case:?}: a refused create leaves no channel behind"
         );
     }
 }
