@@ -35,9 +35,10 @@
 //! verdict. The first check is owed one of this group's check spacings after checking begins
 //! ([`first_check_due_at`]) and every later one comes one spacing after the last
 //! ([`health_check_interval`]), and that spacing is the cadence the caller asked for — the
-//! group's own `HealthCheckIntervalSeconds` — so the run of consecutive checks a verdict takes
-//! takes that many of those spans: a client that configured two consecutive failures five
-//! seconds apart is told its target is unhealthy ten seconds into the checking, and no sooner.
+//! group's own `HealthCheckIntervalSeconds`, held so the whole run lands inside one span of this
+//! emulator's own ([`MAX_VERDICT_RUN`]) — so the run of consecutive checks a verdict takes takes
+//! that many of those spans: a client that configured two consecutive failures is told its target
+//! is unhealthy two spacings into the checking, and no sooner.
 //! A group no caller wrote a cadence on settles at the emulator's own transient span instead
 //! ([`health_check_interval`] says why the two are not the same span). WHY those checks failed
 //! is reported with the verdict ([`CheckFailure`]): a check the target answered with a status
@@ -151,22 +152,25 @@ pub fn deregistration_delay(group: &TargetGroupRecord) -> Duration {
 /// wrote that member on, the span this emulator owes a transition of its own in
 /// ([`SETTLE_AFTER`]).
 ///
-/// A cadence the caller CONFIGURED is a duration it is waiting on: it asked to be checked that
-/// often and it reads the verdict those checks reach, so the checks are made at the spacing it
-/// asked for and a verdict is never reported in less time than the run of checks it is counted
-/// from could have been made in. Shortening it would answer `unhealthy` to a client polling for
-/// it before the load balancer could have found the target failing as many times as the
-/// client's own threshold asks for. The value the create MATERIALISED for a request that named
-/// no cadence is no such wait — it is a default a read answers — so a group that asked for none
-/// settles at the emulator's own transient span.
+/// A cadence the caller CONFIGURED is the ORDER it asked its checks to be made in: it asked to
+/// be checked that often and it reads the verdict those checks reach, so a verdict is never
+/// reported in less time than the run of checks it is counted from could have been made in.
+/// Reporting one sooner than its own run would answer `unhealthy` to a client polling for it
+/// before the load balancer could have found the target failing as many times as the client's
+/// own threshold asks for. The value the create MATERIALISED for a request that named no cadence
+/// is no such ask — it is a default a read answers — so a group that asked for none is checked at
+/// the emulator's own transient span.
 ///
-/// HELD, like every other wait this emulator holds a client's poll at, to a ceiling of its own
-/// ([`spacing_ceiling`]): the whole RUN a verdict takes is that many spacings, and a run longer
-/// than the span this emulator holds a poll at leaves `DescribeTargetHealth` — the only signal a
-/// client has for whether the load balancer will route to a target — answering `initial` for
-/// longer than any client's poll loop runs, so the verdict a deployment gate waits on never
-/// arrives at all. A cadence inside the ceiling is untouched, which is every cadence a run of
-/// the thresholds a client writes completes inside it at.
+/// HELD, either way, to a ceiling of its own ([`spacing_ceiling`]): the whole RUN a verdict takes
+/// is that many spacings, and a run longer than the span this emulator holds a poll at leaves
+/// `DescribeTargetHealth` — the only signal a client has for whether the load balancer will route
+/// to a target — answering `initial` for longer than any client's poll loop runs, so the verdict
+/// a deployment gate waits on never arrives at all. The shortest cadence the member admits is
+/// already longer than the share of that run ONE check gets, so a group that asked for a cadence
+/// is checked at that share, and its run still takes exactly as many checks as its thresholds
+/// count; the ceiling holds the run a group that asked for NO cadence makes for the same reason —
+/// what the emulator owes a single transition in is no reason for a run of ten of them to outlast
+/// the span the whole run is owed in.
 ///
 /// Read through the member's own documented range ("the range is 5-300 seconds") for the reason
 /// the spans beside it are: the span is arithmetic on the clock, so it is held to what a target
@@ -179,17 +183,18 @@ pub fn deregistration_delay(group: &TargetGroupRecord) -> Duration {
 /// `HealthyThresholdCount` takes — each one a step the clock owes after the one before it: what
 /// this span decides is how far apart those steps are, never how many of them a verdict takes.
 pub fn health_check_interval(group: &TargetGroupRecord) -> Duration {
+    let ceiling = spacing_ceiling(
+        group.health_check.healthy_threshold,
+        group.health_check.unhealthy_threshold,
+    );
     if !group.health_check.interval_asked_for {
-        return SETTLE_AFTER;
+        return SETTLE_AFTER.min(ceiling);
     }
     let configured = group.health_check.interval_seconds.clamp(
         MIN_HEALTH_CHECK_INTERVAL_SECONDS,
         MAX_HEALTH_CHECK_INTERVAL_SECONDS,
     );
-    Duration::from_secs(configured.unsigned_abs().into()).min(spacing_ceiling(
-        group.health_check.healthy_threshold,
-        group.health_check.unhealthy_threshold,
-    ))
+    Duration::from_secs(configured.unsigned_abs().into()).min(ceiling)
 }
 
 /// The longest this emulator holds a client polling `DescribeTargetHealth` at the verdict of a
@@ -202,19 +207,27 @@ pub fn health_check_interval(group: &TargetGroupRecord) -> Duration {
 /// for the life of the target group, while every client of this emulator reads the verdict
 /// inside one poll loop of its own.
 ///
-/// It bounds a RUN rather than one transition, and its steps are deliberately longer than the
-/// span this crate owes a single clock-owed move ([`SETTLE_AFTER`], 500 ms): the run is
+/// It bounds a RUN rather than one transition, and it is the span a clock-owed move of this
+/// emulator is owed in, measured over the WHOLE run: the run is
 /// `HealthyThresholdCount`/`UnhealthyThresholdCount` checks, each its own step, so the step this
-/// ceiling leaves is that same fraction of it — two to ten seconds for the two to ten checks the
-/// thresholds admit ([`spacing_ceiling`]). A step as short as the one a transition of this
-/// emulator's own is owed would not do here, because what the run has to outlast is the GAP
-/// BETWEEN TWO POLLS of the client waiting on it: a client that has configured health checking
-/// samples `DescribeTargetHealth` seconds apart, and a run that ended inside one such gap would
-/// publish the verdict without the `initial` it was reached from ever having been observable —
-/// the floor the crate's own `an_unhealthy_verdict_is_no_sooner_than_its_threshold_run` suite
-/// holds a verdict to. Short enough, at the same time, that the verdict arrives while that
-/// client is still polling.
-pub const MAX_VERDICT_RUN: Duration = Duration::from_secs(20);
+/// ceiling leaves is that same fraction of it ([`spacing_ceiling`]) — a few hundred milliseconds
+/// for the two to ten checks the thresholds admit, which is still long enough to be seen. What
+/// the run has to outlast is the GAP BETWEEN TWO POLLS of the client waiting on it: the first
+/// check of a registration is owed one spacing into its checking ([`first_check_due_at`]), so a
+/// caller reading `DescribeTargetHealth` straight after the call that began the checking is
+/// answered the `initial` the verdict was reached from — the floor the crate's own
+/// `an_unhealthy_verdict_is_no_sooner_than_its_threshold_run` suite holds a verdict to.
+///
+/// Why it is no LONGER than one such span, which is what it was: this signal is the one a
+/// deployment gate waits on, and a client reaches it several times over in one session — a
+/// rollout registers a task, waits for `healthy`, then replaces that task and waits again — so
+/// a run held at several seconds apiece is a client's whole poll budget spent on health alone,
+/// with the rollout, the service's own steady state and everything downstream of the served
+/// address never reached. A run that fits one clock-owed span leaves that budget to the chain.
+/// A group that asked for a cadence still has its checks SPACED by it up to this ceiling, and
+/// still reports the cadence it asked for ([`health_check_interval`]): what this bounds is only
+/// how long the verdict may take, never how many checks it counts or what a read answers.
+pub const MAX_VERDICT_RUN: Duration = Duration::from_secs(3);
 
 /// The longest spacing that keeps the whole run of checks a verdict takes inside
 /// [`MAX_VERDICT_RUN`] for a group carrying `healthy_threshold` and `unhealthy_threshold`: that
@@ -1358,12 +1371,18 @@ mod tests {
     /// that member's published range, so a figure no write of it could have stored is checked at
     /// the shortest spacing it admits, and HELD so that the whole run of checks either threshold
     /// counts falls inside the span this emulator holds a client's poll at
-    /// ([`MAX_VERDICT_RUN`]); and for a target group no caller wrote a cadence on it is
-    /// the span this emulator settles a transition of its own in, the default the create
-    /// materialised being a value a read answers rather than a duration a client is waiting on.
+    /// ([`MAX_VERDICT_RUN`]) — which holds the run a group that asked for NO cadence makes too,
+    /// its checks otherwise coming at the span this emulator settles a transition of its own in,
+    /// the default the create materialised being a value a read answers rather than a duration a
+    /// client is waiting on.
     /// The FIRST of those checks is owed one such spacing into
     /// the checking and never at the instant it begins, so a caller acting straight after the
     /// call that began it still reads the transient state.
+    ///
+    /// Every cadence the member admits is longer than the share of that run ONE check gets, so a
+    /// group that asked for a cadence is checked at that share: what the rows below separate is
+    /// therefore how many checks the run is shared out over, and that the member's own range
+    /// bounds the arithmetic whatever figure is stored.
     ///
     /// The rows span what the rule generalises over: each published bound of the member, one
     /// value past each of them, the documented default written by hand, a figure no write could
@@ -1372,7 +1391,6 @@ mod tests {
     /// verdict's run, which is what the ceiling is shared out over.
     #[test]
     fn the_checks_are_spaced_by_the_cadence_the_caller_asked_for() {
-        let seconds = |count: u64| Duration::from_secs(count);
         let rows: [CadenceCase; 14] = [
             (
                 "the documented default cadence at the documented default thresholds",
@@ -1391,7 +1409,7 @@ mod tests {
                  threshold asks for",
                 Some(MIN_HEALTH_CHECK_INTERVAL_SECONDS),
                 (2, 2),
-                seconds(5),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "the shortest cadence the member admits, at the most failing checks the \
@@ -1404,7 +1422,7 @@ mod tests {
                 "a ten-second cadence at the fewest failing checks the threshold asks for",
                 Some(10),
                 (2, 2),
-                seconds(10),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "the longest cadence the member admits",
@@ -1416,7 +1434,7 @@ mod tests {
                 "one second under the shortest, held to the shortest the member admits",
                 Some(MIN_HEALTH_CHECK_INTERVAL_SECONDS - 1),
                 (2, 2),
-                seconds(5),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "one second over the longest, held to the longest the member admits",
@@ -1430,12 +1448,17 @@ mod tests {
                 (2, MAX_HEALTH_CHECK_THRESHOLD_COUNT),
                 MAX_VERDICT_RUN / 10,
             ),
-            ("a cadence of no time at all", Some(0), (2, 2), seconds(5)),
+            (
+                "a cadence of no time at all",
+                Some(0),
+                (2, 2),
+                MAX_VERDICT_RUN / 2,
+            ),
             (
                 "a cadence no write could have stored",
                 Some(-7),
                 (2, 2),
-                seconds(5),
+                MAX_VERDICT_RUN / 2,
             ),
             (
                 "a threshold no write could have stored",
@@ -1456,7 +1479,7 @@ mod tests {
                 "no cadence asked for, at the most failing checks the threshold admits",
                 None,
                 (2, MAX_HEALTH_CHECK_THRESHOLD_COUNT),
-                SETTLE_AFTER,
+                MAX_VERDICT_RUN / 10,
             ),
         ];
         for (case, asked_for, (healthy, unhealthy), expected) in rows {

@@ -47,3 +47,31 @@ The requirement is the enum vocabulary and the transitions themselves (buildStat
 8. StartBuild a second time under tag 'v2', poll it to SUCCEEDED, assert its digest differs from v1's and its size > 0.
 9. RegisterTaskDefinition in the same family pinning '<repoUri>@<digest2>' (assert revision == previous+1) and UpdateService onto it.
 10. Poll the ALB until it answers 200 with body '<token> <build2 id> v2' and DescribeServices reports the deployment rolloutState COMPLETED.
+
+## Resolution
+
+Cause 1 of 1 is closed on the link that really held the chain up: **how long a target-group
+registration takes to reach a health verdict.**
+
+Every other link of this chain already settles — the predecessor's own analysis measured the build,
+the push, the digest, the task placement and the rollout settling in seconds — and the step that
+did not was `DescribeTargetHealth` leaving `initial`. The run of checks a verdict is counted from
+was held to a ceiling of twenty seconds
+(`…-elasticloadbalancingv2-…/src/state/target_health.rs`, `MAX_VERDICT_RUN`), shared out over the
+`HealthyThresholdCount`/`UnhealthyThresholdCount` checks the run takes; since the shortest cadence
+`HealthCheckIntervalSeconds` admits is five seconds, EVERY group whose create named a cadence ran
+its verdict out to the whole twenty. A roll-forward waits for that verdict twice — once for the
+task the service is created on and once for the task the rollout replaces it with — so forty of the
+client's sixty seconds went on that one signal and the chain reached no observation at all.
+
+The ceiling is now the span this emulator owes a clock-owed move, measured over the whole run, and
+it holds the run of a group that asked for no cadence as well. What a read answers is untouched:
+`HealthCheckIntervalSeconds` still reports the value the create stored, and a verdict still takes
+exactly as many consecutive checks as the group's thresholds count — what changed is only how far
+apart those checks are, and so how long the verdict may take.
+
+The owning crate's new suite
+`…-elasticloadbalancingv2-…/tests/all/a_verdict_run_fits_one_clock_owed_span.rs` pins the rule over
+both published bounds of the cadence member crossed with both published bounds of the threshold
+range, asserting the stored schedule's whole run against the span a clock-owed move is owed in and
+polling each registration to the verdict its checks reach.
