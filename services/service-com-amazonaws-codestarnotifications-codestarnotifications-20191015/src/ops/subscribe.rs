@@ -198,11 +198,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(reason) = st::target_types_violation(target_list) {
             return Err(invalid(reason));
         }
-        let target = st::rule_targets_from(target_list)
-            .map_err(misconfigured)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| misconfigured("Target is required"))?;
+        // ONE target, normalized by the ONE function that normalizes a target: a target
+        // that did not carry both of its members is refused with the text
+        // `crate::state` declares for that class, exactly as the create and update paths
+        // refuse it, so this handler words nothing of its own for it.
+        let target = st::rule_target_from(&input.target).map_err(misconfigured)?;
         let fingerprint = st::fingerprint(&[
             input.arn.clone(),
             target.target_type.clone(),

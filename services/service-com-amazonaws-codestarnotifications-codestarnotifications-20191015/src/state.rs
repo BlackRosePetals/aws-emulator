@@ -18,6 +18,13 @@ use std::time::SystemTime;
 mod rule_arn;
 pub use rule_arn::*;
 
+/// How a submitted `Target` becomes a stored target, driven through this service's own
+/// dispatch: the suite that holds every path which stores a target — the single-target path
+/// and the two list paths — to the ONE normalization below ([`rule_target_from`]) and so to
+/// the one text the incomplete-target class is declared with ([`incomplete_target`]).
+#[cfg(test)]
+mod target_normalization;
+
 /// Per-service state for com-amazonaws-codestarnotifications-codestarnotifications-20191015. A handler reaches it through [`service_state`].
 #[derive(Debug, Default)]
 pub struct ComAmazonawsCodestarnotificationsCodestarnotifications20191015State {
@@ -765,7 +772,7 @@ pub fn unsupported_target_type(target_type: &str) -> String {
 /// as the event-type rule names the first unresolvable id.
 ///
 /// A target carrying no type at all is not this rule's business: that target is
-/// incomplete, which [`rule_targets_from`] refuses with [`incomplete_target`].
+/// incomplete, which [`rule_target_from`] refuses with [`incomplete_target`].
 pub fn target_types_violation(targets: &[crate::ops::types::Target]) -> Option<String> {
     let unpublished = targets
         .iter()
@@ -1210,13 +1217,40 @@ pub fn incomplete_target(member: &str) -> String {
     format!("Target.{member} is required for every target")
 }
 
-/// Turn the wire `Target` list into the rule's stored targets: every target must carry
-/// both of its members, and an address appears once (a repeated address is one
-/// subscription, with the type last given for it).
+/// Turn ONE wire `Target` into the rule's stored target: the single-target normalization
+/// every path that stores a target goes through, whether the request carried one target
+/// ([`crate::ops::subscribe`]) or a list of them ([`rule_targets_from`]).
 ///
-/// The VALUE of each type is the business of [`target_types_violation`], which every
-/// caller of this function applies first, so no target reaches the store carrying a type
-/// the service does not publish.
+/// A target that did not carry both of its members is refused here and nowhere else, with
+/// the ONE text the class is declared with ([`incomplete_target`]): a handler that takes a
+/// single target asks this function rather than wording an absent target for itself, so
+/// there is no second sentence for the class to drift from.
+///
+/// The VALUE of the type is the business of [`target_types_violation`], which every caller
+/// applies first, so no target reaches the store carrying a type the service does not
+/// publish.
+///
+/// `Err` carries the reason, which each handler words in its own modelled error.
+pub fn rule_target_from(target: &crate::ops::types::Target) -> Result<RuleTarget, String> {
+    let address = target
+        .target_address
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| incomplete_target("TargetAddress"))?;
+    let target_type = target
+        .target_type
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| incomplete_target("TargetType"))?;
+    Ok(RuleTarget {
+        target_address: address.to_string(),
+        target_type: target_type.to_string(),
+    })
+}
+
+/// Turn the wire `Target` list into the rule's stored targets: every target is normalized
+/// by [`rule_target_from`], so each must carry both of its members, and an address appears
+/// once (a repeated address is one subscription, with the type last given for it).
 ///
 /// `Err` carries the reason ([`incomplete_target`]), which each handler words in its own
 /// modelled error.
@@ -1225,25 +1259,13 @@ pub fn rule_targets_from(
 ) -> Result<Vec<RuleTarget>, String> {
     let mut normalized: Vec<RuleTarget> = Vec::with_capacity(targets.len());
     for target in targets {
-        let address = target
-            .target_address
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| incomplete_target("TargetAddress"))?;
-        let target_type = target
-            .target_type
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| incomplete_target("TargetType"))?;
+        let target = rule_target_from(target)?;
         match normalized
             .iter_mut()
-            .find(|existing| existing.target_address == address)
+            .find(|existing| existing.target_address == target.target_address)
         {
-            Some(existing) => existing.target_type = target_type.to_string(),
-            None => normalized.push(RuleTarget {
-                target_address: address.to_string(),
-                target_type: target_type.to_string(),
-            }),
+            Some(existing) => existing.target_type = target.target_type,
+            None => normalized.push(target),
         }
     }
     Ok(normalized)
