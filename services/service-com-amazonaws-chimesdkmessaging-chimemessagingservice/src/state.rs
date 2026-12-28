@@ -1507,11 +1507,11 @@ pub struct ChannelRecord {
     pub channel_flow_arn: Option<String>,
     /// Messages in the order they were accepted, which is ASCENDING `CreatedTimestamp`.
     pub messages: Vec<ChannelMessageRecord>,
-    /// `ClientRequestToken -> what the send it was first carried on produced` for this
-    /// channel's `SendChannelMessage` calls: the `MessageId` a replay is answered with, and
-    /// the fingerprint of that first send, so the same token carrying a DIFFERENT message
-    /// is told from a replay of the first one ([`RememberedRequest`]).
-    pub message_idempotency: HashMap<String, RememberedRequest>,
+    /// `ClientRequestToken -> what the send it was first carried on answered with` for this
+    /// channel's `SendChannelMessage` calls: the answer a replay is given, and the
+    /// fingerprint of that first send, so the same token carrying a DIFFERENT message is
+    /// told from a replay of the first one ([`RememberedSend`]).
+    pub message_idempotency: MessageIdempotencyLedger,
     /// The channel's members, in the order they were added — the set `SendChannelMessage`
     /// and the privacy rule read, `ListChannelMemberships` pages and `SearchChannels`
     /// matches on.
@@ -2082,8 +2082,7 @@ impl ChannelRecord {
         if self.messages.len() == before {
             return false;
         }
-        self.message_idempotency
-            .retain(|_, remembered| remembered.result != message_id);
+        self.message_idempotency.forget_message(message_id);
         true
     }
 
@@ -2381,15 +2380,45 @@ impl ChannelRecord {
         request_fingerprint: String,
     ) {
         let message_id = message.message_id.clone();
+        let sub_channel_id = message.sub_channel_id.clone();
         self.messages.push(message);
-        self.message_idempotency.insert(
+        self.message_idempotency.remember(
             client_request_token,
-            RememberedRequest {
-                result: message_id.clone(),
+            RememberedSend {
+                message_id: message_id.clone(),
                 fingerprint: request_fingerprint,
+                sub_channel_id,
+                persisted: true,
             },
         );
         self.enforce_message_retention_bounds(&message_id);
+    }
+
+    /// Record `client_request_token` as the token that produced `message`, for a send this
+    /// channel does NOT keep the message of.
+    ///
+    /// An `@idempotencyToken` stands for the REQUEST it was first carried on, so every
+    /// ACCEPTED send records one — the rule this crate's other token-bearing operations
+    /// keep — whatever `Persistence` says about keeping the message itself: a replay is
+    /// answered with the `MessageId`, `Status` and `SubChannelId` the first send answered
+    /// with, and the same token carrying a different message is the conflict. The whole
+    /// answer is held on the record, because there is no stored message to read it back
+    /// from ([`RememberedSend`]).
+    pub fn remember_unpersisted_message(
+        &mut self,
+        message: &ChannelMessageRecord,
+        client_request_token: String,
+        request_fingerprint: String,
+    ) {
+        self.message_idempotency.remember(
+            client_request_token,
+            RememberedSend {
+                message_id: message.message_id.clone(),
+                fingerprint: request_fingerprint,
+                sub_channel_id: message.sub_channel_id.clone(),
+                persisted: false,
+            },
+        );
     }
 
     /// Drop the OLDEST messages OTHER than the one `just_written` names until this channel is
@@ -2427,7 +2456,7 @@ impl ChannelRecord {
             };
             let evicted = self.messages.remove(oldest);
             self.message_idempotency
-                .retain(|_, remembered| remembered.result != evicted.message_id);
+                .forget_message(&evicted.message_id);
         }
     }
 
@@ -3085,6 +3114,14 @@ mod channel_expiry;
 pub use channel_expiry::{
     delete_expired_channels, CREATED_TIMESTAMP_CRITERION, DELETION_WINDOW_MILLIS,
     MILLIS_PER_EXPIRATION_DAY,
+};
+
+/// What one channel remembers about the `SendChannelMessage` calls its `ClientRequestToken`s
+/// stood for, so a replay of one is answered with what its first send answered — see
+/// [`message_idempotency`].
+mod message_idempotency;
+pub use message_idempotency::{
+    MessageIdempotencyLedger, RememberedSend, MAX_MESSAGE_IDEMPOTENCY_RECORDS_PER_CHANNEL,
 };
 
 /// The ADDRESS a messaging session is opened on, which `GetMessagingSessionEndpoint`

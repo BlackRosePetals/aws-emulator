@@ -469,7 +469,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // `AssociateChannelFlow` is what associates one.
             channel_flow_arn: None,
             messages: Vec::new(),
-            message_idempotency: std::collections::HashMap::new(),
+            message_idempotency: crate::state::MessageIdempotencyLedger::default(),
             // The starting memberships are placed below, each in the sub-channel the
             // channel's own configuration puts it in, so the channel is stored with the
             // sub-channels its starting members need and with none otherwise.
