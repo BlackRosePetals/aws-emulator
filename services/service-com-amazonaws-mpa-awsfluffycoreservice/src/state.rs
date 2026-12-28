@@ -2143,6 +2143,33 @@ impl IdentitySource {
         self.deletion_due = Some(deletion_due);
         true
     }
+
+    /// The `StatusCode` / `StatusMessage` pair every read of this source reports for it —
+    /// `GetIdentitySource` and `ListIdentitySources` answer from this ONE decision, so the
+    /// two reads of one source can never report different status detail for it.
+    ///
+    /// Every `IdentitySourceStatusCode` the model declares is a FAILURE reason
+    /// (`smithy_query(query="shape",shape="IdentitySourceStatusCode")`: `ACCESS_DENIED`,
+    /// `DELETION_FAILED`, `IDC_INSTANCE_NOT_FOUND`, `IDC_INSTANCE_NOT_VALID`) and
+    /// `StatusMessage` explains one, so a source carries them only where a failure was
+    /// recorded on it. Nothing in this emulator records one: the statuses a stored source
+    /// is in are `CREATING`, `ACTIVE` and `DELETING`, so every source either read reports
+    /// carries neither member. The match is exhaustive over [`IdentitySourceStatus`], so a
+    /// status this service starts reaching has to answer the question here rather than
+    /// inherit an answer.
+    #[must_use]
+    pub fn status_report(&self) -> (Option<String>, Option<String>) {
+        match self.status {
+            IdentitySourceStatus::Creating
+            | IdentitySourceStatus::Active
+            | IdentitySourceStatus::Deleting => (None, None),
+            // `ERROR` is the one status that stands for a failure, and no operation of
+            // this model reports the association failure it would come from, so nothing
+            // puts a stored source in it and there is no recorded reason to report. A
+            // reason is never invented here: it would be a code no failure produced.
+            IdentitySourceStatus::Error => (None, None),
+        }
+    }
 }
 
 /// Status of an approval session, in the tokens `SessionStatus` declares
