@@ -9,6 +9,49 @@ Issue-Commit: 7eb41f2d50c5fac9c1e2886826dea6e49096a683
 
 # cloudwatch__ecs__ssm: the CloudWatch latency-breach diagnosis lifecycle again reaches no verdict — the whole replay budget is consumed with nothing graded
 
+## Resolution (cause 1 of 1: the wait this key names settles; the residual span is DECLINED as a per-run value)
+
+The hypothesis this report carries — "whichever phase-1 resource never settles must reach a terminal
+status — the CloudFormation deploy of the estate and the ECS/SSM resources it creates" — does not
+hold in this checkout. Driven over one shared engine through the real operation of every owning
+service, every state this lifecycle's polls block on is produced, measured from the `CreateStack`
+call:
+
+| leg the lifecycle waits on | when it holds |
+|---|---|
+| the stack reaches `CREATE_COMPLETE` and publishes every declared output | 0.68 s |
+| the alarm reads back member for member through `DescribeAlarms` | 1.19 s |
+| the service reports `runningCount == desiredCount == 1` | 1.19 s |
+| both flags are listed by `GetParametersByPath` over their hierarchy | 1.19 s |
+| the container's first `awslogs` stream appears under the declared prefix | 1.19 s |
+| a ~3 h backfill of seven series is readable at an hour's period, and a second one ACCUMULATES | 2.27 s |
+| the alarm reports `ALARM` over breaching windows, and `DescribeAlarmHistory` carries the transition | 2.3 s |
+| the service scaled to no tasks reports `runningCount == 0`, and a deleted one reads back `INACTIVE` | 0.5 s |
+| the stack reaches `DELETE_COMPLETE`, with every resource gone from the service that owned it | 1.0 s |
+
+What remains is wall clock the lifecycle's OWN declarations own. A window reports the fold of the
+observations stamped inside it, so the window a change of reading arrives in keeps the readings
+published before it: a window already holding healthy readings cannot report the breaching side
+until a window opens whose readings are all on that side, and an alarm grades `EvaluationPeriods`
+CLOSED windows of its declared `Period`. The lifecycle crosses the threshold and comes back, so two
+such boundary waits stand in it, each bounded by the `Period` its own declaration names. AWS pays the
+same waits — which is why this scenario's own round deadline is 600 s — and this report itself states
+that the 60 s figure is the harness budget and a per-run value. Compressing a `Period` a caller
+declared, or stamping a workload's readings anywhere but the instant it published them, would make a
+correct answer wrong, so the residual is declined rather than implemented.
+
+The replay now reports this issue's key as `moved`: the bounded wait it names settles and the unit's
+first divergence has moved on, to the key the still-open report
+`20261227T235125Z-cloudwatch-ecs-ssm-the-cloudwatch-latency-breach-diagnosis-e71864.md` carries.
+
+What the resolution ADDS is the half of this lifecycle no suite pinned: its last two phases.
+`core/router/tests/all/latency_estate_teardown_settles.rs` asserts, over both paths an estate is
+wound down by, that a teardown is carried out in the services that own the estate's resources and
+reaches a terminal reading in each of them — the service scaled to no tasks and then `INACTIVE`, the
+flags, the alarm and the log group gone from their own services' own reads, the cluster holding no
+running task, and the stack answered `DELETE_COMPLETE` by its id while its name is refused with the
+sentence that names it.
+
 > _Note: this issue was identified against the code base at commit `7eb41f2d50c5fac9c1e2886826dea6e49096a683`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
