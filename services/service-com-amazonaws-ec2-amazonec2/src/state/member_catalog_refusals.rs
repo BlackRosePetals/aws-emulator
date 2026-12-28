@@ -236,22 +236,36 @@ pub const EXCLUSION_MEMBER_SUFFIX: &str = "Exclusion";
 /// the member's own catalog by this module's own test rather than rendered from it.
 pub const EXCLUSION_STATE_OFFERED_WORDS: &str = "enable, disable";
 
-/// How EC2 states an exclusion outside the catalog its member publishes: `Value (<value>) for
-/// parameter <member> is invalid. Valid values are <catalog>`.
+/// How EC2 states an exclusion outside the catalog a PER-VPC configuration's members publish:
+/// the fixed sentence `Exclusions must be one of: [<words>]`.
 ///
-/// The members that say whether a resource type's traffic is excluded from encryption
-/// enforcement — the per-VPC configuration's and the account-wide one's — publish the one
-/// catalog `VpcEncryptionControlExclusionStateInput` holds
-/// ([`crate::ops::types::VPC_ENCRYPTION_CONTROL_EXCLUSION_STATE_INPUT_VALUES`]), and EC2 refuses
-/// a value outside it by naming the parameter, the value the request sent and the words the
-/// catalog offers. `member` is the member as the REQUEST spells it, so each operation's own
-/// spelling is named rather than one taken for the other, and the words come from the generated
-/// catalog rather than being written out here.
+/// RECORDED, for both surfaces that carry those members — the configuration a VPC create takes
+/// and `ModifyVpcEncryptionControl` — and NOT per member: the members that say whether one
+/// resource type's traffic is excluded from encryption enforcement publish the catalog
+/// `VpcEncryptionControlExclusionStateInput` holds, and EC2 states the rule for that parameter
+/// CLASS, so the sentence names neither the member that broke the rule nor the value it
+/// carried. That is also how the `Mode` beside them is refused
+/// ([`crate::ops::create_vpc_encryption_control::vpc_encryption_controls::vpc_encryption_control_mode_refusal_message`]),
+/// the other enumerated parameter of this surface. The words are the ones EC2 offers, in its
+/// own order ([`EXCLUSION_STATE_OFFERED_WORDS`]).
 ///
-/// Keyed on the member's own SUFFIX and its catalog where the boundary reads it
-/// ([`member_catalog_refusal`], [`EXCLUSION_MEMBER_SUFFIX`]) — and the ONE definition of the
-/// sentence, so the refusal the boundary's walk gives and the refusal a handler gives for the
-/// same class cannot be worded two ways.
+/// The ONE definition of the sentence, read by the boundary's walk
+/// ([`member_catalog_refusal`], keyed on [`EXCLUSION_MEMBER_SUFFIX`] and the catalog) and by
+/// the handlers that resolve such a member themselves, so one class cannot be refused in two
+/// wordings. The ACCOUNT-wide members are a different parameter and carry the per-member
+/// sentence below.
+pub fn exclusions_refusal_message() -> String {
+    format!("Exclusions must be one of: [{EXCLUSION_STATE_OFFERED_WORDS}]")
+}
+
+/// How EC2 states an exclusion outside the catalog an ACCOUNT-WIDE member publishes: `Value
+/// (<value>) for parameter <member> is invalid. Valid values are <words>`.
+///
+/// The account-wide configuration names each resource type with a member of its own
+/// (`ModifyAccountVpcEncryptionControlRequest`), and that refusal names the parameter and the
+/// value the request sent — unlike the per-VPC sentence above, which states the class.
+/// `member` is the member as the REQUEST spells it, so each operation's own spelling is named
+/// rather than one taken for the other.
 pub fn exclusion_state_refusal_message(member: &str, value: &str) -> String {
     format!(
         "Value ({value}) for parameter {member} is invalid. Valid values are \
@@ -554,19 +568,17 @@ pub fn member_catalog_refusal(
         // SUFFIXED `Exclusion`: each says whether one resource type's traffic is excluded from
         // encryption enforcement, and they publish the one catalog
         // `VpcEncryptionControlExclusionStateInput` holds — a value set other members of this
-        // model publish too, so the member's own name is what names the parameter beside it, the
-        // way every other refusal here is keyed. The sentence names the parameter as the REQUEST
-        // spells it — lowerCamel, the spelling this operation's own handler names it by.
+        // model publish too, so the member's own name is what KEYS the refusal here, the way
+        // every other one is keyed. The sentence itself names no member and no value: EC2
+        // states the rule for the exclusion parameters as a CLASS
+        // ([`exclusions_refusal_message`]).
         _ if member.ends_with(EXCLUSION_MEMBER_SUFFIX)
             && is_modelled_catalog(
                 catalog,
                 crate::ops::types::VPC_ENCRYPTION_CONTROL_EXCLUSION_STATE_INPUT_VALUES,
             ) =>
         {
-            Some((
-                INVALID_PARAMETER_VALUE,
-                exclusion_state_refusal_message(&crate::state::parameter_path(member), value),
-            ))
+            Some((INVALID_PARAMETER_VALUE, exclusions_refusal_message()))
         }
         _ => None,
     }
@@ -680,8 +692,7 @@ mod tests {
                 crate::ops::types::VPC_ENCRYPTION_CONTROL_EXCLUSION_STATE_INPUT_VALUES,
                 "maybe",
                 INVALID_PARAMETER_VALUE,
-                "Value (maybe) for parameter egressOnlyInternetGatewayExclusion is invalid. \
-                 Valid values are enable, disable",
+                "Exclusions must be one of: [enable, disable]",
             ),
             (
                 "Aggregation",
