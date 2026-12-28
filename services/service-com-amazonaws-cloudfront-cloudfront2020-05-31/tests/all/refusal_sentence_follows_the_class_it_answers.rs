@@ -5,20 +5,21 @@
 //!
 //! Two rules are under test, one per section:
 //!
-//! 1. **A call that would leave a distribution carrying an alternate domain name no certificate
-//!    attached to it validates authorization over is refused with the service's one
-//!    alternate-domain-name requirements sentence, whole and fixed** — whether the configuration
-//!    arrives as a DOCUMENT (`CreateDistribution`, `UpdateDistribution`, which model
-//!    `InvalidViewerCertificate`) or as the ONE name an association adds (`AssociateAlias`, whose
-//!    model declares `AccessDenied` 403, `IllegalUpdate` 400, `InvalidArgument` 400,
-//!    `NoSuchDistribution` 404 and `TooManyDistributionCNAMEs` 400 and no certificate error, so
-//!    the requirement arrives under its argument error:
-//!    `smithy_query(query="operation",operation="AssociateAlias,CreateDistribution,\
+//! 1. **A call that submits a distribution CONFIGURATION a certificate it names cannot serve is
+//!    refused with the service's one alternate-domain-name requirements sentence, whole and fixed,
+//!    while a call that submits no such document is refused as the PARAMETER it carried the name
+//!    in** — so `CreateDistribution` and `UpdateDistribution` (which model
+//!    `InvalidViewerCertificate`) state the requirements, and `AssociateAlias`, whose only
+//!    submitted value is the `Alias` parameter and whose model declares `AccessDenied` 403,
+//!    `IllegalUpdate` 400, `InvalidArgument` 400, `NoSuchDistribution` 404 and
+//!    `TooManyDistributionCNAMEs` 400 and no certificate error, states the parameter sentence
+//!    naming that member under its argument error
+//!    (`smithy_query(query="operation",operation="AssociateAlias,CreateDistribution,\
 //!    UpdateDistribution",model_path="services/\
 //!    service-com-amazonaws-cloudfront-cloudfront2020-05-31/smithy-model/\
-//!    com-amazonaws-cloudfront-cloudfront2020-05-31.json")`). The sentence is fixed text in full:
-//!    neither the name submitted nor the target addressed reaches any part of it, so the three
-//!    paths state one identical string.
+//!    com-amazonaws-cloudfront-cloudfront2020-05-31.json")`). Both sentences are fixed text apart
+//!    from the member named: neither the name submitted nor the target addressed reaches any part
+//!    of either.
 //!
 //! 2. **A route addressed by a public key `Id` reports the identifier it cannot READ for a value
 //!    written in a form this service issues ANOTHER kind's identifier in, and the key that is
@@ -32,10 +33,10 @@
 //!    its own, so a value written in it was written as an identifier issued for one of THOSE kinds
 //!    and never as a key's — whichever record of that mint, if any, this account holds under it.
 //!
-//! The rows span what each rule generalises over: for the first, the PATH the configuration
-//! arrives by (the association, the create, the update) and the FORM of the name (a subdomain, a
-//! deeper name, a wildcard and a zone apex), with the certificate statement that serves no name
-//! stated explicitly and left out; for the second, the KIND the submitted identifier was really
+//! The rows span what each rule generalises over: for the first, the PATH the name arrives by (the
+//! association's parameter, the create's document, the update's document) and the FORM of the name
+//! (a subdomain, a deeper name, a wildcard and a zone apex), with the certificate statement that
+//! serves no name stated explicitly and left out; for the second, the KIND the submitted identifier was really
 //! issued for (a key group this account minted here, a cache policy AWS publishes to every
 //! account, and a UUID nobody was ever issued), each driven through all four operations addressed
 //! by a public key `Id`, with the boundary either side of the form — a value written as a public
@@ -69,6 +70,12 @@ const CERTIFICATE_REQUIREMENTS: &str = "To add an alternate domain name (CNAME) 
      to use the domain name. For more details, see: \
      https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CNAMEs.html#alternate-domain-names-requirements";
 
+/// The sentence CloudFront refuses the parameter `member` with, written out for the same reason:
+/// everything but the member's name is fixed text.
+fn parameter_sentence(member: &str) -> String {
+    format!("The parameter {member} contains one or more parameters that are not valid.")
+}
+
 /// The sentence a public key route reports an identifier it cannot READ with, written out for the
 /// same reason.
 const UNREADABLE_IDENTIFIER: &str = "Id format is invalid";
@@ -100,9 +107,9 @@ const CERTIFICATES_THAT_SERVE_NO_NAME: [(&str, &str); 2] = [
     ("no-certificate-element", ""),
 ];
 
-/// Assert `answer` is a 400 carrying `code` and the requirements in full, with nothing of `alias`
-/// in it.
-fn assert_requirements(answer: &Answer, case: &str, alias: &str, code: &str) {
+/// Assert `answer` is a 400 carrying `code` and the sentence `expected` in full, with nothing of
+/// `alias` in it.
+fn assert_sentence(answer: &Answer, case: &str, alias: &str, code: &str, expected: &str) {
     assert_eq!(
         answer.status, 400,
         "case {case} ({alias:?}): expected HTTP 400, got {} with {}",
@@ -117,8 +124,8 @@ fn assert_requirements(answer: &Answer, case: &str, alias: &str, code: &str) {
     );
     let message = answer.root().find_text("Message").unwrap_or_default();
     assert_eq!(
-        message, CERTIFICATE_REQUIREMENTS,
-        "case {case} ({alias:?}): expected {CERTIFICATE_REQUIREMENTS:?}, got {message:?}"
+        message, expected,
+        "case {case} ({alias:?}): expected {expected:?}, got {message:?}"
     );
     assert!(
         !message.to_lowercase().contains(&alias.to_lowercase()),
@@ -127,22 +134,30 @@ fn assert_requirements(answer: &Answer, case: &str, alias: &str, code: &str) {
     );
 }
 
-/// RULE 1: every path that would leave a distribution carrying an alternate domain name its
-/// certificate cannot serve states the SAME requirements — the association under the one argument
-/// error its model declares, the create and the update under the certificate error theirs declare.
+/// RULE 1: a path that SUBMITS a configuration a certificate it names cannot serve states the
+/// requirements — the create and the update, under the certificate error their models declare —
+/// while the association, which submits only the name, is refused as the parameter that carried
+/// it, under the one argument error its model declares.
 #[tokio::test]
-async fn every_path_that_would_store_an_unserved_alias_states_the_requirements() {
+async fn the_sentence_follows_whether_the_call_submitted_a_configuration() {
     let router = emulator();
 
     for (certificate_case, certificate) in CERTIFICATES_THAT_SERVE_NO_NAME {
         for (form_case, alias) in ALIAS_FORMS {
             let case = format!("{certificate_case}/{form_case}");
 
-            // The association: the name arrives as the one value the call adds to the target.
+            // The association: the name arrives as the one value the call adds to the target, so
+            // the refusal names that parameter.
             let reference = format!("{REFERENCE}-{certificate_case}-{form_case}");
             let target = created_distribution(&router, &case, &reference, &[], certificate).await;
             let associated = associate_alias(&router, &target, alias).await;
-            assert_requirements(&associated, &format!("{case}/association"), alias, "InvalidArgument");
+            assert_sentence(
+                &associated,
+                &format!("{case}/association"),
+                alias,
+                "InvalidArgument",
+                &parameter_sentence("Alias"),
+            );
             let declared = read_back_aliases(&router, &case, &target).await;
             assert!(
                 declared.is_empty(),
@@ -155,11 +170,12 @@ async fn every_path_that_would_store_an_unserved_alias_states_the_requirements()
                 &config_xml(&format!("{reference}-created"), &[alias], certificate),
             )
             .await;
-            assert_requirements(
+            assert_sentence(
                 &created,
                 &format!("{case}/create"),
                 alias,
                 "InvalidViewerCertificate",
+                CERTIFICATE_REQUIREMENTS,
             );
 
             // The update: the name is added to a configuration the store already holds.
@@ -170,11 +186,12 @@ async fn every_path_that_would_store_an_unserved_alias_states_the_requirements()
                 Some(read_etag(&router, &case, &target).await.as_str()),
             )
             .await;
-            assert_requirements(
+            assert_sentence(
                 &updated,
                 &format!("{case}/update"),
                 alias,
                 "InvalidViewerCertificate",
+                CERTIFICATE_REQUIREMENTS,
             );
             let after = read_back_aliases(&router, &case, &target).await;
             assert!(
@@ -182,15 +199,22 @@ async fn every_path_that_would_store_an_unserved_alias_states_the_requirements()
                 "case {case}: a refused update writes nothing, got {after:?}"
             );
 
-            // The three sentences are one string, which is what makes the requirement a property
-            // of the configuration rather than of the path the configuration arrived by.
-            let sentences: Vec<&str> = [&associated, &created, &updated]
+            // The two paths that SUBMIT a configuration state one identical string, which is what
+            // makes the requirement a property of the document rather than of the name; the
+            // association, which submits no document, names the parameter it carried instead.
+            let sentences: Vec<&str> = [&created, &updated]
                 .into_iter()
                 .map(|answer| answer.root().find_text("Message").unwrap_or_default())
                 .collect();
             assert!(
                 sentences.windows(2).all(|pair| pair[0] == pair[1]),
-                "case {case}: expected one sentence from all three paths, got {sentences:?}"
+                "case {case}: expected one sentence from both document paths, got {sentences:?}"
+            );
+            assert_ne!(
+                associated.root().find_text("Message").unwrap_or_default(),
+                CERTIFICATE_REQUIREMENTS,
+                "case {case}: the association submits no configuration, so it does not state the \
+                 requirements"
             );
         }
     }
