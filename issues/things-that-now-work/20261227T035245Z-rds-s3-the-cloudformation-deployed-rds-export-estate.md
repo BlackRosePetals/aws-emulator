@@ -6,6 +6,33 @@ Issue-Finder-Service: com.amazonaws.s3#AmazonS3
 Issue-Trace-Services: com.amazonaws.rds#AmazonRDSv19 com.amazonaws.s3#AmazonS3
 Issue-Commit: d0048a74b85c464ad1f66368ba0bf0fe061ed3de
 
+## Fix record
+
+- Cause 1 of 1 — DECLINED: the reported behaviour is not this emulator's. The whole chain the
+  check stands its scenario up with was driven end to end and MEASURED, twice: in process over the
+  assembled router with request authentication on, and against the BINARY a customer starts (TLS, a
+  SigV4 signature the front door verifies, a process of its own, the client addressing the published
+  loopback authority and signing for a Region that is not this emulator's default). The stack
+  reaches `CREATE_COMPLETE` and publishes `ExportRoleArn` / `ExportKmsKeyArn` / `GoodBucketName` /
+  `DbInstanceId`; Amazon RDS reports the declared instance `available`; a manual snapshot of it
+  leaves `creating` and reports its `DBSnapshotArn`; `StartExportTask` to a destination the object
+  store holds no bucket under is refused ON THE CALL with HTTP 400, `InvalidS3BucketFault` and
+  "The S3 bucket &lt;name&gt; isn't valid. Either it isn't located in the current AWS Region or it
+  doesn't exist."; `DescribeExportTasks` reports no task for that identifier; and the identical
+  export to the bucket the stack created is accepted and walks `STARTING` -> `IN_PROGRESS`. On the
+  started binary the whole chain, the binary's own startup included, is about 2 s of emulator work
+  — against a 60 s budget — and the deployment settles with nobody reading the stack at all. The
+  same measurement, with a control run in which every transition span was set to zero and the replay
+  verdict was unchanged, is already recorded for this check in
+  `issues/things-that-now-work/20261227T220409Z-rds-s3-a-cloudformation-stack-carrying-an-aws-f22d6b.md`.
+- What this change adds is the one axis none of the existing suites covered: HOW the client
+  ADDRESSES the emulator. Every estate suite until now pointed its client at
+  `<service>.<region>.amazonaws.com`, whose host names the Region a second time; the client in the
+  recording is configured with one endpoint address and a Region, so it carries that authority as
+  its `Host` and its credential scope is the only Region it states at all. See
+  `an_estate_deploys_for_a_client_addressing_the_endpoint_it_was_handed` in
+  `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/estate_deployed_outside_the_default_region.rs`.
+
 # rds__s3: the CloudFormation-deployed RDS export estate never settles, so StartExportTask's missing-destination-bucket refusal is never graded
 
 > _Note: this issue was identified against the code base at commit `d0048a74b85c464ad1f66368ba0bf0fe061ed3de`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
