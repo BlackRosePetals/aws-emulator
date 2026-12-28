@@ -1220,8 +1220,14 @@ const DEFAULT_REGION: &str = "us-east-1";
 /// digest of `label`, which mixes this store's counter with the wall clock
 /// ([`clock_nanos`]). Only the LAYOUT — the version and variant bits and the
 /// `8-4-4-4-12` grouping — comes from [`::service_common::uuid_from_random_bytes`], the
-/// one statement of it this workspace keeps, which is also what this crate renders an
-/// event record's id with.
+/// one statement of it this workspace keeps.
+///
+/// This function is the one statement of the derivation AROUND that layout — digest the
+/// label, take its leading sixteen bytes, render them — and every id this crate mints goes
+/// through it: the `MeetingId`s and `AttendeeId`s this store mints (`mint_meeting_id`,
+/// `mint_attendee_id`) and the `id` of each notification record a meeting's targets are owed
+/// (`meeting_notifications::record_id`), which differ only in the `label` they are derived
+/// from.
 fn guid_from(label: &str) -> String {
     let digest = Sha256::digest(label.as_bytes());
     let mut bytes = [0u8; 16];
@@ -1229,11 +1235,20 @@ fn guid_from(label: &str) -> String {
     ::service_common::uuid_from_random_bytes(bytes)
 }
 
-/// Nanoseconds since the Unix epoch: the entropy mixed into a minted id, so successive
-/// ids do not expose this store's counter.
+/// Nanoseconds since the Unix epoch at THIS instant: the entropy mixed into a minted id, so
+/// successive ids do not expose this store's counter.
 fn clock_nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    nanos_since_epoch(SystemTime::now())
+}
+
+/// `at` as nanoseconds since the Unix epoch, and 0 for an instant BEFORE the epoch, which no
+/// id this crate mints can be derived from a negative reading of.
+///
+/// The one statement of that reading here: both the clock this store mints its ids over
+/// ([`clock_nanos`]) and the instant a notification record's id is minted over
+/// (`meeting_notifications::record_id`) read it through this function.
+fn nanos_since_epoch(at: SystemTime) -> u128 {
+    at.duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos())
 }
 
