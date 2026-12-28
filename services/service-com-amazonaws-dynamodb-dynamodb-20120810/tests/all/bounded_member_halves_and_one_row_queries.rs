@@ -20,8 +20,9 @@
 //!    READ and the single-item WRITE;
 //! 4. a `Query` whose key condition pins EVERY element of the TABLE'S OWN key can return at
 //!    most one row — "the primary key uniquely identifies each item in the table" — so it
-//!    reports no page and an `ExclusiveStartKey` beside it is refused for the query not being
-//!    restartable, wherever that key falls relative to the condition. A secondary index's key
+//!    reports no page and an `ExclusiveStartKey` the condition SELECTS is refused for the query
+//!    not being restartable; a token the condition does not select is refused by the boundary
+//!    it fell outside instead, each with its own sentence. A secondary index's key
 //!    identifies no single entry, so the same condition read through one still pages.
 //!
 //! Each rule carries its CONTROL, so none of them passes by refusing everything: a text that
@@ -367,8 +368,16 @@ async fn a_table_name_past_the_members_maximum_names_the_member_and_echoes_nothi
 // RULE 4 — a query that can return at most one row cannot be restarted
 // ===========================================================================
 
-/// AWS's fixed sentence for such a query.
+/// AWS's fixed sentence for such a query, answered for the token the condition SELECTS.
 const AT_MOST_ONE_ROW: &str = "The query can return at most one row and cannot be restarted";
+
+/// The sibling sentences a token the condition does NOT select earns, by the half of the
+/// condition it fell outside: the partition the condition draws, and the comparison on the sort
+/// key the resume point has to satisfy.
+const OUTSIDE_THE_BOUNDARIES: &str =
+    "The provided starting key is outside query boundaries based on provided conditions";
+const OUTSIDE_THE_PREDICATE: &str =
+    "The provided starting key does not match the range key predicate";
 
 /// The table keyed on its PARTITION KEY ALONE, whose one key element a condition pins with
 /// the partition equality every key condition states.
@@ -439,15 +448,17 @@ async fn seeded() -> MultiServiceRouter {
 async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
     let router = seeded().await;
 
-    // Each row: the case, the request, and the page it is SERVED — `None` where the query
-    // cannot be restarted at all, and the row count where it can, which is every query over a
-    // SECONDARY INDEX, whose key identifies no single entry. The rows span the SCHEMA the
+    // Each row: the case, the request, the page it is SERVED (`None` where it is refused, and
+    // the row count where it is served, which is every query over a
+    // SECONDARY INDEX, whose key identifies no single entry) and the sentence a refused row
+    // earns. The rows span the SCHEMA the
     // query reads (a table keyed on its partition key alone, a composite table's own key
     // through either generation of the key-condition member, a composite secondary index and
-    // one keyed on its partition attribute alone) and WHERE the token falls (the one key the
-    // condition selects, and a key the condition never reads) — the sentence is about what the
-    // query can return, so where the token falls does not decide it.
-    let rows: Vec<(&str, Value, Option<u64>)> = vec![
+    // one keyed on its partition attribute alone) and WHERE the token falls: the token the
+    // condition SELECTS earns the sentence about what the query can return, while a token the
+    // condition places outside its partition or outside its sort-key comparison is refused by
+    // that boundary, which is the correction such a caller has to make.
+    let rows: Vec<(&str, Value, Option<u64>, &str)> = vec![
         (
             "a table keyed on its partition key alone",
             json!({"TableName": SIMPLE,
@@ -455,6 +466,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
                    "ExpressionAttributeValues": {":p": {"S": "one"}},
                    "ExclusiveStartKey": {"pk": {"S": "one"}}}),
             None,
+            AT_MOST_ONE_ROW,
         ),
         (
             "the same table with a token in another partition",
@@ -463,6 +475,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
                    "ExpressionAttributeValues": {":p": {"S": "one"}},
                    "ExclusiveStartKey": {"pk": {"S": "other"}}}),
             None,
+            OUTSIDE_THE_BOUNDARIES,
         ),
         (
             "a composite key pinned by two equalities",
@@ -471,6 +484,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
                    "ExpressionAttributeValues": {":p": {"S": "one"}, ":s": {"N": "1"}},
                    "ExclusiveStartKey": {"pk": {"S": "one"}, "sk": {"N": "1"}}}),
             None,
+            AT_MOST_ONE_ROW,
         ),
         (
             "the same condition with a token the sort equality excludes",
@@ -479,6 +493,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
                    "ExpressionAttributeValues": {":p": {"S": "one"}, ":s": {"N": "1"}},
                    "ExclusiveStartKey": {"pk": {"S": "one"}, "sk": {"N": "2"}}}),
             None,
+            OUTSIDE_THE_PREDICATE,
         ),
         (
             "the same condition stated through the legacy key-conditions map",
@@ -488,6 +503,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
                    },
                    "ExclusiveStartKey": {"pk": {"S": "one"}, "sk": {"N": "1"}}}),
             None,
+            AT_MOST_ONE_ROW,
         ),
         (
             "a composite secondary index pinned by two equalities",
@@ -499,6 +515,7 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
             // The index holds one entry per stored item, the condition selects the one at
             // `gsk = 1`, and the token is that entry: the page past it is empty.
             Some(0),
+            "",
         ),
         (
             "a secondary index keyed on its partition attribute alone",
@@ -510,10 +527,11 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
             // BOTH stored items carry this index's key, so the condition selects two entries
             // and the token names the first: the page past it carries the second.
             Some(1),
+            "",
         ),
     ];
 
-    for (case, request, served) in rows {
+    for (case, request, served, expected) in rows {
         // A condition over a SECONDARY INDEX pins no unique key — many items may carry one
         // index key — so such a query still walks a page and the token resumes it strictly
         // after the entry it names: those rows are the BOUNDARY of this rule.
@@ -528,8 +546,8 @@ async fn a_query_pinning_every_key_element_cannot_be_restarted_from_a_token() {
         }
         let stated = refusal(&router, case, "Query", request).await;
         assert_eq!(
-            stated, AT_MOST_ONE_ROW,
-            "case {case:?}: expected {AT_MOST_ONE_ROW:?}, got {stated:?}"
+            stated, expected,
+            "case {case:?}: expected {expected:?}, got {stated:?}"
         );
     }
 

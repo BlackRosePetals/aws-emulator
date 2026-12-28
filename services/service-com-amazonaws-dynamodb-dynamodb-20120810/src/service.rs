@@ -1668,9 +1668,21 @@ impl ClauseForms {
     /// that member first, then — for a refusal stating that member's clause `alone` — the
     /// form the member takes on every operation ([`MEMBERS_STATED_ALONE`]), and otherwise
     /// the form the operation states.
+    ///
+    /// A clause about the TABLE-NAMING member inside a report that COUNTS several members is
+    /// the request validator's own, whichever form the served operation states the rest of its
+    /// input in: the wire-spelling form that member takes belongs to this service's own reading
+    /// of the selector, which answers a request whose name the member itself cannot hold and
+    /// states that one clause alone ([`unusable_table_name_clause`]). A request refused about
+    /// the FORM a name takes beside another member's clause is refused by the validator, so the
+    /// name is quoted at the lowerCamel path like every other member of that report
+    /// ([`stating_the_table_name_form`]).
     fn of(self, path: &str, alone: bool) -> ClauseForm {
         if let Some((_, form)) = self.otherwise.iter().find(|(member, _)| *member == path) {
             return *form;
+        }
+        if !alone && path == crate::state::TABLE_NAME_MEMBER_PATH {
+            return ClauseForm::PathAndValue;
         }
         let leaf = leaf_member(path);
         MEMBERS_STATED_ALONE

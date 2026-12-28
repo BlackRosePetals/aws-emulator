@@ -10,16 +10,15 @@
 //! whose message is the `<N> validation error(s) detected: ` envelope over one
 //! clause per violated member, and that clause states the member's dotted input
 //! path as the operation that was served names it, that the member failed a
-//! constraint, and the BOUND it broke — or, where the bound broken is the one
-//! declared on a MAP's VALUES and the value is EMPTY, the value
-//! shape's WHOLE declared set inside AWS's `Map value must satisfy constraint:
-//! [ … ]` sentence, stated at the map member.
+//! constraint, and the BOUND it broke.
 //! It states nothing the emulator computed
 //! about the request: not the element count, not a byte total, not the operation
 //! that refused it. What it DOES state of the collection follows the member: the batched
 //! WRITE's own request map is quoted back as the object rendering this service states a
-//! refused structure value in, while the two TRANSACTIONAL action lists, the batched read's
-//! key list and every EMPTY collection state the member and the bound alone.
+//! refused structure value in where the refusal is about the map's KEYS, while the two
+//! TRANSACTIONAL action lists, the batched read's
+//! key list and every collection outside the bound declared for it state the member and the
+//! bound alone.
 //! At the bound the request is
 //! not refused as a constraint violation at all.
 //!
@@ -74,24 +73,6 @@ fn report(path: &str, requirement: &str) -> String {
     format!(
         "1 validation error detected: Value at '{path}' failed to satisfy constraint: \
          {requirement}"
-    )
-}
-
-/// The same message for a member whose refusal QUOTES the collection the request carried.
-fn quoting_report(path: &str, quoted: &str, requirement: &str) -> String {
-    format!(
-        "1 validation error detected: Value '{quoted}' at '{path}' failed to satisfy \
-         constraint: {requirement}"
-    )
-}
-
-/// The requirement a clause states at a MAP member for a bound its VALUES broke: the value
-/// shape's whole declared set, maximum first, inside the sentence AWS nests it in.
-fn map_value_set(max: usize, min: usize) -> String {
-    format!(
-        "Map value must satisfy constraint: [{}, {}]",
-        at_most(max),
-        at_least(min)
     )
 }
 
@@ -225,18 +206,13 @@ async fn a_collection_outside_its_modelled_length_bound_is_reported_against_that
             // in a sentence of its own, which names the operation
             // (`tests/all/batch_write_table_key_forms.rs` pins it) rather than a bound.
             // The same member reached by giving the one table it names an empty list: that
-            // is a bound on the map's VALUES rather than on its entries, so the clause
-            // quotes the map and states the value shape's whole set — while a list past the
-            // maximum of the same bound is stated at the value itself
+            // is a bound on the list ONE ENTRY carried rather than on the map's entries, so
+            // the clause names the path down to that entry's collection and echoes nothing
             // (`tests/all/map_value_bound_clause.rs` drives both ends).
             "a batched write whose only table was given no request, below the value bound",
             "BatchWriteItem",
             json!({"RequestItems": for_table(json!([]))}),
-            quoting_report(
-                "requestItems",
-                &format!("{{{TABLE}=[]}}"),
-                &map_value_set(25, 1),
-            ),
+            report(&format!("RequestItems.{TABLE}.member"), &at_least(1)),
         ),
     ];
 

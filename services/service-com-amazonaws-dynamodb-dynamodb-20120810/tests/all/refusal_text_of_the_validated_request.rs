@@ -6,10 +6,10 @@
 //! RULE A — a resume token that is not a well-formed key of the schema being paged (a key
 //! attribute missing, an attribute outside that key schema, or a key attribute whose
 //! `AttributeValue` type is not the one the table's `AttributeDefinitions` declare) is
-//! refused with the FIXED invalid-token sentence, "The provided starting key is invalid",
-//! with no variable part and nothing of the token in it — and with the key schema's own
-//! mismatch clause behind it where the token STATES a key element that schema does not match
-//! and the read DETAILS a mismatch. The rows span HOW the token fails to be that key, the
+//! refused with the FIXED invalid-token lead-in, "The provided starting key is invalid", over
+//! the reason clause the key schema states for a key that is not the one it declares — one
+//! message for the class, with no variable part and nothing of the token in it. The rows span
+//! HOW the token fails to be that key, the
 //! schema
 //! being paged (the base table, a global secondary index and a local one) and the paged read
 //! carrying it. The sibling sentence a token that IS that key but falls outside the query's
@@ -35,10 +35,10 @@
 //! member that operation accepts, `MultiRegionConsistency` among them: the whole message is
 //! fixed text with no variable part.
 //!
-//! RULE E — a `BatchWriteItem` clause about `RequestItems` quotes the submitted map in the
-//! OBJECT rendering the service's request validator states a refused structure value with,
-//! whichever constraint of that member was broken: the map's KEYS (a key that names no
-//! table) and its VALUES (a list outside the declared bound) alike.
+//! RULE E — a `BatchWriteItem` clause about the KEYS of `RequestItems` quotes the submitted map
+//! in the OBJECT rendering the service's request validator states a refused structure value
+//! with, while a bound on the write-request LIST one entry carried is stated at the path down to
+//! that entry's collection and echoes nothing.
 //!
 //! Every call goes over the wire through the same `MultiServiceRouter` the emulator's front
 //! doors use, from `crate::emulator`.
@@ -52,16 +52,18 @@ use crate::emulator::{
 };
 
 /// The whole refusal a token that is no key of the schema being paged earns, written out as a
-/// literal so the WORDING is what the rows are held to: the invalid-token sentence alone.
-const START_KEY_INVALID: &str = "The provided starting key is invalid";
+/// literal so the WORDING is what the rows are held to: the invalid-token lead-in over the key
+/// schema's own mismatch clause.
+const START_KEY_INVALID: &str =
+    "The provided starting key is invalid: The provided key element does not match the schema";
 
 /// The sibling sentence a token that IS that key but lies outside the comparison the query's
 /// condition draws earns, which RULE A must not borrow.
 const OUTSIDE_THE_PREDICATE: &str = "The provided starting key does not match the range key \
                                      predicate";
 
-/// The clause the schema states for a `Key` MEMBER that is not the table's primary key, which
-/// a resume token's refusal never carries: a cursor earns the invalid-token sentence alone.
+/// The clause the schema states for a key that is not the one it declares, which is the REASON
+/// half of a refused resume token's message — and what a `Key` MEMBER earns ALONE.
 const KEY_SCHEMA_MISMATCH: &str = "The provided key element does not match the schema";
 
 /// The table every row of RULE A pages: a composite primary key, a global secondary index of
@@ -147,7 +149,7 @@ async fn refusal(router: &MultiServiceRouter, case: &str, operation: &str, body:
 // ===========================================================================
 
 #[tokio::test]
-async fn a_malformed_resume_token_states_the_invalid_token_sentence_alone() {
+async fn a_malformed_resume_token_states_the_fixed_class_message() {
     let router = emulator();
     paged_table(&router).await;
 
@@ -239,11 +241,11 @@ async fn a_malformed_resume_token_states_the_invalid_token_sentence_alone() {
                 stated, expected,
                 "case {case:?}: expected exactly {expected:?}, got {stated:?}"
             );
-            // Fixed text: the invalid-token sentence, carrying none of the `Key` member's own
-            // schema-mismatch clause and nothing the token or the request named.
+            // Fixed text for the class: the invalid-token lead-in over the key schema's own
+            // mismatch clause, and nothing the token or the request named.
             assert!(
-                !stated.contains(KEY_SCHEMA_MISMATCH),
-                "case {case:?}: unexpected key-schema clause, got {stated:?}"
+                stated.ends_with(KEY_SCHEMA_MISMATCH),
+                "case {case:?}: expected the key-schema clause as the reason, got {stated:?}"
             );
             for absent in [
                 "pk",
@@ -681,7 +683,7 @@ fn rendered_put(key: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_batched_write_quotes_its_request_map_in_one_rendering() {
+async fn a_batched_write_states_each_request_map_constraint_where_it_belongs() {
     let router = emulator();
     ok(
         &router,
@@ -728,10 +730,22 @@ async fn a_batched_write_quotes_its_request_map_in_one_rendering() {
 
     // The VALUE half: a list outside the bound the map's value shape declares
     // (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#BatchWriteItemRequestMap")`
-    // gives a value of `WriteRequests`, `@length` 1..25) states the same rendering of the same
-    // map — one rendering for every clause about that member — at either end of the bound: a
+    // gives a value of `WriteRequests`, `@length` 1..25) is a fact of the LIST ONE ENTRY
+    // carried, so its clause names the path down to that entry's collection and echoes nothing —
+    // a collection is the offending value, and at either end of the bound: a
     // list carrying no write at all and a list past the most it may carry alike.
-    for (case, count) in [("an empty list", 0_usize), ("a list past the bound", 26_usize)] {
+    for (case, count, requirement) in [
+        (
+            "an empty list",
+            0_usize,
+            "Member must have length greater than or equal to 1",
+        ),
+        (
+            "a list past the bound",
+            26_usize,
+            "Member must have length less than or equal to 25",
+        ),
+    ] {
         let requests: Vec<Value> = (0..count)
             .map(|at| json!({"PutRequest": {"Item": {"pk": {"S": format!("k{at}")}}}}))
             .collect();
@@ -742,12 +756,9 @@ async fn a_batched_write_quotes_its_request_map_in_one_rendering() {
             json!({"RequestItems": {"RefusalTextBatched": requests}}),
         )
         .await;
-        let rendered: Vec<String> = (0..count).map(|at| rendered_put(&format!("k{at}"))).collect();
-        let quoted = format!("{{RefusalTextBatched=[{}]}}", rendered.join(", "));
         let expected = validation_envelope(&[format!(
-            "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map value must \
-             satisfy constraint: [Member must have length less than or equal to 25, Member must \
-             have length greater than or equal to 1]"
+            "Value at 'RequestItems.RefusalTextBatched.member' failed to satisfy constraint: \
+             {requirement}"
         )]);
         assert_eq!(
             stated, expected,
