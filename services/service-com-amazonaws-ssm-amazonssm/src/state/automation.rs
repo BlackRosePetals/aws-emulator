@@ -420,15 +420,41 @@ pub const HOST_RUN_ACTIONS: &[&str] = &[
 pub const ASSUME_ROLE_PARAMETER: &str = "AutomationAssumeRole";
 
 /// How long a step a caller took to run is left to that caller before another call may take
-/// it again.
+/// it again, for the action whose run may be in flight the LONGEST — a script, which waits for
+/// an interpreter and then for the thread it runs on.
 ///
 /// A host run happens outside this store's lock, so the call that took the step marks it
 /// taken ([`StepExecutionRecord::host_action`]) and no other call runs it meanwhile. A
-/// caller that never comes back — a request whose client went away mid-call — would
-/// otherwise leave the execution parked for the life of the process, so the claim lapses
-/// after this span and the next call to reach the execution runs the step. It is well past
-/// the ceiling one run of either action may take ([`actions::ACTION_CEILING`]).
+/// caller that never comes back — a request whose client went away mid-call, a task this host
+/// stopped — would otherwise leave the execution parked for the life of the process, so the
+/// claim lapses after the span its own run may take ([`claim_lease`]) and the next call to
+/// reach the execution runs the step.
 pub const ACTION_CLAIM_LEASE: Duration = Duration::from_secs(120);
+
+/// The grace a lapsing claim is given past the span the run it was taken for may take: the
+/// outcome is recorded after the run answers, so a claim that lapsed AT that span could be
+/// taken from a caller about to record one.
+pub const ACTION_CLAIM_GRACE: Duration = Duration::from_secs(5);
+
+/// How long the step taken for a run of `action` is left to the caller that took it.
+///
+/// The span that action's own run may be in flight, plus [`ACTION_CLAIM_GRACE`]: a call's run
+/// of an API step is bounded by the action's own ceiling
+/// ([`actions::ACTION_CEILING`]), while a script waits for an interpreter and then for the
+/// thread it runs on, which is the longest a single run may be in flight
+/// ([`ACTION_CLAIM_LEASE`]). A step whose caller went away is therefore owed its run again as
+/// soon as that caller could no longer be running it, rather than after the longest span ANY
+/// action may take — an execution parked on an API call must not wait out a script's span for a
+/// caller that is not coming back.
+#[must_use]
+pub fn claim_lease(action: &str) -> Duration {
+    match action {
+        ACTION_EXECUTE_SCRIPT | actions::run_command_step::ACTION_RUN_COMMAND => {
+            ACTION_CLAIM_LEASE
+        }
+        _ => actions::ACTION_CEILING.saturating_add(ACTION_CLAIM_GRACE),
+    }
+}
 
 /// How many step entries one walk makes before this emulator gives up on it.
 ///
@@ -1351,6 +1377,14 @@ pub struct AutomationExecutionRecord {
     /// The parameters the walk resolves references against: the supplied values, plus the
     /// default of every declared parameter the start named no value for.
     pub resolved_parameters: BTreeMap<String, Vec<String>>,
+    /// The TYPE the runbook declares for each of its parameters, by parameter name — the
+    /// `type` of its `parameters` entry, for the parameters that declare one.
+    ///
+    /// Read out of the version this execution runs when it started, beside the values
+    /// themselves: what a step input that NAMES one parameter resolves to is that parameter's
+    /// value in the type its declaration gives it ([`Self::typed_values`]), so the type has to
+    /// travel with the execution.
+    pub parameter_types: BTreeMap<String, String>,
     /// The search criteria the start named.
     pub targets: Vec<Target>,
     /// "The name of the parameter used as the target resource for the rate-controlled
@@ -2048,7 +2082,9 @@ impl AutomationExecutionRecord {
             }
         }
         let mut budget = self.resolved_input_budget;
-        let mut resolved = match runbook::resolve_inputs(&to_resolve, &variables, &mut budget) {
+        let typed = self.typed_values();
+        let mut resolved = match runbook::resolve_inputs(&to_resolve, &variables, &typed, &mut budget)
+        {
             Ok(resolved) => resolved,
             Err(why) => return Err(self.fail_step(index, now, why)),
         };
@@ -2703,7 +2739,7 @@ impl AutomationExecutionRecord {
     /// does: the step's index and everything running its action takes.
     ///
     /// `None` when the execution is parked for nothing, and when another call took the step
-    /// less than [`ACTION_CLAIM_LEASE`] ago — that call is running it.
+    /// less than that step's own claim lease ago ([`claim_lease`]) — that call is running it.
     pub fn claim_host_action(&mut self, now: SystemTime) -> Option<actions::ClaimedAction> {
         let index = self.current?;
         let execution_id = self.execution_id.clone();
@@ -2712,10 +2748,11 @@ impl AutomationExecutionRecord {
         let step = self.steps.get_mut(index)?;
         let definition = step.definition.clone();
         let closes_at = step.timeout_at;
+        let lease = claim_lease(&definition.action);
         let pending = step.host_action.as_mut()?;
         if pending
             .claimed_at
-            .is_some_and(|claimed| now < claimed + ACTION_CLAIM_LEASE)
+            .is_some_and(|claimed| now < claimed + lease)
         {
             return None;
         }
@@ -3154,6 +3191,47 @@ impl AutomationExecutionRecord {
             variables.insert(name, value);
         }
         variables
+    }
+
+    /// The values a step input that NAMES one of them resolves to IN ITS OWN TYPE: this
+    /// execution's parameters and the steps' outputs, each read as the type its own declaration
+    /// states.
+    ///
+    /// A runbook declares a `Type` for every parameter and for every output a step produces
+    /// (`String`, `Integer`, `Boolean`, `StringList`, `StringMap`, `MapList` —
+    /// [`runbook::OUTPUT_TYPE_STRING`] and its siblings), and that type is what the value IS:
+    /// an input of a step whose whole value is one reference to it is handed that value as that
+    /// type, so an `Integer` output reaches the API the next step calls as a number and a
+    /// `StringList` output as a list of its values. An input that merely mentions a reference
+    /// inside a longer text is text, and so is a reference to anything this execution holds no
+    /// declared type for — the system variables, a loop's iterator value and a parameter the
+    /// runbook typed as a `String` are all text already ([`Self::variables`] resolves those).
+    ///
+    /// A value that is not of the type its declaration states is left as the text it is: a step
+    /// reports what the action answered, so nothing here invents a number out of a value that is
+    /// not one.
+    fn typed_values(&self) -> BTreeMap<String, Value> {
+        let mut typed: BTreeMap<String, Value> = BTreeMap::new();
+        for (name, values) in &self.resolved_parameters {
+            let declared = self.parameter_types.get(name).map(String::as_str);
+            if let Some(held) = runbook::typed_value(declared, values) {
+                typed.insert(name.clone(), held);
+            }
+        }
+        for step in &self.steps {
+            for (output, values) in &step.outputs {
+                let declared = step
+                    .definition
+                    .outputs
+                    .iter()
+                    .find(|declared| &declared.name == output)
+                    .map(|declared| declared.output_type.as_str());
+                if let Some(held) = runbook::typed_value(declared, values) {
+                    typed.insert(format!("{}.{output}", step.definition.name), held);
+                }
+            }
+        }
+        typed
     }
 
     /// The values a `{{ … }}` reference of the step at `index` resolves against: this
@@ -3778,6 +3856,11 @@ impl ComAmazonawsSsmAmazonssmState {
     /// pass may run needs, where skipping inside the pass alone would still leave the same
     /// first steps claimed by every pass.
     ///
+    /// `performable` narrows it to the steps whose ACTION the caller performs at all — a call
+    /// that reports an execution performs the runs that answer inside one call's own ceiling
+    /// ([`actions::REPORT_PERFORMED_ACTIONS`]) and leaves the rest to the clock, which passes
+    /// `None` and takes every parked step.
+    ///
     /// `None` when no execution in that scope is parked for a run another caller is not
     /// already performing, and none it is not owed again, which is what ends
     /// [`actions::advance_automation_actions`]'s loop.
@@ -3787,6 +3870,7 @@ impl ComAmazonawsSsmAmazonssmState {
         about: Option<&str>,
         now: SystemTime,
         already_parked: &[(String, usize)],
+        performable: Option<&[&str]>,
     ) -> Option<actions::ClaimedAction> {
         let mut candidates: Vec<(Option<SystemTime>, (String, String))> = self
             .automation_executions
@@ -3804,7 +3888,13 @@ impl ComAmazonawsSsmAmazonssmState {
                     })
             })
             .filter_map(|((held, name), execution)| {
-                let parked = execution.host_action_step()?.host_action.as_ref()?;
+                let step = execution.host_action_step()?;
+                if performable
+                    .is_some_and(|actions| !actions.contains(&step.definition.action.as_str()))
+                {
+                    return None;
+                }
+                let parked = step.host_action.as_ref()?;
                 Some((parked.ran_at, (held.clone(), name.clone())))
             })
             .collect();
@@ -3981,8 +4071,10 @@ impl ComAmazonawsSsmAmazonssmState {
 /// refused and the values the runbook enumerates ([`parameter_not_allowed_message`]), and a
 /// value outside its `allowedPattern`, which states the parameter, the value and the pattern
 /// it had to match ([`parameter_not_matching_message`]) — so a caller sees WHICH value was
-/// refused and WHAT it had to be. Every other mismatch is worded the one way this service
-/// words it.
+/// refused and WHAT it had to be. A value outside one of the BANDS the declaration states is
+/// worded the same way, naming the bound that was broken and what was supplied against it
+/// ([`parameter_character_bound_message`], [`parameter_item_bound_message`]). Every other
+/// mismatch is worded the one way this service words it.
 pub fn parameter_rejection(
     document_name: &str,
     document: &super::ParsedDocumentContent,
@@ -4015,6 +4107,18 @@ pub fn parameter_rejection(
             declared_type,
             ..
         } => parameter_type_message(name, declared_type),
+        super::commands::ParameterMismatch::CharacterBound {
+            name,
+            bound,
+            limit,
+            supplied,
+        } => parameter_character_bound_message(name, *bound, *limit, *supplied),
+        super::commands::ParameterMismatch::ItemBound {
+            name,
+            bound,
+            limit,
+            supplied,
+        } => parameter_item_bound_message(name, *bound, *limit, *supplied),
         held => super::commands::parameter_mismatch_message(document_name, held),
     })
 }
@@ -4102,6 +4206,56 @@ pub fn parameter_not_allowed_message(name: &str, value: &str, allowed: &[String]
 /// refusal for the enumeration a parameter declares instead.
 pub fn parameter_not_matching_message(name: &str, value: &str, pattern: &str) -> String {
     format!("Parameter \"{name}\" has value \"{value}\" not matching \"{pattern}\".")
+}
+
+/// How the Automation plane states that a value is longer or shorter than the characters the
+/// runbook's own declaration of that parameter admits.
+///
+/// The parameter's name, which bound was broken, that bound and the length supplied are the
+/// variable parts — the name from the request's own inputs, the bound from the document's
+/// `minChars`/`maxChars` and the length from the value the start supplied — and the rest is
+/// fixed text: the quoted name, `values requires`, the requirement, the bound in characters and
+/// the length that was supplied, ended by a full stop. The value itself is NOT in it: this
+/// sentence states the requirement and the measurement, not the text that was measured.
+///
+/// RECORDED BEHAVIOUR (corpus `simparity-behavioral-aws-v1`, check
+/// `ssm.automation-parameter-outside-its-character-bounds-rejected`): a start supplying a value
+/// shorter than the `minChars` its runbook declares, and one longer than its `maxChars`, are
+/// each refused `InvalidAutomationExecutionParametersException` with this sentence.
+pub fn parameter_character_bound_message(
+    name: &str,
+    bound: super::commands::ParameterBound,
+    limit: usize,
+    supplied: usize,
+) -> String {
+    format!(
+        "Parameter \"{name}\" values requires {} {limit} characters, got {supplied}.",
+        bound.requirement()
+    )
+}
+
+/// How it states that MORE or FEWER values were supplied for a parameter than the runbook's own
+/// declaration of it admits.
+///
+/// The sibling of [`parameter_character_bound_message`], for the band a declaration states over
+/// how many values there may be rather than over how long each is: the same quoted name and the
+/// same requirement, with the bound in items and the number of values the start supplied, and
+/// no `values` before the requirement — this sentence is about the list itself.
+///
+/// RECORDED BEHAVIOUR (same corpus, check
+/// `ssm.automation-string-list-outside-its-item-bounds-rejected`): a start supplying fewer
+/// values than the `minItems` its runbook declares, and more than its `maxItems`, are each
+/// refused that same error with this sentence.
+pub fn parameter_item_bound_message(
+    name: &str,
+    bound: super::commands::ParameterBound,
+    limit: usize,
+    supplied: usize,
+) -> String {
+    format!(
+        "Parameter \"{name}\" requires {} {limit} items, got {supplied}.",
+        bound.requirement()
+    )
 }
 
 /// The prefix a reference to a Parameter Store parameter carries inside a document:

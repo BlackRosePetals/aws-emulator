@@ -466,8 +466,15 @@ pub fn drive_automation_event_clock<Eng: Send + Sync + 'static>(
     let identity = ctx.identity().clone();
     let engine = Arc::clone(engine);
     let task = runtime.spawn(async move {
-        for _ in 0..MAX_CLOCK_TICKS {
-            ::tokio::time::sleep(CLOCK_TICK).await;
+        for tick in 0..MAX_CLOCK_TICKS {
+            // The FIRST pass is made straight away: the start that armed this clock has already
+            // parked the step its runbook begins with, and that run was owed from the instant
+            // the walk parked it — a client that starts a runbook and polls for its outcome must
+            // not be told the step has not run because a tick had not come round yet. Every pass
+            // after it waits out a tick, so an idle emulator spends nothing on this.
+            if tick > 0 {
+                ::tokio::time::sleep(CLOCK_TICK).await;
+            }
             let Some(state) = super::service_state(&*engine) else {
                 return;
             };
@@ -499,6 +506,9 @@ pub fn drive_automation_event_clock<Eng: Send + Sync + 'static>(
                         region,
                         None,
                         Some(generation),
+                        // Every parked step is this clock's to run as soon as the walk parked
+                        // it: nothing else is performing them.
+                        None,
                     )
                     .await;
                     // And what a step whose work is Amazon EC2's has reached in that service

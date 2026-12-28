@@ -576,6 +576,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     &supplied,
                 ),
             ),
+            // The TYPE each of those parameters is declared with, read out of the same version:
+            // a step input that names one parameter is handed its value as that type
+            // (`crate::state::automation::AutomationExecutionRecord::typed_values`).
+            parameter_types: version
+                .parsed
+                .parameters
+                .iter()
+                .filter_map(|parameter| {
+                    Some((parameter.name.clone()?, parameter.r#type.clone()?))
+                })
+                .collect(),
             supplied_parameters: supplied,
             targets,
             target_parameter_name: target_parameter_name.map(str::to_string),

@@ -6,7 +6,6 @@ Issue-Shape-Id: com.amazonaws.ssm#AmazonSSM
 Issue-Key: ssm.automation-api-step-typed-outputs-feed-the-next-step-and-the-run-outputs|run#22|AssertionError|raise AssertionError(
 Issue-Key: ssm.automation-parameter-outside-its-character-bounds-rejected|_finish#7|AssertionError|raise AssertionError(
 Issue-Key: ssm.automation-runs-the-requested-runbook-version-and-follows-the-default|_ran#9|AssertionError|raise AssertionError(
-Issue-Key: ssm.automation-step-max-attempts-retries-until-success-and-stops-at-the-bound|_finish#11|AssertionError|raise AssertionError(
 Issue-Key: ssm.automation-string-list-outside-its-item-bounds-rejected|_terminal#8|AssertionError|raise AssertionError(
 Issue-Finder-Service: com.amazonaws.ssm#AmazonSSM
 Issue-Trace-Services: com.amazonaws.ssm#AmazonSSM
@@ -14,7 +13,33 @@ Issue-Commit: abafe1f8861317210adcb1f8c3ed1f1a5f690f85
 
 # ssm Automation: five behavioural checks still report a started execution 'Pending' at their deadline, and the symptom has no reproduction through the front door
 
-> _Split out of `issues/things-that-now-work/20261216T215252Z-ssm-10-net-new-divergences-sendcommand-refusal-wording.md` (its cause 2 of 10), whose other nine causes are fixed. This report carries the five replay keys that do NOT pass, re-filed here so they are not recorded as working. A later fixer starts from here rather than from scratch._
+> _Split out of `issues/things-that-now-work/20261216T215252Z-ssm-10-net-new-divergences-sendcommand-refusal-wording.md` (its cause 2 of 10), whose other nine causes are fixed. This report carried the five replay keys that did NOT pass, re-filed here so they were not recorded as working. A later fixer starts from here rather than from scratch._
+
+## Outcome (resolved)
+
+FOUR of the five keys now pass — `…api-step-typed-outputs-feed-the-next-step-and-the-run-outputs`,
+`…parameter-outside-its-character-bounds-rejected`,
+`…runs-the-requested-runbook-version-and-follows-the-default` and
+`…string-list-outside-its-item-bounds-rejected` — and this report carries their four keys. Four
+defects behind the one symptom were fixed:
+
+* the run a parked step is owed is owed from the instant the walk parked it, whoever calls next:
+  the service's own clock makes its FIRST pass when it is armed rather than a tick later, and a
+  call that reports ONE execution performs that execution's own runs that answer inside one API
+  call's own ceiling (a script run and a command step stay the clock's, so no read is held open
+  for an interpreter);
+* a step input whose whole value is one `{{ … }}` reference is handed that value in the TYPE its
+  own declaration states, so an `Integer` output reaches the next step's API as a number and a
+  `StringList` output as a list;
+* a step output's `Selector` may DESCEND (`$.Parameters..Value`), the form AWS-published
+  runbooks carry, and a selector that spans several places yields the list of them;
+* a parameter value outside the band its runbook declares is refused naming the bound that was
+  broken, that bound and what was supplied against it.
+
+The FIFTH key, `ssm.automation-step-max-attempts-retries-until-success-and-stops-at-the-bound|_finish#11`,
+is SPLIT OUT, NOT FIXED — see
+`issues/things-that-do-not-work/20261229T040000Z-ssm-automation-max-attempts-check-spends-its-whole-budget-before-it-polls.md`,
+which carries that key and what has been established about it.
 
 ## Operation
 StartAutomationExecution
