@@ -806,6 +806,10 @@ impl ComAmazonawsSsmAmazonssmState {
     /// recorded against
     /// ([`super::maintenance_window_executions::MaintenanceWindowExecutionRecord::occurrence`]),
     /// so the same occurrence is never opened twice.
+    ///
+    /// What is registered with the window decides what the run DISPATCHES and not whether it
+    /// opens: a window registered with no task opens its run at its own occurrence like any
+    /// other, dispatches nothing and settles with no task execution of its own.
     fn open_due_maintenance_window_runs(&mut self, now: SystemTime) {
         let windows: Vec<(String, String)> = self.maintenance_windows.keys().cloned().collect();
         for (region, window_id) in windows {
@@ -814,16 +818,17 @@ impl ComAmazonawsSsmAmazonssmState {
                     continue;
                 };
                 let created_date = window.created_date;
-                // A run exists to run the window's tasks, so a window registered with none
-                // has nothing to open a run for.
+                // The tasks this run DISPATCHES, which may be none: a run records that the
+                // window OPENED at an occurrence of its own schedule, and a window registered
+                // with no task opens at its occurrences exactly as one registered with tasks
+                // does — it simply dispatches nothing, so its run holds no task execution and
+                // settles on its own progression alone
+                // ([`Self::settle_maintenance_window_runs`]).
                 let mut tasks: Vec<MaintenanceWindowTaskRecord> = self
                     .maintenance_window_tasks_of(&region, &window_id)
                     .into_iter()
                     .cloned()
                     .collect();
-                if tasks.is_empty() {
-                    continue;
-                }
                 // "The priority of the task in the maintenance window […] the lower the
                 // number the higher the priority" (`MaintenanceWindowTask$Priority`), with
                 // the order they were registered in breaking a tie.

@@ -282,16 +282,26 @@ const MAX_SCRIPT_DEPTH: usize = 8;
 const MAX_SCRIPT_LINES: usize = 256;
 
 /// How many bytes ONE line of script comes to once its parameter references are resolved.
-const MAX_SCRIPT_LINE_BYTES: usize = 8 * 1024;
+///
+/// The whole script's budget ([`MAX_SCRIPT_BYTES`]), so ONE line may be as long as the script
+/// the guest that performs it takes: a line is not a thing AWS bounds on its own — a client's
+/// script is routinely one long line (a rendered template, an embedded configuration file, a
+/// base64 payload), and `SendCommand` admits it as a parameter value like any other — so a
+/// ceiling of its own would be this emulator deciding that a command AWS accepts has no script
+/// to run. What bounds the work is the one budget below, spent across every line and every
+/// level the content nests, and a line that does not fit in what is LEFT of it is where the
+/// walk stops.
+const MAX_SCRIPT_LINE_BYTES: usize = MAX_SCRIPT_BYTES;
 
 /// How many bytes the WHOLE resolved script of one step comes to, over every line of it and
 /// every level the content nests.
 ///
 /// Both halves of what reaches this walk are a caller's — the document's content and the
 /// parameter values the send carried — and one line of the content may name a parameter whose
-/// value is a list, so the lines and the bytes multiply. The line count and the per-line
-/// ceiling bound each factor alone; this bounds their PRODUCT, so the script is built against
-/// one budget whichever shape the document takes. It is the emulator's own number, matched to
+/// value is a list, so the lines and the bytes multiply. The line count bounds one factor;
+/// this bounds their PRODUCT, so the script is built against one budget whichever shape the
+/// document takes, and it is the ONLY ceiling on how long one line may be
+/// ([`MAX_SCRIPT_LINE_BYTES`]). It is the emulator's own number, matched to
 /// what the guest will take at all (`…ec2…::state::guest_commands`'s `MAX_GUEST_SCRIPT_BYTES`):
 /// a script past it is refused where it is performed anyway, so nothing is gained by building
 /// it first.

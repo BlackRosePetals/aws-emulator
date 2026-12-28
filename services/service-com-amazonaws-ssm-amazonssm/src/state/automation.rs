@@ -1788,8 +1788,24 @@ impl AutomationExecutionRecord {
             self.ended_at = Some(now);
             return;
         }
-        if self.status == STATUS_WAITING || self.steps.is_empty() {
+        if self.steps.is_empty() {
             return;
+        }
+        // An execution WAITING for a caller to act is waiting for that party and not for an
+        // instant, so nothing of it is carried on the clock — except the close of the window
+        // the step's own `timeoutSeconds` gives it. "The timeout seconds of the step"
+        // (`StepExecution$TimeoutSeconds`) is a window on the STEP, which runs out whatever the
+        // step is waiting for: a pause nobody answers inside it is a step that outlived its
+        // window, so the walk is carried on here and ends it exactly as it ends any other step
+        // past its window ([`Self::enter_step`], which reads the same instant). The window
+        // closes in HOST time ([`Self::next_instant_of_its_own`] carries no instant of a
+        // waiting execution ahead of the clock), so a caller reading the execution before it is
+        // out still sees it waiting.
+        if self.status == STATUS_WAITING {
+            if !self.waiting_step_outlived_its_window(now) {
+                return;
+            }
+            self.status = STATUS_IN_PROGRESS.to_string();
         }
         // A rate-controlled parent walks nothing itself: the runbook is walked once per
         // target by the children it started, and this record's own step executions report
@@ -1799,6 +1815,18 @@ impl AutomationExecutionRecord {
             return;
         }
         self.walk(now);
+    }
+
+    /// Whether the step the walk STANDS at has outlived the window its own `timeoutSeconds`
+    /// gave it, for an execution that is waiting for a caller to act.
+    ///
+    /// The window is the step's ([`StepExecutionRecord::timeout_at`], written when the step was
+    /// opened), so it is read here exactly as the walk reads it — what the step BECOMES past it
+    /// is the walk's own answer ([`Self::enter_step`]) and nothing is decided twice.
+    fn waiting_step_outlived_its_window(&self, now: SystemTime) -> bool {
+        self.current
+            .and_then(|index| self.steps.get(index))
+            .is_some_and(|step| step.timeout_at.is_some_and(|closes| closes <= now))
     }
 
     /// Walk the steps from where the walk stands, as far as `now` allows, and come to rest.
