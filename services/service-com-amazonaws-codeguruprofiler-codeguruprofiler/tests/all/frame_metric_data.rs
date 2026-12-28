@@ -10,16 +10,16 @@
 //!   naming any other number of them, a period that is no interval, or a period longer
 //!   than the one day `period`'s doc fixes as the maximum, is refused.
 //! * The time steps are the aggregation windows of the reported resolution, aligned to
-//!   UTC, and the series holds every window that CLOSES INSIDE the period: a step is a whole
-//!   window, and a window the period stops part-way through has not closed inside it, so the
-//!   series runs from the window the period STARTS in through the LAST window closing at or
-//!   before its end, consecutive steps are
+//!   UTC, and the series holds every window the period REACHES INTO: a step is a whole
+//!   window, and a window the period stops part-way through is a step all the same, so the
+//!   series runs from the window the period STARTS in through the window its end bound falls
+//!   in, consecutive steps are
 //!   one resolution apart and a period
-//!   whose start sits on the aligned grid holds exactly its length over the
-//!   resolution — four five-minute steps over an aligned twenty minutes, the first of them
-//!   the instant the period begins on and the last five minutes before the instant it ends
+//!   whose bounds sit on the aligned grid holds its length over the
+//!   resolution PLUS ONE — five five-minute steps over an aligned twenty minutes, the first of
+//!   them the instant the period begins on and the last the instant it ends
 //!   on. A
-//!   period too short for one whole window to close inside it holds no step at all. Each step
+//!   period shorter than one window holds the one window it lies inside. Each step
 //!   is reported as the instant it begins. A step whose window holds a profile the service
 //!   has not aggregated yet is reported as an unprocessed instance instead, leaving a
 //!   missing time step.
@@ -985,8 +985,8 @@ async fn a_step_whose_aggregation_is_not_due_is_an_unprocessed_instance() {
         String::from_utf8_lossy(&answer.body)
     );
 
-    // The steps of the series: one per five-minute window closing inside the period, from
-    // the one its start falls in through the last one closing at or before its end.
+    // The steps of the series: one per five-minute window the period reaches into, from
+    // the one its start falls in through the one its end bound falls in.
     let all_steps: Vec<i64> = series_steps(period_start, period_end, FIVE_MINUTES);
     // The data covers an instant in the window the service is still collecting into, so
     // the step holding it is that window.
@@ -1995,12 +1995,12 @@ fn span_cases() -> Vec<SpanCase> {
     ]
 }
 
-/// The series reports one step per aggregation window closing INSIDE the requested period —
-/// from the window `startTime` falls in through the last window closing at or before
-/// `endTime`, each one step past the one before it, and none at all for a period too short
-/// for one whole window to close inside it.
+/// The series reports one step per aggregation window the requested period REACHES INTO —
+/// from the window `startTime` falls in through the window `endTime` falls in, each one step
+/// past the one before it, and the one window it lies inside for a period shorter than a
+/// window.
 #[tokio::test]
-async fn the_series_steps_through_every_window_closing_inside_the_period() {
+async fn the_series_steps_through_every_window_the_period_reaches_into() {
     let harness = Harness::new();
     let name = "frame-span";
     group_with_profile(
