@@ -55,25 +55,25 @@ pub fn registered_open_id_connect_url(url: &str) -> Option<&str> {
 
 /// The message IAM refuses a SECOND registration of a URL the account already holds a
 /// provider for with — the `EntityAlreadyExistsException` message, whose fixed text is
-/// `An OIDC provider with the URL ` and ` already exists. Review the existing providers and
-/// resolve the duplicate before trying again.` around the `Url` the request carried.
+/// `Provider with url ` and ` already exists.` around the `Url` the request carried, and
+/// nothing else.
 ///
 /// The URL in the middle is the REQUESTED one, character for character, not the stored
 /// host-and-path: the sentence names back the value the caller submitted, which is what a
 /// client matching the refusal compares against its own input.
 ///
-/// A sentence of its own rather than the `… with name … already exists.` family every other
-/// entity of this account is refused with ([`super::workload_identity_providers`]), because
-/// a provider is keyed on its URL rather than on a name and IAM's own refusal says so, and
-/// it carries the remediation clause that family does not: the code
-/// `EntityAlreadyExists` is shared by every IAM entity, so the message is what tells a
-/// client or a runbook WHICH duplicate it hit and what to do about it.
+/// The same `<Entity> with <attribute> <value> already exists.` sentence every other entity
+/// of this account is refused with ([`super::workload_identity_providers`]), and the
+/// sibling of the one a duplicate SAML provider is refused with (`Provider with name `…`
+/// already exists.`, `crate::ops::create_saml_provider`): the entity is a provider and the
+/// attribute its identity collided on is its `url`, because an OIDC provider is keyed on its
+/// URL rather than on a name. Nothing is appended to it — the code `EntityAlreadyExists` is
+/// shared by every IAM entity, so the message is what tells a client WHICH duplicate it hit,
+/// and a remediation clause of this emulator's own would be a sentence a client matching
+/// IAM's text never sees.
 #[must_use]
 pub fn open_id_connect_provider_already_exists(url: &str) -> String {
-    format!(
-        "An OIDC provider with the URL {url} already exists. Review the existing providers \
-         and resolve the duplicate before trying again."
-    )
+    format!("Provider with url {url} already exists.")
 }
 
 impl OpenIdConnectProviderRecord {
@@ -142,6 +142,39 @@ mod tests {
             assert_eq!(
                 stored, expected,
                 "case {case:?}: expected {expected:?}, got {stored:?}"
+            );
+        }
+    }
+
+    /// RULE: the duplicate-URL refusal is the family sentence `Provider with url ` … `
+    /// already exists.`, carrying the requested URL and nothing else.
+    #[test]
+    fn a_duplicate_url_is_refused_with_the_family_sentence() {
+        // The rows differ along what the rule generalises over: the issuer's path depth, its
+        // case, whether its authority carries a port, and whether the host is one AWS itself
+        // publishes endpoints at.
+        let rows: [(&str, &str); 5] = [
+            ("a bare host", "https://server.example.org"),
+            ("a host and one path segment", "https://example.com/oidc"),
+            (
+                "a user pool's issuer, whose path is the pool id",
+                "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_A1b2C3d4E",
+            ),
+            (
+                "a mixed-case host and path",
+                "https://Accounts.Example.COM/Realms/Main",
+            ),
+            (
+                "an authority carrying a port",
+                "https://idp.example.net:8443/auth",
+            ),
+        ];
+        for (case, requested) in rows {
+            let message = open_id_connect_provider_already_exists(requested);
+            let expected = format!("Provider with url {requested} already exists.");
+            assert_eq!(
+                message, expected,
+                "case {case:?}: expected {expected:?}, got {message:?}"
             );
         }
     }
