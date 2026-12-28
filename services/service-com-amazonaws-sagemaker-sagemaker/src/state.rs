@@ -1607,6 +1607,11 @@ pub use lineage_vertex::*;
 pub mod deployment_lineage;
 pub use deployment_lineage::*;
 
+/// The lineage a TRAINING JOB auto-tracks — the entities and edges the run of a job produces by
+/// itself: see `state/training_lineage.rs`.
+pub mod training_lineage;
+pub use training_lineage::*;
+
 /// Every lineage slice under one name, the way `state/lineage.rs` gathers them.
 pub mod lineage;
 
