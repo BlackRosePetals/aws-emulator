@@ -1665,10 +1665,24 @@ pub fn query_id(sequence: u64) -> String {
 /// [`query_id`] mints.
 ///
 /// `queryId` is a plain `String` in the model, so nothing before a handler runs
-/// narrows it; the form is still part of the request's SHAPE, and the operations that
-/// have no absence to report about an id ([`invalid_query_id`]) refuse it on that form
-/// alone. The performance-monitor plane's reads report an absence instead, and its
-/// handles are not identifiers at all, so none of them asks this.
+/// narrows it; the form is still part of the request's SHAPE, and an operation with
+/// NOTHING ELSE to answer about an id refuses it on that form alone
+/// ([`invalid_query_id`]). Those are the operations whose output shape is EMPTY and
+/// whose model declares no absence — three of them, the top-contributors stops
+/// `StopQueryMonitorTopContributors`, `StopQueryWorkloadInsightsTopContributors` and
+/// `StopQueryWorkloadInsightsTopContributorsData` — and they are the ONLY call sites of
+/// this predicate: this census names them so that a fourth is not added to it.
+///
+/// Every other operation taking a `queryId` has something of its own to answer with and
+/// so decides on what the id RESOLVES to, never on its form. The three
+/// `GetQueryStatus*TopContributors` carry a `@required` `status` and no modelled
+/// absence, so whatever they cannot resolve reports the terminal status of work nobody
+/// is running
+/// ([`ComAmazonawsNetworkflowmonitorNetworkflowmonitorState::reported_query_status`]);
+/// the three `GetQueryResults*TopContributors` and the whole performance-monitor plane
+/// declare `ResourceNotFoundException` and report that absence ([`query_not_found`]),
+/// the performance-monitor plane's handles not being identifiers at all. Asking this of
+/// any of them would refuse a call AWS serves or re-word an absence it reports.
 pub fn is_query_id(value: &str) -> bool {
     is_uuid_shaped(value)
 }
