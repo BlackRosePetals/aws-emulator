@@ -1090,14 +1090,16 @@ pub fn create_tags_refusal(
 /// tags, more than [`MAX_TAGS_PER_RESOURCE`], earns.
 ///
 /// The message names the member, how many tags the request carried and the ceiling, and no
-/// value the request carried: a `TagKey` and a `TagValue` are `@sensitive`.
+/// value the request carried: a `TagKey` and a `TagValue` are `@sensitive`. The count is
+/// read off the request all the same, so the sentence goes through [`bounded_message`] like
+/// every other message this module interpolates a request value into.
 #[must_use]
 pub fn tags_past_resource_ceiling(tag_count: usize) -> ValidationException {
     ValidationException {
-        message: format!(
+        message: bounded_message(format!(
             "Tags names {tag_count} tags, more than the maximum of \
              {MAX_TAGS_PER_RESOURCE} tags allowed per resource."
-        ),
+        )),
     }
 }
 
@@ -1198,12 +1200,19 @@ pub enum DeletionScheduleRefusal {
 impl DeletionScheduleRefusal {
     /// The sentence a handler words its refusal with, so one cause is never answered with
     /// the other's sentence and no refusal names a rule the request did not break.
+    ///
+    /// The window sentence quotes the `PendingWindowDays` the REQUEST carried, so — like
+    /// every refusal built by interpolating a request value — it is held to the bound its
+    /// own `Message` member declares ([`bounded_message`]), here rather than in each
+    /// handler that lifts it onto the error its class earns.
     #[must_use]
     pub fn message(self) -> String {
         match self {
-            Self::WindowDays(days) => format!(
+            Self::WindowDays(days) => bounded_message(format!(
                 "PendingWindowDays ({days}) must be between 1 and {MAX_PENDING_WINDOW_DAYS} days."
-            ),
+            )),
+            // The server-side cause quotes nothing the request carried: its sentence is
+            // this crate's own constant.
             Self::Uncomputable => UNCOMPUTABLE_DELETION_SCHEDULE.to_string(),
         }
     }
@@ -4488,6 +4497,11 @@ where
 ///
 /// `approver_count` is a count of the list in memory, so it is held to the `i32` the
 /// members it is compared and reported against are modelled as.
+///
+/// The sentence quotes `MinApprovalsRequired` as the REQUEST carried it, so it is held —
+/// like every refusal that quotes a request value back ([`bounded_message`]) — to the bound
+/// its own `Message` member declares, here rather than in either of the two handlers that
+/// lift it.
 #[must_use]
 pub fn unsatisfiable_m_of_n(
     strategy: StoredApprovalStrategy,
@@ -4496,10 +4510,10 @@ pub fn unsatisfiable_m_of_n(
     let approver_count = i32::try_from(approver_count).unwrap_or(i32::MAX);
     let min_approvals_required = strategy.min_approvals_required();
     (min_approvals_required > approver_count).then(|| ValidationException {
-        message: format!(
+        message: bounded_message(format!(
             "ApprovalStrategy.MofN.MinApprovalsRequired ({min_approvals_required}) must not \
              exceed the number of Approvers ({approver_count})."
-        ),
+        )),
     })
 }
 
@@ -4803,11 +4817,13 @@ pub fn required_resource_not_found() -> ResourceNotFoundException {
 /// no surrounding prose: on this family the not-found message IS the identifier of the
 /// resource that was not found, which is what a caller reads out of it. `ResourceArn` is
 /// `@length(max: 1000)` here — exactly the bound on `ResourceNotFoundException$Message`
-/// — so the value always fits the message it becomes and is never cut.
+/// — so the value always fits the message it becomes and is never cut; it goes through
+/// [`bounded_message`] all the same, because the bound of a message built from a request
+/// value is held in ONE place and never argued from how long that value happens to be.
 #[must_use]
 pub fn tagged_resource_not_found(resource_arn: &str) -> ResourceNotFoundException {
     ResourceNotFoundException {
-        message: resource_arn.to_string(),
+        message: bounded_message(resource_arn.to_string()),
     }
 }
 
