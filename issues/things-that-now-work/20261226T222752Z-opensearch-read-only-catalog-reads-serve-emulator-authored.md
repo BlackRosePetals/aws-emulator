@@ -96,3 +96,42 @@ Note on values: the concrete instance types, offering ids, prices and version st
 5. Cause 6: replay fixture `opensearch-catalog-list-versions` step `task#1` - GET /2021-01-01/opensearch/versions returns 200 with Versions[0] one release behind the recorded newest release.
 6. Cause 7: replay fixture `opensearch-catalog-describe-reserved-instance-offerings` step `task#1` - GET /2021-01-01/opensearch/reservedInstanceOfferings returns 200 with a generated offering catalog; every asserted offering id, instance type, payment option and price differs from the recording.
 7. All seven re-replay green only when each catalog's membership, ordering and per-entry attributes match the recorded AWS catalogs.
+
+## Resolution
+
+Causes 5 and 6 (the engine-version catalog) are FIXED: the catalog stopped one release
+short of the newest release the service offers, so the flat listing was headed by the
+previous one and no upgrade row named the newest release as a target. The catalog now
+carries it, with the build row that goes with every published release, and the two
+clusters replay green.
+
+Causes 1-4 (the instance-type catalog) are fixed as far as a RULE reaches. Four
+per-entry defects of the table were derivable and are closed:
+
+* the two encryption features are unavailable on the generation that predates them, which
+  is four families and not the two the table named (the recorded entry of the
+  memory-optimized family of that generation reports the pair unsupported);
+* fine-grained access control is the ENGINE's capability, reported off the release that
+  introduced it for every type that release offers — the table withheld it from a type
+  whose family offers no encryption, while the recorded entry of such a type reports it;
+* the warm tier's node role carries ONE name, the `ultra_warm` of `LimitsByRole`'s own
+  documentation, in the listing as in the limit catalog;
+* `WarmEnabled` reports whether UltraWarm can be ATTACHED to a cluster running on the
+  type, so it is off for the warm tier's own hardware;
+
+and the Intel storage-optimized generation's largest published size was added.
+
+What remains open for those four clusters is the one thing no rule reaches: which of the
+service's published instance SIZES each release offers, row for row. The model fixes the
+row shape only, no published source states that per-release set, and the recording is its
+only statement of it — so it is left rather than transcribed.
+
+Cause 7 (DescribeReservedInstanceOfferings) — DECLINED, as the same cause was in
+`20261224T013056Z-opensearch-catalog-reads-serve-generated-rows-listinstancetypedetails-and.md`.
+Each row is identified by `ReservedInstanceOfferingId`, a GUID the service mints per
+published offering, and priced from AWS's published price list; no rule produces either,
+so matching the recorded page would mean transcribing it. Everything the model and the
+documented pricing semantics DO fix is already served: one offering per published instance
+type for each term and payment option, ids of the modelled GUID shape that are stable
+across calls, resolvable through the `offeringId` filter and accepted by
+`PurchaseReservedInstanceOffering`, and the price members each payment option implies.
