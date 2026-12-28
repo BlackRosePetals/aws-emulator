@@ -15,6 +15,10 @@ use crate::ops::types::{Control, ControlGroup, Environment, Framework, ProjectSu
 /// this store is asked anything. See that module's own docs.
 pub mod environment_lookup;
 
+/// The not-applicable decisions a project declares on a control or one of its requirements, and
+/// the effective status they combine into. See that module's own docs.
+pub mod control_decisions;
+
 /// The evidence a project holds — the document, its versions, and how each refusal about one
 /// is worded. See that module's own docs.
 pub mod evidence;
@@ -220,6 +224,15 @@ pub struct Project {
     /// framework version independently, and a deleted project takes its own enablements with
     /// it.
     pub enabled_frameworks: BTreeMap<(String, String), FrameworkEnablement>,
+    /// The not-applicable decisions declared for this project, keyed by the framework version
+    /// and the control they are about.
+    ///
+    /// A decision "applies only to the specified project and framework version"
+    /// (`smithy_query(query="doc",shape="PutControlStatusOverride")`), so it is held under the
+    /// project it was declared for: two projects of one environment decide the same control
+    /// independently, and a deleted project takes its decisions with it.
+    pub control_decisions:
+        BTreeMap<control_decisions::ControlKey, control_decisions::ControlDecisions>,
     /// The evidence added to this project, keyed by `evidenceId`.
     ///
     /// Evidence is addressed by an environment, a project and an id
@@ -227,6 +240,19 @@ pub struct Project {
     /// project it was added to: two projects of one environment hold their own documents, and
     /// a deleted project takes its evidence with it.
     pub evidence: BTreeMap<String, evidence::StoredEvidence>,
+}
+
+impl Project {
+    /// Whether this project currently enables the framework `name` at `version`.
+    ///
+    /// The pair is what one enablement is held under, and a decision on a control — like the
+    /// status that reports one — applies only to a framework version "which must be enabled in
+    /// the project" (`smithy_query(query="doc",shape="PutControlStatusOverride")`), so both the
+    /// declaration and the read ask this one question rather than each composing the key.
+    pub fn enables(&self, name: &str, version: &str) -> bool {
+        self.enabled_frameworks
+            .contains_key(&(name.to_string(), version.to_string()))
+    }
 }
 
 /// What one project's enablement of one framework version records.
