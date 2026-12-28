@@ -633,9 +633,13 @@ fn subscribed_listing_item(
             glossary_terms: Some(super::detailed_glossary_terms(&revision.glossary_terms)),
             name: Some(revision.name.clone()),
             description: revision.description.clone(),
-            // The assets of a data product listing come from the data product's own
-            // record, which no store holds yet (`CreateDataProduct` is a scaffold).
-            asset_listings: None,
+            // The published assets the product groups, read off the same member records
+            // the catalog read of this listing reports
+            // ([`super::data_product_asset_listings`]).
+            asset_listings: Some(super::data_product_asset_listings(
+                domain,
+                &revision.member_items,
+            )),
         });
     }
     SubscribedListingItem::assetListing(SubscribedAssetListing {
