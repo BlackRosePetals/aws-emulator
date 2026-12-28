@@ -2819,7 +2819,12 @@ const READ_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
     // ([`native::job_templates`]).
     ("AWS::IoT::JobTemplate", &["Arn"]),
     ("AWS::Lambda::Function", &["Arn", "SnapStartResponse"]),
-    ("AWS::Logs::LogGroup", &["Arn"]),
+    // `AWS::Logs::LogGroup`: BOTH spellings of the group's ARN Amazon CloudWatch Logs
+    // publishes for it — the one with the trailing `:*` that scopes the group's events and the
+    // one without it that the `logGroupIdentifier` and `resourceArn` members of that service's
+    // own API take — each built by that service from the Region and the name
+    // ([`native::log_groups`]).
+    ("AWS::Logs::LogGroup", &["Arn", "LogGroupArn"]),
     ("AWS::S3::Bucket", &["Arn", "DomainName", "DualStackDomainName", "RegionalDomainName", "WebsiteURL"]),
     ("AWS::SecretsManager::Secret", &["Id"]),
     ("AWS::SNS::Topic", &["TopicArn"]),
