@@ -2936,6 +2936,26 @@ fn resolve_launch_security_groups(
     launch_subnet: Option<&(String, String)>,
     named: &[(Option<String>, Option<String>)],
 ) -> Result<Vec<String>, RunInstancesError> {
+    // The FORM of every group id the launch names, read before anything is looked up under it
+    // and whatever network the launch resolves: a value EC2 could not have issued as a security
+    // group id — a group's NAME passed where its id belongs is the everyday one — names no
+    // group in any account, so it is a fault of the REQUEST rather than a group the account
+    // does not hold. Refused through the ONE reading of that id's form and the ONE sentence
+    // this crate words a malformed group id in
+    // ([`crate::state::security_group_id_is_well_formed`],
+    // [`crate::state::invalid_group_id_malformed`]), so a launch answers a malformed id exactly
+    // as every other operation of this service that takes one does — and exactly as this
+    // handler already reads the form of the AMI id it was given
+    // ([`crate::state::issued_image_id_is_well_formed`]).
+    for (group_id, _) in named {
+        if let Some(group_id) = group_id
+            .as_deref()
+            .filter(|group_id| !group_id.is_empty())
+            .filter(|group_id| !crate::state::security_group_id_is_well_formed(group_id))
+        {
+            return Err(crate::state::invalid_group_id_malformed(group_id));
+        }
+    }
     let Some((_, vpc_id)) = launch_subnet else {
         return Ok(Vec::new());
     };
@@ -3260,7 +3280,10 @@ fn read_interface_specifications(
     // an instance holding several interfaces has no single one to put it on — so it is asked
     // of the whole list before any entry is read, which is the order EC2 answers it in: a
     // launch that asks for a public address beside several interfaces is told THAT, whatever
-    // else those entries get wrong.
+    // else those entries get wrong. The refusals of the launch's interfaces against its
+    // INSTANCE-LEVEL members come first still
+    // ([`refuse_interface_and_instance_level_members`]), those being about members the
+    // request cannot carry together at all rather than about the set of interfaces.
     if interfaces.len() > 1
         && interfaces
             .iter()
@@ -3292,6 +3315,30 @@ fn read_interface_specifications(
                 "Value ({network_card_index}) for parameter networkCardIndex is invalid. A \
                  network card index is zero or above"
             )));
+        }
+        // "The number of ENA queues to be created with the instance" (`EnaQueueCount`): a
+        // network card hands ONE interface at most the queues it publishes for one ("the
+        // maximum number of the ENA queues for each interface",
+        // `NetworkCardInfo$MaximumEnaQueueCountPerInterface`), so an entry asking for more than
+        // its card publishes names an interface no instance of this type could be given. Read
+        // off the ONE derivation of a type's facts and refused with the ONE sentence this crate
+        // words that class in ([`crate::state::ena_queue_count_exceeds_maximum`], which the
+        // attach of an interface to a running instance already answers), so the launch path and
+        // the attach path cannot refuse the same count differently — and asked HERE, with the
+        // rest of the request's own parameter validation and BEFORE the DryRun verdict, so a
+        // probe of a launch the hardware could not serve is told that rather than told it would
+        // have succeeded.
+        if let Some(requested_queues) = interface.ena_queue_count {
+            if let Some(maximum) =
+                crate::state::ena_queue_limit_per_interface(instance_type, network_card_index)
+            {
+                if requested_queues > maximum {
+                    return Err(crate::state::ena_queue_count_exceeds_maximum(
+                        network_card_index,
+                        maximum,
+                    ));
+                }
+            }
         }
         // "The position of the network interface in the attachment order. A primary network
         // interface has a device index of 0" (`DeviceIndex`). A position cannot be below zero,

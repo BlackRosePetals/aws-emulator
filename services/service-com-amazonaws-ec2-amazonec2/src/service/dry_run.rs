@@ -51,7 +51,7 @@
 //! therefore stated for such a call here, at the one place that sees both the request and
 //! what the framework answered ([`verdict_for_a_refused_probe`]).
 //!
-//! Two refusals stay in front of the verdict, because neither is a value held to a rule:
+//! Three refusals stay in front of the verdict:
 //!
 //! * a member the request does not state AT ALL (`@required`), which leaves no request to
 //!   probe — the refusal every operation of this service already answers for one, whether or
@@ -60,7 +60,11 @@
 //!   form: the flag itself is read out of that request, so a request that cannot be read is
 //!   answered for what cannot be read in it ([`super::integer_parameters`],
 //!   [`super::blob_parameters`], screened before [`reading_an_input_that_declares_the_flag`]
-//!   records the input as one whose probe can be answered).
+//!   records the input as one whose probe can be answered);
+//! * a value of the request's OWN member that this service holds to a catalog it publishes,
+//!   which is the service's own request validation rather than a rule of the model: the
+//!   service reads that value to decide whether the request could have succeeded at all, so it
+//!   is refused ahead of the verdict ([`MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE`]).
 
 use ::std::cell::Cell;
 
@@ -257,11 +261,44 @@ pub(super) fn refused_against_a_modelled_value(violations: &[Violation]) {
     if violations.is_empty() || !violations.iter().all(is_a_stated_value) {
         return;
     }
+    // A value this SERVICE holds to a catalog of its own is not one of them: the verdict stands
+    // in front of a refusal the MODEL alone imposes, and a member the service validates itself
+    // is refused by the service's own request validation, which is answered before the flag.
+    if violations.iter().any(names_a_value_the_service_validates) {
+        return;
+    }
     PROBED.with(|slot| {
         let mut held = slot.get();
         held.refused_against_a_value = true;
         slot.set(held);
     });
+}
+
+/// The members whose value this service holds to a CATALOG OF ITS OWN, beside the value set the
+/// model declares for them, named as the REQUEST'S OWN member — a path with no step in it.
+///
+/// The instance type a request states for itself is the one such member: it is the type the
+/// resource is PLACED as, which this service reads against the catalog it publishes
+/// (`DescribeInstanceTypes`) before it could answer the flag — the zone's offerings, the AMI's
+/// architecture and the interfaces the type can hold are all read off it — and every placement
+/// of this crate refuses a type that catalog does not hold itself, with EC2's own sentence for
+/// it ([`crate::state::unplaceable_instance_type`]), whether the type was named by the request
+/// or reached the placement through a launch template, where no model rule is in play at all.
+///
+/// A type named INSIDE a specification the request carries (a Fleet's instance-type
+/// specifications, a Spot Fleet's launch specifications) is not that: it is a value of a
+/// specification the call would have STORED, which the flag's answer stands in front of exactly
+/// as it stands in front of every other value the request states. That is why the match is on
+/// the whole path rather than on its last step.
+const MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE: &[&str] = &["instanceType"];
+
+/// Whether `violation` is about one of [`MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE`].
+///
+/// A violation names the offending member as a dotted path in lowerCamel
+/// (`aws_smithy_schema_server::constraints::path`), so the request's own member is the whole
+/// path and a member of anything nested inside the request carries the steps that reach it.
+fn names_a_value_the_service_validates(violation: &Violation) -> bool {
+    MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE.contains(&violation.path.as_str())
 }
 
 /// Whether `violation` is about a VALUE the request stated, rather than about a member it left
