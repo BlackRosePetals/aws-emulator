@@ -251,6 +251,7 @@ const ENVIRONMENT_ROWS: &[EnvironmentRow] = &[
             "spill_prefix",
             "spill_kms_key_id",
             "disable_spill_encryption",
+            "enable_case_insensitive_match",
         ],
         environment_options: &[],
     },

@@ -1179,9 +1179,16 @@ impl ConnectionFamily {
                         name: environment.clone(),
                         description: compute_environment_description(environment).to_string(),
                         compute_environment: environment.clone(),
-                        supported_authentication_types: capabilities
-                            .supported_authentication_types
-                            .clone(),
+                        supported_authentication_types: match published {
+                            // The authentication a connection reached from one environment is
+                            // created with is recorded per connector and per environment: a
+                            // driver that reaches the source one way alone admits the one type
+                            // that way takes ([`EnvironmentProfile::supported_authentication_types`]).
+                            Some(published) => published.reported_authentication_types(
+                                &capabilities.supported_authentication_types,
+                            ),
+                            None => capabilities.supported_authentication_types.clone(),
+                        },
                         connection_options: at_published_positions(options),
                         connection_property_name_overrides: reported_name_overrides(
                             &environment_property_name_overrides(self, published, environment),

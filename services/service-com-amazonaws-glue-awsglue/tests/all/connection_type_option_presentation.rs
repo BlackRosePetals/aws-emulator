@@ -260,12 +260,13 @@ const LABEL_ROWS: &[LabelRow] = &[
         display_name: "API Version",
     },
     LabelRow {
-        case: "a snake-cased property spelling two abbreviations in lower case",
-        connection_type: "HBASE",
-        member: "AthenaConnectionProperties",
+        case: "a dotted key of an environment's own driver spelling an abbreviation in lower \
+               case",
+        connection_type: "MONGODB",
+        member: "PythonConnectionProperties",
         authentication: false,
-        key: "hbase_rpc_protection",
-        display_name: "Hbase Rpc Protection",
+        key: "connection.uri",
+        display_name: "Connection Uri",
     },
 ];
 

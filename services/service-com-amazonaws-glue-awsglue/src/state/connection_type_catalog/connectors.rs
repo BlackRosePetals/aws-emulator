@@ -2645,7 +2645,7 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .listening_on("3306")
         .in_environments(FEDERATED_JDBC_ENVIRONMENTS),
     profile("POSTGRESQL")
-        .properties(FEDERATED_JDBC_PROPERTIES)
+        .properties(FEDERATED_WAREHOUSE_PROPERTIES)
         .replacing(&[ENFORCE_SSL_PROPERTY])
         .listening_on("5432")
         .in_environments(FEDERATED_JDBC_ENVIRONMENTS),
@@ -2687,13 +2687,15 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             )
             .required()
             .documented(),
+            // RECORDED: the catalog publishes no FORM for either of the cluster's two ports —
+            // unlike the port a database server listens on ([`ENGINE_PORT`]) — so neither
+            // descriptor carries a pattern a client would match the value against.
             PropertySpec::new(
                 "HBASE_PORT",
                 "Enter the port the HBase master node of that cluster serves on.",
             )
             .required()
             .labelled("HBase Port")
-            .matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
             .documented(),
             PropertySpec::new(
                 "ZOOKEEPER_PORT",
@@ -2701,7 +2703,6 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             )
             .required()
             .labelled("ZooKeeper Port")
-            .matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
             .documented(),
         ])
         .in_environments(HBASE_ENVIRONMENTS),
@@ -2929,11 +2930,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(FEDERATED_WAREHOUSE_PROPERTIES)
         .replacing(&[ENFORCE_SSL_PROPERTY])
         .listening_on("5439")
-        .in_environments(FEDERATED_JDBC_ENVIRONMENTS),
+        .in_environments(FEDERATED_WAREHOUSE_ENVIRONMENTS),
     // The document stores, reached by the one connection string their driver connects with and
     // publishing the parts of that address, the database their credentials are authenticated
     // against and the encryption of the connection beside it ([`DOCUMENT_STORE_PROPERTIES`]),
-    // on the port such a store's own server listens on.
+    // on the port such a store's own server listens on. The one a FEDERATED CATALOG queries too
+    // is configured in that environment with the connector that query reaches it through
+    // ([`FEDERATED_DOCUMENT_STORE_ENVIRONMENTS`]).
     profile("MONGODB")
         .properties(DOCUMENT_STORE_PROPERTIES)
         .listening_on("27017")
@@ -2946,7 +2949,7 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("DOCUMENTDB")
         .properties(DOCUMENT_STORE_PROPERTIES)
         .listening_on("27017")
-        .in_environments(DOCUMENT_STORE_ENVIRONMENTS),
+        .in_environments(FEDERATED_DOCUMENT_STORE_ENVIRONMENTS),
     // The search engine reached over its own HTTP API: a create names the endpoint of the
     // domain it serves, and what each runtime is configured with is its own connector's
     // settings ([`SEARCH_ENGINE_ENVIRONMENTS`]).
