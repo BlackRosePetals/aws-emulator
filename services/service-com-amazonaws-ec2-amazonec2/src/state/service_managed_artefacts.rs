@@ -179,7 +179,8 @@ mod tests {
     }
 
     /// A resource a service RECORDED is managed by it, and the refusal that answers a caller's
-    /// mutation of one names both the resource and that service.
+    /// mutation of one states that call's own fixed sentence pair, with nothing of the request
+    /// in it.
     #[test]
     fn a_recorded_artefact_is_refused_in_the_name_of_its_manager() {
         let engine = ::engine::InMemoryEngine::new();

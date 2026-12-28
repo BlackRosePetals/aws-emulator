@@ -34,6 +34,12 @@
 //! here. A protected resource of any OTHER type has no EC2 artefact, and its recovery point
 //! keeps this service's own identity ([`super::recovery_point_arn`]).
 //!
+//! The same holds of the recovery point a COPY of such a backup writes into its destination
+//! vault: it is a recovery point of its own, so it is an INDEPENDENT artefact of Amazon EC2's —
+//! the snapshot or the AMI that service COPIES from the source's — created in the destination
+//! vault's Region and addressed by its own ARN there
+//! ([`copied_ec2_recovery_point`]).
+//!
 //! A backup Amazon EC2 does not create the artefact for has produced nothing to name: the job
 //! then writes no recovery point at all and settles in its terminal failure state carrying what
 //! EC2 answered ([`super::BackupFailure`]), the way a backup of a resource no service holds
@@ -114,7 +120,8 @@ pub async fn ec2_recovery_point<Eng: Send + Sync + 'static>(
         _ => Ec2RecoveryPoint::NotMinted,
     };
     if let Ec2RecoveryPoint::Created(artefact_arn) = &created {
-        if let Some(register) = ::service_common::service_managed_resources::ManagedResources::of(engine)
+        if let Some(register) =
+            ::service_common::service_managed_resources::ManagedResources::of(engine)
         {
             register.managing(artefact_arn, MANAGING_SERVICE);
         }

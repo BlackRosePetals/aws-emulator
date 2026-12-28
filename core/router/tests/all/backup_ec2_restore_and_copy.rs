@@ -570,7 +570,11 @@ async fn backed_up_volume(
 /// [`crate::backup_ec2_recovery_point_is_its_native_artefact::artefact_id`] reads them for the
 /// account-less form a snapshot and an image are addressed in; a volume and an instance carry the
 /// account, which is what this reads.
-fn owned_resource_id(
+///
+/// `pub(crate)` for the reason the harness it sits beside is: the sibling suite that drives the
+/// INSTANCE halves of these two rules ([`crate::backup_ec2_copy_and_restore`]) reads the ARN a
+/// restore reports the same way, and `tests/all/main.rs` is one crate root.
+pub(crate) fn owned_resource_id(
     arn: &str,
     region: &str,
     resource_type: &str,
@@ -590,7 +594,9 @@ fn owned_resource_id(
 /// Each pair is read from the `<item>` of the `tagSet` that carries BOTH halves, for the reason
 /// `query_wire::pairs_of` records for the awsQuery shape of the same list: a tag that omitted one
 /// half would misalign every pair after it.
-fn ec2_tags(xml: &str) -> std::collections::BTreeMap<String, String> {
+///
+/// `pub(crate)` for the reason [`owned_resource_id`] is.
+pub(crate) fn ec2_tags(xml: &str) -> std::collections::BTreeMap<String, String> {
     block_of(xml, "tagSet")
         .map(|tags| {
             items_of(tags)
@@ -623,7 +629,9 @@ async fn ec2_holds(
 /// Look at the restore job `restore_job_id` until AWS Backup reports it completed, and answer that
 /// read: the CONDITION is what the wait ends on, and a job that ended any other way fails the case
 /// at once, carrying the reason it reported.
-async fn await_restore_completed(
+///
+/// `pub(crate)` for the reason [`owned_resource_id`] is.
+pub(crate) async fn await_restore_completed(
     router: &MultiServiceRouter,
     case: &str,
     region: &str,
@@ -657,7 +665,7 @@ async fn await_restore_completed(
 }
 
 /// The same for the copy job `copy_job_id`.
-async fn await_copy_completed(
+pub(crate) async fn await_copy_completed(
     router: &MultiServiceRouter,
     case: &str,
     region: &str,

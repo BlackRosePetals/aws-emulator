@@ -501,7 +501,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> StartRestoreJob<E
         let restore_job_id = store.next_id(now);
         let record = crate::state::RestoreJobRecord {
             restore_job_id: restore_job_id.clone(),
-            recovery_point_arn,
+            recovery_point_arn: recovery_point_arn.clone(),
             source_resource_arn: source_resource_arn.clone(),
             backup_vault_arn,
             recovery_point_creation_date,

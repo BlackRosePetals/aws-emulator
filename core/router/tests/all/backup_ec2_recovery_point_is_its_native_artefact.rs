@@ -7,8 +7,9 @@
 //! service that OWNS the resource create a resource of its own, the recovery point IS that
 //! resource — so `RecoveryPointArn` is the artefact's own ARN in the owning service's namespace,
 //! every read of the backup reports that one string, the owning service resolves the artefact by
-//! it, a caller's own removal of the artefact through that service is refused in the managing
-//! service's name, and deleting the recovery point deletes the artefact.** For the two
+//! it, a caller's own removal of the artefact through that service is refused in the class and the
+//! fixed words that service states for a resource another service manages, and deleting the
+//! recovery point deletes the artefact.** For the two
 //! protected-resource types Amazon EC2 owns, the artefact is the one the backup role's creating
 //! action makes: an Amazon EBS volume is backed up by `ec2:CreateSnapshot`, so its recovery point
 //! is that snapshot (`arn:<partition>:ec2:<region>::snapshot/snap-<hex>`), and an Amazon EC2
@@ -526,7 +527,7 @@ async fn an_ec2_recovery_point_is_the_artefact_ec2_created_for_it() {
 ///
 /// A read of a resource the account no longer holds is REFUSED rather than answered empty, and an
 /// answer that names it is that resource being there, so both endings are this one reading.
-async fn ec2_holds_artefact(
+pub(crate) async fn ec2_holds_artefact(
     router: &MultiServiceRouter,
     region: &str,
     id_prefix: &str,
