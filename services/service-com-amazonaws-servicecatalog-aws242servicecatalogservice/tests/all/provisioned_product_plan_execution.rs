@@ -15,14 +15,12 @@
 //!   record of that operation, answered in the non-terminal status the clock owes the
 //!   completion of, every member of which comes from the plan and the provisioned product
 //!   it names;
-//!   the plan's resource changes are applied TO the provisioned product Service Catalog
-//!   manages, so the record it KEEPS for that provisioned product — the one
-//!   `DescribeRecord` and `ListRecordHistory` serve, in flight and settled alike — is the
-//!   record of that change (`UPDATE_PROVISIONED_PRODUCT`), while the request that executes
-//!   the plan, and a repeat of it, are answered with the operation the CALLER asked the
-//!   plan for: a plan created for a provisioned product this account did not hold asks for
-//!   it to be provisioned (`PROVISION_PRODUCT`), one created for a provisioned product it
-//!   already holds asks for the change to it;
+//!   that record carries ONE `RecordType` — the operation the execution carries out — and
+//!   every reader of it reports that same type for that same `RecordId`: the execution's
+//!   own answer, a repeat of it, `DescribeRecord` and `ListRecordHistory`, in flight and
+//!   settled alike. A plan created for a provisioned product this account did not hold
+//!   provisions it for the first time (`PROVISION_PRODUCT`); one created for a provisioned
+//!   product it already holds modifies it (`UPDATE_PROVISIONED_PRODUCT`);
 //! * a plan is executed ONCE: a repeat of the request that executed it replays that
 //!   execution's record, and any other execution of it is refused on the status the plan
 //!   is now in, as is a plan whose change set was never computed;
@@ -158,12 +156,10 @@ struct ExecutionCase {
     /// holds MODIFIES it.
     provisioned_first: bool,
     tags: &'static [(&'static str, &'static str)],
-    /// The `RecordType` the request that executes the plan is ANSWERED with: the operation
-    /// the caller asked the plan to carry out.
-    answered_record_type: &'static str,
-    /// The `RecordType` of the record Service Catalog KEEPS for the provisioned product —
-    /// the change the execution applies to it — which every read of that record reports.
-    kept_record_type: &'static str,
+    /// The `RecordType` of the record the execution opens: the operation it carries out,
+    /// which every reader of that record reports — the execution's own answer, a repeat of
+    /// it, `DescribeRecord` and `ListRecordHistory`.
+    record_type: &'static str,
 }
 
 /// The launch one row plans a provisioning of.
@@ -419,8 +415,7 @@ async fn executing_a_plan_carries_the_planned_change_out() {
             product_type: "CLOUD_FORMATION_TEMPLATE",
             provisioned_first: false,
             tags: &[],
-            answered_record_type: PROVISION_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: PROVISION_PRODUCT,
         },
         ExecutionCase {
             case: "a plan for a new provisioned product, two declared buckets, two tags",
@@ -429,8 +424,7 @@ async fn executing_a_plan_carries_the_planned_change_out() {
             product_type: "CLOUD_FORMATION_TEMPLATE",
             provisioned_first: false,
             tags: &[("env", "prod"), ("owner", "platform")],
-            answered_record_type: PROVISION_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: PROVISION_PRODUCT,
         },
         ExecutionCase {
             case: "a plan for a provisioned product this account already holds",
@@ -439,8 +433,7 @@ async fn executing_a_plan_carries_the_planned_change_out() {
             product_type: "CLOUD_FORMATION_TEMPLATE",
             provisioned_first: true,
             tags: &[("env", "stage")],
-            answered_record_type: UPDATE_PROVISIONED_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: UPDATE_PROVISIONED_PRODUCT,
         },
         ExecutionCase {
             case: "a Marketplace product's plan for a new provisioned product",
@@ -449,8 +442,7 @@ async fn executing_a_plan_carries_the_planned_change_out() {
             product_type: "MARKETPLACE",
             provisioned_first: false,
             tags: &[("tier", "2")],
-            answered_record_type: PROVISION_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: PROVISION_PRODUCT,
         },
     ];
 
@@ -561,9 +553,9 @@ async fn executing_a_plan_carries_the_planned_change_out() {
         );
         assert_eq!(
             detail["RecordType"].as_str(),
-            Some(case.answered_record_type),
-            "case {:?}: expected the record type of the operation this execution was \
-             accepted as, got {executed}",
+            Some(case.record_type),
+            "case {:?}: expected the record type of the operation this execution carries \
+             out, got {executed}",
             case.case
         );
         assert_eq!(
@@ -619,9 +611,9 @@ async fn executing_a_plan_carries_the_planned_change_out() {
         let settled = record_settles_to(&router, case.case, &record_id, SUCCEEDED).await;
         assert_eq!(
             settled["RecordType"].as_str(),
-            Some(case.kept_record_type),
-            "case {:?}: a plan's execution is recorded as the change it APPLIED to the \
-             provisioned product, got {settled}",
+            Some(case.record_type),
+            "case {:?}: a settled record reports the one type it was opened with, got \
+             {settled}",
             case.case
         );
         // Service Catalog records what it provisioned once it HAS provisioned it, so the
@@ -686,11 +678,11 @@ async fn executing_a_plan_carries_the_planned_change_out() {
             })
             .collect();
         assert!(
-            history.contains(&(record_id.clone(), case.kept_record_type.to_string())),
+            history.contains(&(record_id.clone(), case.record_type.to_string())),
             "case {:?}: expected the history to carry the execution's own record as a \
              {} record, got {history:?}",
             case.case,
-            case.kept_record_type
+            case.record_type
         );
 
         // The provisioned product the execution provisioned or modified: settled, carrying
@@ -1044,13 +1036,10 @@ struct RecordTypeCase {
     /// Whether this account already holds the provisioned product when the plan is
     /// created.
     provisioned_first: bool,
-    /// The `RecordType` the request that executes the plan — and a repeat of that request
-    /// — is answered with: the operation the caller asked the plan to carry out.
-    answered_record_type: &'static str,
-    /// The `RecordType` of the record Service Catalog KEEPS for the provisioned product:
-    /// the one type every READ of that record reports, whatever state the reader finds it
-    /// in.
-    kept_record_type: &'static str,
+    /// The `RecordType` of the record the execution opens: the one type every reader of it
+    /// reports — the request that executes the plan, a repeat of that request,
+    /// `DescribeRecord` and `ListRecordHistory` — whatever state the reader finds it in.
+    record_type: &'static str,
 }
 
 /// Assert that `detail` — one reader's `RecordDetail` of a plan execution's record —
@@ -1106,15 +1095,15 @@ async fn record_history_detail(
         .clone()
 }
 
-/// The request that executes a plan is ANSWERED with the operation the caller asked the
-/// plan to carry out — the provisioning of the product the plan registered, or the change
-/// to the provisioned product this account already held — and a repeat of that request is
-/// answered the same way. The record Service Catalog KEEPS for the provisioned product is
-/// the change the execution applies to it, and every read of that record — `DescribeRecord`
-/// and `ListRecordHistory` — reports it that way, in flight and once it has settled alike.
+/// The record a plan's execution opens carries ONE `RecordType` — the operation the
+/// execution carries out: the provisioning of the product the plan registered, or the
+/// change to the provisioned product this account already held. Every reader of that
+/// record reports it that way for that same `RecordId`: the request that executes the plan,
+/// a repeat of that request, `DescribeRecord` and `ListRecordHistory`, in flight and once
+/// it has settled alike.
 #[tokio::test]
-async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_change_applied() {
-    // The rows differ along the one thing the answered type discriminates on — whether this
+async fn a_plan_execution_s_record_carries_one_type_for_every_reader() {
+    // The rows differ along the one thing the record type discriminates on — whether this
     // account already holds the provisioned product the plan names — and, so the rule is not
     // read off one product shape, along the product type planned.
     let cases = [
@@ -1122,22 +1111,19 @@ async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_ch
             case: "a plan for a provisioned product this account does not hold",
             product_type: "CLOUD_FORMATION_TEMPLATE",
             provisioned_first: false,
-            answered_record_type: PROVISION_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: PROVISION_PRODUCT,
         },
         RecordTypeCase {
             case: "a plan for a provisioned product this account already holds",
             product_type: "CLOUD_FORMATION_TEMPLATE",
             provisioned_first: true,
-            answered_record_type: UPDATE_PROVISIONED_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: UPDATE_PROVISIONED_PRODUCT,
         },
         RecordTypeCase {
             case: "a Marketplace product's plan for a provisioned product it does not hold",
             product_type: "MARKETPLACE",
             provisioned_first: false,
-            answered_record_type: PROVISION_PRODUCT,
-            kept_record_type: UPDATE_PROVISIONED_PRODUCT,
+            record_type: PROVISION_PRODUCT,
         },
     ];
 
@@ -1220,7 +1206,7 @@ async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_ch
             case.case,
             "the execution's own answer",
             &executed["RecordDetail"],
-            case.answered_record_type,
+            case.record_type,
         );
 
         // The record Service Catalog KEEPS, as its two readers serve it, and the answer a
@@ -1236,7 +1222,7 @@ async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_ch
             case.case,
             "DescribeRecord",
             &described["RecordDetail"],
-            case.kept_record_type,
+            case.record_type,
         );
         let listed =
             record_history_detail(&router, case.case, &provision_product_id, &record_id).await;
@@ -1244,7 +1230,7 @@ async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_ch
             case.case,
             "ListRecordHistory",
             &listed,
-            case.kept_record_type,
+            case.record_type,
         );
         let (status, again) = call(&router, "ExecuteProvisionedProductPlan", &execution).await;
         assert_eq!(
@@ -1262,27 +1248,201 @@ async fn a_plan_execution_is_answered_as_its_plan_s_operation_and_kept_as_the_ch
             case.case,
             "the repeated execution request",
             &again["RecordDetail"],
-            case.answered_record_type,
+            case.record_type,
         );
 
         // ...and once the change the execution carries out HAS been carried out, both reads
-        // of the kept record still report the change it applied.
+        // of that record still report the one type it was opened with.
         let settled = record_settles_to(&router, case.case, &record_id, SUCCEEDED).await;
         assert_eq!(
             settled["RecordType"].as_str(),
-            Some(case.kept_record_type),
-            "case {:?}: expected the settled record to report the change the execution \
-             applied, got {settled}",
+            Some(case.record_type),
+            "case {:?}: expected the settled record to report the one type it was opened \
+             with, got {settled}",
             case.case
         );
         let listed =
             record_history_detail(&router, case.case, &provision_product_id, &record_id).await;
         assert_eq!(
             listed["RecordType"].as_str(),
-            Some(case.kept_record_type),
+            Some(case.record_type),
             "case {:?}: expected the history to report the settled record the same way \
              DescribeRecord does, got {listed}",
             case.case
         );
     }
+}
+
+/// Create one plan for `provisioned_name`, wait for its change set, execute it and answer
+/// the record id the execution opened, the `RecordType` it reported and the provisioned
+/// product the plan named. The plan is DELETED afterwards, because "you can create one plan
+/// for each provisioned product".
+async fn plan_and_execute(
+    router: &MultiServiceRouter,
+    case: &str,
+    slug: &str,
+    launch: &Launch,
+    provisioned_name: &str,
+    round: usize,
+) -> (String, String, String) {
+    // Each round names a different bucket, so the change the round's plan carries out is a
+    // real one rather than the previous round's.
+    let planned = vec![("BucketName".to_string(), format!("{slug}-{round}"))];
+    let (status, created) = call(
+        router,
+        "CreateProvisionedProductPlan",
+        &json!({
+            "PlanName": format!("{slug}-plan-{round}"),
+            "PlanType": PLAN_TYPE,
+            "ProductId": launch.product_id,
+            "ProvisionedProductName": provisioned_name,
+            "ProvisioningArtifactId": launch.artifact_id,
+            "PathId": launch.path_id,
+            "ProvisioningParameters": plan_parameters(&planned),
+            "IdempotencyToken": format!("{slug}-plan-token-{round}"),
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected plan {round} to be created, got {status} with {created}"
+    );
+    let plan_id = created["PlanId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no PlanId in {created}"))
+        .to_string();
+    let provision_product_id = created["ProvisionProductId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no ProvisionProductId in {created}"))
+        .to_string();
+    plan_settles_to(router, case, &plan_id, CREATE_SUCCESS).await;
+
+    let (status, executed) = call(
+        router,
+        "ExecuteProvisionedProductPlan",
+        &json!({
+            "PlanId": plan_id,
+            "IdempotencyToken": format!("{slug}-exec-token-{round}"),
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected plan {round} to be executed, got {status} with {executed}"
+    );
+    let detail = &executed["RecordDetail"];
+    let record_id = detail["RecordId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no RecordId in {executed}"))
+        .to_string();
+    let record_type = detail["RecordType"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: no RecordType in {executed}"))
+        .to_string();
+    // The record this round opened has to settle before the next plan can be created: "to
+    // create a plan for an existing provisioned product, the product status must be
+    // AVAILABLE or TAINTED".
+    record_settles_to(router, case, &record_id, SUCCEEDED).await;
+    provisioned_product_settles_to(router, case, provisioned_name, AVAILABLE).await;
+    let (status, deleted) = call(
+        router,
+        "DeleteProvisionedProductPlan",
+        &json!({"PlanId": plan_id}),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected plan {round} to be deleted, got {status} with {deleted}"
+    );
+    (record_id, record_type, provision_product_id)
+}
+
+/// The provisioning a plan's execution carries out and the change a LATER plan's execution
+/// applies to the same provisioned product are two operations, so they are two records:
+/// each keeps its own `RecordId` and the type of the operation it is the record of, and the
+/// provisioned product's history carries both — which is what lets a caller find the
+/// provisioning record the first execution handed it, filtered to `PROVISION_PRODUCT`, next
+/// to the later change.
+#[tokio::test]
+async fn a_product_s_history_keeps_the_plan_s_provisioning_beside_a_later_plan_s_change() {
+    let case = "a product provisioned through one plan and changed through a second";
+    let router = emulator_with_template_services();
+    create_template_bucket(&router).await;
+    let slug = "exec-rounds";
+    let launch = seed_launch(
+        &router,
+        slug,
+        "CLOUD_FORMATION_TEMPLATE",
+        &one_bucket_template(),
+    )
+    .await;
+    let provisioned_name = format!("{slug}-pp");
+
+    // The first plan is created for a name this account does not hold, so executing it
+    // PROVISIONS that product; the second is created for the provisioned product the first
+    // execution left behind, so executing it CHANGES what is provisioned.
+    let mut opened: Vec<(String, String)> = Vec::new();
+    let mut provisioned_product_id = String::new();
+    for (round, expected_type) in [PROVISION_PRODUCT, UPDATE_PROVISIONED_PRODUCT]
+        .into_iter()
+        .enumerate()
+    {
+        let (record_id, record_type, provision_product_id) =
+            plan_and_execute(&router, case, slug, &launch, &provisioned_name, round).await;
+        assert_eq!(
+            record_type, expected_type,
+            "case {case:?}: expected round {round}'s execution to report the operation it \
+             carries out, got {record_type:?}"
+        );
+        provisioned_product_id = provision_product_id;
+        opened.push((record_id, record_type));
+    }
+
+    // Every record the two executions opened is in the provisioned product's history, under
+    // the id and the type the execution that opened it reported.
+    let history: Vec<(String, String)> = {
+        let (status, listed) = call(
+            &router,
+            "ListRecordHistory",
+            &json!({
+                "SearchFilter": {"Key": "provisionedproduct", "Value": provisioned_product_id},
+            }),
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: expected the record history to be listed, got {status} with {listed}"
+        );
+        listed["RecordDetails"]
+            .as_array()
+            .unwrap_or_else(|| panic!("case {case:?}: expected a RecordDetails list, got {listed}"))
+            .iter()
+            .map(|detail| {
+                (
+                    detail["RecordId"].as_str().unwrap_or_default().to_string(),
+                    detail["RecordType"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    };
+    for (record_id, record_type) in &opened {
+        assert!(
+            history.contains(&(record_id.clone(), record_type.clone())),
+            "case {case:?}: expected the history to carry {record_id} as a {record_type} \
+             record, got {history:?}"
+        );
+    }
+    // A caller that keeps only the provisionings — as one reconciling what was provisioned
+    // once does — finds exactly the record the first execution handed it.
+    let provisionings: Vec<&String> = history
+        .iter()
+        .filter(|(_, record_type)| record_type == PROVISION_PRODUCT)
+        .map(|(record_id, _)| record_id)
+        .collect();
+    assert_eq!(
+        provisionings,
+        vec![&opened[0].0],
+        "case {case:?}: expected the one provisioning record the first execution opened, got \
+         {history:?}"
+    );
 }

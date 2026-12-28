@@ -179,14 +179,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 if execution.idempotency_token == input.idempotency_token {
                     if let Some(record) = state.records.get(&execution.record_id) {
                         // A repeat answers the response the request it repeats answered,
-                        // which is this record as the execution of a plan is answered
-                        // ([`answered_detail`]).
+                        // which is the record that request opened, as every reader of it
+                        // reports it.
                         return Ok(ExecuteProvisionedProductPlanOutput {
-                            record_detail: Some(answered_detail(
-                                record,
-                                execution.provisioned_the_product,
-                                now,
-                            )),
+                            record_detail: Some(record.detail(now)),
                         });
                     }
                 }
@@ -256,23 +252,26 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
 
             // "Provisions or modifies a product based on the resource changes for the
-            // specified plan": the plan's resource changes are carried out ON the
-            // provisioned product Service Catalog manages, so the record Service Catalog
-            // KEEPS for that provisioned product — the one `DescribeRecord` and
-            // `ListRecordHistory` serve — is the record of the change this execution
-            // applies to it ([`crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT`]).
+            // specified plan": WHICH of those two this execution carries out is the
+            // operation the record it opens is the record OF, and that one type is what
+            // every reader of the record reports — the answer to this request, a repeat of
+            // it, `DescribeRecord` and `ListRecordHistory` alike
+            // ([`crate::state::Record::record_type`]).
             //
-            // What the CALLER asked the plan for is a different question, and it is the one
-            // the response to this request answers: a plan created for a provisioned product
-            // the account did not hold asks for that product to be PROVISIONED, and the
-            // execution of it is answered as that provisioning
-            // ([`crate::state::RECORD_TYPE_PROVISION_PRODUCT`]), while a plan created for a
-            // provisioned product the account already holds asks for a change to it and is
-            // answered as the change it is. The plan remembers which it asked for, so a
-            // repeat of this request answers it the same way once the product is
-            // provisioned ([`crate::state::PlanExecution::provisioned_the_product`]).
-            let record_type = crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT;
-            let provisioned_the_product = provisioned.plan_created;
+            // A plan created for a provisioned product the account did not hold provisions
+            // that product for the first time, so its execution is a provisioning
+            // ([`crate::state::RECORD_TYPE_PROVISION_PRODUCT`]); a plan created for a
+            // provisioned product the account already holds modifies it, so its execution
+            // is a change to what is provisioned
+            // ([`crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT`]). Which it is comes
+            // from the provisioned product the plan named — one the plan itself registered
+            // and nothing has provisioned, or one an operation has already been performed on
+            // ([`crate::state::ProvisionedProduct::plan_created`]).
+            let record_type = if provisioned.plan_created {
+                crate::state::RECORD_TYPE_PROVISION_PRODUCT
+            } else {
+                crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT
+            };
             let provisioned_product_name = provisioned.name.clone();
             let provisioned_product_type = provisioned.r#type.clone();
             let provisioned_product_arn = provisioned.arn.clone();
@@ -331,10 +330,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // modifies the product; no self-service action was executed.
                 service_action: None,
             };
-            // The response reports the operation the caller asked the plan to carry out,
-            // which the record Service Catalog keeps for the provisioned product is not
-            // always the record of ([`answered_detail`]).
-            let record_detail = answered_detail(&record, provisioned_the_product, now);
+            // The response reports the record this execution opened, exactly as every
+            // later read of it does.
+            let record_detail = record.detail(now);
             state.remember_record(record);
 
             if let Some(provisioned) = state
@@ -357,7 +355,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     record_id: record_id.clone(),
                     idempotency_token: input.idempotency_token.clone(),
                     executed_at: now,
-                    provisioned_the_product,
                 });
             }
 
@@ -412,31 +409,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             record_detail: Some(record_detail),
         })
     }
-}
-
-/// The `RecordDetail` the request that executes a plan — and a repeat of that request — is
-/// answered with: the record Service Catalog keeps, reported under the operation the CALLER
-/// asked the plan to carry out.
-///
-/// Executing a plan "provisions or modifies a product based on the resource changes for the
-/// specified plan". The resource changes are applied to the provisioned product Service
-/// Catalog manages, so the record it keeps for that provisioned product — the one every
-/// read of it serves — is the record of the change applied to it. The caller, though, asked
-/// the plan for one of the two operations the plan was created for: a plan created for a
-/// provisioned product the account did not hold asks for that product to be PROVISIONED,
-/// and that is the operation this request is answered as having started; a plan created for
-/// a provisioned product the account already holds asks for a change to it, which is the
-/// record as it stands.
-fn answered_detail(
-    record: &crate::state::Record,
-    provisioned_the_product: bool,
-    now: std::time::SystemTime,
-) -> RecordDetail {
-    let mut detail = record.detail(now);
-    if provisioned_the_product {
-        detail.record_type = Some(crate::state::RECORD_TYPE_PROVISION_PRODUCT.to_string());
-    }
-    detail
 }
 
 /// This operation's not-found error for a plan id that resolves to no stored plan: the

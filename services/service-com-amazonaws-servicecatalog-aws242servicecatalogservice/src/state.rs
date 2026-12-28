@@ -1290,18 +1290,6 @@ pub struct PlanExecution {
     /// The instant the plan was executed, which is the instant the plan record was last
     /// written.
     pub executed_at: SystemTime,
-    /// Whether this execution carried out the PROVISIONING of the product the plan asked
-    /// for: it was executed against the provisioned product the plan itself registered,
-    /// one nothing had provisioned, rather than against a provisioned product the account
-    /// already held.
-    ///
-    /// That is the operation the CALLER asked the plan for, which is what the request that
-    /// executes it — and a repeat of that request — is ANSWERED with
-    /// ([`RECORD_TYPE_PROVISION_PRODUCT`]), while the record Service Catalog keeps for the
-    /// provisioned product is the change the execution applies to it. Remembered here
-    /// because the provisioned product has been provisioned by the time a repeat is
-    /// answered, so nothing about it says any longer what the plan asked for.
-    pub provisioned_the_product: bool,
 }
 
 /// What CloudFormation answered when it was asked to compute the change set a plan is.
@@ -1456,7 +1444,9 @@ pub struct Record {
     pub service_action: Option<ServiceActionExecution>,
 }
 
-/// The `RecordType` of a record `ProvisionProduct` creates
+/// The `RecordType` of a record of a request that PROVISIONS a product —
+/// `ProvisionProduct`, and the execution of a plan created for a provisioned product the
+/// account did not hold, which provisions that product for the first time
 /// (`smithy_query query="doc" shape="RecordDetail" member="RecordType"`:
 /// `PROVISION_PRODUCT` | `UPDATE_PROVISIONED_PRODUCT` |
 /// `TERMINATE_PROVISIONED_PRODUCT`).
@@ -1467,7 +1457,8 @@ pub const RECORD_TYPE_PROVISION_PRODUCT: &str = "PROVISION_PRODUCT";
 pub const RECORD_TYPE_TERMINATE_PROVISIONED_PRODUCT: &str = "TERMINATE_PROVISIONED_PRODUCT";
 
 /// The `RecordType` of a record a request that MODIFIES an existing provisioned product
-/// creates — `UpdateProvisionedProduct`, and the execution of a plan of a change to one
+/// creates — `UpdateProvisionedProduct`, and the execution of a plan created for a
+/// provisioned product the account already holds
 /// ([`RECORD_TYPE_PROVISION_PRODUCT`] names the three values the member documents).
 pub const RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT: &str = "UPDATE_PROVISIONED_PRODUCT";
 
