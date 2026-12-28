@@ -19,9 +19,10 @@
 //! `smithy_query(query="shape", shape="ClientToken")`) is held to the member's OWN
 //! constraints while it is stated: a request stating a value outside them is refused `400`
 //! `InvalidInputException` in AWS's constraint envelope, while one stating the member not at
-//! all states no value for those constraints to hold and is served, the member being one the
-//! model requires on no call (`crate::an_idempotency_token_is_required` and
-//! `crate::a_bus_create_states_no_idempotency_token` span what its absence does cost). Because
+//! all states no value for those constraints to hold and is refused by the create's own
+//! required-parameter rule instead, in the fixed sentence naming the member
+//! (`crate::an_idempotency_token_is_required` and
+//! `crate::a_bus_create_states_no_idempotency_token` span what its absence costs). Because
 //! the stated value is read from the REQUEST alone it is decided before the bus the request
 //! names is resolved — which is RULE 1 again, now over the parameter every create takes
 //! (`crate::idempotency_token_value_boundary` spans the value over every call taking the
@@ -468,13 +469,14 @@ async fn a_token_the_member_cannot_carry_is_refused_before_the_bus_is_resolved()
         ),
         (
             // The member stated NOT AT ALL states no value for the member's constraints to hold,
-            // and the model requires the member on no call: the create is served and mints its
-            // bus, idempotent on nothing. What that absence does cost is
-            // `crate::a_bus_create_states_no_idempotency_token`.
+            // so it reaches no clause of the constraint envelope: it is the create's own
+            // required-parameter refusal, the fixed sentence naming the member, which
+            // `crate::an_idempotency_token_is_required` and
+            // `crate::a_bus_create_states_no_idempotency_token` span.
             "a bus create omitting the member altogether",
             CreateEventBus::<InMemoryEngine>::NAME,
             encoded::<CreateEventBus<InMemoryEngine>>(&bus_create("tokenless-bus", None)),
-            String::new(),
+            format!("{CLIENT_TOKEN_MEMBER} is required"),
         ),
     ];
 
@@ -502,20 +504,24 @@ async fn a_token_the_member_cannot_carry_is_refused_before_the_bus_is_resolved()
     // refusals carried are not in the store and the served ones are.
     let case = "what the refused creates left behind";
     let buses = bus_names(&wire, case).await;
-    for refused in ["empty-token-bus", "spaced-token-bus", "long-token-bus"] {
+    for refused in [
+        "empty-token-bus",
+        "spaced-token-bus",
+        "long-token-bus",
+        "tokenless-bus",
+    ] {
         assert!(
             !buses.contains(&refused.to_string()),
             "case {case:?}: the refused create of {refused:?} must mint no bus, got {buses:?}"
         );
     }
-    // The creates stating a usable token and no token at all are the ones that were served, so
-    // their buses are the ones in the store.
-    for served in ["usable-token-bus", "tokenless-bus"] {
-        assert!(
-            buses.contains(&served.to_string()),
-            "case {case:?}: the served create of {served:?} must mint its bus, got {buses:?}"
-        );
-    }
+    // The create stating a usable token is the one that was served, so its bus is the one in the
+    // store.
+    let served = "usable-token-bus";
+    assert!(
+        buses.contains(&served.to_string()),
+        "case {case:?}: the served create of {served:?} must mint its bus, got {buses:?}"
+    );
     let sources = source_names(&wire, case, &bus).await;
     assert!(
         sources.is_empty(),
