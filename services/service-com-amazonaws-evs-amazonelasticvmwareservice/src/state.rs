@@ -4115,12 +4115,17 @@ pub fn live_connector_of_type<'a>(
 /// tracking through the appliance it is being disconnected from, would act on a
 /// connection this service has already accepted the teardown of.
 ///
-/// [`live_connector_of_type`] draws the line one state later on purpose: a type whose
-/// connector is still being deleted is not free for a new connector yet, while the
-/// connector itself can no longer be used.
+/// This is the STRICTEST of the three lines this store resolves a `connectorId` at:
+/// [`live_connector_of_type`] and [`reportable_connector`] both draw it one state later,
+/// on the same predicate ([`FinishedRecord::is_finished`]), because a record on its way
+/// to `DELETED` is one this store still holds even though its connection can no longer
+/// be acted through — a type whose connector is still being deleted is not free for a new
+/// connector yet, and the records such a connector tracked are still reported through it.
 ///
-/// [`reportable_connector`] draws it one state earlier, and is the form a request that
-/// only REPORTS or REMOVES the records a connector tracked resolves the handle with.
+/// So [`reportable_connector`], one state later and never earlier, is the form a request
+/// that only REPORTS or REMOVES the records a connector tracked resolves the handle
+/// with, and this one is the form a request that acts THROUGH the connection resolves it
+/// with.
 pub fn live_connector<'a>(
     environment: &'a StoredEnvironment,
     connector_id: &str,
