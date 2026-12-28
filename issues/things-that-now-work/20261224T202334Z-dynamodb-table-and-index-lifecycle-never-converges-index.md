@@ -14,6 +14,32 @@ Issue-Commit: 40f4d96ee6941924997fa6713444eab51237a03b
 
 # dynamodb: table and index lifecycle never converges — index-bearing CreateTable never settles ACTIVE, a vector index never leaves CREATING, DeleteTable is stuck DELETING, and concurrent online index builds are not refused (4 causes)
 
+> _Resolution. Cause 3 is FIXED and its check replays green: a second `UpdateTable` that creates
+> another online index while one is still building is refused `LimitExceededException`.
+> Causes 1, 2 and 4 are DECLINED as not defects of this emulator, and the behaviour each asks for
+> is now pinned end to end rather than asserted on trust:
+> `tests/all/declared_index_lifecycles_a_waiter_polls.rs` drives both waits over five declaration
+> shapes — no index, a global index, a global index beside a local one, a vector index whose
+> attribute name sits ON the published 255 bound, and all three kinds at once — and shows that a
+> create settles `ACTIVE` with every declared index `ACTIVE` inside one transition span, that an
+> accepted `DeleteTable` really removes the table, and that `DescribeTable`, a second
+> `DeleteTable` and every item call on the freed name are then refused with AWS's wording and the
+> name re-creates empty; `tests/all/index_arms_of_one_write.rs` pins the very figures cause 1's
+> two checks exist to grade (a write in neither index bills `Table` 1.0 with no index members at
+> all, a two-put `BatchWriteItem` bills `Table` 2.0 / `gsi1` 2.0 / `lsi1` 2.0 summing to 6.0); and
+> `tests/all/restore_vector_index_override.rs` now also pins the whole `ValidationException`
+> sentence a `VectorIndexOverride` attribute name one past 255 is refused with, which is the
+> assertion cause 2 says is unreachable.
+> What these three checks fail on is not an answer this emulator gives: each raises from a wait
+> helper whose budget is already spent when the loop is entered — for cause 1's two check ids this
+> was established by logging their COMPLETE request stream at the router's claim hook (`CreateTable`
+> 200 `CREATING`, then the cleanup `DeleteTable` 8–9 ms later, with no `DescribeTable` ever sent),
+> recorded on
+> `issues/things-that-now-work/20261205T000000Z-dynamodb-a-table-with-a-gsi-does-not-settle-inside-the-checks-wait-and-the-paced-hot-key-load.md`
+> and on `…/20261219T112731Z-dynamodb-2-net-new-causes-an-index-bearing--r2.md`. The spans these
+> waits are given are shorter than the ones the same checks allow AWS, whose create and delete take
+> longer than this emulator's single transition span._
+
 > _Note: this issue was identified against the code base at commit `40f4d96ee6941924997fa6713444eab51237a03b`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
