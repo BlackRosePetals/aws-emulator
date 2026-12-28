@@ -533,6 +533,47 @@ pub fn asset_not_found_sentence(identifier: &str) -> String {
     format!("Asset not found: {identifier}")
 }
 
+/// The member a request of this surface names the asset it ADDRESSES by, as that request's own
+/// model publishes it: `assetIdentifier` where the asset is named beside the resource the call
+/// acts on — the attachment write and delete, the two glossary term operations and the batch
+/// read of an iterable form's items.
+///
+/// Reference data about the REQUEST MODEL, in the lowerCamel spelling this API names a
+/// parameter in, which is the spelling a refusal of the member states it under
+/// ([`asset_identifier_required_refusal`]).
+pub const ASSET_IDENTIFIER_MEMBER: &str = "assetIdentifier";
+
+/// The same member where the asset is the WHOLE address of the call — its own read, put,
+/// update and delete, each of which publishes it as `identifier`.
+pub const ASSET_OWN_IDENTIFIER_MEMBER: &str = "identifier";
+
+/// The refusal a request whose member naming the asset it addresses carries NO VALUE earns —
+/// the value of that refusal's `InvalidInputException$Message` — or `None` for a request that
+/// names an asset at all.
+///
+/// An `AssetId` is RESOLVED by this surface and not constraint-checked on the wire
+/// (`skip_validation` on every member that carries one, in `src/ops/types/`), so the member's
+/// own minimum length reaches no request and a value of no characters arrives at the handler.
+/// A member carrying no value names no asset at all: that is a property of the REQUEST rather
+/// than of anything it addresses, so the request is unservable — refused with the operation's
+/// modelled `InvalidInputException` before the asset is resolved — rather than answered as an
+/// identifier this catalog holds nothing under ([`asset_not_found_message`]), which would tell
+/// a caller that an asset it never named does not exist.
+///
+/// The sentence is the one this API states a parameter's requirement with
+/// ([`crate::service::parameter_required`]), the same one the business glossary's write and
+/// delete state for the `Identifier` they address a glossary by; its one variable part is the
+/// member, taken from the request's own model ([`ASSET_IDENTIFIER_MEMBER`],
+/// [`ASSET_OWN_IDENTIFIER_MEMBER`]).
+///
+/// One copy, shared by every operation of this surface that addresses an asset, so none of them
+/// can disagree about how a request naming no asset at all is answered.
+pub fn asset_identifier_required_refusal(member: &str, identifier: &str) -> Option<String> {
+    identifier
+        .is_empty()
+        .then(|| crate::service::parameter_required(member))
+}
+
 /// The message the catalog's business glossary surface refuses an identifier it holds no
 /// glossary TERM under with: the value of that refusal's
 /// `EntityNotFoundException$Message`.
