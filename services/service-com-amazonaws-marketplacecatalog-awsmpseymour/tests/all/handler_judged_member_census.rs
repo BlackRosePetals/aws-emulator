@@ -24,12 +24,14 @@
 //! boundary makes before a handler runs — so what these rows ask is precisely what the
 //! boundary would have answered.
 //!
-//! Three tests, spanning the class rather than one shape: every member the census names is
+//! Four tests, spanning the class rather than one shape: every member the census names is
 //! off the walk (all 19 shapes and every member, across each kind of constraint a value can
 //! leave — a `@length` maximum, a `@range` minimum and a `@pattern`); a member the census
 //! does NOT name is still refused by the walk, so being off it is a property of the named
-//! members and not of a walk that judges nothing; and the census names exactly the entries
-//! the crate carries, no more and no fewer.
+//! members and not of a walk that judges nothing; the member the census names in order to
+//! say it is NOT handler-judged is carried by no `skip_validation` and is still refused by
+//! the walk, so the census's own disclaimer is checked rather than taken on trust; and the
+//! census names exactly the entries the crate carries, no more and no fewer.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -119,6 +121,11 @@ const JSON_PATTERN: &str = r"^[\s]*\{[\s\S]*\}[\s]*$";
 /// them declares 1, so a page size of 0 is below all four.
 const PAGE_SIZE_MIN: i32 = 1;
 
+/// `SortOrder`'s modelled value set — the constraint the census says the boundary still
+/// enforces on the one member it names to say a handler does NOT judge it
+/// (`smithy_query(query="shape", shape="SortOrder")` reports `ASCENDING`, `DESCENDING`).
+const SORT_ORDER_VALUES: &[&str] = &["ASCENDING", "DESCENDING"];
+
 /// What a row's value leaves — the member's own modelled constraint, as the kind of
 /// constraint it is, so a row states the thing the boundary walk would have judged.
 #[derive(Debug, Clone, Copy)]
@@ -129,6 +136,8 @@ enum Modelled {
     MaxLength(usize),
     /// The minimum of the member's `@range`: the value is below it.
     MinValue(i32),
+    /// The member's enumerated value set: the value is not one of them.
+    ValueSet(&'static [&'static str]),
 }
 
 impl Modelled {
@@ -143,6 +152,7 @@ impl Modelled {
             Modelled::MinValue(min) => {
                 value.parse::<i32>().expect("a range row carries a number") >= *min
             }
+            Modelled::ValueSet(values) => values.contains(&value),
         }
     }
 }
@@ -725,6 +735,33 @@ fn census_rows() -> Vec<Row> {
     rows
 }
 
+/// The member the census names in order to say a handler does NOT judge it, driven through
+/// every member of its modelled value set and through each way a value leaves one: a word
+/// the set does not hold, a member of the set in another case (the set is case-sensitive),
+/// and no text at all.
+fn the_member_the_census_disclaims() -> Vec<Row> {
+    let mut values: Vec<&str> = SORT_ORDER_VALUES.to_vec();
+    values.extend(["SIDEWAYS", "ascending", ""]);
+    values
+        .into_iter()
+        .map(|value| {
+            row(
+                "Sort",
+                "SortOrder",
+                value,
+                Modelled::ValueSet(SORT_ORDER_VALUES),
+                walk(
+                    &Sort {
+                        sort_order: Some(value.to_string()),
+                        ..Default::default()
+                    },
+                    SORT_SCHEMA,
+                ),
+            )
+        })
+        .collect()
+}
+
 /// Members of these SAME shapes that the census does not name, each carrying a value
 /// outside its modelled constraint: the control for every row above.
 fn members_the_census_does_not_name() -> Vec<Row> {
@@ -956,6 +993,57 @@ fn a_member_the_census_does_not_name_is_refused_by_the_boundary_walk() {
             row.value,
             row.violations
         );
+    }
+}
+
+/// RULE, the census's own disclaimer: a member the census names WITHOUT claiming it is
+/// handler-judged — named to say the opposite, that the boundary enforces its modelled
+/// constraint — must really be none of them: no `skip_validation` of this crate carries it,
+/// a value its modelled set does not admit is faulted by the walk before any handler runs,
+/// and every value the set does admit passes. Without this, the one half of the census that
+/// disclaims a member is the half nothing checks, and a member named on both sides at once
+/// reads the census one entry longer than the crate carries.
+#[test]
+fn a_member_the_census_names_as_not_handler_judged_is_judged_by_the_boundary_walk() {
+    let carried = skip_validation_entries();
+    let named = entries_named_in(&census_doc());
+    for entry in NAMED_AS_NOT_HANDLER_JUDGED {
+        assert!(
+            named.contains(*entry),
+            "case {entry:?}: {CENSUS_MODULE} must still name it, to say it is NOT a member a \
+             handler judges; it names {named:?}"
+        );
+        assert!(
+            !carried.contains(*entry),
+            "case {entry:?}: the census says the boundary judges this member, so no \
+             skip_validation under {SOURCE_TREE} may carry it; the crate carries {carried:?}"
+        );
+    }
+
+    for row in the_member_the_census_disclaims() {
+        let entry = row.entry();
+        let own = row.own_violations();
+        if row.modelled.admits(&row.value) {
+            assert!(
+                own.is_empty(),
+                "case {entry:?}: the modelled set {:?} admits {:?}, so the boundary walk must \
+                 fault nothing at {:?}, got {own:?}",
+                row.modelled,
+                row.value,
+                row.path()
+            );
+        } else {
+            assert!(
+                !own.is_empty(),
+                "case {entry:?}: the census says the boundary enforces this member, so the \
+                 walk must fault {:?} for {:?}, which the modelled set {:?} does not admit; \
+                 it faulted {:?}",
+                row.path(),
+                row.value,
+                row.modelled,
+                row.violations
+            );
+        }
     }
 }
 

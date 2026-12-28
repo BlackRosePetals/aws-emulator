@@ -16,9 +16,11 @@
 //! THIS module; every other entry is declared beside the operation whose input shape
 //! carries it, in `src/ops/types/<operation>_types.rs`, where its own comment states why
 //! that member is judged by a handler. `tests/all/handler_judged_member_census.rs` pins
-//! this list against the `skip_validation` entries `src/ops/types/` actually carries, and
-//! pins each member named here as being off the boundary walk, so neither half can drift
-//! from the other:
+//! this list against the `skip_validation` entries this crate's `src/` actually carries,
+//! pins every member named here AS handler-judged as being off the boundary walk, and pins
+//! the one named here to say the OPPOSITE as still refused by that walk — so neither half
+//! can drift from the other, and no claim this census makes about a member it names is
+//! left for a reader to check by hand:
 //!
 //! * declared HERE: `Entity$Type` addresses an entity type at a SCHEMA VERSION
 //!   (`AmiProduct@1.0`), the form the service accepts and publishes, where the modelled
