@@ -3299,10 +3299,12 @@ fn validation_envelope(violations: &[Violation]) -> Option<String> {
 /// (`@length` min 1 on `TableArn`) is lower than the one a name takes — 3 characters of
 /// `[a-zA-Z0-9_.-]`, the form the HANDLER of a request that reaches it holds the same value to
 /// (`crate::state::submitted_table_name_rules`). A refusal raised ahead of that handler
-/// therefore states that form too: ONE clause per rule the submitted name breaks, so a name
-/// that breaks two of them is reported by both, in the position the member's own clause held —
-/// or first, the member being the first the input declares, when the walk reported nothing
-/// about it at all and the name nevertheless breaks the form.
+/// therefore states that form too: ONE clause, for the first rule of the form the submitted
+/// name breaks, in the position the member's own clause held — or first, the member being the
+/// first the input declares, when the walk reported nothing about it at all and the name
+/// nevertheless breaks the form. One member, one clause, whichever layer answered: a refusal
+/// counts one violation per member, so a name that breaks two of the form's rules is still
+/// reported once.
 ///
 /// The member's declared CEILING is the half the form has nothing to say about, because the
 /// longest value the member can carry is an ARN: a value past the 1024 characters it declares

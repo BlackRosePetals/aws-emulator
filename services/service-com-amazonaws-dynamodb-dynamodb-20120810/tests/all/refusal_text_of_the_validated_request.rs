@@ -17,13 +17,14 @@
 //!
 //! RULE B — a value a table-naming member carries that is not an ARN is held to the form a
 //! table NAME takes (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#TableName")`
-//! gives `@length` 3..255 and `@pattern` ^[a-zA-Z0-9_.-]+$), and EVERY rule of that form the
-//! value breaks is one clause of the counted envelope — so the empty name, which no
-//! expression admitting a character is satisfied by either, earns the floor clause AND the
-//! pattern clause, and the count equals the clauses stated. The rows span the member (a
+//! gives `@length` 3..255 and `@pattern` ^[a-zA-Z0-9_.-]+$), and that member contributes ONE
+//! clause to the counted envelope — the FIRST rule of that form the value breaks, the length
+//! bounds before the characters — so the empty name, which no expression admitting a character
+//! is satisfied by either, earns the floor clause and not the pattern's, and the count equals
+//! the clauses stated. The rows span the member (a
 //! request's `TableName` and `ListTables`' own page cursor, which targets that shape
-//! directly), the operation, which rules the value breaks, and what else the same request
-//! breaks.
+//! directly and is held to it by the validating walk), the operation, which rules the value
+//! breaks, and what else the same request breaks.
 //!
 //! RULE C — a value spelled as an ARN that no ARN OF A TABLE can be read from — a resource
 //! portion that is not a bare name of that form included — states the ARN-FORM clause: the
@@ -304,7 +305,7 @@ async fn a_malformed_resume_token_states_the_fixed_class_message() {
 }
 
 // ===========================================================================
-// RULE B. Every rule of the table-name form the value breaks is a clause
+// RULE B. The table-name form reports a member by the first rule it breaks
 // ===========================================================================
 
 /// The clause the form's FLOOR earns for `name`, at the member path `member`.
@@ -324,7 +325,7 @@ fn outside_the_pattern(member: &str, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_name_outside_its_form_states_one_clause_per_rule_it_breaks() {
+async fn a_name_outside_its_form_states_the_clause_the_rule_it_breaks_earns() {
     let router = emulator();
 
     // (case, operation, request, the clauses the refusal states in order). The rows span the
@@ -333,14 +334,14 @@ async fn a_name_outside_its_form_states_one_clause_per_rule_it_breaks() {
     // envelope declares is the number of clauses stated.
     let rows: Vec<(&str, &str, Value, Vec<String>)> = vec![
         (
-            // The empty name breaks the floor AND the pattern, and the request breaks two
-            // other members beside it: four clauses, counted as four.
+            // The empty name is outside the floor AND the pattern, and the table-naming
+            // member is reported once, by the floor; the request breaks two other members
+            // beside it, so three clauses are stated and counted as three.
             "a keyed read with an empty name, no key and an empty projection list",
             "GetItem",
             json!({"TableName": "", "AttributesToGet": []}),
             vec![
                 below_the_form("tableName", ""),
-                outside_the_pattern("tableName", ""),
                 absent_clause("key"),
                 "Value '[]' at 'attributesToGet' failed to satisfy constraint: Member must have \
                  length greater than or equal to 1"
@@ -373,15 +374,12 @@ async fn a_name_outside_its_form_states_one_clause_per_rule_it_breaks() {
             vec![outside_the_pattern("exclusiveStartTableName", "bad name!")],
         ),
         (
-            // The same two clauses on an operation that resolves a table the account already
-            // holds, where the member admits an ARN as well as a name.
+            // The same value on an operation that resolves a table the account already holds,
+            // where the member admits an ARN as well as a name: the form reports it once.
             "a settings reader with an empty name",
             "DescribeTimeToLive",
             json!({"TableName": ""}),
-            vec![
-                below_the_form("tableName", ""),
-                outside_the_pattern("tableName", ""),
-            ],
+            vec![below_the_form("tableName", "")],
         ),
     ];
 

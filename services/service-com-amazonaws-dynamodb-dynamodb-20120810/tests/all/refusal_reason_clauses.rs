@@ -301,7 +301,7 @@ async fn a_capped_action_list_quotes_the_rejected_list_at_its_member_and_bound()
 
     for (case, count, element) in rows {
         let actions: Vec<Value> = (0..count).map(element).collect();
-        let expected = crate::transact_items_cap_refusal::expected_cap_message();
+        let expected = crate::transact_items_cap_refusal::expected_cap_message(&actions);
         let stated = refused(
             &router,
             case,
@@ -311,7 +311,7 @@ async fn a_capped_action_list_quotes_the_rejected_list_at_its_member_and_bound()
         .await;
         assert_eq!(
             stated, expected,
-            "case {case:?}: expected the member and the bound, got {stated:?}"
+            "case {case:?}: expected the quoted list at its member and bound, got {stated:?}"
         );
     }
 
