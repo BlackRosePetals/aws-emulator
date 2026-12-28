@@ -3006,7 +3006,7 @@ pub struct PipelineExecutionRecord {
     /// report the revision it was running. [`Self::artifacts`] carries the artifacts an
     /// action really PRODUCED, so a produced artifact's own revision is what the execution
     /// then reports for it ([`Self::to_execution`]).
-    pub source_artifact_revisions: BTreeMap<String, String>,
+    pub source_artifact_revisions: BTreeMap<String, started_revisions::StartedArtifactRevision>,
     /// What each SOURCE action's own source held when this execution STARTED, by
     /// `ActionDeclaration$name`: `Some(revision)` for a source that held one, `None` for a
     /// source the start asked and found with none.
@@ -3138,9 +3138,14 @@ impl PipelineExecutionRecord {
                         .filter(|(name, _)| !self.artifacts.contains_key(*name))
                         .map(|(name, revision)| crate::ops::types::ArtifactRevision {
                             name: Some(name.clone()),
-                            revision_id: Some(revision.clone()),
+                            revision_id: Some(revision.revision_id.clone()),
                             revision_change_identifier: None,
-                            revision_summary: None,
+                            // What the provider said this revision IS, read off the source
+                            // by the start that resolved it: the same summary the run
+                            // reports once it has produced the artifact, so a reader is
+                            // told what the revision is whichever side of that run it asks
+                            // on.
+                            revision_summary: revision.revision_summary.clone(),
                             created: None,
                             revision_url: None,
                         }),
