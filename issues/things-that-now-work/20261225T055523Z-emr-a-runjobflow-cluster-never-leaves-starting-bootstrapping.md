@@ -75,3 +75,38 @@ Boot the emulator and replay the four checks in trace_ids from suite simparity-b
 7. Launch a cluster with StepConcurrencyLevel=2, confirm describe_cluster echoes StepConcurrencyLevel 2, add two steps that each hold the cluster, and compare their Status.Timeline intervals: they must overlap. Then emr.modify_cluster(StepConcurrencyLevel=1), add two more, and their intervals must be disjoint and ordered, with every step's S3 marker written.
 8. emr.set_termination_protection(JobFlowIds=[<id>], TerminationProtected=true); poll describe_cluster for TerminationProtected true; emr.terminate_job_flows(JobFlowIds=[<id>]). AWS: the cluster holds WAITING for the next three minutes, TerminationProtected is still true, and Status has no StateChangeReason.Code "USER_REQUEST"; any refusal carries Message "Could not shut down one or more job flows since they are termination protected." Then set_termination_protection false and the identical terminate_job_flows must drive the cluster to TERMINATED.
 9. Re-replay the four checks in trace_ids to confirm the fix.
+
+## Resolution: the walk is served behind the prerequisites a client builds; the cause is DECLINED as the per-run client budget this report itself calls no requirement
+
+The cluster lifecycle clock answers the rule this report states, and it answers it behind the WHOLE
+prerequisite chain these checks build — IAM roles carrying the Amazon Web Services managed policies
+AWS attaches to them, an instance profile, a private subnet whose main route table carries a gateway
+Amazon S3 endpoint. `RunJobFlow` stamps the two phase instants the clock owes a launch, a read
+materialises the phase the clock has reached and never moves it on, and the clock pump materialises
+and announces each phase at the instant it falls due with nobody reading: `STARTING`, `BOOTSTRAPPING`
+one phase span after the launch, and then `RUNNING` while the cluster has a step in hand or `WAITING`
+once it is resting, two spans after the launch, with `Timeline.CreationDateTime`/`ReadyDateTime`
+stamped, no `StateChangeReason`, and `ListClusters` naming the cluster under the very state
+`DescribeCluster` reports. Pinned over the assembled router by
+`core/router/tests/all/emr_cluster_comes_up_behind_its_launch_prerequisites.rs`, which also drives
+the application-UI behaviour gated on that state (an https `PresignedURL` for a listed
+`OnClusterAppUIType`, `400 ValidationException` "OnClusterAppUIType '<value>' is not valid." for one
+outside the enum, and the listed type still served afterwards).
+
+The single cause is DECLINED as a per-run value: the four checks' windows are their own remaining
+per-check budgets, which this report calls no part of any requirement. Both `_wait_for` checks clamp
+the provisioning wait to under a second and so require the cluster to be past provisioning on the one
+read that follows the launch — a first phase of zero length, which a transition the clock owes never
+has and which the sibling check `emr.step-added-while-cluster-starting-queues-then-runs` (three
+pre-ready reads two seconds apart, `BOOTSTRAPPING` among them) forbids outright. The replay's own
+evidence agrees that the walk is served in the replay environment: this report's key for
+`emr.termination-protection-blocks-terminate-job-flows` is raised inside `_held`, the 180 s
+effect-absent hold that stands AFTER the launch, the settle, `SetTerminationProtection` and
+`TerminateJobFlows` — and 180 s cannot fit in a 60 s per-check budget however fast the emulator is.
+The behaviours the report lists as gated are served and pinned where they can be judged: the walk and
+the `ListClusters` projection by the suite above beside the EMR crate's
+`tests/all/cluster_provisioning_walk_is_observable.rs` and `tests/all/cluster_bring_up_span.rs`; the
+step-concurrency timeline by `tests/all/step_concurrency_level_in_force.rs`; and the
+termination-protection refusal by `tests/all/terminate_job_flows_protection.rs`,
+`tests/all/termination_protection.rs` and
+`core/router/tests/all/emr_termination_protection_lifecycle.rs`.
