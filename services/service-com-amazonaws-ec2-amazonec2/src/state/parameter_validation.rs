@@ -122,6 +122,26 @@ pub fn parameter_pattern_violation_message(path: &str, value: &str, pattern: &st
     )
 }
 
+/// The sentence that layer refuses a member whose value is outside the VALUE SET the
+/// parameter's own validator holds it to: the same envelope and the same `Value '<value>' at
+/// '<path>'` opening as [`parameter_format_violation_message`], closed by the fixed
+/// `failed to satisfy constraint: Member must satisfy enum value set: ` and the words that set
+/// holds, in brackets.
+///
+/// The clause AWS words when a member is checked against the value set it publishes rather than
+/// against a parameter-specific rule, so the caller is told which words the member takes.
+/// `offered` is the set as AWS states it — its ORDER is part of the fixed text, which is why it
+/// is passed in rather than rendered from the generated catalog here — and `value` is what the
+/// request sent, bounded the way every refusal of this crate bounds a value the caller chose the
+/// length of.
+pub fn parameter_enum_value_set_message(path: &str, value: &str, offered: &str) -> String {
+    format!(
+        "{ONE_PARAMETER_VALIDATION_ERROR}Value '{value}' at '{path}' failed to satisfy \
+         constraint: Member must satisfy enum value set: [{offered}]",
+        value = echoed_resource_id(value),
+    )
+}
+
 /// The sentence that layer refuses a member whose value is outside the LENGTH BOUNDS the
 /// parameter's own validator holds it to: the same envelope and the same `Value '<value>' at
 /// '<path>'` opening as [`parameter_format_violation_message`], closed by the fixed
