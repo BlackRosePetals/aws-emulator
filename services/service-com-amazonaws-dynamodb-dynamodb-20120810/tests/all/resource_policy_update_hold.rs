@@ -18,9 +18,13 @@
 //! WHICH of the two resources a policy attaches to carries the write ("the resource, which
 //! can be a table or stream" — the `PutResourcePolicy` doc), and WHETHER the following call
 //! states an `ExpectedRevisionId` at all, including one the stored revision satisfies and one
-//! nothing minted: the resource's availability is decided ahead of the request's own
-//! expectation, so both are the same refusal while the update is pending and differ only once
-//! it is not. The control is the one attach that is NOT asynchronous — "when you attach a
+//! nothing minted: the request's OWN expectation is decided ahead of the resource's
+//! availability — "if you specified an ExpectedRevisionId, it's possible that a policy is
+//! present for the resource but its revision ID didn't match the expected value" (the
+//! `PolicyNotFoundException` doc) is an answer the caller has to reread on, which no waiting
+//! makes true — so an unmet expectation is refused on the stored revision whether or not the
+//! update is pending, and only a call the stored revision satisfies meets the hold. The
+//! control is the one attach that is NOT asynchronous — "when you attach a
 //! resource-based policy while creating a table, the policy application is strongly
 //! consistent" (`CreateTable$ResourcePolicy`) — which leaves no pending update and so holds
 //! nothing.
@@ -499,7 +503,7 @@ struct Conditioned {
 }
 
 #[tokio::test]
-async fn the_hold_is_decided_ahead_of_the_requests_own_expectation() {
+async fn the_requests_own_expectation_is_decided_ahead_of_the_hold() {
     let router = emulator();
 
     let rows: [Conditioned; 3] = [
@@ -560,16 +564,33 @@ async fn the_hold_is_decided_ahead_of_the_requests_own_expectation() {
             request["Policy"] = json!(&attached);
         }
 
-        // While the write is pending, BOTH expectations are answered the same way: the
-        // resource's availability is decided first, so the call never reaches the
-        // expectation it states.
+        // While the write is pending, the call's own EXPECTATION is what decides: an
+        // expectation the stored revision does not meet is refused on that revision, because
+        // no waiting could make the caller's view true, while one the stored revision meets
+        // reaches the hold and is told the resource is in use.
         let held_message = policy_write_held(row.table);
         let (status, refused) = call(&router, row.operation, request.clone()).await;
-        assert_held(case, row.operation, status, &refused, &held_message);
+        match row.expectation {
+            Expectation::Stored => assert_held(case, row.operation, status, &refused, &held_message),
+            Expectation::Unminted => {
+                assert_eq!(
+                    (status, error_code(&refused).as_str()),
+                    (400, "PolicyNotFoundException"),
+                    "case {case:?}: expected the unmet expectation to be refused on the stored \
+                     revision while the update is pending, got {status} with {refused}"
+                );
+                let stated = message(&refused);
+                assert!(
+                    stated.contains(&expected_revision) && stated.contains(&revision),
+                    "case {case:?}: the refusal names the revision asked for and the one \
+                     attached, got {stated:?}"
+                );
+            }
+        }
 
-        // Once it has come into force the same call is decided on the stored revision: the
-        // satisfied expectation is served, and the unminted one gets the modelled not-found
-        // refusal naming both revisions.
+        // Once it has come into force the same call is decided on the stored revision alone:
+        // the satisfied expectation is served, and the unminted one keeps the modelled
+        // not-found refusal naming both revisions.
         applied(&router, case, &arn, &revision).await;
         let (settled_status, settled) = call(&router, row.operation, request).await;
         match row.expectation {

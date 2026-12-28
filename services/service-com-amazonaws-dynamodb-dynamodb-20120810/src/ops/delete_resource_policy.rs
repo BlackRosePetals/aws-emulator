@@ -218,19 +218,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         store.apply_due_transitions(now);
         let table = store.table_for_policy_mut(&resource).map_err(lift)?;
         let slot = table.policy_slot_mut(&resource).map_err(lift)?;
-        // A policy write the resource is still applying HOLDS it: until that application
-        // falls due the resource is pending its previous policy update, so this removal is
-        // refused rather than allowed to take off a revision the service has not finished
-        // putting in force — "you tried to update a resource that was already being updated.
-        // When appropriate, wait for the ongoing update to complete and attempt the request
-        // again" (the `ResourceInUseException` doc). The same hold the attach path answers,
-        // and decided before this request's own expectation, because what stands in the way
-        // is the resource's availability
-        // ([`crate::state::ResourcePolicySlot::update_pending`]).
-        if slot.update_pending(now) {
-            return Err(policy_update_pending(&resource.table));
-        }
-
         // "When you provide an expected revision ID, if the revision ID of the existing
         // policy on the resource doesn't match or if there's no policy attached to the
         // resource, the request will fail and return a PolicyNotFoundException"
@@ -255,6 +242,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .into(),
                 );
             }
+        }
+
+        // A policy write the resource is still applying HOLDS it: until that application
+        // falls due the resource is pending its previous policy update, so this removal is
+        // refused rather than allowed to take off a revision the service has not finished
+        // putting in force — "you tried to update a resource that was already being updated.
+        // When appropriate, wait for the ongoing update to complete and attempt the request
+        // again" (the `ResourceInUseException` doc). The same hold the attach path answers,
+        // and read AFTER this request's own expectation: an expectation the stored revision
+        // does not meet is a statement about a view the caller holds, which waiting cannot
+        // make true ([`crate::state::ResourcePolicySlot::update_pending`]).
+        if slot.update_pending(now) {
+            return Err(policy_update_pending(&resource.table));
         }
         let removed = slot.detach(now);
         // A policy over the STREAM decides requests the DynamoDB Streams service serves,

@@ -488,17 +488,18 @@ pub fn tuning_job_not_stoppable(name: &str) -> String {
 /// never supplied or a name it can only match against its own input. Stated once here so
 /// every refusal of this fact words it the same way.
 ///
-/// It is the WHOLE message wherever an unresolvable cluster is refused: where the cluster is
+/// It is the whole message wherever an unresolvable cluster is refused through the shared
+/// lookup: where the cluster is
 /// merely a request PARAMETER of an operation that models no not-found of its own, an
 /// unresolvable cluster fails that operation's documented precondition and is refused 400
-/// `ValidationException` with this sentence, and every operation that answers the modelled
-/// not-found because the ARN it was handed resolves to no cluster answers this same sentence
-/// ([`arn_cluster_not_found`]), whichever operation resolved the ARN.
+/// `ValidationException` with this sentence, and the node inventory, the node batches and
+/// the delete answer it for an ARN that resolves to no cluster
+/// ([`arn_cluster_not_found`]). Two operations word the same fact with the raising class in
+/// front of it ([`cluster_not_exists`]), which is theirs to state rather than this lookup's.
 pub const CLUSTER_NOT_FOUND: &str = "Specified cluster not found";
 
 /// How the ARN-addressed cluster lookup words a cluster this account does not hold: the
-/// CONDITION alone ([`CLUSTER_NOT_FOUND`]), with no raising class named in front of it — a
-/// refusal's class travels in the response's error-code field, never in its message.
+/// CONDITION alone ([`CLUSTER_NOT_FOUND`]), with no raising class named in front of it.
 ///
 /// Fixed text end to end — the ARN is echoed nowhere, since a cluster's ARN carries the
 /// minted cluster id rather than a name anyone chose, so there is nothing in it to report
@@ -506,6 +507,26 @@ pub const CLUSTER_NOT_FOUND: &str = "Specified cluster not found";
 pub fn arn_cluster_not_found() -> String {
     CLUSTER_NOT_FOUND.to_string()
 }
+
+/// How the two operations that address ONE cluster to act on it — the cluster's own report
+/// and the attachment of a volume to a node of it — word a cluster this account does not
+/// hold: the class that answers for the fact, then the condition ([`CLUSTER_NOT_FOUND`]).
+///
+/// The wording of this fact is not uniform across the surface: the node inventory, the node
+/// batches and the delete state the condition alone ([`arn_cluster_not_found`]), while these
+/// two name the class in the message as well as in the response's error-code field. Stated
+/// here beside the bare sentence so the difference between them is one decision rather than
+/// two spellings, and so the class token is written once.
+///
+/// Fixed text end to end: no ARN, name, node id or volume id is echoed into it. The NODE
+/// lookup's sentence ([`CLUSTER_NODE_NOT_FOUND`]) names no class, which is what keeps the
+/// two arms of the one not-found code distinct under either wording.
+pub fn cluster_not_exists() -> String {
+    format!("{CLUSTER_NOT_EXISTS_CLASS}: {CLUSTER_NOT_FOUND}")
+}
+
+/// The class [`cluster_not_exists`] names in front of its sentence.
+pub const CLUSTER_NOT_EXISTS_CLASS: &str = "ClusterNotExistsException";
 
 /// How SageMaker words a HyperPod cluster this account does not hold, for every operation
 /// that answers the modelled not-found because the identifier it was handed resolves to no

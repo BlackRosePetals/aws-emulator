@@ -1492,19 +1492,29 @@ pub const DOMAIN_NOT_CONFIGURED_FOR_POOL_MESSAGE: &str =
 pub const POOL_ALREADY_HAS_DOMAIN_MESSAGE: &str = "User pool already has a domain configured.";
 
 /// The message `CreateUserPoolDomain` carries when the `Domain` the request asks
-/// for is a name that is already in use — the same domain again on the pool the
-/// request names, or a name ANOTHER user pool holds.
+/// for is a name the pool it NAMES already holds.
 ///
-/// What the refusal reports is that the NAME is taken, which is why it is
-/// answered ahead of the one-domain-per-pool refusal
+/// What the refusal reports is that the name is already there, on the
+/// configuration the request is addressed to: the caller is asking for a domain
+/// it already has. Answered ahead of the one-domain-per-pool refusal
 /// ([`POOL_ALREADY_HAS_DOMAIN_MESSAGE`]) a pool already configured with a domain
-/// of that kind earns for any OTHER name: a request repeating a name is told the
-/// name exists whatever else the pool holds. One taken name is ONE class however
-/// the name came to be taken: the sentence is fixed text in full, with no
-/// variable part, so it reports neither the domain nor the pool — and so says
-/// nothing about a pool the caller may not own, naming the association the name
-/// already has rather than which pool holds it.
-pub const DOMAIN_ALREADY_EXISTS_MESSAGE: &str =
+/// of that kind earns for any OTHER name: a request repeating a name the pool
+/// holds is told the name exists whatever else the pool holds. Fixed text in
+/// full, with no variable part, so it reports neither the domain nor the pool —
+/// the request already carries both.
+pub const DOMAIN_ALREADY_EXISTS_MESSAGE: &str = "Domain already exists.";
+
+/// The message `CreateUserPoolDomain` carries when the `Domain` the request asks
+/// for is a name ANOTHER user pool holds.
+///
+/// A domain string names at most one pool (`DescribeUserPoolDomain` takes `Domain`
+/// alone and models no `UserPoolId`), so a name held
+/// elsewhere is not one this pool can be granted — and what the refusal reports is
+/// the ASSOCIATION the name already has, which is what tells the caller to pick
+/// another prefix rather than to look at its own configuration. Fixed text in
+/// full, with no variable part, so it says nothing about a pool the caller may not
+/// own: it names the association the name has rather than which pool holds it.
+pub const DOMAIN_OF_ANOTHER_POOL_MESSAGE: &str =
     "Domain already associated with another user pool.";
 
 // ---------------------------------------------------------------------------

@@ -19,14 +19,14 @@
 //! to authenticate with those secrets ([`crate::state::SASL_SCRAM_NOT_ENABLED_MESSAGE`]).
 //! The ORDER between them follows the REFERENCE each decision is about. The
 //! `ClusterArn`'s own form comes first, because a value that names no cluster at
-//! all can be resolved nowhere. Then the cluster it names is RESOLVED: a batch
-//! addressed to a cluster this endpoint holds no record of is answered as that
-//! absence, whatever its `SecretArnList` carries — the batch is an association
-//! ON that cluster, so the resource it is addressed to is what decides whether
-//! there is anything for its entries to be judged against. Only for a batch whose
-//! cluster this endpoint does hold are the entries themselves read, and an entry
-//! this service cannot read as a Secrets Manager secret reference refuses the
-//! whole batch ahead of every gate taken off the cluster RECORD.
+//! all can be resolved nowhere. Then the `SecretArnList` entries are read, from
+//! the REQUEST alone: an entry this service cannot read as a Secrets Manager
+//! secret reference refuses the whole batch whatever cluster it is addressed to,
+//! because such a value names no secret anywhere and no state of the cluster
+//! could make it readable. Only a batch every entry of which is readable reaches
+//! the cluster, which is RESOLVED next: a batch addressed to a cluster this
+//! endpoint holds no record of is answered as that absence, ahead of every gate
+//! taken off the cluster RECORD.
 //! Before the client-authentication test, the cluster's STATE is what decides
 //! whether its secret set can be acted on at all: a cluster outside
 //! [`crate::state::CLUSTER_STATES_SCRAM_SECRETS_ARE_SERVED_FROM`] is refused on
@@ -229,10 +229,26 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         }
 
+        // Then every entry of the BODY, read as a Secrets Manager secret reference
+        // from the REQUEST alone: an entry that is no ARN at all, an ARN of
+        // another service, or one that is no secret reference is a value this
+        // service cannot read, so the whole batch is refused and nothing is
+        // stored — and that is answered ahead of the cluster the batch addresses,
+        // because a reference the operation cannot read names nothing whatever
+        // cluster it would have been associated with, and no provisioning of that
+        // cluster could make it readable.
+        if input
+            .secret_arn_list
+            .iter()
+            .any(|arn| !crate::state::is_secrets_manager_secret_arn(arn))
+        {
+            return Err(secret_arn_invalid());
+        }
+
         // The CLUSTER the batch addresses is resolved next: the batch names
         // secrets of one cluster, so a request whose cluster this endpoint holds
         // none of acts on nothing and is answered as that absence — ahead of
-        // every judgement of the batch's own entries, because the resource the
+        // every gate taken off the cluster RECORD, because the resource the
         // call is addressed to is what decides whether there is anything to judge
         // them against. Resolved through
         // the settling lookup, as every operation that reaches a cluster does,
@@ -250,19 +266,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 crate::state::resource_not_found(crate::state::CLUSTER_ARN_MEMBER),
             )
             .into());
-        }
-
-        // Then every entry of the BODY, once the cluster it is to be associated
-        // with is known to exist: an entry that is no ARN at all, an ARN of
-        // another service, or one of Secrets Manager naming no secret is a
-        // reference this service cannot read, so the whole batch is refused and
-        // nothing is stored.
-        if input
-            .secret_arn_list
-            .iter()
-            .any(|arn| !crate::state::is_secrets_manager_secret_arn(arn))
-        {
-            return Err(secret_arn_invalid());
         }
 
         // WHICH secrets of the batch can serve as this cluster's SASL/SCRAM

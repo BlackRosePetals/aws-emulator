@@ -12,12 +12,13 @@
 //! whatever values the body carries, and the very same request against a cluster
 //! the endpoint DOES hold is refused (or served) about the body member instead.
 //! What is decided EARLIER is only what is a function of the request alone AND
-//! names no resource to resolve: the SHAPE of the path reference itself
-//! (`cluster_arn_refusal.rs`) and WHICH members the request carries. The shape of
-//! a reference the BODY carries is judged after the cluster, because the body is
-//! read against the resource the call is addressed to
-//! (`BatchAssociateScramSecret`'s `secretArnList`,
-//! `scram_secret_reference_order.rs`).
+//! names no resource of this service to resolve: the SHAPE of the path reference
+//! itself
+//! (`cluster_arn_refusal.rs`), WHICH members the request carries, and a body
+//! member that references a resource of ANOTHER service
+//! (`BatchAssociateScramSecret`'s `secretArnList`, whose table
+//! `scram_secret_reference_order.rs` carries), which no cluster of this endpoint
+//! could make readable.
 //!
 //! An operation whose model binds `NotFoundException` answers the absence as
 //! HTTP 404 with the service's one fixed not-found sentence; one whose model
@@ -26,7 +27,7 @@
 //! cluster rather than of the body, which is what the rule is about.
 //!
 //! The rows span what the rule generalises over: which operation answers
-//! (`BatchAssociateScramSecret`, `BatchDisassociateScramSecret`, `RebootBroker`,
+//! (`BatchDisassociateScramSecret`, `RebootBroker`,
 //! `UpdateBrokerStorage`, `CreateTopic` and `PutClusterPolicy` — every HTTP
 //! method of the set: POST, PATCH, PUT), which body member is at fault
 //! (`secretArnList`, `brokerIds`, `targetBrokerEBSVolumeInfo`, `topicName`,
@@ -111,12 +112,9 @@ fn rows(current_version: &str) -> Vec<Row> {
         method,
         suffix: "/scram-secrets",
         body: json!({ "secretArnList": list }),
-        // Both halves of the SCRAM pair resolve the cluster before they read the
-        // batch: the association reads every entry as a Secrets Manager secret
-        // reference only once the cluster it is to be associated with is known to
-        // exist, and the disassociation reads none at all — every entry that names
-        // no association of the cluster is answered per item in its one 200 — so
-        // the cluster is what answers for an absent one either way.
+        // The disassociation reads no entry: every entry that names no association of
+        // the cluster is answered per item in its one 200, so the cluster it acts on
+        // is what answers for an absent one.
         absent: Absent::NotFound,
         resolved: if method == "POST" {
             Resolved::Refused("secretArnList")
@@ -167,32 +165,37 @@ fn rows(current_version: &str) -> Vec<Row> {
     };
 
     let mut rows = Vec::new();
-    for (operation, method) in [
-        ("BatchAssociateScramSecret", "POST"),
-        ("BatchDisassociateScramSecret", "PATCH"),
-    ] {
-        // Every entry below IS an ARN, so each references some resource — and
-        // none of them a Secrets Manager secret: another service's resource, this
-        // service's own, and a Secrets Manager ARN naming no secret. An entry
-        // that is no ARN at all is the same reading and has its own table
-        // (`scram_secret_reference_order.rs`).
-        rows.push(scram(
-            operation,
-            method,
+    // Only the DISASSOCIATION is a row here. It reads no entry at all — every entry
+    // that names no association of the cluster is answered per item in its one 200 —
+    // so the cluster is what answers for an absent one. The ASSOCIATION reads each
+    // entry as a Secrets Manager secret reference from the REQUEST ALONE, ahead of
+    // the cluster, so it is answered about the entry whatever cluster the batch
+    // names; `scram_secret_reference_order.rs` carries that table.
+    //
+    // Every entry below IS an ARN, so each references some resource — and
+    // none of them a Secrets Manager secret: another service's resource, this
+    // service's own, and a Secrets Manager ARN naming no secret. An entry
+    // that is no ARN at all is the same reading and has its own table
+    // (`scram_secret_reference_order.rs`).
+    for (entry_case, list) in [
+        (
             "another-service",
             json!(["arn:aws:s3:::a-bucket/a-key"]),
-        ));
-        rows.push(scram(
-            operation,
-            method,
+        ),
+        (
             "a-secret-arn-naming-no-secret",
             json!([format!("arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:")]),
-        ));
-        rows.push(scram(
-            operation,
-            method,
+        ),
+        (
             "usable-then-unusable",
             json!([secret_arn("order"), "arn:aws:s3:::a-bucket/a-key"]),
+        ),
+    ] {
+        rows.push(scram(
+            "BatchDisassociateScramSecret",
+            "PATCH",
+            entry_case,
+            list,
         ));
     }
     rows.push(reboot("no", json!([])));

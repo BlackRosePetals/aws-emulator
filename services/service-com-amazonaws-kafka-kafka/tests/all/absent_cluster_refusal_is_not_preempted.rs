@@ -19,11 +19,13 @@
 //! the error code is told to create or re-resolve the cluster rather than sent to
 //! correct a body member or to remediate a policy.
 //!
-//! The one thing decided AHEAD of the absence is the SHAPE of the reference that
+//! The things decided AHEAD of the absence are the SHAPE of the reference that
 //! names the cluster itself, which resolves nowhere when it is no cluster ARN at
-//! all (`cluster_arn_refusal.rs`). Everything the request BODY carries is judged
-//! after the cluster — `BatchAssociateScramSecret`'s `SecretArnList` included,
-//! which `scram_secret_reference_order.rs` carries the table for.
+//! all (`cluster_arn_refusal.rs`), and the readability of
+//! `BatchAssociateScramSecret`'s `SecretArnList`, whose entries reference secrets
+//! of another service and so are read from the request alone
+//! (`scram_secret_reference_order.rs` carries the table for them). Everything else
+//! the request BODY carries is judged after the cluster.
 //!
 //! The rows span what the rule generalises over: which operation answers and how
 //! it is addressed (a path label on a POST under `/v1/clusters/{ClusterArn}`, and
@@ -129,16 +131,12 @@ fn rows() -> Vec<Row> {
             vec![secret_arn("orders-1a2b3c")],
             None,
         ),
-        // The same operation with an entry it CANNOT read is a row too: the
-        // cluster is resolved before the batch is read, so the absence answers
-        // that request as well. It is refused about the entry only once the
-        // cluster resolves, which is what the control at the end of this test
-        // pins.
-        scram(
-            "an unreadable secretArnList",
-            vec!["arn:aws:s3:::a-bucket/a-key".to_string()],
-            Some("secretArnList"),
-        ),
+        // The same operation with an entry it CANNOT read is NOT a row of this
+        // table: those entries reference secrets of another service and are read
+        // from the request alone, ahead of the cluster
+        // (`scram_secret_reference_order.rs`), so such a request is answered about
+        // the entry rather than about the cluster. The control at the end of this
+        // test pins that answer.
         // And the body-addressed half, one unusable member at a time.
         connection(
             "a vpcId that is no EC2 VPC id",
@@ -320,10 +318,10 @@ async fn an_absent_cluster_is_answered_before_every_other_gate() {
         }
     }
 
-    // The gate BEHIND the absence, pinned here so the rule above is bounded
-    // rather than absolute: once the cluster resolves, a `SecretArnList` entry
-    // this operation cannot read as a Secrets Manager secret reference is what
-    // answers (`scram_secret_reference_order.rs` carries the table).
+    // The gate AHEAD of the absence, pinned here so the rule above is bounded
+    // rather than absolute: a `SecretArnList` entry this operation cannot read as a
+    // Secrets Manager secret reference is what answers, whatever cluster the batch
+    // names (`scram_secret_reference_order.rs` carries the table).
     let unreadable = emulator
         .call(
             "POST",
@@ -338,7 +336,7 @@ async fn an_absent_cluster_is_answered_before_every_other_gate() {
             unreadable.at("/invalidParameter").as_str()
         ),
         (400, "BadRequestException", Some("secretArnList")),
-        "an entry this operation cannot read answers once the cluster it is addressed to resolves, \
+        "an entry this operation cannot read answers whatever cluster it is addressed to, \
          got {} {}",
         unreadable.status,
         unreadable.body

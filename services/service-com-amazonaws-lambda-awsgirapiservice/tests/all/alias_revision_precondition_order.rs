@@ -5,22 +5,24 @@
 //! RULE: `RevisionId` on the request is a conditional over the ALIAS — "Only update the
 //! alias if the revision ID matches the ID that's specified. Use this option to avoid
 //! modifying an alias that has changed since you last read it"
-//! (`smithy_query(query="operation", operation="UpdateAlias")`) — so it is decided as soon
-//! as that alias has been resolved and BEFORE any value the request carries is judged. A
-//! caller holding a revision the alias has already moved past is answered the modelled
-//! `PreconditionFailedException` (HTTP 412) whatever else its request states, because every
-//! other value it computed was computed from that stale view. The same request carrying the
-//! revision the alias actually holds reaches those values and is refused about them
-//! instead.
+//! (`smithy_query(query="operation", operation="UpdateAlias")`) — so it is decided once that
+//! alias AND the versions the request NAMES have been resolved. A version the function never
+//! published is a permanent fault of the request that no reread of the alias could correct,
+//! so it is answered `ResourceNotFoundException` (HTTP 404) whatever revision the caller
+//! holds — identically with a stale revision, with the held one and with none. Every OTHER
+//! value the request states is judged after the precondition, so a caller holding a revision
+//! the alias has already moved past is answered the modelled
+//! `PreconditionFailedException` (HTTP 412) about its stale view rather than about a value it
+//! computed from that view.
 //!
 //! The rows span what the rule generalises over: WHICH other fault the request carries
 //! beside the stale revision — a routing configuration naming the version the alias
 //! invokes, one naming a version the function never published, one carrying more second
 //! versions than an alias may hold, traffic shifting off the unpublished version, and a
 //! `FunctionVersion` the function does not have — i.e. each class of refusal this operation
-//! answers after the precondition, over both of the status classes they fall in (400 and
-//! 404). Every row is sent three times: with a revision the alias has moved past, with the
-//! revision it holds, and with no revision at all.
+//! answers, over both of the status classes they fall in (400 and 404). Every row is sent
+//! three times: with a revision the alias has moved past, with the revision it holds, and
+//! with no revision at all.
 //!
 //! The controls are the other side of the rule: with the held revision (or none) each row
 //! earns its OWN refusal, and a request whose only fault is the stale revision earns the
@@ -48,8 +50,8 @@ const PRECONDITION_MESSAGE: &str =
 /// A revision id of the shape this service mints that no alias of the function holds.
 const STALE_REVISION: &str = "11111111-2222-4333-8444-555555555555";
 
-/// One row: a request that is refusable on its own terms once the precondition has been
-/// passed, and the status and error code that refusal carries.
+/// One row: a request that is refusable on its own terms, and the status and error code that
+/// refusal carries once the precondition has been passed.
 struct Row {
     /// What the row is, named in every assertion it makes.
     case: &'static str,
@@ -59,10 +61,13 @@ struct Row {
     status: u16,
     /// The error code it earns once its revision matches.
     code: &'static str,
+    /// Whether the fault is a version the function never published, which is resolved AHEAD
+    /// of the precondition and so answers a stale revision too.
+    names_an_unpublished_version: bool,
 }
 
-/// Every row of the table: one per class of refusal `UpdateAlias` answers AFTER the
-/// precondition.
+/// Every row of the table: one per class of refusal `UpdateAlias` answers for a request of
+/// its own, on either side of the precondition.
 fn rows() -> Vec<Row> {
     vec![
         Row {
@@ -70,12 +75,14 @@ fn rows() -> Vec<Row> {
             body: json!({ "RoutingConfig": { "AdditionalVersionWeights": { "1": 0.5 } } }),
             status: 400,
             code: "InvalidParameterValueException",
+            names_an_unpublished_version: false,
         },
         Row {
             case: "a second version the function has not published",
             body: json!({ "RoutingConfig": { "AdditionalVersionWeights": { "9": 0.5 } } }),
             status: 404,
             code: "ResourceNotFoundException",
+            names_an_unpublished_version: true,
         },
         Row {
             case: "more second versions than an alias may hold",
@@ -84,6 +91,7 @@ fn rows() -> Vec<Row> {
             }),
             status: 400,
             code: "InvalidParameterValueException",
+            names_an_unpublished_version: false,
         },
         Row {
             case: "traffic shifting off the unpublished version",
@@ -93,12 +101,14 @@ fn rows() -> Vec<Row> {
             }),
             status: 400,
             code: "InvalidParameterValueException",
+            names_an_unpublished_version: false,
         },
         Row {
             case: "a version the function has not published",
             body: json!({ "FunctionVersion": "9" }),
             status: 404,
             code: "ResourceNotFoundException",
+            names_an_unpublished_version: true,
         },
     ]
 }
@@ -123,8 +133,7 @@ fn revision_of(case: &str, answer: &Answer) -> String {
 }
 
 #[tokio::test]
-async fn a_stale_revision_is_refused_before_the_requests_own_values_are_judged() {
-    let engine = Arc::new(engine::InMemoryEngine::new());
+async fn a_stale_revision_is_refused_before_the_requests_own_values_are_judged() {    let engine = Arc::new(engine::InMemoryEngine::new());
     let router = router_on(&engine);
     let function = "ar-precondition-order";
     // Three published versions, so a row can name a second version the function HAS and
@@ -148,8 +157,14 @@ async fn a_stale_revision_is_refused_before_the_requests_own_values_are_judged()
     for row in rows() {
         let case = row.case;
 
-        // A revision the alias has moved past: the precondition is what answers, whatever
-        // else the request carries.
+        // A revision the alias has moved past: the precondition is what answers, UNLESS the
+        // request names a version the function never published, which is resolved ahead of it
+        // and is the same permanent refusal at every revision.
+        let (stale_status, stale_code) = if row.names_an_unpublished_version {
+            (row.status, row.code)
+        } else {
+            (412, "PreconditionFailedException")
+        };
         let stale = update_alias(
             &router,
             function,
@@ -159,22 +174,24 @@ async fn a_stale_revision_is_refused_before_the_requests_own_values_are_judged()
         .await;
         assert_eq!(
             (stale.status, stale.error_code().as_str()),
-            (412, "PreconditionFailedException"),
-            "case {case:?} with a stale revision: expected 412 PreconditionFailedException, got \
+            (stale_status, stale_code),
+            "case {case:?} with a stale revision: expected {stale_status} {stale_code}, got \
              {} {}",
             stale.status,
             stale.text()
         );
-        assert_eq!(
-            stale.message(),
-            PRECONDITION_MESSAGE,
-            "case {case:?} with a stale revision: expected the precondition sentence, got {:?}",
-            stale.message()
-        );
+        if !row.names_an_unpublished_version {
+            assert_eq!(
+                stale.message(),
+                PRECONDITION_MESSAGE,
+                "case {case:?} with a stale revision: expected the precondition sentence, got {:?}",
+                stale.message()
+            );
+        }
 
         // The SAME request at the revision the alias holds — and with no revision at all —
         // reaches its own values and is refused about them, which is what makes the rows
-        // above the ORDER rather than a blanket 412.
+        // above the ORDER rather than a blanket 412 or a blanket 404.
         for (pass, revision) in [("the held revision", Some(held.as_str())), ("no revision", None)]
         {
             let reply =
