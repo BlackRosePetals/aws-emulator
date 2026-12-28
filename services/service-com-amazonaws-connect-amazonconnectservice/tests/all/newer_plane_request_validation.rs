@@ -64,8 +64,8 @@ const DATA_TABLE_ID_MAX_LENGTH: usize = 256;
 /// the bound this plane applies to it ([`TEST_CASE_ID_APPLIED_MAX_LENGTH`]).
 const TEST_CASE_ID_MAX_LENGTH: usize = 500;
 
-/// The type a `StopContactMediaProcessing` 404 names for a contact that was LOOKED UP inside an
-/// instance that resolved and found nothing: the kind of resource.
+/// The type a `StopContactMediaProcessing` 404 names for a contact a LOOKUP resolved nothing
+/// for: the kind of resource the operation addressed.
 const CONTACT_RESOURCE_TYPE: &str = "CONTACT";
 
 /// The type that same 404 names for a value this service could never have minted an identifier
@@ -209,12 +209,12 @@ fn media_processing_stopped(connect: &Connect, instance_id: &str, contact_id: &s
 /// RULE (resolution before the edge): `StopContactMediaProcessing` resolves the contact its
 /// members name and reports the TYPE of what it could not resolve, whatever the length or form
 /// of the identifier the request carried — so a `ContactId` past its modelled bound is a 404,
-/// not a 400 quoting the 257 characters back. Which name that type carries follows WHICH of the
-/// two resources could not be resolved, judged in the order they NEST: the INSTANCE member for
-/// an instance this account does not hold, whatever the form of the value naming it, and inside
-/// an instance that resolved the contact's own member for a value this service could never have
-/// minted an identifier of and the KIND of resource for a contact of that form the instance
-/// does not hold.
+/// not a 400 quoting the 257 characters back. Which name that type carries follows WHETHER the
+/// value could be READ as an identifier at all: a value outside the form this service mints is
+/// reported as the MEMBER it arrived in, the instance ahead of the contact it holds, and a pair
+/// both of whose values ARE of that form is LOOKED UP, with the KIND of resource reported for
+/// every lookup that resolves no contact — the instance this account does not hold as much as
+/// the contact an instance it does hold never carried.
 ///
 /// The rows span what the rule generalises over: the contact that EXISTS, an identifier of the
 /// minted form that names none, both ends of the modelled `@length` bound (1 and 256
@@ -286,7 +286,7 @@ async fn the_contact_lookup_decides_the_refusal_rather_than_the_modelled_bound()
             "a contact of an instance this account does not hold",
             ABSENT_ID.to_string(),
             contact_id.clone(),
-            INSTANCE_ID_MEMBER_TYPE,
+            CONTACT_RESOURCE_TYPE,
         ),
         (
             "a contact of a value naming no instance this service could have minted",
