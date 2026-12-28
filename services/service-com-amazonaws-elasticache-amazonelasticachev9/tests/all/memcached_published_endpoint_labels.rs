@@ -107,7 +107,7 @@ const ROWS: &[Row] = &[
 #[derive(Debug, Clone)]
 struct Node {
     cache_node_id: String,
-    /// `CacheNode$Endpoint$Address` — the value a client is handed for this node.
+    /// `CacheNode$Endpoint$Address` — the address a client is handed for this node.
     published: String,
     /// `CacheNode$Endpoint$Port`.
     port: String,
