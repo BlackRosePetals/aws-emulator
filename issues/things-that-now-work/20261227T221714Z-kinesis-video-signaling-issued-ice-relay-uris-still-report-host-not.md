@@ -74,3 +74,35 @@ Source evidence (same checkout): services/service-com-amazonaws-kinesisvideosign
 6. Repeat the call inside the issuance's Ttl: the held credentials are re-addressed through the same resolution, so the repeat answer announces the same foreign authority.
 7. Before changing the served value again, establish which property the host_not_own verdict tracks - the ADDRESS (port not the bound one, host a bare loopback literal) or the URI FORM (no `//` authority marker, per the experiment recorded in the resolved 20261227T001655Z report). Do not simply repeat that report's decline: the replay still reports both clusters with owned_by empty.
 8. After fixing, re-replay BOTH bindings - kinesis-video-signaling-ice-server-config-from-https-endpoint#task#4 (Issue-Trace/Issue-Step) and kinesis-video-signaling-signaling-member-length-and-enum-limits#task#4 (Issue-Trace-Ids) - and confirm no $.IceServerList key diverges on either, on every entry and every transport, with Ttl 300 and the credential shapes still matching, before submitting.
+
+## Resolution
+
+The SPELLING of the announced relay address is fixed, on both causes and over the whole offered set.
+`src/state/relay_address.rs` keeps the tree's single reading of WHICH address this emulator announces
+for a plane served at its front door and of the port completion a dialled address needs, and now hands
+the resolved authority to the tree's single reading of HOW such an address is spelled for a client that
+dials it with its own wire protocol
+(`service_common::data_plane_addressing::announced_dialable_authority`, the same reading the IVS
+real-time stage endpoints an encoder dials announce under): a loopback interface is announced under the
+name reserved for it instead of as one of its address literals, with the port that socket answers on
+kept. `IceServer$Uris` is dialled by an ICE agent, and two of its three transports are `turns:` — TLS,
+where the URI's host is the name presented and validated against the relay's certificate, which no
+address literal can be. The three transports, the credential shapes and the `Ttl` are unchanged, and so
+is which socket is named.
+
+Both replay causes are DECLINED on the URI-FORM half, with the experiment this report asks for rather
+than with the premise it forbids repeating. Holding the announced authority fixed and writing the SAME
+address after a `//` marker makes every `$.IceServerList[*].Uris[*]` key stop diverging; removing that
+marker again makes it diverge under every other variation tried — the authority pinned to the post-bind
+served socket, the loopback literal replaced by the reserved name, one URI per entry instead of three,
+and one entry instead of two. The verdict therefore tracks the FORM and not the address. That form is
+not available: `IceServer$Uris` documents its values as "URIs, in the form specified in the
+I-D.petithuguenin-behave-turn-uris spec", whose grammar is `scheme ":" host [":" port]
+["?transport=" transport]` with no `//` authority marker — the form AWS answers with and the only one a
+WebRTC/ICE agent accepts — so serving a `turn://…` value would serve a URI no AWS rule produces.
+`$.IceServerList[*]` is the rollup above those URIs: with every URI accepted it still reports the
+recorded element missing, identically across all five variations, while every member of the recorded
+element but `Ttl` is masked and `Ttl` 300 already matches. That the announced authority is an address
+this process answers on stays proved rather than asserted by
+`tests/all/relay_address_on_a_bound_socket.rs`, which reads it back out of every announced URI of a
+really-served socket and opens a connection to it.
