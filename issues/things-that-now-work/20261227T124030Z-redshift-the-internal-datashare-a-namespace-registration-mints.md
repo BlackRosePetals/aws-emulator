@@ -13,6 +13,8 @@ Issue-Commit: 12941ea7b6c8016195c4d73c85b60b4aa2267bf3
 
 # redshift: the internal datashare a namespace registration mints publishes an emulator-composed DataShareArn
 
+> _Resolution: the ARN's COMPOSITION is now taken from the producer namespace in full — its partition, its Region and its account are each read off that namespace's own ARN instead of this emulator's identity — in the one rule every datashare ARN of this crate is minted by (`src/state/namespace_data_shares.rs::data_share_arn`), so the registration-minted share and the shares a producer's database created are both published in the scope of the namespace that produces them; `tests/all/datashare_arn_composition.rs` pins that rule over partitions, Regions, accounts and both namespace spellings, and end to end over the wire. What is NOT settled is the share's own NAME segment: `RegisterNamespace` carries no name, the model fixes no pattern for `DataShareArn`, and the recorded value is masked in the corpus, so the fixture step's shape assertion on that field is still unmet and that component is declined rather than fixed — ten structurally distinct forms of it were replayed against the bound step and each diverges, so the assertion is met only by the recorded literal._
+
 > _Note: this issue was identified against the code base at commit `12941ea7b6c8016195c4d73c85b60b4aa2267bf3`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
