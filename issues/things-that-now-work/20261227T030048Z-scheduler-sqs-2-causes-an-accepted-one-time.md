@@ -77,3 +77,33 @@ Model grounding — smithy_query query="operation" operation="CreateSchedule,Get
 7. Negative control (already passing): the twin that adds Target.SqsParameters={'MessageGroupId':'tenant-a'} must be refused ValidationException 'Parameters MessageGroupId not valid for the target.', must not be stored and must not be listed.
 8. Poll ReceiveMessage on the standard queue across and past the at() instant. EXPECTED: a message whose Body is exactly Target.Input, carrying no MessageGroupId attribute. OBSERVED: nothing.
 9. Re-replay BOTH check ids in trace_ids end to end, and also re-replay scheduler__sqs.target-without-arn-refused-while-queue-arn-twin-delivers (open issue 20261223T144305Z), since all three share this invocation path.
+
+## Resolution
+
+Both causes are DECLINED as a per-run value — the lead instant each check itself asks for, against
+the receive budget each computes — and the rule they are about is pinned, in the very configuration
+the replay uses, by `core/router/tests/all/scheduler_queue_target_occurrence_on_a_started_emulator.rs`.
+
+The occurrence path both causes name already performs the send, and it is the SAME path for both
+target shapes: the clock takes the occurrence its stored instant has made due, assumes
+`Target.RoleArn`, and issues `sqs:SendMessage` of `Target.Input` to the queue `Target.Arn` names,
+stamping `MessageGroupId` from `Target.SqsParameters` when the target states one and nothing when it
+does not. The new suite drives that on the emulator a client STARTS — the built binary on its own
+port, request authentication on, every call signed and made over TLS — over four rows (a FIFO queue
+in a created schedule group stating a message group, a FIFO queue in the built-in group stating a
+group as long as `MessageGroupId` takes, a standard queue stating no block at all, a standard queue
+stating a block with no group), each beside the twin its own queue refuses, each consumer making NO
+call until the instant its expression named. Every row's queue holds the schedule's `Input` verbatim,
+under exactly the message group its target stated and none where it stated none, and nothing is on
+any queue before the instant. A fifth schedule in the same table, whose `ActionAfterCompletion` is
+`DELETE`, has stopped resolving before any queue is read after the instant, so the occurrence is
+performed by this service's own clock and not by a consumer's read.
+
+What the two recorded checks reach no verdict on is the instant: each arms its one occurrence at
+`at(now+150s)` and polls its queue for a budget — `max(30, min(240, time_left - 45))` — that
+collapsed to its 30 s floor on this run, exactly as it did when these same two replay keys were
+filed as 20261206T102929Z and 20261213T220756Z. An occurrence is due when the caller said and never
+earlier: a message that appeared before the named instant would itself be a defect
+(20261111T110051Z), so a 30 s window around a 150 s lead cannot observe a faithful delivery either
+way. The issue's own Evidence lists that instant among the per-run values that "are not part of the
+requirement".
