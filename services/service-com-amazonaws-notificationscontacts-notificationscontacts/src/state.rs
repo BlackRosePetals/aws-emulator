@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ops::types::{
-    ConflictException, EmailContact, ResourceNotFoundException, ServiceQuotaExceededException,
-    ValidationException, ValidationExceptionField,
+    ConflictException, EmailContact, InternalServerException, ResourceNotFoundException,
+    ServiceQuotaExceededException, ValidationException, ValidationExceptionField,
 };
 
 /// The channel associations the sibling User Notifications store holds for a
@@ -924,6 +924,26 @@ fn resource_not_found(title: &str, arn: &str, resource_type: &str) -> ResourceNo
 /// The modelled 404 for an email contact this store does not hold.
 pub fn contact_not_found(arn: &str) -> ResourceNotFoundException {
     resource_not_found(CONTACT_RESOURCE_TITLE, arn, CONTACT_RESOURCE_TYPE)
+}
+
+/// What this service's modelled server error says when a call could not reach the
+/// email-contact store at all — ONE sentence for every exit that answers it, whichever
+/// class of call took it, so the wording does not drift between them.
+pub const STORE_UNAVAILABLE: &str = "the email contact store is unavailable";
+
+/// That server error for a call this service only REPORTS from: worded, and attributed
+/// nowhere.
+///
+/// A reporting call records no audit event, because it attempts no change there would be
+/// anything to attribute ([`audit`]), so it cannot word this error through
+/// [`audit::AuditedCall::store_unavailable`] — which is the assembler the state-changing
+/// calls reach, and which names the outcome of the record it is closing. Both word
+/// [`STORE_UNAVAILABLE`], so the two classes of call answer the same sentence and differ
+/// only in whether a record was owed.
+pub fn store_unavailable() -> InternalServerException {
+    InternalServerException {
+        message: STORE_UNAVAILABLE.to_string(),
+    }
 }
 
 /// The wire error CODE the ARN-addressed TAG operations of this service answer for an ARN
