@@ -957,6 +957,38 @@ pub async fn settled_stack(
     }
 }
 
+/// The `(LogicalResourceId, ResourceStatus, ResourceStatusReason)` of every resource of `stack`
+/// whose own status says it did not come up, for a failure message that names it.
+///
+/// The ONE reader of a stack's failed-resource events for the suites of this target, so a case
+/// that reports why a deployment did not complete does not grow a copy of the scan.
+pub async fn reported_failures(
+    router: &MultiServiceRouter,
+    region: &str,
+    stack: &str,
+) -> Vec<(String, String, String)> {
+    let (_, events) = call_in(
+        router,
+        region,
+        "DescribeStackEvents",
+        &[member("StackName", stack)],
+    )
+    .await;
+    xml_blocks(&events, "member")
+        .iter()
+        .map(|event| {
+            (
+                xml_text(event, "LogicalResourceId").unwrap_or_default(),
+                xml_text(event, "ResourceStatus").unwrap_or_default(),
+                xml_text(event, "ResourceStatusReason")
+                    .map(|reason| xml_unescape(&reason))
+                    .unwrap_or_default(),
+            )
+        })
+        .filter(|(_, reported, _)| reported.ends_with("_FAILED"))
+        .collect()
+}
+
 /// The quoted provider message and the reported `HandlerErrorCode` of one
 /// `ResourceStatusReason`.
 ///
