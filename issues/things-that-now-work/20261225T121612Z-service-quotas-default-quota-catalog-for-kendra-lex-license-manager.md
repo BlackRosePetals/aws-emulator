@@ -234,3 +234,42 @@ Cause 5 — fixture service-quotas-catalog-list-aws-default-service-quotas-looko
 5. Cause 4: ServiceCode='logs' (fixture ...-logs, step task#1). 64 published throttle rows (L-3E4C85B1, L-363FC8B0, L-AF821D83, ...) are absent, and the L-4A1D48B1 row has no Description at all.
 6. Cause 5: ServiceCode='lookoutvision' (fixture ...-lookoutvision, step task#1). L-82DA2ABD, L-6C6DBBAE, L-1B1011CA and 7 further codes are absent; L-A2F581AB and L-D146B80F Descriptions are re-worded.
 7. After fixing, re-replay ALL FIVE fixtures named in Issue-Trace and Issue-Trace-Ids — each ServiceCode is a separate cause and closing one does not close the others.
+
+## Resolution
+
+RESOLVED for every code whose published quota a source available here names, and DECLINED for
+the rest, which is want of registry data rather than a defect in the serving code (the same kind
+of split as
+`issues/things-that-now-work/20261208T120000Z-service-quotas-default-quota-catalog-group-ab-residue-unsourced-codes.md`).
+
+Served now, each under the code this report states its facts for, in
+`services/service-com-amazonaws-servicequotas-servicequotasv20190624/src/state/quota_rows/{kendra,lex,license_manager,logs,lookoutvision}.rs`:
+
+* `kendra` — `L-25C6FEE8` (Collapsed results to expand, 20, with the sentence this report
+  states), `L-2BF8365C` (4), `L-543AB3EE` (3) and `L-7BC65C3F` (5, fixed), and `L-51C776DF`'s
+  own published sentence.
+* `lex` — `L-311093B9` (Slots per intent (V2), 100, fixed, with its published sentence),
+  `L-606F3490` (200 000, fixed), `L-77D6C60C` (10) and `L-DA28F59B` (10, fixed).
+* `license-manager` — `L-252E35E9` (10 000, with its published sentence) and `L-F6FC7130`
+  (5 000), plus the published sentences of `L-9FC671A7`, `L-46604BA1` and `L-D603D41E` and the
+  latter's `Adjustable` false.
+* `logs` — `L-3E4C85B1` (ListTagsLogGroup) and `L-363FC8B0` (DeleteMetricFilter) as sustained
+  per-second throttles metered by their own `AWS/Usage` `CallCount` series, `L-AF821D83` as the
+  DescribeImportTasks burst (10, no window, call named in the operation's own spelling as the
+  recording states it), and `L-4A1D48B1`'s published sentence.
+* `lookoutvision` — `L-82DA2ABD` (2, with its published sentence), `L-6C6DBBAE` (5, over the
+  one-second window) and `L-1B1011CA` (100), plus the published sentences of `L-A2F581AB` and
+  `L-D146B80F`.
+
+The rule is pinned by
+`services/service-com-amazonaws-servicequotas-servicequotasv20190624/tests/all/published_rows_kendra_through_lookoutvision.rs`.
+
+DECLINED, and left to the default-quota-set gap until the recorded listing itself is available:
+the codes this report lists with no name, limit or adjustability beside them — 15 `kendra`
+codes (`L-22D37218` … `L-E8BFBD04`), `lex` `L-9E828085`, 17 `license-manager` codes
+(`L-089B8712` … `L-FD8F1E79`) plus `L-60C1FE55`, whose name the report states only truncated,
+and 61 `logs` throttle codes (the code is the only thing that says which operation and which
+throttle plane a row is for) and 7 `lookoutvision` codes. A row minted for one of them would
+publish another plane's name and limit under it. Declined with them: the sentences of
+`kendra` `L-543AB3EE`, `lex` `L-606F3490` and `lookoutvision` `L-6C6DBBAE`, which no available
+source states and which those rows therefore carry in the wording of their own CLASS.
