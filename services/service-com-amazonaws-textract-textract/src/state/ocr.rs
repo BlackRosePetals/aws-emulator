@@ -4697,6 +4697,14 @@ mod container_pages;
 #[cfg(test)]
 mod serif_pages;
 
+/// Reading the letterforms a face draws around a BOWL, which a comparison of two grids tells
+/// apart worst.
+///
+/// TODO: this file belongs at `src/state/ocr/round_letterforms.rs`; see the note in it.
+#[cfg(test)]
+#[path = "ocr/zzz_sweep_probe.rs"]
+mod round_letterforms;
+
 /// The same at either end of the range a document's own text is set at.
 #[cfg(test)]
 #[path = "ocr/zzz_word_probe.rs"]
