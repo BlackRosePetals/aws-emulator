@@ -140,21 +140,16 @@ struct Row {
     /// `UnhealthyThresholdCount`: how many consecutive failing checks the verdict's run takes.
     unhealthy_threshold: u32,
     /// The spacing this row's own configuration asks its checks to come at — stated by the row,
-    /// so the floor is the rule's arithmetic and not the handler's restated. Held to the crate's
-    /// own ceiling on the whole run by [`effective_spacing`].
+    /// so the floor is the rule's arithmetic and not the handler's restated, and kept at exactly
+    /// that value by [`effective_spacing`].
     spacing: Duration,
 }
 
-/// The spacing one row's checks really come at: the cadence it asked for, held so that the whole
-/// run of checks either of its thresholds counts falls inside the span this emulator holds a
-/// client's poll at (`elb::spacing_ceiling`) — the crate's own ceiling, read from the crate rather
-/// than re-derived, so a row states its CONFIGURATION and the rule's arithmetic stays the rule's.
+/// The spacing one row's checks really come at: the cadence it asked for, at the value its create
+/// carries — nothing shortens a duration the caller configured, so a row states its CONFIGURATION
+/// and the floor is that configuration's own arithmetic.
 fn effective_spacing(row: &Row) -> Duration {
-    let unhealthy = i32::try_from(row.unhealthy_threshold).unwrap_or(1);
-    let healthy = HEALTHY_THRESHOLD
-        .parse::<i32>()
-        .expect("the suite states a healthy threshold");
-    row.spacing.min(elb::spacing_ceiling(healthy, unhealthy))
+    row.spacing
 }
 
 /// The rows: the two configurations the rule crosses — the cadence a group carries and the run

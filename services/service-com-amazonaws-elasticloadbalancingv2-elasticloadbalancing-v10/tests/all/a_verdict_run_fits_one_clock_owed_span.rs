@@ -1,40 +1,44 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! That the WHOLE run of health checks a registration's verdict is counted from is owed inside
-//! ONE span this emulator owes a clock-owed move — whatever cadence and whatever thresholds the
-//! target group carries — so a client reaches `healthy` several times over inside one session.
+//! That the run of health checks a registration's verdict is counted from is owed inside ONE span
+//! this emulator owes a clock-owed move for the target group that asked for NO cadence — and is
+//! exactly the run its own cadence asks for for the group that asked for one.
 //!
-//! RULE under test: **a target-health verdict is a state this emulator moves on its own clock,
-//! so the run of `HealthyThresholdCount`/`UnhealthyThresholdCount` consecutive checks it is
-//! counted from is owed within one such span, end to end. `HealthCheckIntervalSeconds` ("the
-//! approximate amount of time, in seconds, between health checks of an individual target", range
-//! 5-300) decides the SPACING of the checks inside that run and is the value a read of the group
-//! answers; it never decides how long the client waits for the verdict.**
+//! RULE under test: **the checks of a registration come one `HealthCheckIntervalSeconds` apart
+//! ("the approximate amount of time, in seconds, between health checks of an individual target",
+//! range 5-300) at exactly the value the create carries, so the run of
+//! `HealthyThresholdCount`/`UnhealthyThresholdCount` consecutive checks the verdict is counted
+//! from takes that many of them end to end — the window the client that configured those two
+//! members is waiting on. A group whose create asked for NO cadence is waiting on no such number:
+//! the figure its create materialised is the documented default a READ answers, so the run its
+//! thresholds count is a move this emulator makes on its own clock and is owed inside one span of
+//! its own, whatever those thresholds are.**
 //!
-//! Why it matters: `DescribeTargetHealth` is the one signal a deployment gate has for whether
-//! the load balancer will route to a target, and a client reaches it REPEATEDLY in one session —
-//! a rollout registers a task, waits for its verdict, replaces that task and waits again. A run
-//! held at seconds apiece is that client's whole poll budget spent on this one signal, with the
-//! rollout, the service's steady state and the bytes the published address serves never reached
-//! at all; a client that asked for the SHORTEST cadence the member admits would wait longest of
-//! all, which is the opposite of what it asked for.
+//! Why it matters: `DescribeTargetHealth` is the one signal a deployment gate has for whether the
+//! load balancer will route to a target. A client that asked to be checked every few seconds and
+//! condemned after a handful of failures sized its own grace period around exactly that arithmetic
+//! and must observe it; a client that asked for nothing in particular is waiting on nothing in
+//! particular and must still see the state move inside one poll loop of its own — a rollout
+//! registers a task, waits for its verdict, replaces that task and waits again.
 //!
-//! The rows differ along what the rule generalises over: the cadence the create asks for (none
-//! at all, both published bounds of the member and one in between that no recording of this
-//! emulator cites) crossed with the run its thresholds count (both published bounds, "the range
-//! is 2-10", and one between them) — so a row is the longest cadence at the most checks as well
-//! as the shortest at the fewest.
+//! The rows differ along what the rule generalises over: the cadence the create asks for (none at
+//! all, both published bounds of the member and one in between that no recording of this emulator
+//! cites) crossed with the run its thresholds count (both published bounds, "the range is 2-10",
+//! and one between them) — so a row is the longest cadence at the most checks as well as the
+//! shortest at the fewest.
 //!
 //! Nothing here asserts on elapsed time: the SCHEDULE is read out of the one store the handlers
-//! write and held against the span a clock-owed move is owed in, stated by this suite rather
-//! than read back from the handler; and the verdict itself is POLLED for until it holds or a
-//! generous deadline passes, so what a row asserts is that the verdict ARRIVES, never how fast
-//! this host ran.
+//! write and held against the run the row's own configuration asks for, stated by this suite
+//! rather than read back from the handler; and the verdict itself is POLLED for, on every row
+//! whose run the clock owes well inside a generous deadline, until it holds or that deadline
+//! passes — so what a row asserts is that the verdict ARRIVES, never how fast this host ran. A row
+//! whose own cadence puts its run beyond that deadline is held to the transient state the verdict
+//! is reached from instead, which is the same rule read from the other end.
 //!
 //! What the suites beside this one hold: [`crate::health_verdict_lands_inside_a_transient_span`]
 //! asserts the spacing a group of any cadence is checked at and that the read reports the cadence
 //! its create asked for, and [`crate::an_unhealthy_verdict_is_no_sooner_than_its_threshold_run`]
-//! the FLOOR under the negative verdict. This suite is about the CEILING over the whole run.
+//! the FLOOR under the negative verdict. This suite is about the WHOLE run, at both ends.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,11 +51,12 @@ use crate::provisioning_loop::{action, call, emulator, first_text, health_block,
 
 /// The span a move this emulator owes on its own clock is owed in, stated HERE rather than read
 /// back from the handler so the bound below is the rule's and not a restatement of the code's.
-/// The whole run of checks a verdict is counted from has to fit inside it.
+/// The whole run of checks a verdict is counted from has to fit inside it for the group that asked
+/// for no cadence of its own.
 const CLOCK_OWED_SPAN: Duration = Duration::from_secs(3);
 
 /// How long a verdict is waited for, and how often it is looked for. Many times the longest run
-/// any row below is owed, because the deadline is only here so a run that never reaches its
+/// any row below is polled on, because the deadline is only here so a run that never reaches its
 /// verdict FAILS the row instead of hanging it.
 const DEADLINE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
@@ -125,6 +130,27 @@ impl Row {
             .parse::<u32>()
             .expect("the row states a threshold")
     }
+
+    /// The cadence this row's create asked for, and `None` for a create that asked for none.
+    fn asked_for(&self) -> Option<Duration> {
+        self.interval
+            .map(|interval| {
+                Duration::from_secs(interval.parse::<u64>().expect("the row states a cadence"))
+            })
+    }
+
+    /// The whole run this row's own configuration asks for: that many checks, one cadence apart —
+    /// and, for a row that asked for no cadence, the run this emulator owes on its own clock.
+    fn run(&self) -> Duration {
+        self.asked_for()
+            .map_or(CLOCK_OWED_SPAN, |cadence| cadence * self.checks())
+    }
+
+    /// Whether that run is owed well inside [`DEADLINE`], which is what decides whether the
+    /// verdict is polled for or the transient state it is reached from asserted instead.
+    fn verdict_is_waited_for(&self) -> bool {
+        self.run() * 3 <= DEADLINE
+    }
 }
 
 /// Create one row's HTTP target group and answer `(its ARN, the cadence a read reports for it)`.
@@ -191,9 +217,10 @@ async fn states(router: &MultiServiceRouter, case: &str, group: &str) -> Vec<Str
         .collect()
 }
 
-/// RULE: the whole run of checks a registration's verdict is counted from is owed inside one span
-/// this emulator owes a clock-owed move, whatever cadence and thresholds its group carries — and
-/// the cadence a read of the group reports is still the one its create asked for.
+/// RULE: the run of checks a registration's verdict is counted from is the run its own
+/// configuration asks for — that many checks, one configured cadence apart — and one span this
+/// emulator owes a clock-owed move for the group whose create asked for no cadence at all; the
+/// cadence a read of the group reports is still the one its create asked for either way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_verdict_is_owed_inside_one_clock_owed_span_at_any_schedule() {
     let (router, engine) = emulator();
@@ -211,8 +238,8 @@ async fn a_verdict_is_owed_inside_one_clock_owed_span_at_any_schedule() {
     for (row, group, reported) in &groups {
         let case = row.case;
 
-        // What a READ answers for the member is untouched by the bound below: it is the cadence
-        // the create asked for, and the documented default for a create that asked for none.
+        // What a READ answers for the member is the cadence the create asked for, and the
+        // documented default for a create that asked for none.
         if let Some(interval) = row.interval {
             assert_eq!(
                 reported, interval,
@@ -221,8 +248,9 @@ async fn a_verdict_is_owed_inside_one_clock_owed_span_at_any_schedule() {
             );
         }
 
-        // THE CEILING: the spacing the handler stored, times the checks the verdict counts, is
-        // the whole run — and it fits one span a clock-owed move is owed in.
+        // THE RUN: the spacing the handler stored, times the checks the verdict counts, is the
+        // whole run — the run this row's own configuration asks for, and one clock-owed span for
+        // the row that asked for no cadence.
         let spacing = {
             let state =
                 elb::service_state(&*engine).expect("the shared engine holds the ELBv2 store");
@@ -234,15 +262,39 @@ async fn a_verdict_is_owed_inside_one_clock_owed_span_at_any_schedule() {
             elb::health_check_interval(held)
         };
         let run = spacing * row.checks();
-        assert!(
-            run <= CLOCK_OWED_SPAN,
-            "case {case:?}: expected the run of {} checks the verdict counts to be owed inside \
-             {CLOCK_OWED_SPAN:?}, got {} checks {spacing:?} apart, which is {run:?}",
-            row.checks(),
-            row.checks()
-        );
+        match row.asked_for() {
+            Some(cadence) => assert_eq!(
+                run,
+                cadence * row.checks(),
+                "case {case:?}: expected the run of {} checks the verdict counts to be {} of the \
+                 {cadence:?} cadence its create asked for, got {} checks {spacing:?} apart, which \
+                 is {run:?}",
+                row.checks(),
+                row.checks(),
+                row.checks()
+            ),
+            None => assert!(
+                run <= CLOCK_OWED_SPAN,
+                "case {case:?}: expected the run of {} checks the verdict counts to be owed \
+                 inside {CLOCK_OWED_SPAN:?}, got {} checks {spacing:?} apart, which is {run:?}",
+                row.checks(),
+                row.checks()
+            ),
+        }
 
-        // THE CONDITION: the verdict those checks reach is really reached, for every row.
+        // THE CONDITION: the verdict those checks reach is really reached, on every row whose run
+        // the clock owes inside the deadline — and on every other row the registration is still
+        // the one whose health the checks have not determined, because its own run is not in.
+        if !row.verdict_is_waited_for() {
+            let found = states(&router, case, group).await;
+            assert!(
+                !found.is_empty() && found.iter().all(|state| state == INITIAL),
+                "case {case:?}: expected the registration to stay in {INITIAL} until the run of \
+                 {} checks its own cadence asks for is in, got {found:?}",
+                row.checks()
+            );
+            continue;
+        }
         let deadline = Instant::now() + DEADLINE;
         loop {
             let found = states(&router, case, group).await;
