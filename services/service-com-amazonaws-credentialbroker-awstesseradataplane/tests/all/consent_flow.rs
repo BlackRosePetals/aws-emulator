@@ -300,18 +300,36 @@ impl Broker {
     /// A secret of this account holding `material` under `json_key`, created through Secrets
     /// Manager's own front door. Answers the ARN that service minted for it.
     pub(crate) async fn owned_secret(&self, name: &str, json_key: &str, material: &str) -> String {
-        let created = self
-            .secrets(
-                "CreateSecret",
-                &json!({
-                    "Name": name,
-                    // A create stakes the secret's initial version, which a raw HTTP request
-                    // has to name: `ClientRequestToken` is 32..64 characters.
-                    "ClientRequestToken": format!("{name:x>32}"),
-                    "SecretString": json!({ json_key: material }).to_string(),
-                }),
-            )
-            .await;
+        self.raw_secret(name, Some(json!({ json_key: material }).to_string()), None)
+            .await
+    }
+
+    /// A secret of this account holding `secret_string`, or `secret_binary` (base64, as the
+    /// wire carries a blob), VERBATIM — the value goes in as given rather than wrapped in a
+    /// document, so a secret whose value is no JSON document, or that holds no string at all,
+    /// is held exactly as its owner left it. Answers the ARN that service minted for it.
+    pub(crate) async fn raw_secret(
+        &self,
+        name: &str,
+        secret_string: Option<String>,
+        secret_binary: Option<&str>,
+    ) -> String {
+        let mut request = json!({
+            "Name": name,
+            // A create stakes the secret's initial version, which a raw HTTP request has to
+            // name: `ClientRequestToken` is 32..64 characters.
+            "ClientRequestToken": format!("{name:x>32}"),
+        });
+        let object = request
+            .as_object_mut()
+            .expect("the request body is a JSON object");
+        if let Some(value) = secret_string {
+            object.insert("SecretString".to_string(), Value::from(value));
+        }
+        if let Some(value) = secret_binary {
+            object.insert("SecretBinary".to_string(), Value::from(value));
+        }
+        let created = self.secrets("CreateSecret", &request).await;
         assert_eq!(
             created.status, 200,
             "the fixture secret {name:?} must be created, got {created:?}"

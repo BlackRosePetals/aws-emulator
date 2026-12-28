@@ -753,6 +753,26 @@ pub const GRANT_TYPE_NOT_ALLOWED: &str = "GRANT_TYPE_NOT_ALLOWED";
 pub const SESSION_BINDING_URL_NOT_ALLOWED: &str = "SESSION_BINDING_URL_NOT_ALLOWED";
 /// The `ValidationException` `reason` for a member the request had to carry and did not.
 pub const MISSING_REQUIRED_FIELD: &str = "MISSING_REQUIRED_FIELD";
+/// The `ValidationException` `reason` for a provider's secret reference that leads to no
+/// readable credential — the value the model documents for exactly that condition.
+pub const INVALID_SECRET_REFERENCE: &str = "INVALID_SECRET_REFERENCE";
+
+/// How a provider's secret reference that leads to no readable credential is refused: the
+/// provider whose configuration carries the reference, the secret it names, and `stated` — the
+/// condition that reference failed on, as [`provider_registry::ApiKeyUnreadable`] states it.
+///
+/// Every variable part is read from the provider's own record and from the answer the service
+/// holding the secret gave, so the sentence tells the caller which reference to correct.
+pub fn invalid_secret_reference_message(
+    credential_provider_arn: &str,
+    secret_arn: &str,
+    stated: &str,
+) -> String {
+    format!(
+        "The API key of credential provider {credential_provider_arn} cannot be read from the \
+         AWS Secrets Manager secret {secret_arn}: {stated}."
+    )
+}
 
 /// How a grant the provider does not allow is refused: `GetOAuthToken` documents that "the
 /// grant type you name must be one the provider allows" and that requesting another "is
