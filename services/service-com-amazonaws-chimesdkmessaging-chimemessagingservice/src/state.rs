@@ -254,11 +254,14 @@ pub const MAX_DELETED_CHANNEL_FLOW_RECORDS: usize = 256;
 
 /// How many channels this emulator stores at once.
 ///
-/// `CreateChannel` is the only way to add one and `DeleteChannel` the only way to remove
-/// one, and that reclamation is the CALLER's option — so without a cap of its own the
-/// map grows with the request stream. Past this many live channels `CreateChannel`
-/// answers the modelled `ResourceLimitExceededException` instead of minting another,
-/// which is also how the real service reports a quota it will not exceed.
+/// `CreateChannel` is the only way to add one; a channel leaves the store when
+/// `DeleteChannel` reclaims it, or when the deletion its own `ExpirationSettings` owe falls
+/// due and the clock materialises it ([`delete_expired_channels`]). A channel carrying no
+/// expiration settings therefore leaves only when a CALLER asks, and asking is the caller's
+/// option — so without a cap of its own the map grows with the request stream. Past this
+/// many live channels `CreateChannel` answers the modelled
+/// `ResourceLimitExceededException` instead of minting another, which is also how the real
+/// service reports a quota it will not exceed.
 ///
 /// Memory: a `ChannelRecord`'s own members are at most `Name` 256 + `Metadata` 1024 +
 /// `ChannelId` 64 + three `ChimeArn`s (3 x 1600), so on the order of 6 KiB; 256 channels
@@ -284,12 +287,16 @@ pub const MAX_STREAMING_CONFIGURED_APP_INSTANCES: usize = 256;
 
 /// How many memberships one channel keeps.
 ///
-/// `CreateChannelMembership` is the only way to add one and `DeleteChannelMembership` /
-/// `CreateChannelBan` the only ways to remove one, and that reclamation is the CALLER's
-/// option — so the collection needs a bound of its own. Past this many members
-/// `CreateChannelMembership` answers the modelled `ResourceLimitExceededException`
-/// instead of adding another, which is also how the real service reports a quota it will
-/// not exceed. This emulator's own choice, not a modelled or documented service limit.
+/// A membership is added by `CreateChannelMembership`, by each member of a
+/// `BatchCreateChannelMembership` and by each member `CreateChannel` seeds — the three
+/// callers of [`ChannelRecord::add_membership`] — and removed by `DeleteChannelMembership`
+/// / `CreateChannelBan`, and that reclamation is the CALLER's option — so the collection
+/// needs a bound of its own. Past this many members the channel takes no more: an add of
+/// ONE member fails with the modelled `ResourceLimitExceededException`, and a batch add
+/// reports that same limit against each member it could not take
+/// ([`MembershipRefusal::ChannelAtCapacity`]), which is also how the real service reports a
+/// quota it will not exceed. This emulator's own choice, not a modelled or documented
+/// service limit.
 pub const MAX_MEMBERSHIPS_PER_CHANNEL: usize = 256;
 
 /// How many bans one channel keeps, for the same reason and with the same refusal as
@@ -297,14 +304,20 @@ pub const MAX_MEMBERSHIPS_PER_CHANNEL: usize = 256;
 pub const MAX_BANS_PER_CHANNEL: usize = 256;
 
 /// How many moderators one channel keeps, for the same reason and with the same refusal
-/// as [`MAX_MEMBERSHIPS_PER_CHANNEL`] — `DeleteChannelModerator` is the only way one
-/// leaves.
+/// as [`MAX_MEMBERSHIPS_PER_CHANNEL`] — a moderation is granted by
+/// `CreateChannelModerator` and by `CreateChannel` (its bearer, plus each moderator the
+/// create seeds), and leaves either when `DeleteChannelModerator` withdraws it or when
+/// `CreateChannelBan` takes the identity out of the channel altogether
+/// ([`ChannelRecord::ban_out`]).
 pub const MAX_MODERATORS_PER_CHANNEL: usize = 64;
 
 /// How many messages one channel keeps.
 ///
-/// `SendChannelMessage` appends one record per request and this slice implements no
-/// message delete, so the Vec needs a bound of its own: past this many the OLDEST
+/// `SendChannelMessage` appends one record per request, and a message leaves the channel
+/// only when a caller asks — `DeleteChannelMessage`, or the denial a channel flow's
+/// `ChannelFlowCallback` carries (`DeleteResource`), the two callers of
+/// [`ChannelRecord::remove_message`] — so the Vec needs a bound of its own: past this many
+/// the OLDEST
 /// message is dropped, together with the `message_idempotency` record that named it — so
 /// that map can never outgrow the messages it points at. An evicted message is simply no
 /// longer there: `GetChannelMessage` answers its modelled 404 for it.
@@ -511,7 +524,9 @@ pub fn content_size_refusal(message_type: &str, content: &str) -> Option<&'stati
 #[derive(Debug, Default)]
 pub struct ComAmazonawsChimesdkmessagingChimemessagingserviceState {
     /// Every live channel, keyed by its `ChannelArn`. Channels and the messages they own
-    /// are emulated RESOURCES, reclaimed by `DeleteChannel`; because that reclamation is
+    /// are emulated RESOURCES, reclaimed by `DeleteChannel` and by the deletion a channel's
+    /// own `ExpirationSettings` owe ([`delete_expired_channels`]); because a
+    /// channel carrying no expiration settings is reclaimed at
     /// the caller's option, the map is additionally capped at [`MAX_STORED_CHANNELS`]
     /// and each channel's messages at [`MAX_MESSAGES_PER_CHANNEL`] /
     /// [`MAX_MESSAGE_BYTES_PER_CHANNEL`], so the store cannot grow with the request

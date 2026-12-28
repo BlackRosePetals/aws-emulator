@@ -378,9 +378,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             })
             .into());
         }
-        // `DeleteChannel` is the only way a channel leaves the store and calling it is
-        // the caller's option, so the store carries a cap of its own; past it this is a
-        // quota refusal, which is the modelled error for exceeding a resource limit.
+        // A channel leaves the store when `DeleteChannel` reclaims it or when the deletion
+        // its own `ExpirationSettings` owe falls due, so a channel given no settings leaves
+        // only when a caller asks and asking is the caller's option: the store carries a cap
+        // of its own; past it this is a quota refusal, which is the modelled error for
+        // exceeding a resource limit.
         if store.channels.len() >= crate::state::MAX_STORED_CHANNELS {
             return Err(CreateChannelErrorModeled::ResourceLimitExceededException(
                 ResourceLimitExceededException {
