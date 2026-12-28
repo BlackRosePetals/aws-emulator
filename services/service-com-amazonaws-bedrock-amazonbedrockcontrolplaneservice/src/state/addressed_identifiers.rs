@@ -245,6 +245,23 @@ fn policy_arn_resource_field(policy_arn: &str) -> Option<&str> {
     ::service_common::arn::resource_id_of_type(policy_arn, AUTOMATED_REASONING_POLICY_RESOURCE_TYPE)
 }
 
+/// Whether `policy_arn` is an ARN of THIS service's own namespace naming one Automated
+/// Reasoning policy revision: an ARN of the policy's resource type whose resource field names
+/// one revision ([`policy_arn_reads_as_a_revision`]).
+///
+/// The two halves answer different questions: the first is whether the value is one of this
+/// service's own policy ARNs at all — a value of another vendor's namespace or another resource
+/// type is not — and the second is whether what it carries behind that type names one revision.
+/// Read where a layer has to decide whether this service READ the value as a policy at all
+/// ([`SelfReadIdentifier::reads_one_of_its_resources`]), rather than whether the policy it names
+/// is served here.
+#[must_use]
+pub fn policy_arn_reads_as_a_policy_revision(policy_arn: &str) -> bool {
+    ::service_common::arn::parse_of(policy_arn, ARN_NAMESPACE)
+        .is_some_and(|arn| arn.resource_type() == AUTOMATED_REASONING_POLICY_RESOURCE_TYPE)
+        && policy_arn_reads_as_a_revision(policy_arn)
+}
+
 /// Whether `policy_arn` is an ARN of this service's own namespace NAMING a revision of an
 /// Automated Reasoning policy of a REGION other than the one the request addresses: its
 /// addressing fields read ([`arn_of_type_names_another_region`] for the policy's own resource

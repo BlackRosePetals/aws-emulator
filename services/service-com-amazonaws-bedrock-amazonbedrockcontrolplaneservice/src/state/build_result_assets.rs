@@ -51,9 +51,9 @@ pub const BUILD_RESULT_ASSET_MANIFEST: &str = "ASSET_MANIFEST";
 /// resource that is missing ([`build_result_asset_status_message`]).
 ///
 /// A message with NO variable parts, like every other refusal of a resource addressed by this
-/// policy's pair of identifiers: the sentence states which resource is missing and names
-/// neither the workflow nor the asset type the request carried.
-pub const AUTOMATED_REASONING_POLICY_NO_BUILD_ASSETS: &str = "No assets found";
+/// policy's pair of identifiers: the sentence reports that the ASSET the request asked for was
+/// not found and names neither the workflow nor the asset type the request carried.
+pub const AUTOMATED_REASONING_POLICY_NO_BUILD_ASSETS: &str = "Build result asset was not found";
 
 /// What a read of a `SOURCE_DOCUMENT` result asset that named no `assetId` is refused with as
 /// its `ValidationException` message.
