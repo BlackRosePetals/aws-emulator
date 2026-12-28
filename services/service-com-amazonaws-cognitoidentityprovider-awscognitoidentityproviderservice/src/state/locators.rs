@@ -9,8 +9,8 @@
 //! the locator carries. The LOGO locator addresses a blob this process alone
 //! holds, so it names an endpoint of this emulator; the STYLE SHEET locator
 //! states where the pool's hosted UI publishes that document, so it names the
-//! content-delivery distribution that fronts the pool's hosted UI assets — the
-//! authority the pool's own domain announces for them. The pre-signed upload
+//! authority the pool's hosted UI is served on — the authority the pool's own
+//! domain announces for it. The pre-signed upload
 //! address of a user import job's CSV file is a locator of the OBJECT STORE
 //! rather than of this endpoint, so it lives beside the file it addresses
 //! (`crate::state::user_import_upload`).
@@ -30,8 +30,8 @@ pub const HOSTED_LOGO_FILE: &str = "assets/login_logo.png";
 /// that same path itself (see `crate::service`), so the locator leads back to
 /// where the caller is already talking. A caller that resolves AWS's own
 /// hostnames reaches no endpoint of this emulator and is published the
-/// CloudFront distribution that fronts the POOL's hosted UI assets
-/// ([`UserPool::hosted_ui_asset_distribution`]) instead, which is the authority
+/// authority the POOL's hosted UI is served on
+/// ([`UserPool::hosted_ui_asset_authority`]) instead, which is the authority
 /// AWS itself publishes there
 /// ([`UserPool::to_ui_customization_type`] chooses between the two for this
 /// locator; the style sheet's beside it names that distribution for every
@@ -80,10 +80,10 @@ pub enum CssLocator {
 /// rooted at the authority the pool's hosted UI publishes its assets under —
 /// which is what `asset_host` carries here
 /// ([`UserPool::to_ui_customization_type`] hands it the pool's asset
-/// distribution, the authority a read of the pool's own domain announces for
+/// authority, the address a read of the pool's own domain announces for
 /// them). This emulator serves the document on that same path itself (see
 /// `crate::service`), which is claimed by the PATH alone, so a client that
-/// resolves the published authority to this process reads the stored document
+/// dials the published authority reads the stored document
 /// there. The
 /// version it names is the one the document being answered is stored under, so a
 /// read locates the very document it just rendered.

@@ -228,21 +228,32 @@ pub struct UserPool {
     /// reports it answers its modelled server error for rather than reporting a
     /// certificate nothing signed.
     pub saml_signing_certificate: Option<String>,
-    /// The CloudFront distribution that fronts this pool's classic hosted UI
-    /// static assets — the style sheet and the logo image a
-    /// `SetUICustomization` stores — minted with the pool and kept for its
-    /// lifetime, so every answer that renders a UI customization of this pool
-    /// publishes its documents under one asset domain and a locator handed out
-    /// now still names it later.
+    /// The authority this pool's hosted UI is served on: its managed login pages
+    /// and its classic hosted UI static assets — the style sheet and the logo
+    /// image a `SetUICustomization` stores — settled when the pool was created
+    /// and kept for its lifetime, so every answer that publishes one of those
+    /// assets names one authority and a locator handed out now still names it
+    /// later.
     ///
-    /// The hosted UI assets of a pool are served by the managed login
-    /// infrastructure that is already running when the pool is created, which is
-    /// why an Amazon Cognito PREFIX domain of this pool is served through this
-    /// very distribution and reports it as its
+    /// It is the endpoint of THIS emulator the create reached
+    /// ([`reached_endpoint_authority`]), because this authority is one a client
+    /// DIALS: it fetches the pool's assets from it and sends a browser to the
+    /// pool's managed login pages on it, and a host nothing answers on dead-ends
+    /// every such caller. The hosted UI assets of a pool are served by the
+    /// managed login infrastructure that is already running when the pool is
+    /// created, which is why an Amazon Cognito PREFIX domain of this pool is
+    /// served on this very authority and reports it as its
     /// `DomainDescriptionType.CloudFrontDistribution`
-    /// ([`UserPoolDomain::new`]); only a CUSTOM domain provisions a distribution
-    /// of its own.
-    pub hosted_ui_asset_distribution: String,
+    /// ([`UserPoolDomain::new`]), and why the pool's own asset locators are
+    /// rooted at it ([`UserPool::to_ui_customization_type`]); only a CUSTOM
+    /// domain provisions a distribution of its own.
+    ///
+    /// A pool created by a caller that resolves AWS's own hostnames on an
+    /// emulator served on no port at all reached no endpoint of this emulator,
+    /// so there is no address of this emulator to publish and the pool carries a
+    /// distribution name in the form AWS generates one in
+    /// ([`new_cloud_front_domain`]) instead.
+    pub hosted_ui_asset_authority: String,
     /// The `DeviceGroupKey` every device of this pool is reported under:
     /// "an identifier used in generating the `DEVICE_PASSWORD_VERIFIER` for
     /// device SRP authentication" (`NewDeviceMetadataType.DeviceGroupKey`).
@@ -2370,19 +2381,27 @@ impl UserPool {
             .find(|stored| stored.domain == domain)
     }
 
-    /// This pool's domain that the CloudFront endpoint `host` fronts
-    /// ([`UserPoolDomain::cloud_front_distribution`]), or `None` when no domain
-    /// of this pool is served on that host.
+    /// This pool's domain that the CloudFront distribution `host` names
+    /// ([`UserPoolDomain::created_cloud_front_domain`]), or `None` when no domain
+    /// of this pool has a distribution of that name.
     ///
-    /// The endpoint this service ANNOUNCES for a domain is an address that
-    /// domain's hosted pages are served on, which is what lets a client that
-    /// took the announced distribution — to dial the hosted UI, or to point an
-    /// alias record at it — reach the pool whose pages it fronts.
+    /// The distribution this service provisions for a CUSTOM domain names that
+    /// one domain, and it is the name the create hands the caller to point an
+    /// alias record at, so a request addressed to it is that domain's: resolving
+    /// it here is what lets a client that took the announced distribution reach
+    /// the pool whose pages it fronts.
+    ///
+    /// An Amazon Cognito PREFIX domain announces this emulator's OWN endpoint
+    /// ([`UserPool::hosted_ui_asset_authority`]) instead, which every pool of
+    /// this emulator is served on and so names no single pool: a request
+    /// addressed there resolves the pool it is for from the domain its path
+    /// names, the app client it names or the credential it presents
+    /// (`crate::service::hosted_ui`), and never from the shared address alone.
     pub fn domain_fronted_by(&self, host: &str) -> Option<&UserPoolDomain> {
         [self.domain.as_ref(), self.custom_domain.as_ref()]
             .into_iter()
             .flatten()
-            .find(|stored| stored.cloud_front_distribution == host)
+            .find(|stored| stored.created_cloud_front_domain().as_deref() == Some(host))
     }
 
     /// Whether this pool has a hosted domain ASSOCIATED with it at all — its
@@ -2590,13 +2609,13 @@ impl UserPool {
     ///
     /// * `CSSUrl` states WHERE the pool's hosted UI publishes the stylesheet of
     ///   this level, and the stylesheet's own text travels in this very answer
-    ///   (`UICustomizationType.CSS`), so it is rooted at the content-delivery
-    ///   distribution that fronts this pool's hosted UI assets
-    ///   ([`UserPool::hosted_ui_asset_distribution`], the asset domain a read of
-    ///   this pool's Amazon Cognito domain reports as its
+    ///   (`UICustomizationType.CSS`), so it is rooted at the authority that
+    ///   pool's hosted UI is served on
+    ///   ([`UserPool::hosted_ui_asset_authority`], the address a read of this
+    ///   pool's Amazon Cognito domain reports as its
     ///   `DomainDescriptionType.CloudFrontDistribution`) for every caller alike,
     ///   whichever endpoint the answered request reached. A pool's assets are
-    ///   published under THAT distribution whichever kind of domain it holds: a
+    ///   published under THAT authority whichever kind of domain it holds: a
     ///   CUSTOM domain provisions a distribution of its own, which is the
     ///   caller's to point an alias record at
     ///   ([`UserPoolDomain::created_cloud_front_domain`]) rather than where the
@@ -2606,13 +2625,13 @@ impl UserPool {
     ///   it leads back to the endpoint of this emulator the request reached
     ///   ([`reached_endpoint_authority`], passed in as `reached_endpoint`) — the
     ///   process serving those bytes (`crate::service`) — and names the pool's
-    ///   asset distribution only for the caller that resolves AWS's own
+    ///   asset authority only for the caller that resolves AWS's own
     ///   hostnames and so reached no endpoint of this emulator at all.
     ///
     /// The stylesheet stays fetchable from this emulator all the same: the route
     /// that serves it is claimed by the PATH the locator carries (`crate::service`),
-    /// so a client that resolves the published asset domain to this process reads
-    /// the stored document there.
+    /// so a client that dials the published authority reads the stored document
+    /// there.
     ///
     /// Everything else in both locators — the pool and the level — comes from
     /// STATE, so the write's own answer and every later read of the same level
@@ -2627,7 +2646,7 @@ impl UserPool {
         reached_endpoint: Option<&str>,
         css_locator: CssLocator,
     ) -> crate::ops::types::UICustomizationType {
-        let published_assets = self.hosted_ui_asset_distribution.as_str();
+        let published_assets = self.hosted_ui_asset_authority.as_str();
         let held_assets = reached_endpoint.unwrap_or(published_assets);
         crate::ops::types::UICustomizationType {
             user_pool_id: Some(self.id.clone()),
@@ -3150,7 +3169,10 @@ impl UserPool {
 /// `issuer_endpoint` is the address of THIS emulator the pool publishes its documents on
 /// ([`reached_endpoint_authority`], which reads it off the request being served): such a
 /// locator is a URL a relying party fetches later, so it is settled once, here, and never
-/// re-derived from the endpoint a later read happened to reach.
+/// re-derived from the endpoint a later read happened to reach. It is the authority the
+/// pool's HOSTED UI is served on as well ([`UserPool::hosted_ui_asset_authority`]), because
+/// that locator is fetched later by the same reasoning — so one pool publishes ONE address
+/// of this emulator, whatever a later caller addresses it as.
 ///
 /// The keys are passed IN rather than minted here: generating them is
 /// milliseconds of CPU per key ([`PoolSigningKeys::generate`]), so the caller
@@ -3171,6 +3193,14 @@ pub fn new_user_pool(
     let region = sanitize_region(region);
     let id = new_pool_id(&region);
     let arn = ::engine::emulator_arn(SIGNING_NAME, &region, &format!("userpool/{id}"));
+    // The address this pool's hosted UI is served on: the endpoint of this emulator the
+    // create reached, and — for a caller that resolves AWS's own hostnames on an emulator
+    // served on no port, which reached no endpoint of this emulator at all — a distribution
+    // name in the form AWS generates one in, there being no address of this emulator to
+    // publish to such a caller.
+    let hosted_ui_asset_authority = issuer_endpoint
+        .clone()
+        .unwrap_or_else(new_cloud_front_domain);
     let mut pool = UserPool {
         id,
         name,
@@ -3234,11 +3264,10 @@ pub fn new_user_pool(
         // Issued below, once the pool's id — the name the certificate is issued
         // to — is settled.
         saml_signing_certificate: None,
-        // The distribution that fronts the pool's hosted UI assets exists from
-        // the moment the pool does, as the managed login infrastructure serving
-        // them does, so a customization stored at any time is published under
-        // it.
-        hosted_ui_asset_distribution: new_cloud_front_domain(),
+        // The authority the pool's hosted UI is served on exists from the moment
+        // the pool does, as the managed login infrastructure serving it does, so
+        // a customization stored at any time is published under it.
+        hosted_ui_asset_authority,
         device_group_key: new_device_group_key(),
         risk_configuration: None,
     };

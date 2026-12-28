@@ -319,7 +319,7 @@ pub fn answer<Eng: Send + Sync + 'static>(
                     .find_map(|named| guard.domain_addressed_as(named))
                     .map(|stored| stored.user_pool_id.clone());
                 let resolved = by_host.or_else(|| {
-                    addressed_pool(&guard, req, &fields, presented.as_deref(), now)
+                    addressed_pool(&guard, req, &fields, presented.as_deref())
                 });
                 match resolved {
                     Some(user_pool_id) => user_pool_id,
@@ -398,7 +398,7 @@ pub(super) fn domains_of_host(host: Option<&str>) -> [Option<&str>; 2] {
 
 /// The pool whose authorization server answers a request made at the ENDPOINT's own path,
 /// which names no domain: the pool of the app client the request authenticates as or names,
-/// and the pool that issued the access token a user-info request presents. `None` for a
+/// and the pool that issued the token a user-info request presents. `None` for a
 /// request that names no app client and presents no token of this emulator, which names no
 /// authorization server of it.
 fn addressed_pool(
@@ -406,7 +406,6 @@ fn addressed_pool(
     req: &RtRequest,
     fields: &[(String, String)],
     presented: Option<&str>,
-    now: ::std::time::SystemTime,
 ) -> Option<String> {
     let named_client = authenticated_client(req, fields)
         .and_then(|credential| state.pool_of_client(&credential.client_id))
@@ -415,8 +414,15 @@ fn addressed_pool(
         return Some(user_pool_id);
     }
     // The user-info endpoint's request names no app client: the credential it presents is the
-    // access token, which one pool of this emulator issued.
-    let (pool, _user) = state.signed_in_user(presented?, now).ok()?;
+    // access token, and the authorization server it addresses is the one that ISSUED that
+    // token — read off the stored record alone, because WHICH pool a request addresses is a
+    // question about the credential's issuer and not about what the credential authorizes.
+    // What it authorizes is then the endpoint's own to judge, which it does against the pool
+    // resolved here ([`user_info`]), so a token that resolves its pool and authorizes nothing
+    // is refused by the endpoint's own reading rather than answered as a request addressed to
+    // no authorization server at all.
+    let record = state.token(presented?)?;
+    let pool = state.pool(&record.user_pool_id)?;
     Some(pool.id.clone())
 }
 
