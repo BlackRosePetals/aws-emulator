@@ -68,13 +68,15 @@ pub fn validate_key_pair_name<E>(key_name: &str) -> Result<(), Scaffolded<E>> {
         )));
     }
     if key_name.chars().count() > MAX_KEY_PAIR_NAME_CHARS {
-        // EC2's own sentence for a name past that maximum: the member as AWS capitalises it in
-        // this refusal and the length it publishes, with nothing of the request in it — the
+        // EC2's own sentence for a name past that maximum, through the ONE place this crate
+        // builds it ([`length_exceeded_parameter_message`]): the member as AWS capitalises it
+        // in this refusal and the length it publishes, with nothing of the request in it — the
         // name the caller sent is already in the request, and stating it back would make the
         // refusal as long as the name.
-        return Err(invalid_parameter_value(format!(
-            "Value for parameter {KEY_PAIR_NAME_MEMBER} is invalid. \
-             Length exceeds maximum of {MAX_KEY_PAIR_NAME_CHARS}."
+        return Err(invalid_parameter_value(length_exceeded_parameter_message(
+            KEY_PAIR_NAME_MEMBER,
+            None,
+            MAX_KEY_PAIR_NAME_CHARS,
         )));
     }
     if !key_name.is_ascii() {

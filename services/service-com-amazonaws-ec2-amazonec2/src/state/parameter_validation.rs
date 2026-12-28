@@ -315,6 +315,30 @@ pub fn unreadable_blob_parameter_message(member: &str) -> String {
     beyond_ascii_parameter_message(member, None)
 }
 
+/// The ONE sentence EC2 words for a parameter whose value is longer than the API publishes —
+/// `Value (<value>) for parameter <parameter> is invalid. Length exceeds maximum of <max>.`,
+/// and the same sentence without the parenthesis for a parameter whose value is not echoed
+/// back.
+///
+/// RECORDED: the tail is AWS's own for this class and the head is the parameter template every
+/// refused value of this API is stated in ([`beyond_ascii_parameter_message`] is the same
+/// template with the other tail). `parameter` is spelled the way the refusal of THAT parameter
+/// was recorded spelling it, `max` is the bound the model or the documentation publishes for
+/// the member, and `value` — where the recorded refusal states it back — is what the request
+/// sent. The ONE place this sentence is built, so no member's refusal can word the same class
+/// a second way.
+pub fn length_exceeded_parameter_message(
+    parameter: &str,
+    value: Option<&str>,
+    max: usize,
+) -> String {
+    let sent = match value {
+        None => String::new(),
+        Some(value) => format!(" ({value})"),
+    };
+    format!("Value{sent} for parameter {parameter} is invalid. Length exceeds maximum of {max}.")
+}
+
 /// The ONE sentence EC2 words for a parameter whose value it does not take the characters of —
 /// `Value (<value>) for parameter <parameter> is invalid. Character sets beyond ASCII are not
 /// supported.`, and the same sentence without the parenthesis for a parameter whose value is
