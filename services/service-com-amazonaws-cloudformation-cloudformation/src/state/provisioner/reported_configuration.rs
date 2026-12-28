@@ -2041,6 +2041,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // AWS Glue DataBrew's own `Describe…` of ONE resource, by the name it was created
+            // under — its own read of the kind the declaration is. Boxed, as the arms that reach
+            // a service through another of this emulator's own are.
+            Self::DataBrewResource(kind) => {
+                Box::pin(describe_databrew_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }

@@ -2094,6 +2094,17 @@ impl Provisioner {
             Self::SupportAuthZSupportPermit => {
                 create_support_permit(ctx, region, resource, propagated).await
             }
+            // Every `AWS::DataBrew::*` type publishes `Tags` as a MAP, which is the shape each
+            // of that service's own creates takes its `Tags` member in, so a DataBrew resource
+            // a stack creates carries the tags CloudFormation gives it beside the ones the
+            // declaration asks for. Boxed, as the arms that reach a service through another of
+            // this emulator's own are.
+            Self::DataBrewResource(kind) => {
+                Box::pin(create_databrew_resource(
+                    ctx, region, kind, resource, propagated,
+                ))
+                .await
+            }
             // `AWS::MWAA::Environment` publishes `Tags` as a MAP, which is the shape
             // `CreateEnvironment`'s own `Tags` member takes, so an environment a stack
             // creates carries the tags CloudFormation gives it beside the ones the

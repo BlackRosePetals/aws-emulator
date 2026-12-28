@@ -1962,6 +1962,18 @@ impl Provisioner {
                 .await
                 .map(Some)
             }
+            // Each AWS Glue DataBrew resource has an `Update…` of its own, which takes the
+            // resource's NAME as its URI label together with the configuration it is to end up
+            // with — so a changed declaration is applied to the resource the stack created and
+            // everything that service recorded of its creation, its `CreateDate` included, goes
+            // on reading as it did.
+            Self::DataBrewResource(kind) => {
+                Box::pin(update_databrew_resource(
+                    ctx, region, kind, resource, declared,
+                ))
+                .await
+                .map(Some)
+            }
             _ => Ok(None),
         }
     }
@@ -2593,6 +2605,17 @@ impl Provisioner {
             | Self::SsmOpsItem => {
                 Box::pin(ssm_tag_plane::retag_ssm_resource(
                     ctx, region, self, resource, declared, propagated,
+                ))
+                .await
+            }
+            // Every AWS Glue DataBrew resource's tags are that service's own `TagResource` and
+            // `UntagResource`: each create's `Tags` map applies to the resource that call makes,
+            // and no update of that service carries tags at all, so this is where the set a
+            // carried-forward resource is to end up carrying is reconciled — by the
+            // `ResourceArn` that service reports for it, which is the handle its tag plane takes.
+            Self::DataBrewResource(kind) => {
+                Box::pin(retag_databrew_resource(
+                    ctx, region, kind, resource, declared, propagated,
                 ))
                 .await
             }

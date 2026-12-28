@@ -526,6 +526,17 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         }
         CHATBOT_CUSTOM_ACTION => Some(Provisioner::ChatbotCustomAction),
         SUPPORTAUTHZ_SUPPORT_PERMIT => Some(Provisioner::SupportAuthZSupportPermit),
+        // Each AWS Glue DataBrew resource names which of the six it is, so the one set of arms
+        // serves all of them ([`databrew_resources::resource_of`] is the one reading of those
+        // type names).
+        databrew_resources::DATABREW_DATASET
+        | databrew_resources::DATABREW_JOB
+        | databrew_resources::DATABREW_PROJECT
+        | databrew_resources::DATABREW_RECIPE
+        | databrew_resources::DATABREW_RULESET
+        | databrew_resources::DATABREW_SCHEDULE => {
+            databrew_resources::resource_of(resource_type).map(Provisioner::DataBrewResource)
+        }
         CONFIG_CONFIGURATION_RECORDER => Some(Provisioner::ConfigConfigurationRecorder),
         CONFIG_DELIVERY_CHANNEL => Some(Provisioner::ConfigDeliveryChannel),
         CONFIG_CONFIG_RULE => Some(Provisioner::ConfigConfigRule),

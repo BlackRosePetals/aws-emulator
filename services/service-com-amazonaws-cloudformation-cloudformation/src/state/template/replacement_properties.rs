@@ -106,6 +106,27 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
             "PerformedBy",
             "Type",
         ],
+        // An AWS Glue DataBrew PROJECT keeps the dataset it acts upon and the recipe it
+        // develops: `UpdateProject` takes a project's `Sample` and `RoleArn` and nothing else
+        // (`smithy_query(query="operation",operation="UpdateProject")`), so a declaration naming
+        // another dataset or another recipe asks for a project this stack can only make by
+        // creating it.
+        crate::state::provisioner::databrew_resources::DATABREW_PROJECT => {
+            &["DatasetName", "RecipeName"]
+        }
+        // A JOB keeps the TYPE it was created as — the property that decides which of that
+        // service's two job creates made it, and a member neither update carries — together with
+        // the dataset it acts upon, the project it belongs to and the recipe it runs:
+        // `UpdateProfileJob` takes no `DatasetName`, and `UpdateRecipeJob` takes neither the
+        // dataset, the project nor the recipe reference, so a declaration restating one of them
+        // asks for a job this stack can only make by creating it.
+        crate::state::provisioner::databrew_resources::DATABREW_JOB => {
+            &["DatasetName", "ProjectName", "Recipe", "Type"]
+        }
+        // A RULESET keeps the dataset it is associated with: `UpdateRuleset` takes a ruleset's
+        // `Description` and `Rules` alone, so a declaration naming another `TargetArn` asks for a
+        // ruleset this stack can only make by creating it.
+        crate::state::provisioner::databrew_resources::DATABREW_RULESET => &["TargetArn"],
         // An Application Insights application IS the monitoring of one resource group: that
         // group is what the application is keyed by, every call on one takes it, and
         // `UpdateApplication` carries no member for it — so a declaration naming another group

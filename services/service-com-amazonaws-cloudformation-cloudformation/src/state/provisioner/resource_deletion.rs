@@ -1998,6 +1998,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Each AWS Glue DataBrew delete addresses its resource by the NAME it was created
+            // under, which is the one this resource's physical id carries. Boxed, as the arms
+            // that reach a service through another of this emulator's own are.
+            Self::DataBrewResource(kind) => {
+                Box::pin(delete_databrew_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }

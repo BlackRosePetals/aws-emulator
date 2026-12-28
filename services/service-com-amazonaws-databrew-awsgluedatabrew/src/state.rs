@@ -36,6 +36,9 @@ pub mod job_encryption;
 pub mod job_execution;
 /// The transformations a recipe's steps name, applied to a read table.
 pub mod recipe_steps;
+/// The READ of the dataset's object a project's session performs when the project is created
+/// over it.
+pub mod project_dataset_object;
 /// The tabular value a dataset's object holds and a job's output is written from.
 pub mod tabular_data;
 

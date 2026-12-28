@@ -2008,6 +2008,14 @@ pub(super) enum Provisioner {
     /// naming rules compute and the ARN the create ANSWERED is read back for it
     /// ([`supportauthz_support_permits`]).
     SupportAuthZSupportPermit,
+    /// `AWS::DataBrew::*`: the dataset, the recipe, the ruleset, the schedule, the project and
+    /// the job of AWS Glue DataBrew, each created by that service's own `Create…` under the
+    /// NAME the declaration states, changed by its own `Update…` and removed by its own delete.
+    /// That service mints nothing: every resource of it is stored under its name, which is what
+    /// each type's `Ref` returns, so the identity is the one the naming rules compute. The one
+    /// variant carries which of the six the declaration is
+    /// ([`databrew_resources`]).
+    DataBrewResource(databrew_resources::Resource),
     /// `AWS::ServerlessRepo::Application`: the application the AWS Serverless Application
     /// Repository publishes, which `CreateApplication` publishes under the name the
     /// declaration states, `UpdateApplication` changes and `DeleteApplication` removes. That
@@ -4372,4 +4380,15 @@ pub(in crate::state) use data_and_storage::{s3_bucket_address_attributes, s3_buc
 pub(in crate::state) use data_and_storage::{
     declared_accelerate_configuration, declared_logging_status, ACCELERATE_CONFIGURATION,
     DESTINATION_BUCKET_NAME, LOGGING_CONFIGURATION, LOG_FILE_PREFIX, TARGET_OBJECT_KEY_FORMAT,
+};
+
+/// The AWS Glue DataBrew family — the dataset, the recipe, the ruleset, the schedule, the
+/// project and the job a template declares — whose arms are [`databrew_resources`]'s. Visible
+/// to the rest of this service's state because all six types' own NAMES live there, beside the
+/// arms that provision them, and the replacement rules key their entries for them by those
+/// names.
+pub(in crate::state) mod databrew_resources;
+use databrew_resources::{
+    create_databrew_resource, delete_databrew_resource, describe_databrew_resource,
+    retag_databrew_resource, update_databrew_resource,
 };
