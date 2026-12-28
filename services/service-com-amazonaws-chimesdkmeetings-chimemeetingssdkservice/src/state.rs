@@ -189,9 +189,9 @@ pub const MAX_ENDED_MEETINGS: usize = MAX_MEETINGS;
 
 // The failures these operations share. Each handler raises them through its OWN
 // operation's error enum (the variants a model declares differ per operation), but the
-// payload inside is the same refusal, and a payload built inline in seven places drifts
-// in wording. These constructors are the one place each payload's `Code`, message and
-// `RequestId` are chosen.
+// payload inside is the same refusal, and a payload built inline in each handler that
+// raises it drifts in wording. These constructors are the one place each payload's
+// `Code`, message and `RequestId` are chosen.
 
 /// The `RequestId` one refusal names the refused call by.
 ///
@@ -404,10 +404,14 @@ pub const REPLICA_CAPABILITIES_MESSAGE: &str = "Cannot set capabilities for repl
 ///
 /// The message is built from the REQUEST — the id in it is the one the caller sent, never
 /// a value from this store — so a client that logs or surfaces the message can see which
-/// of the ids it passed was the absent one. One function so every reader of a missing
-/// meeting (`GetMeeting`, `ListAttendees`, `CreateAttendee`, `GetAttendee`,
-/// `DeleteAttendee`) words the refusal identically. An `AttendeeId` absent from a meeting
-/// that EXISTS is not this refusal: see [`attendee_not_in_meeting`].
+/// of the ids it passed was the absent one. One function so every call that meets the
+/// situation words the refusal identically. WHICH calls those are is not listed here: a
+/// list of handler names is a second record of a fact the code already states and goes
+/// stale as soon as another call site is added, so the scope is stated once, as the
+/// CONDITION that selects it, with the lookup that settles it — for a missing meeting at
+/// [`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::meeting_absent`]. An
+/// `AttendeeId` absent from a meeting that EXISTS is not this refusal: see
+/// [`attendee_not_in_meeting`].
 fn not_found(kind: &str, id: &str) -> NotFoundException {
     NotFoundException {
         code: Some("NotFound".to_string()),
@@ -472,10 +476,13 @@ pub fn forbidden_with_code(
 /// same request (see [`not_found`]), which is what keeps the two halves distinguishable.
 /// The 403 is a verdict about the attendee the request named and not about the caller: the
 /// same client is served every call about an attendee that meeting does hold. A client
-/// reading it stops retrying the id and re-joins instead. Every operation that resolves an
-/// `AttendeeId` inside a live meeting (`GetAttendee`, `DeleteAttendee`,
-/// `UpdateAttendeeCapabilities`) raises THIS payload, so the three cannot word one refusal
-/// three ways.
+/// reading it stops retrying the id and re-joins instead. Which calls raise THIS payload is
+/// not enumerated here either, for the reason given on [`not_found`]: it is every operation
+/// that addresses one `AttendeeId` inside the meeting its path names, which is the
+/// condition the one lookup those calls share is written against
+/// ([`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::addressed_attendee`]) — and
+/// that same lookup answers the absent-meeting arm of the rule, so no call reaches one arm
+/// without reaching the other and none of them can word one refusal its own way.
 ///
 /// Both ids come from the REQUEST — never from this store — so a client that logs the
 /// message sees the pair it asked about.
@@ -923,6 +930,21 @@ impl ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState {
     /// and an id that never named a meeting here (the caller has the wrong id). The
     /// distinction is the store's to make, so it is made once, here, for every operation
     /// that resolves a `MeetingId`.
+    ///
+    /// That scope is the whole census, and this doc is the only place it is stated: every
+    /// call this service serves that must resolve a `MeetingId` before it can be served —
+    /// whichever resource the call is about, whether it reads or writes, whether it names
+    /// one attendee or a list of them, and the published media address a client dials as
+    /// well — reports an absent meeting through this one sentence. The handlers are
+    /// deliberately NOT listed: a list beside the code is a second record of the same fact
+    /// and drifts behind it the moment a call site is added, whereas the condition stays
+    /// true. The one operation that resolves a `MeetingId` and does NOT refuse is
+    /// `DeleteMeeting`, which states an outcome that already holds and answers its modelled
+    /// 204 instead.
+    ///
+    /// What keeps the census honest is a test rather than a comment: the suite
+    /// `tests/all/absent_meeting_one_sentence.rs` drives every operation the condition
+    /// selects and asserts the one sentence from each.
     ///
     /// The caller must have established that `self.meetings` holds no record under
     /// `meeting_id`.
