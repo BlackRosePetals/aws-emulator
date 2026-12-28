@@ -92,6 +92,10 @@ pub mod recorded_response_members;
 /// the recorded elements above are written at, from the other side.
 pub mod empty_tag_sets;
 
+/// The fractional-second WIDTH every instant of a response leaves this service at, applied at
+/// that same seam: the fixed millisecond form EC2 renders a timestamp member in.
+pub mod reported_timestamps;
+
 /// The resources an EC2 request ADDRESSES, as the ARNs IAM judges its action against: what
 /// [`authorization_refusal`] reads out of the request so the gate can decide an action that
 /// supports resource-level permissions.
@@ -916,10 +920,18 @@ impl ServerProtocol for Ec2QueryEnvelope {
         // the `tagSet` of a reported shape that holds no tags ([`empty_tag_sets`]), which
         // the framework's writer renders as the empty element for a tag list that is
         // present and empty.
+        // And the same seam is where the WIDTH of every instant the body reports is settled:
+        // EC2 renders a timestamp member as ISO 8601 UTC with exactly three fractional-second
+        // digits, where the framework's writer prints whatever width the value happens to
+        // carry ([`reported_timestamps`]). Stated here, where every success body of this
+        // service is written, so one operation's `createTime` and another's `startTime`
+        // cannot leave in two forms.
         let recorded = recorded_response_members::RecordedMembersRef(body, operation_name);
         let without_empty_tag_sets = empty_tag_sets::WithoutEmptyTagSets(&recorded);
+        let at_this_services_precision =
+            reported_timestamps::in_this_services_precision(&without_empty_tag_sets);
         let mut response = self.inner.serialize_output(
-            &DecimalFloatsRef(&without_empty_tag_sets),
+            &DecimalFloatsRef(&at_this_services_precision),
             output_schema,
             operation_name,
             success_status,

@@ -1397,17 +1397,15 @@ pub fn capacity_reservation_needs_no_cancellation_quote<E>() -> crate::scaffolde
     )
 }
 
-/// A timestamp attribute as an EC2 filter value compares against it: the wire rendering of
-/// the instant, which is what a caller was shown. A member that is not set carries no value
-/// for the filter to match, like any other absent attribute.
+/// A timestamp attribute as an EC2 filter value compares against it: the spellings of the
+/// instant this service reports it in ([`super::filter_timestamp_values`], which is where that
+/// rule lives). A member that is not set carries no value for the filter to match, like any
+/// other absent attribute.
 ///
 /// The timestamp companion of [`boolean_filter_values`] and [`integer_filter_values`], beside
 /// them so every describe renders one the same way.
 pub fn timestamp_filter_values(at: Option<::aws_smithy_types::DateTime>) -> Vec<Cow<'static, str>> {
-    at.and_then(|at| at.fmt(::aws_smithy_types::date_time::Format::DateTime).ok())
-        .map(Cow::Owned)
-        .into_iter()
-        .collect()
+    super::filter_timestamp_values(at)
 }
 
 /// One move of capacity between two Capacity Reservations, as

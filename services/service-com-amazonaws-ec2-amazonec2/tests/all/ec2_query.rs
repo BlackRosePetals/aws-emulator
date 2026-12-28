@@ -370,6 +370,37 @@ pub fn as_timestamp(value: &str) -> Option<f64> {
         .map(|at| at.as_secs_f64())
 }
 
+/// The TEXT a timestamp member of a response carries the instant `at`: ISO 8601 UTC with
+/// exactly three fractional-second digits and a `Z` zone, the form EC2 writes every timestamp
+/// member in.
+///
+/// Written here rather than per suite, because every suite that asserts a reported instant
+/// asserts the same form. The digits are built from the instant's own milliseconds, so this
+/// states the form independently of the service's own renderer rather than agreeing with it by
+/// construction.
+pub fn reported_instant(at: ::aws_smithy_types::DateTime) -> String {
+    let whole = ::aws_smithy_types::DateTime::from_secs(at.secs())
+        .fmt(::aws_smithy_types::date_time::Format::DateTime)
+        .expect("a representable instant");
+    format!(
+        "{}.{:03}Z",
+        whole.strip_suffix('Z').unwrap_or(whole.as_str()),
+        at.subsec_nanos() / 1_000_000
+    )
+}
+
+/// The same text for an instant held as a [`std::time::SystemTime`], which is how this
+/// service's own store holds one.
+pub fn reported_system_instant(at: std::time::SystemTime) -> String {
+    let since_epoch = at
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("an instant after the Unix epoch");
+    reported_instant(::aws_smithy_types::DateTime::from_secs_and_nanos(
+        i64::try_from(since_epoch.as_secs()).expect("an instant inside the modelled calendar"),
+        since_epoch.subsec_nanos(),
+    ))
+}
+
 /// The `<Code>` of a failure body — EC2's error envelope is
 /// `<Response><Errors><Error><Code/><Message/></Error></Errors></Response>`.
 pub fn error_code(xml: &str) -> String {

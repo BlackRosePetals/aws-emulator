@@ -1609,12 +1609,17 @@ pub fn iso8601_utc(at: SystemTime) -> String {
 }
 
 /// A `SystemTime` as the modelled timestamp type.
+///
+/// The seconds and the sub-second part are carried across SEPARATELY, so the value is the
+/// instant that was handed in rather than the nearest one a floating-point count of seconds can
+/// name: a count of seconds since the epoch exhausts a `f64`'s significant digits well before
+/// the nanosecond, so converting through one moves a present-day instant by up to a microsecond
+/// — enough to report a whole millisecond less than the instant stored, once the rendering is
+/// held to milliseconds ([`crate::service::reported_timestamps`]).
 pub fn system_time_to_date_time(at: SystemTime) -> ::aws_smithy_types::DateTime {
-    let seconds = at
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
-    ::aws_smithy_types::DateTime::from_secs_f64(seconds)
+    let since_epoch = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let seconds = i64::try_from(since_epoch.as_secs()).unwrap_or(i64::MAX);
+    ::aws_smithy_types::DateTime::from_secs_and_nanos(seconds, since_epoch.subsec_nanos())
 }
 
 /// The `Operator` a resource of THIS account reports: no service provider manages it.
