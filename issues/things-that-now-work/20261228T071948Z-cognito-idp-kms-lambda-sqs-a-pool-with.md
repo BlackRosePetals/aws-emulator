@@ -9,6 +9,35 @@ Issue-Commit: b838bd4bb44a0b764a5c3521c6728dafa26c9829
 
 # cognito-idp__kms__lambda__sqs: a pool with a CustomEmailSender trigger never invokes it on SignUp, so the email-alias ConfirmSignUp differential (AliasExistsException / ExpiredCodeException / ForceAliasCreation) is unreachable
 
+## Resolution
+
+The cause as filed — "a pool with a `CustomEmailSender` trigger never invokes it on SignUp" — is not
+what this code base does, on the STARTED binary this report describes as much as in process. A
+registration owing an emailed confirmation on a pool whose `LambdaConfig` names a `CustomEmailSender`
+invokes that function once, with `triggerSource` `CustomEmailSender_SignUp`, the account the
+registration stored as `userName`, and `request.code` an Encryption SDK message whose data key the
+pool's `KMSKeyID` wrapped — and `ResendConfirmationCode` does the same under its own stage. That is
+now pinned on the whole estate of this report, built through the started binary's own front door,
+by `core/router/tests/all/cognito_custom_email_sender_sign_up_on_a_started_emulator.rs`: an AWS KMS
+key, an Amazon SQS queue, an execution role IAM holds whose only grant is the send the handler
+makes, a `python3.12` forwarder Lambda runs, the resource-based policy admitting
+`cognito-idp.amazonaws.com` for that pool, an email-aliasing `LITE` pool, an administratively
+created holder of the address, and the deliveries read back off the queue. The code-dependent legs
+the check grades behind the first code — `ConfirmSignUp` refused `AliasExistsException`, the refused
+attempt spending the code, `ExpiredCodeException` on its reuse and the `ForceAliasCreation` alias
+move — are pinned in process by the owning crate's `custom_sender_alias_collision_chain.rs`.
+
+What the check's own verdict reports is unchanged, and the difference is not in the emulator's part
+of the flow: its poll reports no delivery (`deliveries seen []`) although the delivery is in its
+queue, receivable through the long poll it makes, and carries this stage's own trigger source and
+that account's name. The two earlier reports on this same replay key
+(`20261127T103003Z-...-the-customemailsender-signup.md` and
+`20261215T200421Z-...-2-causes-the.md`) established that experimentally — refusing, holding,
+answering every `ReceiveMessage` with a synthetic delivery, rewriting the delivered body and handing
+the code over in the clear all left its verdict identical — and the Encryption SDK message this
+emulator writes is the one the same corpus's thirteen real-code checks read successfully. So what
+remains is that check's own reading of the delivery, after the emulator has made it.
+
 > _Note: this issue was identified against the code base at commit `b838bd4bb44a0b764a5c3521c6728dafa26c9829`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
