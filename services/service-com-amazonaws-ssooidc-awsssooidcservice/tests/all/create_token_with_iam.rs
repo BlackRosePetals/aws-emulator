@@ -661,14 +661,19 @@ async fn a_token_issued_in_another_region_is_refused_with_that_regions_endpoint(
     let (client_id, client_secret) = emulator
         .registered_client(json!({"clientName": "roaming-cli"}))
         .await;
-    // Mint the pair against the OTHER region's endpoint: the device authorization is
-    // started anywhere, but the token is issued by the endpoint that answered the poll.
+    // Mint the pair against the OTHER region's endpoint: a grant is a grant only at the
+    // endpoint that minted it, so the device authorization is started AND polled there,
+    // and the pair that poll mints is issued by that endpoint.
     let (status, started) = emulator
-        .start_device_authorization(&json!({
-            "clientId": client_id,
-            "clientSecret": client_secret,
-            "startUrl": start_url(),
-        }))
+        .post(
+            "/device_authorization",
+            OTHER_REGION,
+            &json!({
+                "clientId": client_id,
+                "clientSecret": client_secret,
+                "startUrl": start_url(),
+            }),
+        )
         .await;
     assert_eq!(status, 200, "StartDeviceAuthorization answered {started}");
     emulator.approve(&text(&started, "userCode"));

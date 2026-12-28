@@ -254,6 +254,19 @@ fn presented_grant(
             if !store.device_auths.contains_key(device_code) {
                 return Err(invalid_grant(st::DESCRIPTION_INVALID_DEVICE_CODE));
             }
+            // An authorization is held by the regional endpoint that minted it and
+            // approved at that region's own verification endpoint, so the device code
+            // it was handed out under names no grant of ANOTHER region's endpoint. It
+            // is refused as what it is here — a `deviceCode` this endpoint cannot
+            // resolve, the same answer an unknown, a spent and another client's code
+            // get — so the exchange below never runs and the region the token chain it
+            // would begin is bound to cannot be the one its holder happened to poll.
+            if store
+                .device_authorization_issued_elsewhere(device_code, region)
+                .is_some()
+            {
+                return Err(invalid_grant(st::DESCRIPTION_INVALID_DEVICE_CODE));
+            }
             Ok(PresentedGrant::DeviceCode(device_code.to_string()))
         }
         st::GRANT_TYPE_REFRESH_TOKEN => {

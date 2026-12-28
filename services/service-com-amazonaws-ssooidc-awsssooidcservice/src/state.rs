@@ -459,6 +459,12 @@ pub struct DeviceAuthorization {
     pub user_code: String,
     pub client_id: String,
     pub start_url: String,
+    /// The region of the endpoint that issued this authorization, recorded on the
+    /// record for the same reason [`IssuedToken::region`] is: the authorization is held
+    /// by the regional endpoint that minted it — its own verification endpoint is that
+    /// region's ([`verification_uri`]) — so the region is part of the record rather than
+    /// re-derived from whoever presents the device code it was handed out under.
+    pub region: String,
     pub verification_uri: String,
     pub verification_uri_complete: String,
     pub created_at: SystemTime,
@@ -474,6 +480,7 @@ impl std::fmt::Debug for DeviceAuthorization {
             .field("user_code", &self.user_code)
             .field("client_id", &self.client_id)
             .field("start_url", &self.start_url)
+            .field("region", &self.region)
             .field("verification_uri", &self.verification_uri)
             .field("created_at", &self.created_at)
             .field("expires_in", &self.expires_in)
@@ -1184,10 +1191,34 @@ impl ComAmazonawsSsooidcAwsssooidcserviceState {
         refresh_token: &str,
         region: &str,
     ) -> Option<&str> {
-        self.refresh_tokens
-            .get(refresh_token)
-            .map(|grant| grant.region.as_str())
-            .filter(|issuing_region| *issuing_region != region)
+        issued_elsewhere(
+            self.refresh_tokens
+                .get(refresh_token)
+                .map(|grant| grant.region.as_str()),
+            region,
+        )
+    }
+
+    /// The region of the endpoint that issued the device authorization `device_code`
+    /// names, when that is NOT the endpoint of `region` — and `None` for an
+    /// authorization this endpoint did issue, or for a value that names none at all.
+    ///
+    /// The same rule as [`Self::refresh_grant_issued_elsewhere`], read on the other
+    /// grant record a token request of this service can be built on
+    /// ([`DeviceAuthorization::region`]): an authorization is held by the regional
+    /// endpoint that minted it, so the device code it was handed out under names no
+    /// grant at any other region's endpoint.
+    pub fn device_authorization_issued_elsewhere(
+        &self,
+        device_code: &str,
+        region: &str,
+    ) -> Option<&str> {
+        issued_elsewhere(
+            self.device_auths
+                .get(device_code)
+                .map(|authorization| authorization.region.as_str()),
+            region,
+        )
     }
 
     /// Rotates `refresh_token`: the refresh token is spent, the access token it
@@ -1254,6 +1285,13 @@ impl ComAmazonawsSsooidcAwsssooidcserviceState {
             now,
         ))
     }
+}
+
+/// `issuing_region` when a record issued by that endpoint is NOT a record of the
+/// endpoint in `region` — the one comparison every grant record of this service is
+/// resolved by, so the two readers above state it once.
+fn issued_elsewhere<'a>(issuing_region: Option<&'a str>, region: &str) -> Option<&'a str> {
+    issuing_region.filter(|issued_by| *issued_by != region)
 }
 
 /// `at` as epoch seconds, the `LongTimeStampType` the model's timestamps use.
