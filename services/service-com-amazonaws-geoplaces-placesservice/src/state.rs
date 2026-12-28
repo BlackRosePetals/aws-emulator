@@ -1933,11 +1933,45 @@ pub struct PoliticalAttribution {
 }
 
 /// A place's time zone: the modeled `TimeZone`.
+///
+/// The record keeps ONE reading of where the zone sits — how far it is from UTC,
+/// signed the way a civil offset is written — and both reported members are
+/// projected from it ([`utc_offset_modeled`]), so the text and the number can
+/// never describe two different offsets.
 #[derive(Debug, Clone)]
 pub struct TimeZoneRecord {
     pub name: String,
-    pub offset: String,
-    pub offset_seconds: i64,
+    /// Seconds from UTC, negative west of Greenwich.
+    pub offset_from_utc_seconds: i64,
+}
+
+/// The widest an offset from UTC is: no zone is more than 14 hours from UTC,
+/// which is as much as the `±HH:MM` spelling the modeled `Offset` carries holds
+/// (`SensitiveString`, `len 0..6`).
+const MAX_UTC_OFFSET_SECONDS: i64 = 14 * 3_600;
+
+/// The two modeled `TimeZone` members that spell ONE offset from UTC, for a zone
+/// sitting `offset_from_utc_seconds` from it: `(Offset, OffsetSeconds)`.
+///
+/// The two members carry the offset the two ways the model declares them, which is
+/// why the pair is projected in one place. `Offset` is the whole reading, sign
+/// included, in the civil `±HH:MM` spelling its length holds (`len 0..6`).
+/// `OffsetSeconds` targets `DurationSeconds` and declares `range(min: 0)`, so it
+/// carries the MAGNITUDE of that reading and the sign is read from the text beside
+/// it — a count of seconds the member's own range refuses is not a reading of
+/// anything.
+///
+/// A reading wider than any zone's ([`MAX_UTC_OFFSET_SECONDS`]) is held to that
+/// width, so both members stay inside their modeled forms whatever a record holds.
+#[must_use]
+pub fn utc_offset_modeled(offset_from_utc_seconds: i64) -> (String, i64) {
+    let magnitude = offset_from_utc_seconds
+        .saturating_abs()
+        .min(MAX_UTC_OFFSET_SECONDS);
+    let sign = if offset_from_utc_seconds < 0 { '-' } else { '+' };
+    let hours = magnitude / 3_600;
+    let minutes = (magnitude % 3_600) / 60;
+    (format!("{sign}{hours:02}:{minutes:02}"), magnitude)
 }
 
 /// One place in the catalog — the single source of truth every operation projects.
@@ -2160,19 +2194,14 @@ impl PlaceRecord {
         self
     }
 
-    fn with_time_zone(mut self, name: &str, offset: &str, offset_seconds: i64) -> Self {
+    /// The place's time zone, named as one of this module's `(name, seconds from
+    /// UTC)` zone constants.
+    fn in_time_zone(mut self, zone: (&str, i64)) -> Self {
         self.time_zone = Some(TimeZoneRecord {
-            name: name.to_string(),
-            offset: offset.to_string(),
-            offset_seconds,
+            name: zone.0.to_string(),
+            offset_from_utc_seconds: zone.1,
         });
         self
-    }
-
-    /// The place's time zone, named as one of this module's `(name, offset,
-    /// offset seconds)` zone constants.
-    fn in_time_zone(self, zone: (&str, &str, i64)) -> Self {
-        self.with_time_zone(zone.0, zone.1, zone.2)
     }
 
     /// The place's OWN name, for a place that has one: a point of interest is a
@@ -2499,11 +2528,17 @@ impl PlaceRecord {
     }
 
     /// `TimeZone`, or `None` when this place has none recorded.
+    ///
+    /// Both members that report the zone's distance from UTC come from the one
+    /// reading the record holds ([`utc_offset_modeled`]).
     pub fn time_zone_modeled(&self) -> Option<TimeZone> {
-        self.time_zone.as_ref().map(|zone| TimeZone {
-            name: zone.name.clone(),
-            offset: Some(zone.offset.clone()),
-            offset_seconds: zone.offset_seconds,
+        self.time_zone.as_ref().map(|zone| {
+            let (offset, offset_seconds) = utc_offset_modeled(zone.offset_from_utc_seconds);
+            TimeZone {
+                name: zone.name.clone(),
+                offset: Some(offset),
+                offset_seconds,
+            }
         })
     }
 
@@ -4185,17 +4220,19 @@ const PRICED_OPERATIONS: [(&str, &str); 7] = [
     ("Suggest", PRICING_BUCKET_LABEL),
 ];
 
-/// A time zone as `(name, offset, offset in seconds)`: the three members the
-/// modeled `TimeZone` carries.
-const EASTERN: (&str, &str, i64) = ("America/New_York", "-05:00", -18_000);
+/// A time zone as `(name, seconds from UTC)`: the zone's name and how far it sits
+/// from UTC, signed the way a civil offset is written — negative west of
+/// Greenwich. The modeled `TimeZone` members are projected from the pair
+/// ([`utc_offset_modeled`]).
+const EASTERN: (&str, i64) = ("America/New_York", -18_000);
 /// See [`EASTERN`].
-const CENTRAL: (&str, &str, i64) = ("America/Chicago", "-06:00", -21_600);
+const CENTRAL: (&str, i64) = ("America/Chicago", -21_600);
 /// See [`EASTERN`].
-const PACIFIC: (&str, &str, i64) = ("America/Los_Angeles", "-08:00", -28_800);
+const PACIFIC: (&str, i64) = ("America/Los_Angeles", -28_800);
 /// See [`EASTERN`].
-const CENTRAL_EUROPEAN: (&str, &str, i64) = ("Europe/Paris", "+01:00", 3_600);
+const CENTRAL_EUROPEAN: (&str, i64) = ("Europe/Paris", 3_600);
 /// See [`EASTERN`].
-const EASTERN_EUROPEAN: (&str, &str, i64) = ("Europe/Kyiv", "+02:00", 7_200);
+const EASTERN_EUROPEAN: (&str, i64) = ("Europe/Kyiv", 7_200);
 
 /// A US administrative area, down to the locality: the country is the same for
 /// every US record, so only the levels below it are named here.
