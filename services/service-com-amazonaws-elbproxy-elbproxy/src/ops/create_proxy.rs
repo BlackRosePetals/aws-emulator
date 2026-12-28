@@ -3,9 +3,10 @@
 //! @op CreateProxy
 //! IMPLEMENTED: see the handler at the bottom of this file.
 //! The proxy is persisted in [`crate::state::ComAmazonawsElbproxyElbproxyState`] with a
-//! minted id, the ARN and DNS name built from it, the configuration bytes the request
+//! minted id, the ARN built from it, the configuration bytes the request
 //! submitted, the `configurationMetadata` taken over those bytes, and the network
-//! configuration resolved against the account's network; the response is rendered from the
+//! configuration resolved against the account's network; the `dnsName` it publishes is the
+//! host this emulator is served at; the response is rendered from the
 //! record that was just stored, so `GetProxy`, `GetProxyConfigurationContents` and
 //! `ListProxies` report the same values. A name that is already taken is a
 //! `ConflictException`, except when the request replays the `clientToken` the stored proxy
@@ -376,10 +377,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             client_token: input.client_token,
         };
 
-        // The zone the name this proxy publishes is written over, read off the address this
-        // emulator is served at (`crate::state::announced_zone`); the name itself is composed
-        // from the stored record (`crate::state::Proxy::published_dns_name`).
-        let zone = crate::state::announced_zone(ctx);
+        // The name this proxy publishes as its `dnsName`: the host of the endpoint this
+        // emulator is served at, which is where a client that resolves the value reaches this
+        // process (`crate::state::announced_dns_name`).
+        let dns_name = crate::state::announced_dns_name(ctx);
 
         let mut store = state.lock();
 
@@ -388,7 +389,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(token) = candidate.client_token.clone() {
             if let Some(existing) = store.proxy_of_client_token(&token) {
                 if existing.is_replay_of(&candidate) {
-                    return Ok(existing.to_create_output(now, &zone));
+                    return Ok(existing.to_create_output(now, &dns_name));
                 }
                 return Err(CreateProxyErrorModeled::ConflictException(ConflictException {
                     message: format!(
@@ -432,6 +433,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // Render the response from the STORED record rather than from the value just built,
         // so a create can never report something a later read would not.
-        Ok(store.insert_proxy(candidate).to_create_output(now, &zone))
+        Ok(store.insert_proxy(candidate).to_create_output(now, &dns_name))
     }
 }

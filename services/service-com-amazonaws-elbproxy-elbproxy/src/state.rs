@@ -20,9 +20,9 @@
 //!   ([`DeletedProxy::status`]);
 //! * the Availability Zones a proxy's subnets lie in, which are Amazon EC2's facts rather
 //!   than this service's (`network_placement`);
-//! * the name a proxy publishes as its `dnsName`, composed from the identity the record holds
-//!   and the zone this emulator may announce a name in, rather than stored as a second copy of
-//!   that identity ([`Proxy::published_dns_name`], `published_dns_name`);
+//! * the name a proxy publishes as its `dnsName`, which is the host this emulator is served
+//!   at and therefore moves with the endpoint this process answers on rather than being
+//!   stored with the proxy (`published_dns_name`);
 //! * the status of each certificate a proxy presents, which the clock owes `active` the same
 //!   span after the call that made the association and `disassociated` the same span after
 //!   the call that took it away (`certificate_associations`);
@@ -394,9 +394,9 @@ pub fn page<V, T>(
 /// The identity a create mints for a proxy: the id that distinguishes it from every other
 /// proxy of that name the account ever had, and the ARN that carries that id.
 ///
-/// The name a proxy publishes is composed FROM that identity rather than minted beside it
-/// ([`Proxy::published_dns_name`]), so the two can never disagree about which proxy a name
-/// stands for.
+/// WHICH proxy a reply is about is read off this identity — the `arn` and `name` every reply
+/// carries — rather than off the host it publishes, which is the address this emulator answers
+/// at and the same for every proxy of one deployment (`published_dns_name`).
 #[derive(Debug, Clone)]
 pub struct ProxyIdentity {
     pub id: String,
@@ -639,22 +639,6 @@ impl Proxy {
             .unwrap_or_default()
     }
 
-    /// The name this proxy publishes as its `dnsName`, over the zone this emulator may
-    /// announce a name of its own in (`published_dns_name`, where the form is stated).
-    ///
-    /// DERIVED from the record on every read rather than stored, so `CreateProxy`, `GetProxy`,
-    /// `ListProxies` and `UpdateProxyNetworkConfiguration` cannot publish different names for
-    /// one proxy: the identity the name states is this record's own.
-    pub fn published_dns_name(&self, zone: &str) -> String {
-        proxy_dns_name(
-            &self.name,
-            self.id(),
-            self.region(),
-            is_internal(&self.network_configuration.ip_configuration.ip_addressing_configuration),
-            zone,
-        )
-    }
-
     /// This proxy's `configurationMetadata`, derived from the configuration it holds
     /// ([`configuration_metadata_of`]) rather than frozen at create time — so a rewrite is
     /// reported by every read, hash and instant together.
@@ -683,15 +667,15 @@ impl Proxy {
         update_id
     }
 
-    /// The stored proxy as `CreateProxy`'s own output, publishing the name composed from this
-    /// record over `zone` ([`Proxy::published_dns_name`]).
-    pub fn to_create_output(&self, now: SystemTime, zone: &str) -> CreateProxyOutput {
+    /// The stored proxy as `CreateProxy`'s own output, publishing `dns_name` — the host this
+    /// emulator is served at, which is where a client reaches this proxy (`published_dns_name`).
+    pub fn to_create_output(&self, now: SystemTime, dns_name: &str) -> CreateProxyOutput {
         CreateProxyOutput {
             arn: Some(self.arn.clone()),
             name: Some(self.name.clone()),
             r#type: Some(self.proxy_type.clone()),
             proxy_version: Some(self.proxy_version.clone()),
-            dns_name: Some(self.published_dns_name(zone)),
+            dns_name: Some(dns_name.to_string()),
             role_arn: Some(self.role_arn.clone()),
             network_configuration: Some(self.network_configuration.clone()),
             status: Some(self.status(now)),
@@ -703,13 +687,13 @@ impl Proxy {
 
     /// The stored proxy as `GetProxy`'s output — the same members `CreateProxy` reported,
     /// read back out of the record that create wrote.
-    pub fn to_get_output(&self, now: SystemTime, zone: &str) -> GetProxyOutput {
+    pub fn to_get_output(&self, now: SystemTime, dns_name: &str) -> GetProxyOutput {
         GetProxyOutput {
             arn: Some(self.arn.clone()),
             name: Some(self.name.clone()),
             r#type: Some(self.proxy_type.clone()),
             proxy_version: Some(self.proxy_version.clone()),
-            dns_name: Some(self.published_dns_name(zone)),
+            dns_name: Some(dns_name.to_string()),
             role_arn: Some(self.role_arn.clone()),
             network_configuration: Some(self.network_configuration.clone()),
             status: Some(self.status(now)),
@@ -725,14 +709,14 @@ impl Proxy {
     pub fn to_network_update_output(
         &self,
         now: SystemTime,
-        zone: &str,
+        dns_name: &str,
     ) -> UpdateProxyNetworkConfigurationOutput {
         UpdateProxyNetworkConfigurationOutput {
             arn: Some(self.arn.clone()),
             name: Some(self.name.clone()),
             r#type: Some(self.proxy_type.clone()),
             proxy_version: Some(self.proxy_version.clone()),
-            dns_name: Some(self.published_dns_name(zone)),
+            dns_name: Some(dns_name.to_string()),
             role_arn: Some(self.role_arn.clone()),
             network_configuration: Some(self.network_configuration.clone()),
             status: Some(self.status(now)),
@@ -743,12 +727,12 @@ impl Proxy {
     }
 
     /// The stored proxy as the `ProxySummary` `ListProxies` reports.
-    pub fn to_summary(&self, now: SystemTime, zone: &str) -> ProxySummary {
+    pub fn to_summary(&self, now: SystemTime, dns_name: &str) -> ProxySummary {
         ProxySummary {
             arn: Some(self.arn.clone()),
             name: Some(self.name.clone()),
             r#type: Some(self.proxy_type.clone()),
-            dns_name: Some(self.published_dns_name(zone)),
+            dns_name: Some(dns_name.to_string()),
             vpc_id: self.vpc_id(),
             status: Some(self.status(now)),
             created_at: Some(as_timestamp(self.created_at)),
