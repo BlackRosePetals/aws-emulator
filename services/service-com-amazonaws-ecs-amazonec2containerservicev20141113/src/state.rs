@@ -281,6 +281,11 @@ pub use service_connect::*;
 mod service_connect_cloud_map;
 pub use service_connect_cloud_map::*;
 
+/// The Cloud Map namespace create Amazon ECS files for such a name, which that service carries
+/// out asynchronously, and the span before the namespace is there to be read.
+mod service_connect_namespace_creates;
+pub use service_connect_namespace_creates::*;
+
 /// The Cloud Map services Amazon ECS creates for a service that enables Service Connect, and
 /// the `serviceConnectResources` its deployment publishes them as.
 mod service_connect_registry;
@@ -4584,6 +4589,11 @@ pub struct ComAmazonawsEcsAmazonec2containerservicev20141113State {
     /// service configuration naming the same namespace by name be read as ONE namespace with no
     /// cross-store read under this store's guard.
     pub service_connect_namespace_names: HashMap<String, String>,
+    /// Cloud Map namespace `Id` -> the create Amazon ECS has FILED for it and Cloud Map has not
+    /// carried out yet, for a cluster default that named a name nothing held (see
+    /// [`service_connect_namespace_creates`]). Taken off the clock, so an entry lives for one
+    /// span, and bounded like every map here.
+    pub service_connect_namespace_creates: BTreeMap<String, ServiceConnectNamespaceCreate>,
     /// `capacityProviderName` -> the capacity provider. Provider names are unique within
     /// the account ("The name of the capacity provider" identifies it, and a
     /// `capacityProviderStrategy` entry names one by that name alone), which is exactly

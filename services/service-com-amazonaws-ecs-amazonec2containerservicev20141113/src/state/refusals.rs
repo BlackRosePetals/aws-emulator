@@ -4555,18 +4555,26 @@ pub fn cloud_map_namespace_ids<Eng: Send + Sync + 'static>(
 }
 
 /// The identity a namespace reference is COMPARED by: the id
-/// [`cloud_map_namespace_ids`] resolved it to, and otherwise the reference's own key
-/// ([`namespace_key`]).
+/// [`cloud_map_namespace_ids`] resolved it to, and otherwise `reference_key`, the key THIS
+/// store reads that reference by
+/// ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::namespace_identity_key`]).
 ///
-/// The fallback is what keeps two references to a namespace this emulator holds no record of
-/// — one a service stored and one a listing asks for — grouping together when they are
-/// written the same way, rather than matching nothing at all.
-pub fn namespace_identity(reference: &str, resolved: &HashMap<String, Option<String>>) -> String {
+/// The fallback is what keeps two references to a namespace Cloud Map answers for no record of
+/// grouping together: a namespace whose create this service has FILED and Cloud Map has not
+/// carried out yet ([`service_connect_namespace_creates`]) is read by the id it was filed
+/// under, so a cluster's stored ARN and a service's own spelling of that one namespace are one
+/// identity throughout that span — and a reference this emulator holds nothing at all about
+/// still groups with one written the same way, rather than matching nothing.
+pub fn namespace_identity(
+    reference: &str,
+    reference_key: &str,
+    resolved: &HashMap<String, Option<String>>,
+) -> String {
     resolved
         .get(reference)
         .cloned()
         .flatten()
-        .unwrap_or_else(|| namespace_key(reference).to_string())
+        .unwrap_or_else(|| reference_key.to_string())
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.

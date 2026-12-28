@@ -379,6 +379,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::namespace_identity_key`]).
         if let Some(namespace) = &default_namespace {
             guard.remember_namespace_name(namespace.id.clone(), namespace.name.clone());
+            // A name nothing held is a namespace Cloud Map CREATES, asynchronously: the cluster
+            // stores its ARN now and the namespace follows on the clock
+            // ([`crate::state::settle_service_connect_namespaces`]).
+            if namespace.pending_create {
+                guard.file_service_connect_namespace_create(namespace, now);
+            }
         }
 
         // A `capacityProviders` list associates providers with the cluster as it is
