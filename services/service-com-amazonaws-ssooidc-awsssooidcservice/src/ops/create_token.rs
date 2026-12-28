@@ -533,12 +533,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 let narrowed = (!requested_scopes.is_empty()).then_some(requested_scopes);
                 // The grant was settled as one of THIS endpoint above, so the region
                 // the new pair is recorded as issued by is the one that issued the
-                // grant being spent.
+                // grant being spent, and the set it grants is narrowed to the entitling
+                // application's scopes exactly as the device-code arm's is.
                 match store.rotate_refresh_token(
                     refresh_token,
                     &input.client_id,
                     &region,
                     narrowed,
+                    &entitled_scopes,
                     now,
                 ) {
                     Ok(token) => token,

@@ -1233,12 +1233,17 @@ impl ComAmazonawsSsooidcAwsssooidcserviceState {
     /// settled as a grant of THAT endpoint ([`Self::refresh_grant_issued_elsewhere`]):
     /// that is what keeps the region binding of a token chain from migrating to whichever
     /// endpoint its holder last presented it to.
+    ///
+    /// `restricted_to` is what the registration may be granted at this authorization —
+    /// [`registration_entitled_scopes`], or no scope at all when nothing restricts it —
+    /// and the set this mints is narrowed to it, whether the request named scopes or not.
     pub fn rotate_refresh_token(
         &mut self,
         refresh_token: &str,
         client_id: &str,
         region: &str,
         requested_scopes: Option<Vec<String>>,
+        restricted_to: &[String],
         now: SystemTime,
     ) -> Result<IssuedToken, RefreshFailure> {
         let grant = self
@@ -1267,6 +1272,14 @@ impl ComAmazonawsSsooidcAwsssooidcserviceState {
             }
             None => grant.scopes.clone(),
         };
+        // "At authorization, the scopes ... available to this client will be restricted by
+        // this application resource" (`RegisterClientRequest$entitledApplicationArn`): a
+        // rotation authorizes afresh, so the set it finally grants is narrowed to what
+        // restricts the registration NOW — a request that asked for no scope is granted
+        // only what the registration is still entitled to rather than everything the grant
+        // it spends carries. A request that DID ask was read against that same restriction
+        // by its caller, so this narrowing only ever confirms it.
+        let scopes = scopes_restricted_to(scopes, restricted_to);
         self.refresh_tokens.remove(refresh_token);
         self.access_tokens.remove(&grant.bound_access_token);
         // A rotation re-issues against the grant being spent, so the pair it

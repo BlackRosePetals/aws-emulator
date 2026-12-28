@@ -587,11 +587,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 }
 
                 let narrowed = (!requested_scopes.is_empty()).then(|| requested_scopes.clone());
+                // …and the set finally granted is narrowed to the entitling application's
+                // scopes, so a rotation that asked for none is granted only what the
+                // registration is still entitled to rather than everything the grant
+                // carries.
                 match store.rotate_refresh_token(
                     refresh_token,
                     &input.client_id,
                     &region,
                     narrowed,
+                    &entitled_scopes,
                     now,
                 ) {
                     // The refresh-token grant hands the requester an access token.
@@ -664,6 +669,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 } else {
                     requested_scopes.clone()
                 };
+                // …and the set finally granted is narrowed to the entitling application's
+                // scopes, so an exchange that asked for none is granted only what the
+                // REQUESTER is entitled to rather than everything the subject token — a
+                // token of another client or application — happens to carry.
+                let scopes = st::scopes_restricted_to(scopes, &entitled_scopes);
 
                 // This grant adds a token to the store, so reclaim what the clock
                 // has already expired and then refuse rather than grow the store
