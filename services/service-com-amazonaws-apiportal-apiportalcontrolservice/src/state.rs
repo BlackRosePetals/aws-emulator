@@ -206,6 +206,71 @@ impl ComAmazonawsApiportalApiportalcontrolserviceState {
         self.portals.remove(portal_id).is_some()
     }
 
+    /// The product `product_id` names, or the `ResourceNotFoundException` message that
+    /// names the product as the missing resource.
+    ///
+    /// The ONE resolution of a `{productId}` path label: a product is the parent of
+    /// every resource addressed under `/products/{productId}/...`, so the operations
+    /// that address one resolve the parent through this and report the PARENT as
+    /// missing when it is the resource that does not resolve.
+    pub fn product(&self, product_id: &str) -> Result<&Product, &'static str> {
+        self.products
+            .get(product_id)
+            .ok_or(PRODUCT_NOT_FOUND_MESSAGE)
+    }
+
+    /// The same resolution for an operation that writes the product it resolves.
+    pub fn product_mut(&mut self, product_id: &str) -> Result<&mut Product, &'static str> {
+        self.products
+            .get_mut(product_id)
+            .ok_or(PRODUCT_NOT_FOUND_MESSAGE)
+    }
+
+    /// The page `/products/{productId}/productpages/{productPageId}` names, or the
+    /// message naming the FIRST resource of that path this store cannot resolve.
+    ///
+    /// A path names its resources in order — the parent product, then the page under it
+    /// — and a refusal names the first one that does not resolve: `Product not found`
+    /// when the product is gone (there is nothing left to look a page up in), and
+    /// `ProductPage not found` only for a page missing under a product that does exist.
+    /// A client branching on the refusal can then tell which resource it has to
+    /// re-create.
+    pub fn product_page(
+        &self,
+        product_id: &str,
+        product_page_id: &str,
+    ) -> Result<&ProductPage, &'static str> {
+        self.product(product_id)?
+            .pages
+            .get(product_page_id)
+            .ok_or(PRODUCT_PAGE_NOT_FOUND_MESSAGE)
+    }
+
+    /// The same resolution for an operation that writes the page it resolves.
+    pub fn product_page_mut(
+        &mut self,
+        product_id: &str,
+        product_page_id: &str,
+    ) -> Result<&mut ProductPage, &'static str> {
+        self.product_mut(product_id)?
+            .pages
+            .get_mut(product_page_id)
+            .ok_or(PRODUCT_PAGE_NOT_FOUND_MESSAGE)
+    }
+
+    /// Remove the page that path names, answering the record that was removed, or the
+    /// message naming the first resource of the path that does not resolve — the same
+    /// order [`Self::product_page`] reads it in.
+    pub fn remove_product_page(
+        &mut self,
+        product_id: &str,
+        product_page_id: &str,
+    ) -> Result<ProductPage, &'static str> {
+        self.product_mut(product_id)?
+            .remove_page(product_page_id)
+            .ok_or(PRODUCT_PAGE_NOT_FOUND_MESSAGE)
+    }
+
     /// Whether `arn` names a product API page this store holds.
     ///
     /// A navigation reference resolves only to a page of the product it names: the
