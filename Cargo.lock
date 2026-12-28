@@ -18845,6 +18845,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "unicode-properties",
  "uuid",
  "x509-cert",
  "zip",
