@@ -7,23 +7,25 @@
 //! The rule under test: **the one variable part of "The address <address> is not valid for
 //! this endpoint." is the ENDPOINT address the supplied value resolves to, with any queue
 //! path dropped — the value's own authority where it carries one, and the ROOT of the
-//! endpoint this API PUBLISHES for the region the call was made in where the value carries a
-//! path alone and so names no endpoint of its own. A value naming neither an authority nor a
-//! path points at no endpoint at all, so the refusal names that value verbatim. The address
-//! is the service's own for the call's region, never the socket this process happens to be
-//! reached on.**
+//! endpoint the REQUEST WAS ADDRESSED TO where the value carries a path alone and so names no
+//! endpoint of its own. A value naming neither an authority nor a path points at no endpoint
+//! at all, so the refusal names that value verbatim. The address a path-only value resolved
+//! against is taken from the inbound request — the `scheme://host[:port]` the client reached
+//! this service at — never from a constant.**
 //!
 //! A client reads the address out of the refusal to find out which endpoint its queue address
-//! resolved against, so the address names the endpoint the service answers that region's
-//! queues at.
+//! resolved against, so the address names the endpoint that is doing the refusing: the one the
+//! caller is talking to.
 //!
 //! The rows span what the rule generalises over: whether the value carries an authority of its
 //! own (the region's published endpoint, another endpoint of this emulator), a PATH alone
 //! (rooted, relative, naming another account or no account at all), or neither (a queue ARN, a
 //! lone value shaped like no queue name); the ADDRESS the request arrives on, which is what a
 //! path-only value resolves against (a loopback socket of this emulator's own, and the
-//! region's published endpoint); the REGION the call is made in; and the OPERATION, both one
-//! that reports about a queue and the tag listing the recorded probe used.
+//! region's published endpoint, at which the reading of where the call arrived and the
+//! region's own published address agree); the REGION the call is made in; and the OPERATION —
+//! the tag listing and the queue purge the recorded probes used, the attribute read, and a
+//! visibility change, which acts on one message of the queue the url names.
 
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
@@ -64,9 +66,21 @@ const LIVE_QUEUE_NAME: &str = "url-refusal-address-queue";
 /// region the call was made in, so each region must name its own.
 const REGIONS: &[&str] = &["us-east-1", "us-west-2"];
 
-/// The operations each row is driven through: the tag listing the recorded probe used, and
-/// the attribute read every client meets this refusal on first.
-const OPERATIONS: &[&str] = &["ListQueueTags", "GetQueueAttributes"];
+/// The operations each row is driven through: the tag listing and the queue purge the recorded
+/// probes used, the attribute read every client meets this refusal on first, and a visibility
+/// change, which carries a handle beside its url — so the address a refusal names is pinned on
+/// an operation that reads a queue, one that empties it and one that acts on one message of it.
+const OPERATIONS: &[&str] = &[
+    "ListQueueTags",
+    "GetQueueAttributes",
+    "PurgeQueue",
+    "ChangeMessageVisibility",
+];
+
+/// A value shaped like a receipt handle, for the operation that takes one beside its url: the
+/// address is resolved before anything else the request carries is judged, so the handle only
+/// has to be there.
+const SOME_RECEIPT_HANDLE: &str = "url-refusal-address-handle";
 
 /// One row: a value supplied for a `QueueUrl` and the address its refusal must name, both as
 /// a function of the region the call is made in.
@@ -100,12 +114,12 @@ const ROWS: &[Row] = &[
     Row {
         case: "a rooted path whose first segment is a word, not an account id",
         value: rooted_path_naming_no_account,
-        address: published_endpoint_root,
+        address: received_endpoint_root,
     },
     Row {
         case: "another account's path with no endpoint before it",
         value: another_accounts_path,
-        address: published_endpoint_root,
+        address: received_endpoint_root,
     },
     Row {
         case: "the live queue's own ARN, which points at no endpoint",
@@ -124,13 +138,17 @@ fn published_root(region: &str) -> String {
     format!("https://{}/", host_in(region))
 }
 
-/// The root of the endpoint the region `region` publishes, which is both where a value
-/// carrying that authority points and what a value carrying a path and no authority of its own
-/// resolves against — whatever address the request itself arrived on.
+/// The root of the endpoint the region `region` publishes, which is where a value carrying
+/// that authority points, whatever address the request itself arrived on.
 fn published_endpoint_root(region: &str, _received_on: &str) -> String {
     published_root(region)
 }
 
+/// The root of the endpoint the request was RECEIVED on, which is what a value carrying a path
+/// and no authority of its own resolved against.
+fn received_endpoint_root(_region: &str, received_on: &str) -> String {
+    received_on.to_string()
+}
 
 /// Another account's queue url on that published endpoint.
 fn another_accounts_url(region: &str) -> String {
@@ -189,6 +207,11 @@ fn the_lone_unnameable_value(region: &str, _received_on: &str) -> String {
 fn request(operation: &str, value: &str) -> Value {
     match operation {
         "GetQueueAttributes" => json!({"QueueUrl": value, "AttributeNames": ["QueueArn"]}),
+        "ChangeMessageVisibility" => json!({
+            "QueueUrl": value,
+            "ReceiptHandle": SOME_RECEIPT_HANDLE,
+            "VisibilityTimeout": 30,
+        }),
         _ => json!({"QueueUrl": value}),
     }
 }
