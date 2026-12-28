@@ -23,10 +23,12 @@
 //!    create and the reader report the one projection.
 //! 3. `GetSubscriptionRequestDetails` names the user that made the ask under `creatorName`,
 //!    the display name of that user's own stored profile, as often as it is asked.
-//! 4. A decision is taken ONCE, so a request a decision has already been taken on refuses
-//!    BOTH decisions — the opposite one and the one it already carries — with 400
-//!    `ValidationException` in that operation's own wording. Either way no second access is
-//!    granted and the record the first decision left stands.
+//! 4. A decision is TAKEN once, so a request a decision has already been taken on takes no
+//!    further one: the OPPOSITE decision is refused 400 `ValidationException` in that
+//!    operation's own wording, while the accept asked for again on a request whose access is
+//!    still held is the `@idempotent` repeat of the decision it carries and is answered with
+//!    that request as it stands. Either way no second access is granted and the record the
+//!    first decision left stands.
 //! 5. An access identifier the domain holds no subscription for is a miss, answered with
 //!    the service's own wording by every operation that resolves one.
 
@@ -55,9 +57,8 @@ const ANOTHER_OWNER: &str = "c3d4e5f6-1a2b-4c3d-8e9f-0a1b2c3d4e5f";
 /// the text itself is the requirement, so a change to it has to fail this test.
 const SUBSCRIPTION_NOT_FOUND: &str = "subscription entity not found";
 
-/// The `ValidationException` message `AcceptSubscriptionRequest` answers a request that is
-/// no longer awaiting a decision with — entirely fixed text, whichever decision the request
-/// already carries.
+/// The `ValidationException` message `AcceptSubscriptionRequest` answers a resolved request
+/// that holds no access with — entirely fixed text, whichever way the access went.
 ///
 /// The recorded wording, spelled out here rather than read from the service's constant: the
 /// text itself is the requirement, so a change to it has to fail this test.
@@ -406,7 +407,7 @@ pub(crate) async fn accesses_of(dz: &Emulator, domain: &str, request: &str) -> V
 }
 
 #[tokio::test]
-async fn a_decision_asked_for_again_is_refused_and_the_record_stands() {
+async fn a_decision_asked_for_again_leaves_the_record_it_stands_on() {
     // The rows span both decisions: each is taken on a request of its own and then asked
     // for again, and the row carries the status it records, the comment the FIRST call made
     // it with and how many accesses that decision grants.
@@ -504,9 +505,10 @@ async fn a_decision_asked_for_again_is_refused_and_the_record_stands() {
             "case {label:?}: what the decision granted, got {granted:?}"
         );
 
-        // Rule 4: a decision is taken ONCE, so BOTH decisions asked for on a decided request
-        // — the opposite one and the one it already carries — are refused in the asked-for
-        // operation's own wording, write nothing and grant nothing further.
+        // Rule 4: a decision is TAKEN once. The OPPOSITE decision is refused in the
+        // asked-for operation's own wording; the accept asked for again on a request whose
+        // access is still held reaches no further state and reports the request as it
+        // stands. Neither writes anything or grants anything further.
         let recorded = details(&dz, &domain, &id).await;
         for asked_for in ["accept", "reject"] {
             let answered = dz
@@ -516,32 +518,53 @@ async fn a_decision_asked_for_again_is_refused_and_the_record_stands() {
                     Some(json!({ "decisionComment": "a second opinion" })),
                 )
                 .await;
-            let expect_message = if asked_for == "accept" {
-                ACCEPT_ALREADY_DECIDED.to_string()
-            } else {
-                reject_already_decided(expect_status)
-            };
-            assert_eq!(
-                (
+            if asked_for == "accept" && decision == "accept" {
+                assert_eq!(
+                    (
+                        answered.status,
+                        member(&answered.body, "status"),
+                        member(&answered.body, "updatedAt"),
+                        member(&answered.body, "decisionComment"),
+                    ),
+                    (
+                        200,
+                        expect_status.to_string(),
+                        member(&first.body, "updatedAt"),
+                        comment.to_string(),
+                    ),
+                    "case {label:?}: the accept asked for again reports the request as it \
+                     stands: expected 200 and the record the first accept left, got {} {:?}",
                     answered.status,
-                    answered.error_code.as_str(),
-                    member(&answered.body, "message")
-                ),
-                (400, "ValidationException", expect_message.clone()),
-                "case {label:?}: an {asked_for} after the {decision}: expected 400 \
-                 ValidationException {expect_message:?}, got {} {:?}",
-                answered.status,
-                answered.body
-            );
+                    answered.body
+                );
+            } else {
+                let expect_message = if asked_for == "accept" {
+                    ACCEPT_ALREADY_DECIDED.to_string()
+                } else {
+                    reject_already_decided(expect_status)
+                };
+                assert_eq!(
+                    (
+                        answered.status,
+                        answered.error_code.as_str(),
+                        member(&answered.body, "message")
+                    ),
+                    (400, "ValidationException", expect_message.clone()),
+                    "case {label:?}: an {asked_for} after the {decision}: expected 400 \
+                     ValidationException {expect_message:?}, got {} {:?}",
+                    answered.status,
+                    answered.body
+                );
+            }
             assert_eq!(
                 details(&dz, &domain, &id).await,
                 recorded,
-                "case {label:?}: the refused {asked_for} left the stored record alone"
+                "case {label:?}: the repeated {asked_for} left the stored record alone"
             );
             assert_eq!(
                 accesses_of(&dz, &domain, &id).await,
                 granted,
-                "case {label:?}: the refused {asked_for} granted nothing further"
+                "case {label:?}: the repeated {asked_for} granted nothing further"
             );
         }
 

@@ -14,10 +14,11 @@
 //!    verbatim, the `USER_CREATED` type, the creating user and the protection the request
 //!    asked for (or the default the model declares for a request that asks nothing).
 //! 2. A designation policy grants PERMISSION GROUPS: it has to be Cedar policy text that
-//!    permits, and every action it permits has to be a permission group's group-wide
-//!    `AllActions` action. A policy that permits an action outside the permission groups — a
-//!    single operation, or every action there is — is refused with the modelled
-//!    `ValidationException` and nothing is stored. The refusal is the service's own
+//!    permits, and every action it permits has to name a permission group — group-wide, or a
+//!    narrower named group — rather than one single operation of this service. A policy that
+//!    permits an action outside the permission groups — one naming an operation the service
+//!    binds, or every action there is — is refused with the modelled `ValidationException`
+//!    and nothing is stored. The refusal is the service's own
 //!    `Invalid designation policy: <reason>` sentence for the failure class, carrying nothing
 //!    read off the request, so two policies failing the same way read identically.
 //! 3. A designation NAME is unique within its domain, and only within it.
@@ -30,6 +31,7 @@ use serde_json::{json, Value};
 // The service's own constants, so a drift between them and the values on the wire fails here.
 use service_com_amazonaws_datazone_datazone::state::{
     CALLER_USER_PROFILE_ID, DESIGNATION_DELETION_PROTECTION_DEFAULT, DESIGNATION_TYPE_USER_CREATED,
+    SERVICE_OPERATION_NAMES,
 };
 
 /// `DesignationId`'s modelled pattern, `^[a-zA-Z0-9_-]{1,36}$` (smithy_query
@@ -45,6 +47,27 @@ fn is_designation_id(id: &str) -> bool {
 /// `<PermissionGroup>::Action::"AllActions"`.
 fn group(name: &str) -> String {
     format!("{name}::Action::\"AllActions\"")
+}
+
+/// One NARROWER permission group of an entity type, named by the group's own name:
+/// `<EntityType>::Action::"<Group>"`. A group is admissible whatever it is called — what a
+/// designation policy may NOT name is a single operation of the service.
+fn named_group(entity_type: &str, name: &str) -> String {
+    format!("{entity_type}::Action::\"{name}\"")
+}
+
+/// One action naming a single OPERATION of this service, which is a member of a permission
+/// group rather than a group: `<EntityType>::Action::"<OperationName>"`.
+///
+/// SOURCE for the operation names used below: the operations this service's model binds,
+/// `smithy_query(query="list_operations")` — the same catalogue the service itself reads
+/// (`service_com_amazonaws_datazone_datazone::state::SERVICE_OPERATION_NAMES`).
+fn operation_action(entity_type: &str, operation: &str) -> String {
+    assert!(
+        SERVICE_OPERATION_NAMES.contains(&operation),
+        "{operation:?} must be an operation this service binds"
+    );
+    format!("{entity_type}::Action::\"{operation}\"")
 }
 
 /// One `CreateDesignation` request body.
@@ -238,11 +261,10 @@ struct PolicyCase {
     refusal: Option<String>,
 }
 
-/// The refusal a policy permitting an action that is not a permission group's group-wide
-/// action earns, in full. The reason is FIXED text for the class: it names neither the
-/// offending action nor anything else the request carried, so every row of this class
-/// expects the same sentence. Spelled out here rather than read off the service, so a change
-/// of the wording fails this test.
+/// The refusal a policy permitting an action that is not a permission group earns, in full.
+/// The reason is FIXED text for the class: it names neither the offending action nor anything
+/// else the request carried, so every row of this class expects the same sentence. Spelled
+/// out here rather than read off the service, so a change of the wording fails this test.
 const NOT_AN_ACTION_GROUP: &str = "Invalid designation policy: Designation policy validation \
                                   error: the specified action is not a valid action group";
 
@@ -260,13 +282,14 @@ const IS_EMPTY: &str = "Invalid designation policy: Designation policy validatio
                         policy must contain at least one permit statement";
 
 /// The rows differ along WHAT the policy states: how many permission groups it grants and
-/// how, whether it names an action outside the groups (a single operation of one, however
-/// written, or every action there is), whether it permits at all, and whether it is Cedar
-/// policy text at all. The rows of one class differ in the policy text and in the action they
-/// name, so a reason that interpolated either would fail on them.
+/// how, whether the groups are named group-wide or by a narrower group's own name, whether it
+/// names an action outside the groups (a single operation of the service, however written, or
+/// every action there is), whether it permits at all, and whether it is Cedar policy text at
+/// all. The rows of one class differ in the policy text and in the action they name, so a
+/// reason that interpolated either would fail on them.
 ///
-/// The group names are not all ones a recording happened to use: the rule is about the
-/// group-wide action, not about which groups a deployment defines.
+/// The group names are not all ones a recording happened to use: the rule is about the action
+/// naming a GROUP rather than an operation, not about which groups a deployment defines.
 fn policy_cases() -> Vec<PolicyCase> {
     vec![
         PolicyCase {
@@ -284,6 +307,23 @@ fn policy_cases() -> Vec<PolicyCase> {
             refusal: None,
         },
         PolicyCase {
+            label: "a NAMED group of one type beside another type's group-wide action",
+            policy: format!(
+                "permit(principal, action in [{}], resource);\npermit(principal, action in [{}], resource);",
+                named_group("Project", "ManageMembership"),
+                group("DataAgent"),
+            ),
+            refusal: None,
+        },
+        PolicyCase {
+            label: "a named group this emulator was never told about, on its own",
+            policy: format!(
+                "permit(principal, action == {}, resource);",
+                named_group("Glossary", "ManageTerms"),
+            ),
+            refusal: None,
+        },
+        PolicyCase {
             label: "a group this emulator was never told about",
             policy: format!("permit(principal, action == {}, resource);", group("Glossary")),
             refusal: None,
@@ -291,29 +331,35 @@ fn policy_cases() -> Vec<PolicyCase> {
         PolicyCase {
             label: "a single operation of a group beside two whole groups",
             policy: format!(
-                "permit(principal, action in [{}], resource);\npermit(principal, action in [{}], resource);\npermit(principal, action in [Project::Action::\"DeleteProject\"], resource);",
+                "permit(principal, action in [{}], resource);\npermit(principal, action in [{}], resource);\npermit(principal, action in [{}], resource);",
                 group("Project"),
                 group("DataAgent"),
+                operation_action("Project", "DeleteProject"),
             ),
             refusal: Some(NOT_AN_ACTION_GROUP.to_string()),
         },
         PolicyCase {
             label: "a single operation on its own",
-            policy: "permit(principal, action == DataAgent::Action::\"InvokeAgent\", resource);"
-                .to_string(),
+            policy: format!(
+                "permit(principal, action == {}, resource);",
+                operation_action("DataAgent", "ListProjectMemberships"),
+            ),
             refusal: Some(NOT_AN_ACTION_GROUP.to_string()),
         },
         PolicyCase {
             label: "another single operation, named through a one-element list",
-            policy: "permit(principal, action in [Domain::Action::\"DeleteEnvironmentProfile\"], resource);"
-                .to_string(),
+            policy: format!(
+                "permit(principal, action in [{}], resource);",
+                operation_action("Domain", "DeleteEnvironmentProfile"),
+            ),
             refusal: Some(NOT_AN_ACTION_GROUP.to_string()),
         },
         PolicyCase {
             label: "one group and one operation in the SAME statement",
             policy: format!(
-                "permit(principal, action in [{}, Catalog::Action::\"GetAsset\"], resource);",
+                "permit(principal, action in [{}, {}], resource);",
                 group("Catalog"),
+                operation_action("Catalog", "GetAsset"),
             ),
             refusal: Some(NOT_AN_ACTION_GROUP.to_string()),
         },

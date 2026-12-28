@@ -81,13 +81,62 @@ pub fn created_subscription_request_status(
     }
 }
 
-/// The `ValidationException` message `AcceptSubscriptionRequest` refuses a request that no
-/// longer awaits a decision with: a decision was already taken on it, so there is no accept
-/// left to take. Entirely fixed text — recorded from the service — so it echoes nothing of
-/// the request or of the store back, whichever terminal status the request carries and
-/// however it reached it ([`SubscriptionRequest::awaits_a_decision`]).
+/// The `ValidationException` message `AcceptSubscriptionRequest` refuses a resolved request
+/// that holds NO access with: the accept would report the access the ask materialised, and
+/// there is none to report ([`accept_disposition`]). Entirely fixed text — recorded from the
+/// service — so it echoes nothing of the request or of the store back, whichever way the
+/// access went and whichever terminal status the request carries.
 pub const SUBSCRIPTION_ALREADY_DECIDED_MESSAGE: &str =
     "The approved subscription is already revoked or unsubscribed.";
+
+/// What an `AcceptSubscriptionRequest` call does with the stored request it addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptDisposition {
+    /// The request still awaits a decision, so this call TAKES it: the terminal status, the
+    /// reviewer and the comment are recorded and the access is materialised.
+    TakeTheDecision,
+    /// The request is already ACCEPTED and the access it materialised is still held, so
+    /// there is no further state for this call to reach: it reports the request as it
+    /// stands and writes nothing.
+    ReportAsItStands,
+    /// There is no access to report and none left to grant, so the call is refused with
+    /// [`SUBSCRIPTION_ALREADY_DECIDED_MESSAGE`] and nothing is written.
+    Refuse,
+}
+
+/// How `AcceptSubscriptionRequest` answers an accept of the stored `request` of `domain`.
+///
+/// A decision is TAKEN once — only a request still awaiting one moves to a terminal status
+/// ([`SubscriptionRequest::awaits_a_decision`]) — but the operation is `@idempotent`
+/// (smithy_query operation="AcceptSubscriptionRequest"), so asking again for the accept a
+/// request already carries is not an error by itself: it reaches no further state and is
+/// answered with the request as it stands. What the service refuses is an accept whose
+/// ACCESS is not there to be reported: its refusal says so in its own words — the approved
+/// subscription is already revoked or unsubscribed — so the condition is the access the ask
+/// materialised no longer being HELD ([`super::request_access_is_held`]), not the terminal
+/// status alone. A request a decision REJECTED granted no access at all, and so is refused
+/// on the same rule.
+///
+/// RECORDED behaviour: an accept of an ACCEPTED request whose subscription is still approved
+/// is answered 200 with that request's own record, and an accept of an ACCEPTED request that
+/// holds no such subscription is refused 400. Nothing the refused or the repeated call
+/// carries is applied, because neither writes.
+///
+/// `RejectSubscriptionRequest` keeps its own rule: a reject asks for the OPPOSITE decision of
+/// an accepted request, so it has none to take whatever became of the access
+/// ([`cannot_reject_message`]).
+#[must_use]
+pub fn accept_disposition(domain: &Domain, request: &SubscriptionRequest) -> AcceptDisposition {
+    if request.awaits_a_decision() {
+        AcceptDisposition::TakeTheDecision
+    } else if request.status == SUBSCRIPTION_REQUEST_STATUS_ACCEPTED
+        && super::request_access_is_held(domain, &request.id)
+    {
+        AcceptDisposition::ReportAsItStands
+    } else {
+        AcceptDisposition::Refuse
+    }
+}
 
 /// The `ValidationException` message `RejectSubscriptionRequest` refuses a request that no
 /// longer awaits a decision with.
@@ -150,19 +199,18 @@ pub const SUBSCRIPTION_REQUEST_NOT_FOUND_MESSAGE: &str = "subscriptionRequest en
 
 impl SubscriptionRequest {
     /// Whether this request is still awaiting a decision, i.e. whether a decision
-    /// operation may take one on it. The one rule both decision handlers ask, so neither
-    /// can refuse on a different notion of "already decided".
+    /// operation may TAKE one on it. The one rule both decision handlers ask, so neither
+    /// can move a request to a terminal status on a different notion of "already decided".
     ///
     /// A decision is taken ONCE: a request that is already resolved — by an earlier
     /// decision, or by the ask itself when the asker owns what it asked for
-    /// ([`created_subscription_request_status`]) — admits no FURTHER decision, so BOTH
-    /// decision operations refuse it with a `ValidationException` and write nothing, each
-    /// in its own wording ([`SUBSCRIPTION_ALREADY_DECIDED_MESSAGE`],
-    /// [`cannot_reject_message`]) — the operation asking for the OPPOSITE decision, and the
-    /// one asking again for the decision the request ALREADY carries. Such a repeat is
-    /// redundant rather than idempotent: RECORDED behaviour, the service refusing a second
-    /// accept of an already-accepted request as bad input, while `@idempotent` says only
-    /// that a retry of the call reaches no further state.
+    /// ([`created_subscription_request_status`]) — admits no FURTHER decision, so neither
+    /// decision operation writes one on it. What each ANSWERS such a call with is their
+    /// own: `RejectSubscriptionRequest` refuses it with a `ValidationException` naming the
+    /// status the request carries ([`cannot_reject_message`]), while an accept of an
+    /// already-ACCEPTED request is the `@idempotent` repeat of the decision it already
+    /// carries and is answered with the record as it stands unless the access that decision
+    /// materialised is gone ([`accept_disposition`]).
     ///
     /// It is also what a REVISION of the ask asks ([`Self::revise_reason`]): a settled ask
     /// is no longer open to change, so `UpdateSubscriptionRequest` refuses one that is no

@@ -838,8 +838,10 @@ async fn a_decided_request_takes_no_further_decision_whichever_one_is_asked_for(
         let recorded = read_back(&dz, &catalog.domain, &id).await;
 
         // Both decisions against the decided request: the one it already carries and the
-        // opposite one. Each is refused in its own wording — the accept's is fixed text,
-        // the reject's names the status the request carries NOW.
+        // opposite one. The accept a request whose access is still held already carries is
+        // the `@idempotent` repeat of that decision and is answered with the record as it
+        // stands; every other combination is refused in its own wording — the accept's is
+        // fixed text, the reject's names the status the request carries NOW.
         for asked_for in ["accept", "reject"] {
             let answered = dz
                 .call(
@@ -851,24 +853,45 @@ async fn a_decided_request_takes_no_further_decision_whichever_one_is_asked_for(
                     Some(json!({ "decisionComment": "a second opinion" })),
                 )
                 .await;
-            let expect_message = if asked_for == "accept" {
-                SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string()
+            if asked_for == "accept" && decided_by == "accept" {
+                assert_eq!(
+                    (
+                        answered.status,
+                        member(&answered.body, "status"),
+                        member(&answered.body, "updatedAt"),
+                        member(&answered.body, "decisionComment"),
+                    ),
+                    (
+                        200,
+                        expect_status.to_string(),
+                        member(&recorded, "updatedAt"),
+                        member(&recorded, "decisionComment"),
+                    ),
+                    "case {label:?}: the accept asked for again reports the record the \
+                     first accept left: expected 200, got {} {:?}",
+                    answered.status,
+                    answered.body
+                );
             } else {
-                cannot_reject_message(expect_status)
-            };
-            assert_eq!(
-                (answered.status, answered.error_code.as_str()),
-                (400, "ValidationException"),
-                "case {label:?}: an {asked_for} after the {decided_by}: got {} {:?}",
-                answered.status,
-                answered.body
-            );
-            assert_eq!(
-                member(&answered.body, "message"),
-                expect_message,
-                "case {label:?}: the {asked_for}'s refusal message, got {:?}",
-                answered.body
-            );
+                let expect_message = if asked_for == "accept" {
+                    SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string()
+                } else {
+                    cannot_reject_message(expect_status)
+                };
+                assert_eq!(
+                    (answered.status, answered.error_code.as_str()),
+                    (400, "ValidationException"),
+                    "case {label:?}: an {asked_for} after the {decided_by}: got {} {:?}",
+                    answered.status,
+                    answered.body
+                );
+                assert_eq!(
+                    member(&answered.body, "message"),
+                    expect_message,
+                    "case {label:?}: the {asked_for}'s refusal message, got {:?}",
+                    answered.body
+                );
+            }
 
             // It wrote nothing: the whole stored record, the status and the comment
             // it carries, and the access the first decision granted, are as they were.

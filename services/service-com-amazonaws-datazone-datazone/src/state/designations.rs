@@ -141,17 +141,42 @@ pub fn designation_list_key(designation: &Designation) -> String {
     )
 }
 
-/// The action id a PERMISSION GROUP is granted by.
+/// The action id a permission group's GROUP-WIDE action carries — every action of the group,
+/// written `<PermissionGroup>::Action::"AllActions"`.
 ///
-/// A designation policy grants permission GROUPS rather than single operations: each group is
-/// a Cedar entity type with one group-wide action, written
-/// `<PermissionGroup>::Action::"AllActions"`, and that is what a `permit` statement names. So
-/// this is the action id every action such a policy permits carries; an action id naming one
-/// operation of the service is not a group, and so is outside the permission groups a
-/// designation can grant. Recorded behaviour: a policy permitting two groups' `AllActions` is
-/// created, and the same policy with one further statement permitting a single operation of a
-/// group is refused as an action outside the permission groups.
+/// One admissible group action among others, not the only one: a designation policy grants
+/// permission GROUPS rather than single operations, and a group is named either group-wide
+/// like this or by the name of a narrower group of operations
+/// ([`names_an_action_group`]).
 pub const PERMISSION_GROUP_ALL_ACTIONS: &str = "AllActions";
+
+// The catalogue [`names_an_action_group`] reads: every operation this service's model binds,
+// sorted, generated at build time from this crate's own `@op` headers.
+include!(concat!(
+    env!("OUT_DIR"),
+    "/com_amazonaws_datazone_datazone_operation_names.rs"
+));
+
+/// Whether the action id `id` names an ACTION GROUP, i.e. a permission a designation policy
+/// may grant, rather than one single operation of this service.
+///
+/// A permission group is a Cedar entity type's group of actions — the group-wide
+/// [`PERMISSION_GROUP_ALL_ACTIONS`], or a narrower named group such as the one a project's
+/// membership management is grouped under — and the MEMBERS of such a group are this
+/// service's own API operations. So an action id that is one of those operation names
+/// ([`SERVICE_OPERATION_NAMES`]) names a single operation, which is no group and so no
+/// permission a designation can carry; every other id names a group.
+///
+/// RECORDED behaviour: a policy permitting a named group of one entity type beside another
+/// type's group-wide action is created, while the same policy with a statement naming one
+/// operation of the service is refused as an action that is not a valid action group. WHICH
+/// groups a deployment defines is not checked — the model publishes no catalogue of them, so
+/// that is not this emulator's to invent; what is published is the service's own operations,
+/// which is what a group's members are drawn from.
+#[must_use]
+pub fn names_an_action_group(id: &str) -> bool {
+    SERVICE_OPERATION_NAMES.binary_search(&id).is_err()
+}
 
 /// What the service puts in front of the reason a designation POLICY document was rejected,
 /// so a caller can tell a refusal of the policy from a refusal of another input member.
@@ -168,11 +193,11 @@ pub const DESIGNATION_POLICY_REFUSAL_PREFIX: &str = "Invalid designation policy:
 /// designation-policy failure reads as one sentence of its report.
 const POLICY_VALIDATION_ERROR: &str = "Designation policy validation error: ";
 
-/// The reason a policy permits an action that is not a permission group's group-wide action
-/// — RECORDED: a policy whose `permit` names one operation of a group rather than the group
-/// is refused `Invalid designation policy: Designation policy validation error: the specified
-/// action is not a valid action group`. An unconstrained `action`, which permits every action
-/// outside the groups as well, names no action group either, so it is this same class.
+/// The reason a policy permits an action that is not a permission group's — RECORDED: a
+/// policy whose `permit` names one operation of a group rather than the group is refused
+/// `Invalid designation policy: Designation policy validation error: the specified action is
+/// not a valid action group`. An unconstrained `action`, which permits every action outside
+/// the groups as well, names no action group either, so it is this same class.
 const POLICY_ACTION_NOT_A_GROUP: &str = "the specified action is not a valid action group";
 
 /// The reason the text is not Cedar policy text at all, so there is nothing to validate.
@@ -202,13 +227,12 @@ const POLICY_IS_EMPTY: &str = "the policy must contain at least one permit state
 ///   template (whose slot nothing in this resource fills), are not designation policies.
 /// * what it states has to be PERMITTED rather than forbidden — a `forbid` statement takes
 ///   permissions away instead of defining what holders may do.
-/// * every action it permits has to be a PERMISSION GROUP's group-wide action
-///   ([`PERMISSION_GROUP_ALL_ACTIONS`]), because a designation grants groups rather than
-///   single operations; an action outside the permission groups — one naming a single
-///   operation, or an unconstrained `action` that permits every action there is — is not a
-///   permission this designation can carry. The group's NAME is not checked against a
-///   catalogue: the model publishes none, so which groups exist is not this emulator's to
-///   invent.
+/// * every action it permits has to name a PERMISSION GROUP ([`names_an_action_group`]),
+///   because a designation grants groups rather than single operations; an action outside
+///   the permission groups — one naming a single operation of this service, or an
+///   unconstrained `action` that permits every action there is — is not a permission this
+///   designation can carry. The group's NAME is not checked against a catalogue of groups:
+///   the model publishes none, so which groups exist is not this emulator's to invent.
 ///
 /// The refusal is the service's own sentence for the class
 /// ([`DESIGNATION_POLICY_REFUSAL_PREFIX`]) and carries no value read off the request, so two
@@ -248,7 +272,7 @@ fn designation_policy_refusal_reason(policy: &str) -> Option<&'static str> {
         };
         if permitted
             .iter()
-            .any(|action| action_id(action) != PERMISSION_GROUP_ALL_ACTIONS)
+            .any(|action| !names_an_action_group(action_id(action)))
         {
             return Some(POLICY_ACTION_NOT_A_GROUP);
         }
