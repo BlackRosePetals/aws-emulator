@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! WHAT a client reads off the wire for a Memcached cache cluster placed in the account's VPC, and
-//! whether the resolver of that VPC answers it.
+//! what the resolver of that VPC answers beside it.
 //!
-//! RULE: every endpoint such a cluster PUBLISHES is a DNS hostname the cluster's own VPC resolves —
-//! `Endpoint$Address` is "the DNS hostname of the cache node", and `Endpoint` itself is "the
-//! information required for client programs to connect to a cache node" — and the LABELS of that
-//! hostname say which endpoint of the cluster it is: the cluster's own `CacheClusterId` is the
-//! first label, a label the service generated for that cluster the second, and the third is
-//! [`CONFIGURATION_LABEL`] for the configuration endpoint ("the configuration endpoint will always
-//! have `.cfg` in it. Example: `mem-3.9dvc4r.cfg.usw2.cache.amazonaws.com:11211`",
-//! `CacheCluster$ConfigurationEndpoint`) or that node's own `CacheNodeId` for a node
-//! (`mem-3.9dvc4r.0001.usw2.cache.amazonaws.com`). Each published node name answers inside that VPC
-//! with exactly ONE address and no two nodes answer the same one; the configuration endpoint's name
-//! answers the addresses of the cluster's own nodes and of no others; and a name under the
-//! cluster's zone naming a node it does not hold does not exist there — which is what a client
-//! reads once a node it named has been taken away.
+//! RULE: the two halves of a placed cluster's addressing agree. What the control plane PUBLISHES —
+//! `ConfigurationEndpoint$Address` and each `CacheNode$Endpoint$Address` — is an ADDRESS of this
+//! emulator's own that a client dials exactly as it was handed, carrying the port the cluster's
+//! engine accepts connections on, and no two endpoints of the account share one. The NAMES the
+//! cluster's own VPC resolves stand BESIDE those addresses, and their LABELS say which endpoint of
+//! the cluster each is: the cluster's own `CacheClusterId` is the first label, a label the service
+//! generated for that cluster the second, and the third is [`CONFIGURATION_LABEL`] for the
+//! configuration endpoint ("the configuration endpoint will always have `.cfg` in it. Example:
+//! `mem-3.9dvc4r.cfg.usw2.cache.amazonaws.com:11211`", `CacheCluster$ConfigurationEndpoint`) or that
+//! node's own `CacheNodeId` for a node (`mem-3.9dvc4r.0001.usw2.cache.amazonaws.com`). Inside that
+//! VPC a node's name answers with exactly ONE address and no two nodes answer the same one, the
+//! configuration endpoint's name answers the addresses of the cluster's own nodes and of no others,
+//! and a name under the cluster's zone naming a node it does not hold does not exist there — which
+//! is what a client reads once a node it named has been taken away.
 //!
-//! The assertions are made on the value the CONTROL PLANE PUBLISHED, read off
-//! `DescribeCacheClusters`' own answer, because that is the value a client parses, hands to its
-//! resolver and then dials: a sibling suite ([`crate::memcached_endpoint_name_shape`]) states the
-//! same form over the name this service composes, and this one states it over what a client is
-//! actually given. An address literal carries none of those labels at all, so a client that keys
-//! its behaviour off the `.cfg` form — the AWS ElastiCache Cluster Client does — cannot discover
-//! the cluster from one.
+//! The sibling suites state the neighbouring halves: [`crate::memcached_endpoint_name_shape`] the
+//! form of those names on their own, [`crate::in_vpc_cache_cluster_node_names`] what each of them
+//! resolves to, and [`crate::memcached_data_plane`] that the published pairs really serve the
+//! Memcached wire. This one states that the published endpoints and the resolved names describe ONE
+//! cluster: every endpoint published for it is an own address, and every label of the name standing
+//! beside it names the endpoint it belongs to.
 //!
 //! The rows span what the rule generalises over: how many nodes the cluster holds, so the node id
 //! moves through `0001`, `0002`, `0003`; the form of the cluster's own id, with and without the
@@ -37,7 +37,7 @@
 //! LOOKING AGAIN at what it reports.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use service_com_amazonaws_elasticache_amazonelasticachev9::state;
@@ -223,7 +223,7 @@ async fn poll_reported(
     .await
 }
 
-/// The labels of the hostname `host`, which is what a client that parses an endpoint reads.
+/// The labels of the hostname `host`, which is what a client that parses a name reads.
 fn labels(host: &str) -> Vec<&str> {
     host.split('.').collect()
 }
@@ -261,31 +261,70 @@ fn resolved(emulator: &Emulator, case: &str, vpc_id: &str, name: &str) -> Vec<Ip
     }
 }
 
-/// Assert that `published` is a NAME a client inside the cluster's VPC can resolve rather than an
-/// address literal, and that it names the interface this emulator's listeners are bound on — the
-/// one host a client of this emulator reaches a cache at.
-fn assert_published_name(case: &str, what: &str, published: &str) {
+/// The names this service gives the cluster `id`'s endpoints — its configuration endpoint's and
+/// each node's — read off the stored record, so the suite asks the resolver the very names the
+/// account's VPC answers for that cluster.
+fn published_names(emulator: &Emulator, id: &str) -> (String, Vec<(String, String)>) {
+    emulator.with_state(|store| {
+        let cluster = store
+            .cache_clusters
+            .get(id)
+            .unwrap_or_else(|| panic!("the cluster {id} this suite created is stored"));
+        let nodes = cluster
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.cache_node_id.clone(),
+                    state::vpc_cache_node_names::cluster_node_host(cluster, &node.cache_node_id),
+                )
+            })
+            .collect();
+        (
+            state::vpc_cache_node_names::configuration_host(cluster),
+            nodes,
+        )
+    })
+}
+
+/// The name the stored cluster gives the node `cache_node_id`.
+fn name_of(names: &[(String, String)], case: &str, cache_node_id: &str) -> String {
+    names
+        .iter()
+        .find(|(id, _)| id == cache_node_id)
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| panic!("case {case:?}: the stored cluster must hold node {cache_node_id}"))
+}
+
+/// Assert that `published` is an ADDRESS a client dials exactly as it was handed it, on the
+/// interface this emulator's listeners are bound on — what the control plane publishes for an
+/// endpoint this emulator serves, with the name the VPC resolves standing beside it.
+fn assert_published_address(case: &str, what: &str, published: &str) {
+    let parsed: Ipv4Addr = published.parse().unwrap_or_else(|_| {
+        panic!(
+            "case {case:?}: {what} must be published as an address a client dials, got \
+             {published:?}"
+        )
+    });
     assert!(
-        published.parse::<IpAddr>().is_err(),
-        "case {case:?}: {what} must be published as a DNS hostname, got the address {published:?}"
-    );
-    assert!(
-        ::service_common::data_plane_addressing::names_the_loopback_interface(published),
-        "case {case:?}: {what} must be a name under the zone this emulator announces its own \
-         names in, got {published:?}"
+        parsed.is_loopback(),
+        "case {case:?}: {what} must be an address on the interface this emulator's listeners are \
+         bound on, got {published:?}"
     );
 }
 
 #[tokio::test]
-async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each_node() {
+async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names_stand_beside() {
     let emulator = Emulator::new();
     let vpc = placement(&emulator).await;
     // Every address a node of this suite's clusters answers at, so no two of them share one.
     let mut across: BTreeMap<Ipv4Addr, String> = BTreeMap::new();
+    // And every pair the control plane published, so no two endpoints of the account share one.
+    let mut published_across: BTreeMap<String, String> = BTreeMap::new();
 
     for row in ROWS {
         let described = available_cluster(&emulator, row).await;
-        let configuration = described
+        let published_configuration = described
             .text("CacheCluster/ConfigurationEndpoint/Address")
             .unwrap_or_else(|| {
                 panic!(
@@ -294,12 +333,40 @@ async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each
                 )
             })
             .to_string();
-        assert_published_name(row.case, "the configuration endpoint", &configuration);
+        assert_published_address(
+            row.case,
+            "the configuration endpoint",
+            &published_configuration,
+        );
+        let port = described.text("CacheCluster/ConfigurationEndpoint/Port");
+        if let Some(asked) = row.port {
+            assert_eq!(
+                port,
+                Some(asked),
+                "case {:?}: the configuration endpoint must carry the port the request named, \
+                 got {}",
+                row.case,
+                described.body
+            );
+        }
+        if let Some(other) = published_across.insert(
+            format!("{published_configuration}:{}", port.unwrap_or_default()),
+            format!("{}'s configuration endpoint", row.id),
+        ) {
+            panic!(
+                "case {:?}: {published_configuration} is published for this cluster's \
+                 configuration endpoint and for {other}",
+                row.case
+            );
+        }
+
+        // The name that stands beside it, which is what the cluster's own VPC resolves.
+        let (configuration, node_names) = published_names(&emulator, row.id);
         let parts = labels(&configuration);
         assert!(
             parts.len() > ENDPOINT_LABEL + 1,
-            "case {:?}: the configuration endpoint must carry the cluster's id, the generated \
-             label, {CONFIGURATION_LABEL:?} and the zone its names sit under, got \
+            "case {:?}: the configuration endpoint's name must carry the cluster's id, the \
+             generated label, {CONFIGURATION_LABEL:?} and the zone its names sit under, got \
              {configuration:?}",
             row.case
         );
@@ -314,17 +381,6 @@ async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each
              got {configuration:?}",
             row.case
         );
-        let port = described.text("CacheCluster/ConfigurationEndpoint/Port");
-        if let Some(asked) = row.port {
-            assert_eq!(
-                port,
-                Some(asked),
-                "case {:?}: the configuration endpoint must carry the port the request named, \
-                 got {}",
-                row.case,
-                described.body
-            );
-        }
 
         let nodes = nodes_of(row.case, &described);
         assert_eq!(
@@ -335,11 +391,11 @@ async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each
             row.nodes
         );
         // Every address the cluster's own nodes answer at, which is what its configuration
-        // endpoint has to answer with and nothing else.
+        // endpoint's name has to answer with and nothing else.
         let mut held: BTreeSet<Ipv4Addr> = BTreeSet::new();
         for node in &nodes {
             let what = format!("the endpoint of node {}", node.cache_node_id);
-            assert_published_name(row.case, &what, &node.published);
+            assert_published_address(row.case, &what, &node.published);
             assert_eq!(
                 Some(node.port.as_str()),
                 port,
@@ -347,34 +403,45 @@ async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each
                 row.case,
                 node.port
             );
+            if let Some(other) = published_across.insert(
+                format!("{}:{}", node.published, node.port),
+                format!("{}'s node {}", row.id, node.cache_node_id),
+            ) {
+                panic!(
+                    "case {:?}: {}:{} is published for {what} and for {other}",
+                    row.case, node.published, node.port
+                );
+            }
+
+            // The name standing beside that address is the cluster's own hostname with this
+            // node's id where the configuration endpoint carries `cfg`, and it answers, inside
+            // the cluster's VPC, with exactly one address that leads to this node alone.
+            let name = name_of(&node_names, row.case, &node.cache_node_id);
             assert_eq!(
-                node.published,
+                name,
                 host_of(&parts, &node.cache_node_id),
-                "case {:?}: {what} must be the cluster's hostname with this node's id where the \
-                 configuration endpoint carries {CONFIGURATION_LABEL:?}",
+                "case {:?}: {what}'s name must be the cluster's hostname with this node's id \
+                 where the configuration endpoint carries {CONFIGURATION_LABEL:?}",
                 row.case
             );
-
-            // And the published name answers, inside the cluster's VPC, with exactly one address
-            // that leads to this node alone.
-            let answers = resolved(&emulator, row.case, &vpc, &node.published);
+            let answers = resolved(&emulator, row.case, &vpc, &name);
             assert_eq!(
                 answers.len(),
                 1,
-                "case {:?}: {} must answer with exactly one address, got {answers:?}",
-                row.case,
-                node.published
+                "case {:?}: {name} must answer with exactly one address, got {answers:?}",
+                row.case
             );
-            if let Some(other) = across.insert(answers[0], node.published.clone()) {
+            if let Some(other) = across.insert(answers[0], name.clone()) {
                 panic!(
-                    "case {:?}: {} answers for {} and for {other}",
-                    row.case, answers[0], node.published
+                    "case {:?}: {} answers for {name} and for {other}",
+                    row.case, answers[0]
                 );
             }
             held.insert(answers[0]);
         }
 
-        // The configuration endpoint answers with the addresses of this cluster's own nodes.
+        // The configuration endpoint's name answers with the addresses of this cluster's own
+        // nodes.
         let answers: BTreeSet<Ipv4Addr> = resolved(&emulator, row.case, &vpc, &configuration)
             .into_iter()
             .collect();
@@ -396,7 +463,7 @@ async fn a_published_memcached_endpoint_names_the_cluster_the_cfg_label_and_each
 }
 
 #[tokio::test]
-async fn a_removed_nodes_published_name_stops_resolving_and_the_retained_one_keeps_answering() {
+async fn a_removed_nodes_name_stops_resolving_and_the_retained_ones_keep_their_endpoints() {
     let emulator = Emulator::new();
     let vpc = placement(&emulator).await;
     // The row holding the most nodes, so a node can be taken away and more than one kept.
@@ -410,11 +477,17 @@ async fn a_removed_nodes_published_name_stops_resolving_and_the_retained_one_kee
         nodes.len() > 1,
         "setup: the cluster must hold several nodes, got {nodes:?}"
     );
+    let (_, node_names) = published_names(&emulator, row.id);
     let removed = nodes.last().expect("the cluster holds a last node").clone();
+    let removed_name = name_of(&node_names, row.case, &removed.cache_node_id);
     let kept: Vec<Node> = nodes[..nodes.len() - 1].to_vec();
-    let kept_addresses: BTreeSet<Ipv4Addr> = kept
+    let kept_names: Vec<String> = kept
         .iter()
-        .flat_map(|node| resolved(&emulator, row.case, &vpc, &node.published))
+        .map(|node| name_of(&node_names, row.case, &node.cache_node_id))
+        .collect();
+    let kept_addresses: BTreeSet<Ipv4Addr> = kept_names
+        .iter()
+        .flat_map(|name| resolved(&emulator, row.case, &vpc, name))
         .collect();
 
     let remaining = (row.nodes - 1).to_string();
@@ -449,18 +522,19 @@ async fn a_removed_nodes_published_name_stops_resolving_and_the_retained_one_kee
         after.body
     );
 
-    // The removed node's published name does not exist inside the VPC any longer, while every
-    // retained node's keeps answering its own address and the configuration endpoint answers the
-    // retained nodes' addresses and no others.
+    // The removed node's name does not exist inside the VPC any longer, while every retained
+    // node's keeps answering its own address, keeps the endpoint the control plane published for
+    // it, and the configuration endpoint's name answers the retained nodes' addresses and no
+    // others.
     assert_eq!(
-        answered(&emulator, &vpc, &removed.published),
+        answered(&emulator, &vpc, &removed_name),
         Some(InVpcNameAnswer::Nonexistent),
-        "case {:?}: the removed node's name {} must stop resolving",
-        row.case,
-        removed.published
+        "case {:?}: the removed node's name {removed_name} must stop resolving",
+        row.case
     );
-    for node in &kept {
-        let answers = resolved(&emulator, row.case, &vpc, &node.published);
+    let reported_after = nodes_of(row.case, &after);
+    for (node, name) in kept.iter().zip(&kept_names) {
+        let answers = resolved(&emulator, row.case, &vpc, name);
         assert_eq!(
             answers.len(),
             1,
@@ -476,21 +550,33 @@ async fn a_removed_nodes_published_name_stops_resolving_and_the_retained_one_kee
             node.cache_node_id,
             answers[0]
         );
+        let still = reported_after
+            .iter()
+            .find(|held| held.cache_node_id == node.cache_node_id)
+            .unwrap_or_else(|| {
+                panic!(
+                    "case {:?}: the retained node {} must still be reported, got {}",
+                    row.case, node.cache_node_id, after.body
+                )
+            });
+        assert_eq!(
+            (still.published.as_str(), still.port.as_str()),
+            (node.published.as_str(), node.port.as_str()),
+            "case {:?}: the retained node {} must keep the endpoint it was published at, got \
+             {}:{}",
+            row.case,
+            node.cache_node_id,
+            still.published,
+            still.port
+        );
     }
-    let configuration = after
-        .text("CacheCluster/ConfigurationEndpoint/Address")
-        .unwrap_or_else(|| {
-            panic!(
-                "case {:?}: the shrunk cluster must still publish a configuration endpoint, got {}",
-                row.case, after.body
-            )
-        });
+    let (configuration_after, _) = published_names(&emulator, row.id);
     assert_eq!(
-        resolved(&emulator, row.case, &vpc, configuration)
+        resolved(&emulator, row.case, &vpc, &configuration_after)
             .into_iter()
             .collect::<BTreeSet<Ipv4Addr>>(),
         kept_addresses,
-        "case {:?}: {configuration} must answer the retained nodes' addresses",
+        "case {:?}: {configuration_after} must answer the retained nodes' addresses",
         row.case
     );
 }

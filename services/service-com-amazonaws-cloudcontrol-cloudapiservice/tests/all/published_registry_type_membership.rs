@@ -57,7 +57,6 @@ const REFUSAL_STATUS: u16 = 400;
 /// the first case below holds this list to.
 const PUBLISHED_WITHOUT_A_PROVISIONER: &[&str] = &[
     "AWS::AppStream::AppBlockBuilder",
-    "AWS::AppStream::Application",
     "AWS::Amplify::Webhook",
     "AWS::APS::Scraper",
     "AWS::Athena::Session",
