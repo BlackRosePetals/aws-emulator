@@ -177,7 +177,9 @@ fn gzipped(records: &[String]) -> Option<Vec<u8>> {
 /// — and the write is authorized against the permissions in force on that role BEFORE anything
 /// is put anywhere ([`artifact_upload::withheld_object_writes`]): a log object those documents
 /// withhold is one the store would refuse, so nothing is written and the build addresses none.
-/// `None` for a build that names no role, which withholds nothing.
+/// `None` for a build that names no role, which withholds nothing. The write itself is signed
+/// as that session too ([`artifact_upload::upload_client`]), so the store decides it against
+/// the destination bucket's own policy as a write by the build's role.
 pub async fn deliver_log_object(
     callback: &EmbeddedEmulator,
     region: &str,
@@ -209,7 +211,7 @@ pub async fn deliver_log_object(
         }
     }
     let body = gzipped(records)?;
-    let client = ::service_common::s3_client::s3_client(callback, region);
+    let client = artifact_upload::upload_client(callback, region, identity);
     let mut writing = client
         .put_object()
         .bucket(&destination.bucket)

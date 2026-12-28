@@ -1326,6 +1326,10 @@ pub mod service_principal_calls;
 /// that placed the run in that VPC, read by the service that has to authorize those calls and
 /// cannot see the network path they travelled.
 pub mod vpc_attributed_calls;
+/// The SERVICE-SPECIFIC condition context keys an emulated service supplies for the calls it
+/// makes as a resource of its own — written by that service under the credential it signs them
+/// with, read by the service that has to authorize them and holds no record of that resource.
+pub mod supplied_request_context;
 /// The secrets whose ROTATION another Amazon Web Services service manages — recorded by the
 /// service that created and owns the secret, read by Secrets Manager, which cannot see that
 /// service's resources and so can only ask it for the rotation of a credential it manages.

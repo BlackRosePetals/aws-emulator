@@ -109,6 +109,9 @@ mod build_queue;
 mod build_reports;
 /// Running the builds the clock owes a run, where the object store can be reached.
 mod build_run;
+/// The CREDENTIAL a build's own calls to another service are made with: a session of the
+/// project's service role.
+mod build_role_session;
 /// The variables a build's environment is given whose value another service holds — a
 /// secret the build's own role reads before its first command runs.
 mod build_secrets;
@@ -188,6 +191,7 @@ pub use build_metrics::{publish_completed_builds, CompletedBuild};
 pub use build_parameters::*;
 pub use build_queue::*;
 pub use build_reports::*;
+pub use build_role_session::*;
 pub use build_run::*;
 pub use build_secrets::*;
 pub use build_source::*;

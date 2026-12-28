@@ -606,6 +606,10 @@ impl ComAmazonawsCodebuildCodebuild20161006State {
                     .get(&project_name)
                     .copied()
                     .unwrap_or(true),
+                // The credential this run's calls are signed with is minted by the call that
+                // claimed it, outside this guard: the mint takes the IAM store's and the token
+                // service's own locks ([`build_run::settle_due_builds`]).
+                role_session: None,
             });
         }
         due
