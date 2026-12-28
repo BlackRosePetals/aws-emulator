@@ -6,6 +6,40 @@ Issue-Finder-Service: com.amazonaws.s3#AmazonS3
 Issue-Trace-Services: com.amazonaws.rds#AmazonRDSv19 com.amazonaws.s3#AmazonS3
 Issue-Commit: bd3f9276004c893bcd466b40fb97e22b41ad0def
 
+## Fix record
+
+- Cause 1 of 1 — DECLINED: the reported behaviour is not this emulator's. Measured against the
+  assembled emulator, a `CreateStack` whose template declares the snapshot-export estate (the
+  destination bucket, the export role trusted by the export principal, the key whose policy
+  carries the two operations an export's caller must be authorized to run, and a postgres
+  `AWS::RDS::DBInstance`) reaches `CREATE_COMPLETE` with every declared resource created and every
+  output published; Amazon RDS reports the declared instance `available` on the first read a client
+  takes once the stack reports it created; the manual `CreateDBSnapshot` leaves `creating` for
+  `available`; and `StartExportTask` is decided ON THE CALL — a destination the object store holds
+  no bucket under refused HTTP 400 `InvalidS3BucketFault` with that fault's own sentence carrying
+  the bucket name the request supplied, no task recorded, while the same export against the stack's
+  own bucket is accepted and does not reach `FAILED`. The whole chain is ~1.3 s of emulator work per
+  estate, and every status it puts a polling client through settles within ONE further read of that
+  client at an interval an order of magnitude wider than this emulator's spans — in the default
+  Region and outside it, and over a front door that verifies every request's signature
+  (`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_export_chain_client_read_budget.rs`,
+  `.../rds_s3_export_estate_stack.rs`, `.../rds_export_estate_parameterised_deploy.rs`).
+  What exhausts the check's 60 s process budget is the check's own poll structure, which the issue
+  itself records: `DescribeStacks` at 5 s, `DescribeDBSnapshots` at 10 s and `DescribeExportTasks`
+  at 15 s, each of them paying one whole interval for a status AWS itself reports non-terminal on a
+  first read — the span a started transition is owed here is never zero, so a client that reads
+  straight after the call that starts it sees the transient value, exactly as it does against AWS.
+  The same measurement was already recorded in
+  `issues/things-that-now-work/20261225T105916Z-rds-s3-cloudformation-stacks-carrying-rds-resources-never.md`
+  and `issues/things-that-now-work/20261222T223826Z-rds-s3-a-cloudformation-stack-carrying-an-rds.md`.
+- What this change adds is the axis none of those suites covered: the chain's cost to a client that
+  reads at its OWN pace, outside the default Region and over a front door that VERIFIES every
+  request's signature — the only state in which the deployment's own hops into the services owning
+  the declared resources are judged on the credential scope they carry — plus the report a client
+  takes after the refusal, which must carry no task. See
+  `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_export_chain_client_read_budget.rs`
+  (third row).
+
 # rds__s3: a CloudFormation stack carrying an AWS::RDS::DBInstance with its export role, bucket and KMS key never settles, so StartExportTask's missing-bucket refusal is never graded
 
 > _Note: this issue was identified against the code base at commit `bd3f9276004c893bcd466b40fb97e22b41ad0def`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._

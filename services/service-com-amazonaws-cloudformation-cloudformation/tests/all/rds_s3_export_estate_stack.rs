@@ -948,7 +948,7 @@ async fn a_deployed_export_estate_is_decided_the_same_way_in_whatever_region_it_
 /// and the deployment's own in-process hops into the object store are never judged at all. The
 /// estate is exactly the one the rows above declare: what differs is that the front door
 /// authenticates, which is how the emulator is run.
-struct Verifying {
+pub(crate) struct Verifying {
     router: MultiServiceRouter,
     callback: ::smithy_server_runtime::EmbeddedEmulator,
 }
@@ -956,7 +956,7 @@ struct Verifying {
 impl Verifying {
     /// The services the rows above deploy into, on one engine, behind a verifying front door,
     /// with a callback into that same router so this suite signs the way an in-process call does.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (mut router, _engine) = crate::harness::router_with_engine();
         router.set_request_authentication(true);
         let callback = ::smithy_server_runtime::EmbeddedEmulator::from_router(router.clone());
@@ -1009,7 +1009,7 @@ impl Verifying {
     }
 
     /// One CloudFormation call (`version: 2010-05-15`).
-    async fn cloudformation(
+    pub(crate) async fn cloudformation(
         &self,
         region: &str,
         action: &str,
@@ -1020,7 +1020,12 @@ impl Verifying {
     }
 
     /// One Amazon RDS call (`version: 2014-10-31`).
-    async fn rds(&self, region: &str, action: &str, params: &[(&str, &str)]) -> (u16, String) {
+    pub(crate) async fn rds(
+        &self,
+        region: &str,
+        action: &str,
+        params: &[(&str, &str)],
+    ) -> (u16, String) {
         self.query("rds", "2014-10-31", region, action, params).await
     }
 
