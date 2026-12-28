@@ -133,6 +133,22 @@ pub(crate) fn stored_asset_media_type(emulator: &Emulator) -> String {
     media_type
 }
 
+/// The address `GetGlyphs` serves one range of one font stack at, built the one
+/// way for every suite that asks for a glyph range: the stack travels in a
+/// single path segment, so the space its name may carry is escaped, and the
+/// range is the `<start>-<end>.pbf` the modelled `FontUnicodeRange` names.
+pub(crate) fn glyph_address(stack: &str, start: u32, end: u32) -> String {
+    debug_assert!(
+        !stack.contains('/') && !stack.contains('%'),
+        "case {stack:?}: a font stack this helper can address carries neither a path \
+         separator nor an escape"
+    );
+    format!(
+        "/v2/glyphs/{}/{start}-{end}.pbf",
+        stack.replace(' ', "%20")
+    )
+}
+
 /// The media type the asset at `path` is delivered under. Every stored asset
 /// shares it, so the address only has to BE one of the asset routes.
 fn expected_asset_media_type(emulator: &Emulator, path: &str) -> String {
@@ -1347,12 +1363,7 @@ async fn glyph_ranges_decode_for_every_stack_and_range() {
     for stack in stacks {
         for (start, end) in ranges {
             let case = format!("{stack} {start}-{end}");
-            let response = emulator
-                .get(&format!(
-                    "/v2/glyphs/{}/{start}-{end}.pbf",
-                    stack.replace(' ', "%20")
-                ))
-                .await;
+            let response = emulator.get(&glyph_address(stack, start, end)).await;
             assert_ok(&case, &response);
             assert_eq!(
                 header(&response, "content-type"),
