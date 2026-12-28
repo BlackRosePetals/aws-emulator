@@ -1143,6 +1143,11 @@ async fn a_source_block_holds_its_own_event_types_and_the_family_it_carries() {
 fn absent_source_rows() -> Vec<SourceRow> {
     vec![
         SourceRow {
+            source: "aws.account-resolution-center",
+            own: &[],
+            cloud_trail_family: true,
+        },
+        SourceRow {
             source: "aws.arc-zonal-shift",
             own: &[
                 "AutoshiftCompleted",
@@ -1329,6 +1334,9 @@ async fn a_restored_source_block_stands_between_its_neighbours() {
     // while the store held no row of the source now between them, including the two pairs
     // where one namespace extends the stem of the one before it.
     let neighbours = [
+        ("aws.access-insights@", "aws.account@"),
+        ("aws.account@", "aws.account-resolution-center@"),
+        ("aws.account-resolution-center@", "aws.acm@"),
         ("aws.aps@", "aws.arc-zonal-shift@"),
         ("aws.arc-zonal-shift@", "aws.artifact@"),
         ("aws.artifact@", "aws.asas@"),
@@ -1393,6 +1401,16 @@ async fn a_restored_entry_reports_its_own_count_and_instant() {
     // CloudTrail-delivered family and from sources publishing only their own event types;
     // entries the catalogue publishes an instant of their own for and entries it does not.
     let rows = [
+        EntryRow {
+            schema: "aws.account-resolution-center@AWSAPICallviaCloudTrail",
+            version_count: 1,
+            published: Some("2026-12-05T12:32:51Z"),
+        },
+        EntryRow {
+            schema: "aws.account-resolution-center@AWSServiceEventviaCloudTrail",
+            version_count: 1,
+            published: None,
+        },
         EntryRow {
             schema: "aws.arc-zonal-shift@AWSAPICallviaCloudTrail",
             version_count: 2,

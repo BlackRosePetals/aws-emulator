@@ -1057,6 +1057,11 @@ pub const AWS_EVENT_SOURCES: &[&str] = &[
     // event source there is.
     "aws.access-insights",
     "aws.account",
+    // `aws.account-resolution-center` is a source of its own, publishing the
+    // CloudTrail-delivered family and no event types of its own: the account namespace
+    // and the resolution-centre namespace are two sources, so the catalogue holds a block
+    // for each. Its namespace extends the stem of the one before it.
+    "aws.account-resolution-center",
     "aws.acm",
     "aws.acm-pca",
     "aws.act",
