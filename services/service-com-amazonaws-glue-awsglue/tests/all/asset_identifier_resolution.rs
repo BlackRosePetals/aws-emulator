@@ -24,8 +24,10 @@
 //! `DeleteAsset` is no row of the miss table and is driven by the round-trip suite below
 //! instead: it models no miss at all (`smithy_query(query="operation",
 //! operation="DeleteAsset")` declares no `EntityNotFoundException`), so an identifier it holds
-//! nothing under removes nothing and is still served. `ListIterableForms` is no row either:
-//! that operation is still scaffolded, so what it answers is its own issue.
+//! nothing under removes nothing and is still served. `ListIterableForms` is no row either: it
+//! resolves an `AssetId` the same way, and the suite that drives the whole of that operation
+//! asserts the rule over the same identifier shapes
+//! (`crate::iterable_form_item_listing`).
 
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;

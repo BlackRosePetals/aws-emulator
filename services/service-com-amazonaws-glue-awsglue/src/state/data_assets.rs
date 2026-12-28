@@ -699,6 +699,24 @@ pub fn form_type_identifier_required_message() -> String {
     "formTypeIdentifier is required".to_string()
 }
 
+/// The message this surface refuses a request whose `AssetIdentifier` is supplied EMPTY with:
+/// the value of that refusal's `InvalidInputException$Message`.
+///
+/// An `AssetId` is `@length 1..1087` (`smithy_query shape=AssetId`), so a request supplying the
+/// member with no characters at all names no asset — a property of the REQUEST, which is why it
+/// is answered as the member's requirement rather than resolved into this surface's miss
+/// ([`asset_not_found_message`]), whose sentence would name no identifier at all.
+///
+/// RECORDED template: the member is named as the REQUEST MODEL spells it (lowercase first
+/// letter), then what is asked of it — the one sentence this service states a value-less member
+/// NAMING THE RESOURCE a call addresses with, exactly as the form type a metadata form write
+/// names ([`form_type_identifier_required_message`]) and the identifier the business glossary's
+/// write and delete address a glossary by are stated (`crate::service`'s own parameter
+/// requirement).
+pub fn asset_identifier_required_message() -> String {
+    "assetIdentifier is required".to_string()
+}
+
 /// The asset type the `PutAsset` request `input` names, or `None` where it names none.
 ///
 /// TWO member names spell this ONE value, exactly as two spell the catalog export's encryption
@@ -966,12 +984,13 @@ pub struct AssetEntry {
     /// — `PutAsset` sets `Forms` and nothing else, and the operations that TARGET an item
     /// refuse because the form is not there
     /// ([`iterable_form_not_found_message`]) — so no write has ever put an entry in this map.
-    /// It is held on the record that owns those items all the same, because it is what the two
-    /// readers of them READ: the asset's own projection ([`Self::iterable_forms_map`]) and the
-    /// batch read of the items inside one form ([`Self::iterable_form_items`]). A writer added
-    /// later therefore lights both up at once instead of each reader deciding for itself what
-    /// an asset carries. Ordered by form name, so two reads of one asset report its iterable
-    /// forms in one order.
+    /// It is held on the record that owns those items all the same, because it is what the
+    /// readers of them READ: the asset's own projection ([`Self::iterable_forms_map`]), the
+    /// batch read of the items inside one form ([`Self::iterable_form_items`]) and the
+    /// enumeration of them ([`Self::listed_iterable_form_items`]). A writer added
+    /// later therefore lights them all up at once instead of each reader deciding for itself
+    /// what an asset carries. Ordered by form name, so two reads of one asset report its
+    /// iterable forms in one order.
     pub iterable_forms: BTreeMap<String, AssetIterableForm>,
 }
 
@@ -1094,6 +1113,45 @@ impl AssetEntry {
         self.iterable_forms
             .get(iterable_form_name)
             .map(|form| &form.items)
+    }
+
+    /// The items of the iterable form `iterable_form_name` as an ENUMERATION of them reports
+    /// them: one entry per item, beside the identifier it is enumerated under — or `None`
+    /// where this asset carries no iterable form under that name, which is the same reading
+    /// of "a form on this asset" the batch read of its items takes
+    /// ([`Self::iterable_form_items`]).
+    ///
+    /// The stored items are keyed by EVERY identifier that addresses one ("each identifier can
+    /// be an item ID or item name", `BatchGetIterableFormsRequest$ItemIdentifiers`), so an item
+    /// addressable both by its id and by its name is held twice; a listing reports each ITEM
+    /// once, under the first identifier that addresses it, because what it enumerates is the
+    /// items of the form and not the identifiers they answer to. Two items are the same item
+    /// when they carry the same id and the same name; an item carrying neither is identified by
+    /// the key it is held under, so items with nothing to tell them apart are still each
+    /// enumerated.
+    ///
+    /// The order is the stored order — by identifier, as [`AssetIterableForm::items`] holds
+    /// them — so one page of an enumeration follows another deterministically, and the
+    /// identifier beside each item is the position a continuation resumes after.
+    pub fn listed_iterable_form_items(
+        &self,
+        iterable_form_name: &str,
+    ) -> Option<Vec<(&str, &IterableFormItem)>> {
+        let held = self.iterable_form_items(iterable_form_name)?;
+        let mut seen: BTreeSet<(Option<&str>, Option<&str>)> = BTreeSet::new();
+        let mut listed: Vec<(&str, &IterableFormItem)> = Vec::new();
+        for (identifier, item) in held {
+            if item.item_id.is_none() && item.item_name.is_none() {
+                // An item carrying neither identity member is told apart only by the
+                // identifier it is held under, so every such entry is enumerated.
+                listed.push((identifier.as_str(), item));
+                continue;
+            }
+            if seen.insert((item.item_id.as_deref(), item.item_name.as_deref())) {
+                listed.push((identifier.as_str(), item));
+            }
+        }
+        Some(listed)
     }
 
     /// Apply an `UpdateAsset` request to this record, as served at `now`.
