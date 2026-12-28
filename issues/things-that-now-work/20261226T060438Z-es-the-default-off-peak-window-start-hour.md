@@ -79,3 +79,39 @@ Smithy consulted (services/service-com-amazonaws-opensearch-amazonopensearchserv
 4. Cause 3: replay esdef-create-domain-gp3-server-defaults#task#2 — GET /2021-01-01/opensearch/domain/<name>; the same Hours member still reports 6, showing the default is stored wrong, not only serialised wrong.
 5. Cause 4: replay domain-upgrade-eligibility-check-history#task#4 — POST /2021-01-01/opensearch/upgradeDomain for the created domain and inspect $.UpgradeId: the emulator returns a random UUIDv4, which fails the recorded member's shape assertion.
 6. Confirm the fix by re-replaying all four bindings: esdef-create-domain-gp2-server-defaults#task#2, esdef-create-domain-gp3-server-defaults#task#1, esdef-create-domain-gp3-server-defaults#task#2 and domain-upgrade-eligibility-check-history#task#4 (the ServiceSoftwareOptions members those first three clusters also report belong to open issue 20261224T144315Z and will remain until that issue is fixed).
+
+## Resolution (all four causes declined — per-run values; the rules are pinned by tests)
+
+Causes 1, 2 and 3 — the service-chosen off-peak window start hour — were examined and DECLINED as a
+value AWS derives from the CLOCK at the moment the domain is created, and the rule behind it is now
+pinned end to end by `tests/all/off_peak_window_default.rs` in the opensearch crate (the derivation
+itself by the unit tests of `src/service/domain_configuration/off_peak_window.rs`).
+
+The corpus itself records two different default hours for the same Region's own place, which no
+fixed hour can satisfy: the fixtures this report names record 05:00 UTC, while
+`opensearch-domain-tls-policy-change-and-upgrade-eligibility` records 06:00 UTC for a domain of the
+same Pacific Region (reported as `20261214T110450Z-es-domain-off-peak-window-start-hour-is.md`,
+whose three causes are the mirror image of these). 05:00 UTC is ten at night there while its clocks
+are set forward and 06:00 UTC is ten at night there while they are not, so the recordings differ by
+the half of the year each was taken in. This was confirmed by replay on this checkout: with the hour
+derived from the Region's local time at the creation instant (the implementation as it stands) the
+`esdef-create-domain-*` fixtures diverge while `domain-upgrade-eligibility-check-history` passes, and
+with the hour fixed per Region at the offset those places are set forward to, exactly the reverse —
+`esdef-create-domain-gp2-server-defaults` and `esdef-create-domain-gp3-server-defaults` pass and
+`domain-upgrade-eligibility-check-history#task#2` diverges.
+
+The emulator's window already has the modelled type, units and range (a time of the UTC day, Hours
+0..23 and Minutes 0..59), is the documented local hour of the domain's own Region, is STORED on the
+domain at creation, and is what every later projection of that domain reports — the live
+`OffPeakWindowOptions`, the `ModifyingProperties` pending-value document, and `DomainConfig` across a
+configuration change that does not name it.
+
+Cause 4 — the `UpgradeId` — was DECLINED as a per-run, server-minted identifier, and its invariants
+are now pinned by `tests/all/upgrade_run_identifier.rs`. `UpgradeDomainResponse$UpgradeId` targets
+`String` with no pattern and no length, so the model fixes no form; the emulator mints one identifier
+per recorded run, hands back the identifier it stored, names that same identifier in the refusal of a
+second run while the first is being performed, and never issues one identifier for two runs. For a
+later sweep: the shape assertion on this member can only be satisfied by the recorded instance's own
+bytes (the same conclusion as
+`20261127T053444Z-monitoring-cloudwatch-anomalydetectorid-is-served-as-an-opaque-32.md`), and an
+identifier derived from the request's content would be a defect in its own right.
