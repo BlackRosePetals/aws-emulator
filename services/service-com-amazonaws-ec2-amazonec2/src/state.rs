@@ -2239,6 +2239,13 @@ pub use egress_only_internet_gateways::*;
 pub mod traffic_mirror_filters;
 pub use traffic_mirror_filters::*;
 
+/// The metric category store's own primitives — the id prefix, the bounds, the byte charge
+/// and the error channel the metric category operations share, with the one write a category
+/// enters the store by. Re-exported, so a handler reaches them as `crate::state::<item>` like
+/// every other primitive of this module.
+pub mod metric_categories;
+pub use metric_categories::*;
+
 /// The Traffic Mirror filter RULE store's own primitives — the id prefix, the direction
 /// words, the bounds, the byte charge and the error channel the Traffic Mirror filter rule
 /// operations share, with the one write a rule enters the store by. Re-exported, so a
@@ -2673,6 +2680,7 @@ macro_rules! taggable_tag_list_stores {
                 as "local-gateway-route-table-vpc-association",
             local_gateway_route_tables.view as "local-gateway-route-table",
             mac_modification_tasks.view as "mac-modification-task",
+            metric_categories as "metric-category",
             managed_prefix_lists.view as "prefix-list",
             nat_gateways as "natgateway",
             network_acls as "network-acl",

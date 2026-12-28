@@ -1716,6 +1716,18 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// minted, so a repeat of the same request answers with that filter instead of
     /// creating a second one.
     pub traffic_mirror_filter_client_tokens: HashMap<String, String>,
+    /// Every metric category the account holds, by `MetricCategoryId`, as the modelled
+    /// [`crate::ops::types::MetricCategory`] shape itself — so a member a writer sets
+    /// round-trips through `DescribeMetricCategories` without a field-by-field copy that can
+    /// silently drop one, the way [`Self::traffic_mirror_filters`] holds a filter. Ordered by
+    /// id, the one stable order a describe reports and pages over, so a pagination token can
+    /// name the id the next page starts at. Starts EMPTY: a fresh account holds no metric
+    /// category until `CreateMetricCategory` mints one. See [`metric_categories`].
+    pub metric_categories: BTreeMap<String, crate::ops::types::MetricCategory>,
+    /// A `CreateMetricCategory` `ClientToken` and the metric category id it minted, so a
+    /// repeat of the same request answers with that category instead of creating a second
+    /// one — the same seam [`Self::traffic_mirror_filter_client_tokens`] is for a filter.
+    pub metric_category_client_tokens: HashMap<String, String>,
     /// A `CreateTrafficMirrorFilterRule` `ClientToken` and the Traffic Mirror filter rule id
     /// it minted, so a repeat of the same request answers with that rule instead of creating
     /// a second one — the same seam [`Self::traffic_mirror_filter_client_tokens`] is for a

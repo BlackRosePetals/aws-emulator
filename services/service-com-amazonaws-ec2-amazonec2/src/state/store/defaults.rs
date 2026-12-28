@@ -18,6 +18,10 @@ impl Default for ComAmazonawsEc2Amazonec2State {
             emulator_endpoint: None,
             traffic_mirror_filters: BTreeMap::new(),
             traffic_mirror_filter_client_tokens: HashMap::new(),
+            // A fresh account holds no metric category either: one exists only once
+            // `CreateMetricCategory` has minted it.
+            metric_categories: BTreeMap::new(),
+            metric_category_client_tokens: HashMap::new(),
             traffic_mirror_filter_rule_client_tokens: HashMap::new(),
             traffic_mirror_sessions: BTreeMap::new(),
             traffic_mirror_session_client_tokens: HashMap::new(),
