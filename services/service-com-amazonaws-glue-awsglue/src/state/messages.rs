@@ -3731,24 +3731,22 @@ pub fn ml_task_run_not_found(task_run_id: &str, transform_id: &str) -> String {
     )
 }
 
+/// A task over a machine learning transform that the transform's state does not admit yet —
 /// `StartMLEvaluationTaskRun` against a transform that holds no labels
-/// ([`super::ml_transform_is_ready_to_evaluate`]): an evaluation learns from some of the
-/// labelled examples and tests the transform against the rest, so a transform nobody has
-/// taught has neither half of what the task needs.
+/// ([`super::ml_transform_is_ready_to_evaluate`]), which an evaluation needs because it learns
+/// from some of the labelled examples and tests the transform against the rest.
 ///
-/// NOT recorded: what is pinned is the behaviour — 400 with the operation's modelled
-/// `MLTransformNotReadyException`, "the machine learning transform is not ready to run", and
-/// no task run started — and the sentence names the whole address of the transform the way
-/// this surface's other per-transform templates do ([`ml_transform_not_found`]), then the
-/// condition that is not met. It echoes nothing else of the request, so one wording answers
-/// every unlabelled transform.
-pub fn ml_transform_not_ready_to_evaluate(transform_id: &str) -> String {
-    format!(
-        "MLTransform in account {} with handle {transform_id} has no labels and is not ready \
-         to be evaluated",
-        ::engine::emulator_account_id()
-    )
-}
+/// RECORDED constant, and the WHOLE message: the sentence states the state a transform has to
+/// stand in for such a call to be served and has no variable part at all — neither the account
+/// whose namespace holds the transform, nor the handle the request addressed it by, nor which
+/// of the readiness conditions is the one that is not met — so one wording answers every
+/// transform that is not ready. A DIFFERENT sentence from the transform's own miss
+/// ([`ml_transform_not_found`]), which names the handle, because that one is about an address
+/// nothing answers to where this one is about the state of a transform that does exist. The
+/// refusal is the operation's modelled `MLTransformNotReadyException`, "the machine learning
+/// transform is not ready to run", with no task run recorded.
+pub const ML_TRANSFORM_NOT_IN_READY_STATE: &str =
+    "This operation can only be applied to a transform that is in a READY state";
 
 /// The label file path a label task run names (`StartImportLabelsTaskRun$InputS3Path`,
 /// `StartExportLabelsTaskRun$OutputS3Path`) when it names no object store location the
@@ -3773,19 +3771,6 @@ pub fn invalid_label_file_path(path: &str) -> String {
         format!("Invalid S3 URI: no hostname: {path}")
     }
 }
-
-/// `CancelMLTaskRun` against a task run whose task the service is no longer working
-/// through ([`super::MlTaskRunEntry::is_cancellable`]): a run that has already stopped,
-/// finished or been terminated, and one already stopping, has no task left for a cancel
-/// to stop.
-///
-/// NOT recorded: what is pinned is the behaviour — 400 with the operation's modelled
-/// `InvalidInputException` — and the wording follows the one this service already states
-/// the same rule in for a run of a JOB ([`JOB_RUN_CANNOT_BE_STOPPED`]), one resource kind
-/// over, which states neither the status the run stands in nor the ids the request
-/// addressed it by.
-pub const ML_TASK_RUN_CANNOT_BE_CANCELLED: &str =
-    "Task run cannot be cancelled in current state.";
 
 /// `CreateMLTransform` for a `Name` this account already holds a transform under.
 ///
@@ -3942,17 +3927,35 @@ pub fn execution_window_out_of_order() -> String {
     invalid_request("ExecutionCompletedOn should be before ExecutionStartedOn")
 }
 
-/// The two reads of the anomaly-detection model (`GetDataQualityModel`,
-/// `GetDataQualityModelResult`) for an address they can resolve no model result at: a
-/// `ProfileId` no statistics run of this account minted, a `StatisticId` the addressed
-/// profile holds no datapoint of, and — for the read of the result itself — a model whose
-/// training has produced nothing yet.
+/// An address the reads of the anomaly-detection model can resolve no MODEL RESULT at: a
+/// `StatisticId` the addressed profile holds no datapoint of, and — for
+/// `GetDataQualityModelResult`, whose address is the result of one statistic and which needs
+/// both of its ids to name one — every part of that address, the `ProfileId` included, plus a
+/// model whose training has produced nothing yet.
 ///
 /// RECORDED constant, and the whole message: the model reads state that the result was not
 /// found and echo back neither the profile nor the statistic the request addressed, so one
-/// wording answers every address that resolves to no model result. The refusal is the
-/// operations' modelled `EntityNotFoundException`.
+/// wording answers every address that resolves to no model result. A `ProfileId` no run of
+/// this account minted is a different class on the read whose address is the PROFILE itself
+/// ([`data_quality_model_profile_not_found`]). The refusal is the operations' modelled
+/// `EntityNotFoundException`.
 pub const DATA_QUALITY_MODEL_RESULT_NOT_FOUND: &str = "Unable to find Model Result";
+
+/// The read of a profile's model training status (`GetDataQualityModel`) for a `ProfileId` no
+/// statistics run of this account minted — a well-formed id, since a value outside the mint's
+/// grammar is the malformed request [`invalid_data_quality_profile_id`] answers.
+///
+/// RECORDED template: the fixed text states that no data profile was found and its one
+/// variable part is the `ProfileId` the request itself sent, which is the whole address of a
+/// profile and the member this read is addressed by — so the refusal names the profile that is
+/// missing. It is a DIFFERENT class from the model-result miss
+/// ([`DATA_QUALITY_MODEL_RESULT_NOT_FOUND`]) the same operation answers for a statistic the
+/// profile holds no datapoint of, because an id the service never handed out is permanent
+/// where a model result that is not there yet is not, and both carry the same modelled
+/// `EntityNotFoundException`, so the message is all a caller has to tell them apart by.
+pub fn data_quality_model_profile_not_found(profile_id: &str) -> String {
+    format!("No data profile found with profileId {profile_id}")
+}
 
 /// `PutDataQualityProfileAnnotation` for a `ProfileId` no statistics run of this account
 /// minted.

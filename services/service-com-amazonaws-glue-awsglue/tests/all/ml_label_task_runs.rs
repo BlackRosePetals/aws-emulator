@@ -43,8 +43,7 @@ use service_com_amazonaws_glue_awsglue::state::{
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::column_statistics_computation::emulator_with_s3;
-use crate::job_runs::already_past;
-use crate::ml_task_runs::set_due_instant;
+use crate::ml_task_runs::{set_due_instant, walk_already_past};
 use crate::ml_transforms::given_transform;
 use crate::wire::{call, error_code, error_message, ok, s3_client, ACCOUNT_ID};
 
@@ -223,7 +222,7 @@ async fn settled_run(
     transform: &str,
     run_id: &str,
 ) -> Value {
-    set_due_instant(engine, already_past());
+    set_due_instant(engine, walk_already_past());
     get_run(router, transform, run_id).await
 }
 
