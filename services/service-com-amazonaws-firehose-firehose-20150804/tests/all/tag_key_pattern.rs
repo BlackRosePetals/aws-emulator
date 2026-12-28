@@ -50,13 +50,14 @@ use crate::delivery_stream_lifecycle::{
 };
 use crate::delivery_stream_tags::{create_tagged, list_tags, listed, owned};
 
-/// `TagKey`'s `@pattern` as a constraint clause reports it: exactly as the model spells
-/// it, anchors and look-ahead included — an expression whose look-around is followed by a
-/// RESTRICTED character class cannot lose its anchoring without admitting values the
-/// constraint refuses (see the `refusal_messages` suite for the patterns whose anchoring IS
-/// normalised away, including the look-ahead one whose end anchor stands behind a run of
-/// any character).
-const REPORTED_TAG_KEY_PATTERN: &str = r"^(?!aws:)[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$";
+/// `TagKey`'s `@pattern` as a constraint clause reports it: the characters a key may be
+/// written with, anchored as the model spells them, and WITHOUT the look-ahead excluding
+/// the reserved prefix — the clause states what the member must be written with, and the
+/// namespace that look-ahead holds back is not part of that (see the
+/// `reserved_prefix_pattern_report` suite for the rule, and `refusal_messages` for the
+/// patterns whose anchoring IS normalised away, including the look-ahead one whose end
+/// anchor stands behind a run of any character).
+const REPORTED_TAG_KEY_PATTERN: &str = r"^[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$";
 
 /// The requirement clause `TagKey`'s pattern states, worded by the suite that owns this
 /// service's `@pattern` clause (`crate::refusal_messages::must_match`), so both suites

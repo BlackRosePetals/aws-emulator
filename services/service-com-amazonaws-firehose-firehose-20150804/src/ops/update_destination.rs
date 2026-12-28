@@ -283,6 +283,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Firehose assumes, resolved against IAM before anything is written: an update
         // that moves a destination onto a role Firehose cannot assume is an argument
         // fault, not a destination that silently stops delivering.
+        //
+        // Only for a stream this account HOLDS: the resources below belong to the
+        // destination the update would be written to, so a request naming no stream of this
+        // account is answered the same not-found the walk further down states, before any
+        // other service is asked about a resource nothing will be written to. The lock is
+        // taken and released here, so it is never held across the resolutions that follow.
+        if !holds_stream(&state, &input.delivery_stream_name) {
+            return Err(stream_not_found());
+        }
         let region = crate::state::request_region(ctx);
         if let Some(message) = crate::state::unassumable_role(ctx, &region, &role_arns(&input)).await
         {
@@ -335,14 +344,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         store.materialise_due(now);
 
         let Some(stream) = store.streams.get_mut(&input.delivery_stream_name) else {
-            return Err(UpdateDestinationErrorModeled::ResourceNotFoundException(
-                ResourceNotFoundException {
-                    // Scoped to the account, and NOT to the name that was probed — see
-                    // `crate::service::not_found_message`.
-                    message: Some(crate::service::not_found_message()),
-                },
-            )
-            .into());
+            return Err(stream_not_found());
         };
 
         // A stream still being created, or already marked for deletion, is in use by that
@@ -516,6 +518,30 @@ fn invalid_argument(message: String) -> UpdateDestinationError {
         message: Some(message),
     })
     .into()
+}
+
+/// A stream the account does not hold, worded the way every control-plane lookup of this
+/// service words it: scoped to the ACCOUNT and never to the name that was probed (see
+/// `crate::service::not_found_message`).
+fn stream_not_found() -> UpdateDestinationError {
+    UpdateDestinationErrorModeled::ResourceNotFoundException(ResourceNotFoundException {
+        message: Some(crate::service::not_found_message()),
+    })
+    .into()
+}
+
+/// Whether this account holds a stream called `name`, read under a lock this function takes
+/// and releases, so a caller can ask before it awaits anything.
+///
+/// The clock's due transitions are applied first — the removal of a deleted stream among
+/// them — so the answer is the register every other operation sees.
+fn holds_stream(
+    state: &::engine::ServiceState<crate::state::ComAmazonawsFirehoseFirehose20150804State>,
+    name: &str,
+) -> bool {
+    let mut store = state.lock();
+    store.materialise_due(::std::time::SystemTime::now());
+    store.streams.contains_key(name)
 }
 
 /// The Iceberg configuration of the destination this update addresses, cloned out from under
@@ -1143,7 +1169,7 @@ fn replaced(
         Update::ExtendedS3(update) => {
             let member = "ExtendedS3DestinationUpdate";
             let mut config = ExtendedS3DestinationConfiguration {
-                role_arn: required(&update.role_arn, member, "RoleARN")?,
+                role_arn: required_s3_role_arn(&update.role_arn)?,
                 bucket_arn: required(&update.bucket_arn, member, "BucketARN")?,
                 ..ExtendedS3DestinationConfiguration::default()
             };
@@ -1245,6 +1271,19 @@ fn replaced(
     }
 }
 
+/// The role an Amazon S3 destination requires, refused in the words Firehose states that
+/// one parameter's absence with ([`crate::service::REQUIRED_S3_ROLE_ARN`]).
+///
+/// Every Amazon S3 destination this operation builds whole takes this one refusal: the
+/// destination itself, the nested `S3Update` of a destination that keeps its records in
+/// Amazon S3 as well, and an S3 backup — they are the same destination configuration, so
+/// the same missing parameter is stated the same way wherever it was submitted.
+fn required_s3_role_arn(role_arn: &Option<String>) -> Result<String, UpdateDestinationError> {
+    role_arn
+        .clone()
+        .ok_or_else(|| invalid_argument(crate::service::REQUIRED_S3_ROLE_ARN.to_string()))
+}
+
 /// A parameter the new destination type requires: "all parameters must be specified" when
 /// the destination type changes, so an absent one is refused rather than defaulted.
 fn required<T: Clone>(
@@ -1283,7 +1322,7 @@ fn s3_from_update(
     update_member: &str,
 ) -> Result<S3DestinationConfiguration, UpdateDestinationError> {
     Ok(S3DestinationConfiguration {
-        role_arn: required(&update.role_arn, update_member, "RoleARN")?,
+        role_arn: required_s3_role_arn(&update.role_arn)?,
         bucket_arn: required(&update.bucket_arn, update_member, "BucketARN")?,
         prefix: update.prefix.clone(),
         error_output_prefix: update.error_output_prefix.clone(),
