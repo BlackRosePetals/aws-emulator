@@ -1214,3 +1214,225 @@ async fn the_write_operations_order_an_inputs_clauses_by_the_bound_it_broke() {
         nothing_stored.status, nothing_stored.body
     );
 }
+
+/// RULE 1 over the operations that REMOVE: every delete this service models orders an
+/// offending input's clauses by the bound the value broke — its CEILING opening that input's
+/// clauses with the expression behind it, its FLOOR closing them behind the expression —
+/// exactly as the reads, the lists and the writes above do. The order is a property of the
+/// builder rather than of one operation, so the removal half of the surface cannot drift from
+/// the rest.
+///
+/// Rows cover each of the seven delete operations and differ along the HTTP method (DELETE and
+/// POST), the resource the operation addresses (a domain, its policy, a repository, its policy,
+/// a package, a package group and a batch of package versions), which input carries the
+/// offending value (`domain`, `domainOwner`, `repository`), the shape it targets (`DomainName`
+/// @length 2..50, `AccountId` @length 12..12, `RepositoryName` @length 2..100), which bound the
+/// value broke (the ceiling and the floor, each on more than one shape), how far past that bound
+/// it is (one character and four times the ceiling) and whether the value ALSO carries a
+/// character its expression excludes. Each shape's expression admits no value longer than its
+/// ceiling and none shorter than its floor, so every value below breaks the bound and the
+/// expression.
+#[tokio::test]
+async fn the_delete_operations_order_an_inputs_clauses_by_the_bound_it_broke() {
+    let router = emulator();
+
+    // A domain the rows that offend at some OTHER input address, so a row refused for that
+    // input is refused while the named domain really is held: the refusal is the boundary's,
+    // not a lookup that missed.
+    let held = "ok-domain";
+    let created = crate::harness::create_domain(&router, held, None).await;
+    assert_eq!(
+        created.status, 200,
+        "the addressed domain must be created, got {} ({:?})",
+        created.status, created.body
+    );
+
+    // 51 lowercase characters: one past `DomainName`'s ceiling, and so past the longest value
+    // its expression admits.
+    let over_long_domain = format!("d{}e", "x".repeat(49));
+    // 200 characters, the same bound broken four times over.
+    let far_longer_domain = format!("d{}e", "x".repeat(198));
+    // 51 characters one of which its expression excludes anywhere: past the ceiling AND outside
+    // the character class, so the two clauses are earned independently of each other rather
+    // than both following from the length — which is what distinguishes this row from the
+    // ceiling-only row the first table drives at the same operation.
+    let excluded_character_domain = format!("d{}_e", "x".repeat(48));
+    // 51 characters ending in the one character the expression's last position excludes.
+    let hyphen_ended_domain = format!("d{}-", "x".repeat(49));
+    // 101 characters, past `RepositoryName`'s 100-character ceiling.
+    let over_long_repository = format!("R{}9", "n".repeat(99));
+    // 13 digits: one past `AccountId`'s 12-character ceiling, which its expression fixes too.
+    let over_long_account = "1".repeat(13);
+    // 11 digits: one under the same shape's 12-character floor.
+    let short_account = "1".repeat(11);
+
+    // The two clauses a `domain` past its ceiling earns, in the order the rule requires.
+    let domain_ceiling = |value: &str| {
+        envelope(&bound_and_pattern(
+            value,
+            "domain",
+            DOMAIN_NAME_PATTERN,
+            &at_most(50),
+        ))
+    };
+    // The two clauses a `domain` under its floor earns, in the order the rule requires for a
+    // floor — which is the reverse of the ceiling rows above.
+    let domain_floor = |value: &str| {
+        envelope(&bound_and_pattern(
+            value,
+            "domain",
+            DOMAIN_NAME_PATTERN,
+            &at_least(2),
+        ))
+    };
+
+    let cases = vec![
+        Case {
+            label: "DeleteDomain, domain one past its ceiling".to_string(),
+            method: "DELETE",
+            uri: format!("/v1/domain?domain={over_long_domain}"),
+            body: None,
+            message: domain_ceiling(&over_long_domain),
+        },
+        Case {
+            label: "DeleteDomain, domain four times past its ceiling".to_string(),
+            method: "DELETE",
+            uri: format!("/v1/domain?domain={far_longer_domain}"),
+            body: None,
+            message: domain_ceiling(&far_longer_domain),
+        },
+        Case {
+            label: "DeleteDomain, domain under its floor".to_string(),
+            method: "DELETE",
+            uri: "/v1/domain?domain=d".to_string(),
+            body: None,
+            message: domain_floor("d"),
+        },
+        Case {
+            label: "DeleteDomainPermissionsPolicy, domain past its ceiling and carrying a \
+                    character its class excludes"
+                .to_string(),
+            method: "DELETE",
+            uri: format!("/v1/domain/permissions/policy?domain={excluded_character_domain}"),
+            body: None,
+            message: domain_ceiling(&excluded_character_domain),
+        },
+        Case {
+            label: "DeleteRepository, domain past its ceiling".to_string(),
+            method: "DELETE",
+            uri: format!("/v1/repository?domain={over_long_domain}&repository=ok-repo"),
+            body: None,
+            message: domain_ceiling(&over_long_domain),
+        },
+        Case {
+            label: "DeleteRepositoryPermissionsPolicy, domain past its ceiling and ending in a \
+                    character its last position excludes"
+                .to_string(),
+            method: "DELETE",
+            uri: format!(
+                "/v1/repository/permissions/policies?domain={hyphen_ended_domain}\
+                 &repository=ok-repo"
+            ),
+            body: None,
+            message: domain_ceiling(&hyphen_ended_domain),
+        },
+        Case {
+            label: "DeletePackage, domain past its ceiling".to_string(),
+            method: "DELETE",
+            uri: format!(
+                "/v1/package?domain={over_long_domain}&repository=ok-repo&format=npm\
+                 &package=ok-package"
+            ),
+            body: None,
+            message: domain_ceiling(&over_long_domain),
+        },
+        Case {
+            label: "DeletePackageGroup, domain under its floor".to_string(),
+            method: "DELETE",
+            uri: "/v1/package-group?domain=d&package-group=%2Fnpm%2F*".to_string(),
+            body: None,
+            message: domain_floor("d"),
+        },
+        Case {
+            // The one delete whose offending input travels beside a BODY, and the only one
+            // reached by POST.
+            label: "DeletePackageVersions, domain past its ceiling".to_string(),
+            method: "POST",
+            uri: format!(
+                "/v1/package/versions/delete?domain={over_long_domain}&repository=ok-repo\
+                 &format=npm&package=ok-package"
+            ),
+            body: Some(json!({ "versions": ["1.0.0"] })),
+            message: domain_ceiling(&over_long_domain),
+        },
+        Case {
+            // Another input and another shape at a delete: the twelve-character account, past
+            // its ceiling, at an operation whose addressed domain is held.
+            label: "DeletePackageVersions, domainOwner past its ceiling".to_string(),
+            method: "POST",
+            uri: format!(
+                "/v1/package/versions/delete?domain={held}&repository=ok-repo&format=npm\
+                 &package=ok-package&domain-owner={over_long_account}"
+            ),
+            body: Some(json!({ "versions": ["1.0.0"] })),
+            message: envelope(&bound_and_pattern(
+                &over_long_account,
+                "domainOwner",
+                ACCOUNT_ID_PATTERN,
+                &at_most(12),
+            )),
+        },
+        Case {
+            // The same shape under its FLOOR at another delete: the bound the value broke
+            // decides which clause opens the input's clauses, so this row's two clauses run the
+            // other way round from the ceiling row above.
+            label: "DeleteDomainPermissionsPolicy, domainOwner under its floor".to_string(),
+            method: "DELETE",
+            uri: format!(
+                "/v1/domain/permissions/policy?domain={held}&domain-owner={short_account}"
+            ),
+            body: None,
+            message: envelope(&bound_and_pattern(
+                &short_account,
+                "domainOwner",
+                ACCOUNT_ID_PATTERN,
+                &at_least(12),
+            )),
+        },
+        Case {
+            label: "DeleteRepository, repository past its ceiling".to_string(),
+            method: "DELETE",
+            uri: format!("/v1/repository?domain={held}&repository={over_long_repository}"),
+            body: None,
+            message: envelope(&bound_and_pattern(
+                &over_long_repository,
+                "repository",
+                REPOSITORY_NAME_PATTERN,
+                &at_most(100),
+            )),
+        },
+        Case {
+            label: "DeleteRepositoryPermissionsPolicy, repository under its floor".to_string(),
+            method: "DELETE",
+            uri: format!("/v1/repository/permissions/policies?domain={held}&repository=Z"),
+            body: None,
+            message: envelope(&bound_and_pattern(
+                "Z",
+                "repository",
+                REPOSITORY_NAME_PATTERN,
+                &at_least(2),
+            )),
+        },
+    ];
+
+    run(&router, &cases).await;
+
+    // No row above reached a handler, so nothing was removed: the domain the rows addressed is
+    // still held, which is what makes those refusals the boundary's.
+    let still_held = call(&router, "GET", &format!("/v1/domain?domain={held}"), None).await;
+    assert_eq!(
+        still_held.status, 200,
+        "a refused delete must remove nothing, got {} ({:?})",
+        still_held.status, still_held.body
+    );
+}
