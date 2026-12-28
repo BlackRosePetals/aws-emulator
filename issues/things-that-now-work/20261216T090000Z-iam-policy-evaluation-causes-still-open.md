@@ -21,6 +21,19 @@ Issue-Commit: cc8c6d4514b1c20009096c9d1c08086c7dabca5f
 > above are re-filed here unchanged so a later scan still owns them. The findings below are what
 > that fix ESTABLISHED by probing the assembled emulator rather than by reading code; nothing
 > below is fixed._
+>
+> _RESOLUTION of this report: the PUBLICATION half of cause 1 is closed — Amazon DynamoDB's,
+> Amazon S3's and AWS KMS's authorization gates now answer `aws:PrincipalOrgID` and
+> `aws:ResourceOrgID` from AWS Organizations' own store and publish both keys, pinned by a new
+> `tests/all/organization_condition_keys.rs` suite in each of those three crates. Its CORRECTION
+> paragraph below is WRONG and was disproved by reading the Organizations store and its suites:
+> mounting that control plane records NO membership
+> (`services/service-com-amazonaws-organizations-awsorganizationsv20161128/tests/all/mount_records_no_membership.rs`),
+> so the account belongs to no organization until a request puts it in one and both keys
+> correctly carry no value. The seven keys above, cause 1's remaining MEMBERSHIP half and causes
+> 2, 3 and 4 are NOT closed and are re-filed, with what has since been established about each, in
+> `issues/things-that-do-not-work/20261224T090000Z-iam-policy-evaluation-causes-still-open.md`,
+> so a later scan still owns them._
 
 ## Operation
 AssumeRole

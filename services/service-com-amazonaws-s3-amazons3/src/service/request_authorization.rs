@@ -146,6 +146,7 @@
 
 use std::time::SystemTime;
 
+use ::service_com_amazonaws_organizations_awsorganizationsv20161128::state as organizations_store;
 use ::service_com_amazonaws_sts_awssecuritytokenservicev20110615::state as sts_store;
 use ::service_common::iam_authorization::{self as iam, Decision};
 
@@ -569,6 +570,13 @@ pub struct Caller {
     /// Empty for every other request, which is what makes those keys ABSENT for a call no
     /// service supplies a context for.
     pub supplied_context: Vec<(String, String)>,
+    /// The id of the organization the calling account belongs to, as AWS Organizations holds
+    /// it, or `None` while it belongs to none: the value `aws:PrincipalOrgID` and
+    /// `aws:ResourceOrgID` carry ([`authorization::organization_conditions`]).
+    ///
+    /// Read from that service's own store when the caller is resolved, so this gate and
+    /// `organizations:DescribeOrganization` answer one membership.
+    pub organization: Option<String>,
 }
 
 impl Caller {
@@ -783,6 +791,10 @@ pub fn request_caller<Eng: Send + Sync + 'static>(
         tags_known,
         source_vpc,
         supplied_context,
+        // Which organization this account belongs to is AWS Organizations' answer, read from
+        // that service's own store before either the STS registry's or the IAM store's guard
+        // below is taken.
+        organization: account_organization(engine),
         ..Caller::default()
     };
     // An assumed-role session is also named by the ARN of the ROLE it is a session of, which
@@ -825,6 +837,23 @@ pub fn request_caller<Eng: Send + Sync + 'static>(
     }
     caller.identity_arn = identity_arn;
     caller
+}
+
+/// The id of the organization the account this emulator serves belongs to, or `None` while it
+/// belongs to none: the ONE read behind both organization condition keys this gate answers, so
+/// the principal's and the resource's sides of a perimeter comparison cannot disagree.
+///
+/// Which organization that is belongs to AWS Organizations, so it is read from that service's
+/// own store — the same answer `organizations:DescribeOrganization` gives, and the same
+/// reading of "is this account in an organization, and which one"
+/// (`organizations_store::ComAmazonawsOrganizationsAwsorganizationsv20161128State::caller_organization`).
+///
+/// LOCKING: this takes that store's lock and no other.
+fn account_organization<Eng: Send + Sync + 'static>(engine: &Eng) -> Option<String> {
+    let store = organizations_store::service_state(engine)?;
+    let held = store.lock();
+    held.caller_organization()
+        .map(|organization| organization.id.clone())
 }
 
 /// Why the policies in force refuse `caller` the IAM `action` on `resource` — the sentence
@@ -1368,6 +1397,12 @@ fn caller_conditions(caller: &Caller, conditions: &[(String, String)]) -> Vec<(S
     // that resource — written as a policy variable or compared in a `Condition` — is decided
     // against. Every other request carries none of them.
     context.extend(caller.supplied_context.iter().cloned());
+    // The ORGANIZATION the calling account belongs to, which is what a bucket policy written
+    // as a data perimeter is decided against — and nothing at all while the account belongs to
+    // none, the absence a clause over either key is then decided from.
+    context.extend(authorization::organization_conditions(
+        caller.organization.as_deref(),
+    ));
     context
 }
 
