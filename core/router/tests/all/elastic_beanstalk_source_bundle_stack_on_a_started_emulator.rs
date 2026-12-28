@@ -23,7 +23,17 @@
 //! The rows span what the rule generalises over: two estates deployed AT THE SAME TIME by two
 //! clients, a third client reading throughout (so a read of this service is answered while two
 //! launches are in flight), and a further estate deployed afterwards into the store those two
-//! left behind. Every wait is a poll for the CONDITION under a generous deadline, never a
+//! left behind — and, across those estates, who DECIDES the environment's name (the template
+//! states it, or CloudFormation computes the physical id itself) and how the environment's
+//! `ServiceRole` option READS the identity the same stack created (`Ref` to the role's name,
+//! `Fn::GetAtt` to its ARN). Each of those two moves the stack through a different part of the
+//! walk — a resource whose physical id the naming rules compute, and a declaration WITHHELD
+//! until the attribute it reads has been published — so a loop that terminated for one estate
+//! and not for the next is exactly this rule failing. What the uploaded ARCHIVE carries is the
+//! dimension the owning crate's own suite spans, over every published platform family
+//! (`tests/all/cloudformation_shaped_launch_settles.rs`).
+//!
+//! Every wait is a poll for the CONDITION under a generous deadline, never a
 //! fixed sleep, and nothing asserts on elapsed time: how long each step takes is per-run, and
 //! that each reaches a terminal reading is the requirement.
 //!
@@ -110,10 +120,56 @@ const SOURCE_BUNDLE: &[u8] = b"PK\x05\x06\
 \x00\x00\x00\x00\
 \x00\x00";
 
+/// One estate: who names its environment, and how that environment reads the service role the
+/// same stack created.
+struct Estate {
+    case: &'static str,
+    /// The names this estate's own records take, so every estate shares one store.
+    slug: &'static str,
+    /// Whether the template STATES the environment's name. A template that does not leaves the
+    /// name to CloudFormation, which computes the physical id itself — the normal case for a
+    /// resource whose name a client does not pin.
+    names_the_environment: bool,
+    /// Whether the environment's `ServiceRole` option reads the role's ARN
+    /// (`Fn::GetAtt ... Arn`, which WITHHOLDS the environment until that attribute is
+    /// published) rather than the name a `Ref` resolves to.
+    reads_the_role_arn: bool,
+}
+
+/// The estates the rule is driven over. All but the last are deployed AT THE SAME TIME by one
+/// client each; the last afterwards, into the store those left behind.
+const ESTATES: &[Estate] = &[
+    Estate {
+        case: "an estate naming its environment and reading its service role by name",
+        slug: "one",
+        names_the_environment: true,
+        reads_the_role_arn: false,
+    },
+    Estate {
+        case: "an estate naming its environment and reading its service role by ARN",
+        slug: "two",
+        names_the_environment: true,
+        reads_the_role_arn: true,
+    },
+    Estate {
+        case: "an estate leaving the environment's name to CloudFormation and reading its \
+               service role by ARN",
+        slug: "three",
+        names_the_environment: false,
+        reads_the_role_arn: true,
+    },
+];
+
 /// The template an estate is declared by: the application, the version built from the uploaded
 /// bundle, the service role and the instance role plus its profile, and the single-instance
 /// enhanced-health environment that deploys that version.
-fn template(bucket: &str, key: &str, solution_stack: &str, environment: &str) -> String {
+fn template(
+    estate: &Estate,
+    bucket: &str,
+    key: &str,
+    solution_stack: &str,
+    environment: &str,
+) -> String {
     let service_trust = json!({
         "Version": "2012-10-17",
         "Statement": [{
@@ -130,6 +186,45 @@ fn template(bucket: &str, key: &str, solution_stack: &str, environment: &str) ->
             "Action": "sts:AssumeRole"
         }]
     });
+    // How the environment's `ServiceRole` option reads the role this stack created: the name a
+    // `Ref` resolves to, or the ARN an `Fn::GetAtt` does — which the role publishes only once
+    // IAM reports it created, so the environment is WITHHELD until that answer lands.
+    let service_role = if estate.reads_the_role_arn {
+        json!({ "Fn::GetAtt": ["ServiceRole", "Arn"] })
+    } else {
+        json!({ "Ref": "ServiceRole" })
+    };
+    // The environment's own declaration, with the name on it only where the template states one.
+    let mut environment_properties = json!({
+        "ApplicationName": { "Ref": "Application" },
+        "VersionLabel": { "Ref": "AppVersion" },
+        "SolutionStackName": solution_stack,
+        "OptionSettings": [
+            {
+                "Namespace": "aws:elasticbeanstalk:environment",
+                "OptionName": "EnvironmentType",
+                "Value": "SingleInstance"
+            },
+            {
+                "Namespace": "aws:elasticbeanstalk:healthreporting:system",
+                "OptionName": "SystemType",
+                "Value": "enhanced"
+            },
+            {
+                "Namespace": "aws:elasticbeanstalk:environment",
+                "OptionName": "ServiceRole",
+                "Value": service_role
+            },
+            {
+                "Namespace": "aws:autoscaling:launchconfiguration",
+                "OptionName": "IamInstanceProfile",
+                "Value": { "Ref": "InstanceProfile" }
+            }
+        ]
+    });
+    if estate.names_the_environment {
+        environment_properties["EnvironmentName"] = json!(environment);
+    }
     json!({
         "Resources": {
             "Application": {
@@ -168,34 +263,7 @@ fn template(bucket: &str, key: &str, solution_stack: &str, environment: &str) ->
             },
             "Environment": {
                 "Type": "AWS::ElasticBeanstalk::Environment",
-                "Properties": {
-                    "ApplicationName": { "Ref": "Application" },
-                    "EnvironmentName": environment,
-                    "VersionLabel": { "Ref": "AppVersion" },
-                    "SolutionStackName": solution_stack,
-                    "OptionSettings": [
-                        {
-                            "Namespace": "aws:elasticbeanstalk:environment",
-                            "OptionName": "EnvironmentType",
-                            "Value": "SingleInstance"
-                        },
-                        {
-                            "Namespace": "aws:elasticbeanstalk:healthreporting:system",
-                            "OptionName": "SystemType",
-                            "Value": "enhanced"
-                        },
-                        {
-                            "Namespace": "aws:elasticbeanstalk:environment",
-                            "OptionName": "ServiceRole",
-                            "Value": { "Ref": "ServiceRole" }
-                        },
-                        {
-                            "Namespace": "aws:autoscaling:launchconfiguration",
-                            "OptionName": "IamInstanceProfile",
-                            "Value": { "Ref": "InstanceProfile" }
-                        }
-                    ]
-                }
+                "Properties": environment_properties
             }
         }
     })
@@ -211,19 +279,24 @@ fn template(bucket: &str, key: &str, solution_stack: &str, environment: &str) ->
 #[test]
 fn a_cloudformation_source_bundle_deploy_reaches_a_terminal_reading() {
     let emulator = Started::start();
+    let (at_once, afterwards) = ESTATES.split_at(ESTATES.len() - 1);
     std::thread::scope(|scope| {
-        let first = scope.spawn(|| deployed(&emulator, "the first estate of two at once", "one"));
-        let second = scope.spawn(|| deployed(&emulator, "the second estate of two at once", "two"));
+        let deploys: Vec<_> = at_once
+            .iter()
+            .map(|estate| scope.spawn(|| deployed(&emulator, estate)))
+            .collect();
         let reader = scope.spawn(|| reads_while_the_launches_run(&emulator));
-        first.join().expect("the first estate");
-        second.join().expect("the second estate");
+        for (estate, deploy) in at_once.iter().zip(deploys) {
+            deploy
+                .join()
+                .unwrap_or_else(|_| panic!("case {:?}: its deploying client panicked", estate.case));
+        }
         reader.join().expect("the reading client");
     });
-    deployed(
-        &emulator,
-        "an estate deployed into the store the first two left behind",
-        "three",
-    );
+    // ...and one more estate, into the store the ones above left behind.
+    for estate in afterwards {
+        deployed(&emulator, estate);
+    }
 }
 
 /// How many times the reading client looks while the two launches run.
@@ -255,7 +328,9 @@ fn reads_while_the_launches_run(emulator: &Started) {
 }
 
 /// Deploy one estate named for `slug` and read the whole rule back off it.
-fn deployed(emulator: &Started, case: &str, slug: &str) {
+fn deployed(emulator: &Started, estate: &Estate) {
+    let case = estate.case;
+    let slug = estate.slug;
     let stack = format!("deploy-loop-{slug}");
     let stack = stack.as_str();
     let environment_name = format!("deploy-loop-{slug}-env");
@@ -301,7 +376,7 @@ fn deployed(emulator: &Started, case: &str, slug: &str) {
             panic!("case {case:?}: the published catalogue must offer a Node.js stack, got {answer}")
         });
 
-    let body = template(&bucket, key, &solution_stack, &environment_name);
+    let body = template(estate, &bucket, key, &solution_stack, &environment_name);
     let (status, answer) = cloudformation(
         emulator,
         "CreateStack",
@@ -359,11 +434,25 @@ fn deployed(emulator: &Started, case: &str, slug: &str) {
         .get("Environment")
         .unwrap_or_else(|| panic!("case {case:?}: the stack must name its environment, got {resources}"))
         .clone();
-    assert_eq!(
-        environment, environment_name,
-        "case {case:?}: the environment's physical id is the name the template stated, got \
-         {resources}"
-    );
+    if estate.names_the_environment {
+        assert_eq!(
+            environment, environment_name,
+            "case {case:?}: the environment's physical id is the name the template stated, got \
+             {resources}"
+        );
+    } else {
+        // A name CloudFormation computed itself still has to be a name a client can ADDRESS the
+        // environment by: `DescribeEnvironmentHealth$EnvironmentName` and
+        // `DescribeEnvironments` take `EnvironmentName`, whose model fixes `@length min 4 max
+        // 40` (smithy_query(query="shape", shape="EnvironmentName")), and the health read below
+        // addresses the environment by exactly this name.
+        let length = environment.chars().count();
+        assert!(
+            (4..=40).contains(&length),
+            "case {case:?}: expected the computed environment name to be 4..40 characters, got \
+             {environment:?} of {length} with {resources}"
+        );
+    }
 
     // Exactly the one version the stack created, under the label CloudFormation decided —
     // never a sample the launch invented beside it.
