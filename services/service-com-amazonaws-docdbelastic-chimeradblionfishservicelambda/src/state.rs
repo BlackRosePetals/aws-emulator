@@ -154,13 +154,24 @@ impl ComAmazonawsDocdbelasticChimeradblionfishservicelambdaState {
     ///
     /// A delete resolves and removes the record in one step, so that the refusal a second
     /// delete of one ARN meets is the reader's: the record is gone rather than flagged.
+    /// Because the resolution and the removal are one step, the settle a record-reaching
+    /// call owes its record is paid HERE rather than by the caller — the record the caller
+    /// is handed is no longer in the store for it to settle — and it is the decision a call
+    /// that ACTS on the record asks ([`SettlingRecord::settle_unless_in_flight`]), because
+    /// taking the snapshot away is an action on it and not a report of it. So the record a
+    /// delete goes on to decide from carries the status the clock owes it, exactly as the
+    /// record every other call of this store reaches does
+    /// ([`tags_of_mut`](Self::tags_of_mut)).
     pub fn remove_snapshot(
         &mut self,
         snapshot_arn: &str,
     ) -> Result<SnapshotRecord, ResourceNotFoundException> {
-        self.snapshots
+        let mut record = self
+            .snapshots
             .remove(snapshot_arn)
-            .ok_or_else(|| not_found(ResourceKind::ClusterSnapshot, snapshot_arn))
+            .ok_or_else(|| not_found(ResourceKind::ClusterSnapshot, snapshot_arn))?;
+        record.settle_unless_in_flight();
+        Ok(record)
     }
 
     /// The tags persisted on the resource `arn` names, whichever kind of taggable
@@ -2749,6 +2760,110 @@ mod tests {
             },
             data,
             change_in_flight_until: None,
+        }
+    }
+
+    /// A capture holding nothing: the documents a snapshot carries are not what every case
+    /// here is about.
+    fn empty_capture() -> cluster_data_plane::SnapshotData {
+        ::std::sync::Arc::new(cluster_data_plane::CapturedData {
+            documents: cluster_data_plane::Volume::default(),
+            shard_keys: cluster_data_plane::sharding::ShardKeys::default(),
+        })
+    }
+
+    /// How far ahead a change this test calls "still in flight" runs: wide enough that it
+    /// is still in flight however slowly the host runs the case, and never waited for —
+    /// the instant is read off the record, never slept until.
+    const WELL_BEYOND_THIS_TEST: Duration = Duration::from_secs(3600);
+
+    /// RULE: taking the addressed snapshot OUT of this store is a call that REACHES that
+    /// record, so it materialises the status transition the clock already owes the record
+    /// before anything is decided from it — and it asks the decision a call that ACTS on a
+    /// record asks ([`SettlingRecord::settle_unless_in_flight`]): a change that has fallen
+    /// due is completed, a change still in flight is not brought forward.
+    #[test]
+    fn removing_the_addressed_snapshot_settles_the_record_it_resolves() {
+        // The ARN the cases address, and the name it holds: the reader is addressed by ARN
+        // alone, so one ARN serves every row.
+        let arn = "arn:aws:docdb-elastic:eu-west-1:000000000000:cluster-snapshot/abc123";
+
+        // The rows span what a record can be carrying when a delete reaches it: no change
+        // at all, the transition a mint started and the clock has owed since that call
+        // answered — `CREATING` for a snapshot taken of a cluster, `COPYING` for one copied
+        // from another snapshot — and a change still in flight for a call that acts, in
+        // each of those transient statuses.
+        let in_flight = Instant::now() + WELL_BEYOND_THIS_TEST;
+        // (case, the status carried, until when the change is in flight, the status the
+        // resolved record must carry, whether it must still carry a change)
+        let rows: Vec<(&str, &str, Option<Instant>, &str, bool)> = vec![
+            (
+                "a snapshot carrying no change at all",
+                STATUS_ACTIVE,
+                None,
+                STATUS_ACTIVE,
+                false,
+            ),
+            (
+                "the transition a snapshot taken of a cluster was minted with",
+                STATUS_CREATING,
+                Some(mint_in_flight_until()),
+                STATUS_ACTIVE,
+                false,
+            ),
+            (
+                "the transition a copy of a snapshot was minted with",
+                STATUS_COPYING,
+                Some(mint_in_flight_until()),
+                STATUS_ACTIVE,
+                false,
+            ),
+            (
+                "a snapshot whose creation is still in flight",
+                STATUS_CREATING,
+                Some(in_flight),
+                STATUS_CREATING,
+                true,
+            ),
+            (
+                "a snapshot whose copy is still in flight",
+                STATUS_COPYING,
+                Some(in_flight),
+                STATUS_COPYING,
+                true,
+            ),
+        ];
+
+        for (case, carried, until, expected_status, expected_in_flight) in rows {
+            let mut store = ComAmazonawsDocdbelasticChimeradblionfishservicelambdaState::default();
+            let mut record = snapshot_holding("abc123", empty_capture());
+            record.snapshot_arn = arn.to_string();
+            record.status = carried.to_string();
+            record.change_in_flight_until = until;
+            store.snapshots.insert(arn.to_string(), record);
+
+            let resolved = store
+                .remove_snapshot(arn)
+                .unwrap_or_else(|refusal| panic!("case {case:?}: this store holds the snapshot under {arn}, got {refusal:?}"));
+            assert_eq!(
+                resolved.status, expected_status,
+                "case {case:?}: expected the resolved record in {expected_status}, got {:?}",
+                resolved.status
+            );
+            assert_eq!(
+                resolved.change_in_flight_until.is_some(),
+                expected_in_flight,
+                "case {case:?}: expected change-in-flight {expected_in_flight} on the resolved \
+                 record, got {} with the record in {:?}",
+                resolved.change_in_flight_until.is_some(),
+                resolved.status
+            );
+            assert!(
+                store.snapshots.is_empty(),
+                "case {case:?}: the record is resolved and removed in the one step, but {} is \
+                 still held",
+                store.snapshots.len()
+            );
         }
     }
 }
