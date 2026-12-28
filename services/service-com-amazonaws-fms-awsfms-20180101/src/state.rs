@@ -51,6 +51,14 @@ pub use third_party_firewall_policy_page::*;
 mod namespaced_lists;
 pub use namespaced_lists::*;
 
+/// Which resource types a stored policy document puts in the policy's scope —
+/// the one reading of its `ResourceType` and `ResourceTypeList` members every
+/// surface that asks makes. One concern of this store's own, in its own file,
+/// re-exported so a handler reaches it as `crate::state::…` like everything else
+/// here.
+mod policy_resource_scope;
+pub use policy_resource_scope::*;
+
 /// The Shield Advanced attack log `GetProtectionStatus` reports from: the
 /// cross-service read of the store of the service that OWNS that log, the
 /// projection of one of its records into a `ProtectionData` entry, and the shape
