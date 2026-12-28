@@ -3742,8 +3742,10 @@ impl OnboardingStartRefused {
 /// reports it. Nothing is written in either case.
 ///
 /// [`Self::message`] carries the sentence the refusal is worded with, so both batch
-/// operations refuse alike while each maps the rejection to the error variant its own
-/// model declares and keeps its own per-request failure catalog. A campaign the region
+/// operations refuse alike; what each of them does with a rejection, and everything else
+/// that is per-operation about this gate, is stated where the gate is
+/// ([`ComAmazonawsConnectcampaignsv2Amazonconnectcampaignservicev2State::dialable_campaign`])
+/// and not restated here. A campaign the region
 /// does not hold is reported absent by the sentence the plane that ACTS on a campaign
 /// states ([`campaign_absent_message`]), which both batch operations answer with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4166,10 +4168,22 @@ impl ComAmazonawsConnectcampaignsv2Amazonconnectcampaignservicev2State {
     /// the last lifecycle call wrote.
     ///
     /// A refusal ([`DialRejected`]) hands back no record, so nothing is written, and
-    /// names the state it judged so the caller's refusal can report it. What belongs to
-    /// the CALLING operation is only which buffer it writes, the per-request failure
-    /// catalog it reports through, and the mapping from a rejection to the error variant
-    /// its model declares.
+    /// names the state it judged so the caller's refusal can report it.
+    ///
+    /// This doc is the ONE statement of what is per-operation about the gate: a handler
+    /// or a type beside it points here rather than keeping a list of its own, which is
+    /// how one rule ends up stated several ways. What belongs to the CALLING operation,
+    /// all of it: the input validation it runs over the requests of its batch before the
+    /// campaign is resolved at all, which buffer it writes, the per-request outcomes it
+    /// can reach and the gates that reach them, the per-request failure catalog it
+    /// reports those through, the mapping from a rejection to the error variant its own
+    /// model declares, and the envelope its own refusal body is encoded in
+    /// (`crate::service::validation`). Several of those are ASYMMETRIC between the two
+    /// batch operations — only the dial batch validates the requests of its batch up
+    /// front, only it gates each request on the channels the campaign is configured for
+    /// and on what the contact it asks for cannot be created without, and only its
+    /// refusal body is double-encoded — so the two handlers are not interchangeable and a
+    /// change to one is not automatically a change to the other.
     ///
     /// The resolve and the per-request walk that follows happen under the one lock the
     /// caller holds, so a concurrent lifecycle call or delete cannot leave a request

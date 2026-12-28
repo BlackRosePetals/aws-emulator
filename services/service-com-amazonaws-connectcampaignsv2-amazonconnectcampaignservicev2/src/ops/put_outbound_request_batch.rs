@@ -8,9 +8,10 @@
 //! `ConflictException` (HTTP 409) naming the campaign and that state. Both are the
 //! store's own decision (`dialable_campaign`), shared with
 //! `PutProfileOutboundRequestBatch`, which words the refusal too
-//! (`crate::state::DialRejected::message`), so the two report an absent campaign alike;
-//! this handler keeps only the mapping to the error variants its model declares and its
-//! own per-request failure catalog.
+//! (`crate::state::DialRejected::message`), so the two report an absent campaign alike.
+//! What is per-operation about that gate — what this handler still owns, and so where
+//! the two batch handlers are NOT interchangeable — is stated once where the gate is, in
+//! `dialable_campaign`'s own doc, and not restated here.
 //!
 //! A refusal of the REQUEST's own values — a constraint the model declares on a member
 //! of the batch — arrives nested in the `{ "message": … }` JSON document this
@@ -237,8 +238,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Resolving the campaign and judging whether it takes requests at all is the
         // store's own decision, shared with `PutProfileOutboundRequestBatch` (see
         // `crate::state::...::dialable_campaign`), so the two batch operations cannot
-        // disagree about which campaign dials. What is this operation's own is the
-        // mapping below to the error variants its model declares; the not-found
+        // disagree about which campaign dials. What this handler does with a rejection
+        // is the mapping below to the error variants its model declares; the not-found
         // sentence is the one the plane that ACTS on a campaign states
         // (`crate::state::campaign_absent_message`), naming the campaign the caller
         // asked for.

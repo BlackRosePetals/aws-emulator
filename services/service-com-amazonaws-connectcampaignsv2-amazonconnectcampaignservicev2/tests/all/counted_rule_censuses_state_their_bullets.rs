@@ -88,6 +88,11 @@ fn censuses() -> Vec<CountedCensus> {
             source: include_str!("campaign_not_found_message.rs"),
             phrase: "sentences, one per plane",
         },
+        CountedCensus {
+            document: "tests/all/dial_gate_per_operation_census_has_one_home.rs",
+            source: include_str!("dial_gate_per_operation_census_has_one_home.rs"),
+            phrase: "readings, each over a table",
+        },
     ]
 }
 
