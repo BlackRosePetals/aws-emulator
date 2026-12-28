@@ -630,7 +630,7 @@ pub use durable_steps::{ChainedInvokeOrigin, DurableStepJournal};
 pub mod durable_checkpoint;
 pub use durable_checkpoint::{
     checkpoint_token_has_minted_form, mint_checkpoint_token, AnsweredCheckpoint,
-    INVALID_CHECKPOINT_TOKEN_MESSAGE,
+    CHECKPOINT_TOKEN_PATTERN, INVALID_CHECKPOINT_TOKEN_MESSAGE,
 };
 
 /// The PAUSE, the RESUME and the DELETION a caller asks of one durable execution live in
