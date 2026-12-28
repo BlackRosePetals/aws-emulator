@@ -1485,6 +1485,80 @@ pub fn client_token_reused_message(client_token: &str, connection_id: &str) -> S
     )
 }
 
+/// The refusal an IDEMPOTENT-REPLAY verdict can call for, in the error channel of the
+/// allocating operation that asked for it.
+///
+/// Every operation of this service carries its own modelled error enum, so the rule
+/// deciding WHICH refusal a verdict about a `clientToken` that already allocated a
+/// resource calls for lives once — in [`judge_idempotent_replay`] — and an allocating
+/// operation supplies only this: which variant of its own channel that refusal travels
+/// in, and the sentence its own message builder words it with. An allocating handler
+/// therefore can neither classify this refusal differently from its neighbour nor take
+/// the branch over a resolved token the other way.
+pub trait IdempotentReplayRefusal: Sized {
+    /// The `clientToken` the request carried already allocated a resource for a
+    /// DIFFERENT request, so it names something other than the call it arrived on and
+    /// nothing is allocated for it: the modelled `InterconnectValidationException`
+    /// (HTTP 400), worded by the operation's own sentence for that mistake
+    /// ([`client_token_reused_message`] /
+    /// [`partner_availability::search_token_reused_message`]).
+    fn client_token_reused(message: String) -> Self;
+}
+
+/// What a `clientToken` an allocating request carried RESOLVED to, as the operation's
+/// own store answers it.
+///
+/// The data a replay is COMPARED on legitimately differs per resource — a create keeps
+/// the request-owned members of the create it was carried on ([`IdempotentCreate`]),
+/// while a search's own record is the request that started it — so each operation
+/// resolves and compares its own, and hands [`judge_idempotent_replay`] only the three
+/// things the verdict is taken on.
+pub struct TokenAllocation<R> {
+    /// The identifier of the resource the token allocated, which the refusal names.
+    pub allocated: String,
+    /// Whether the request this token arrived on IS the request it allocated that
+    /// resource for.
+    pub same_request: bool,
+    /// What a repeat of that same request is answered with: the allocated resource, as
+    /// this operation reports it.
+    pub replay: R,
+}
+
+/// Judge the `client_token` an allocating request carried, answering what the call is to
+/// do with it: `Ok(Some(..))` to replay the resource the token already allocated,
+/// `Ok(None)` when the token names nothing — no token at all included — so the call goes
+/// on and allocates, and `Err` when it names a resource allocated for a different
+/// request.
+///
+/// The ONE judgement every `@idempotencyToken` of this service is decided by, so neither
+/// the direction the branch over a resolved token takes nor the class a resolved-but-
+/// different token is refused in depends on which operation the repeat was made on.
+/// `resolve` is the operation's own store lookup, scoped as every resolution here is —
+/// it answers `None` for a token this Region's endpoint has never carried and for one
+/// whose resource the account no longer holds, which is the same thing as never having
+/// seen it. The refusal naming the token and the resource it allocated is worded by
+/// `reused_message`, the operation's own sentence, and travels in whichever variant of
+/// the caller's channel [`IdempotentReplayRefusal`] names.
+pub fn judge_idempotent_replay<E: IdempotentReplayRefusal, R>(
+    client_token: Option<&str>,
+    resolve: impl FnOnce(&str) -> Option<TokenAllocation<R>>,
+    reused_message: fn(&str, &str) -> String,
+) -> Result<Option<R>, E> {
+    let Some(token) = client_token else {
+        return Ok(None);
+    };
+    let Some(allocation) = resolve(token) else {
+        return Ok(None);
+    };
+    if !allocation.same_request {
+        return Err(E::client_token_reused(reused_message(
+            token,
+            &allocation.allocated,
+        )));
+    }
+    Ok(Some(allocation.replay))
+}
+
 /// How `CreateConnection` words the account's connection quota ([`MAX_CONNECTIONS`])
 /// being full.
 ///
