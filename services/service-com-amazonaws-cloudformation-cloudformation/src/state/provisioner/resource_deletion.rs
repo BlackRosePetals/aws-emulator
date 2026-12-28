@@ -1252,6 +1252,17 @@ impl Provisioner {
             Self::BedrockFlowAlias => {
                 Box::pin(delete_bedrock_flow_alias(ctx, region, physical_resource_id)).await
             }
+            // The delete addresses the retrieval instruction by the id Amazon Bedrock Agent
+            // minted for it, which is this resource's physical id. Boxed for the reason the
+            // arms above are.
+            Self::BedrockRetrievalInstruction => {
+                Box::pin(delete_bedrock_retrieval_instruction(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // The delete addresses the session by the ARN the Bedrock Agent runtime minted for
             // it, which is this resource's physical id.
             Self::BedrockSession => {

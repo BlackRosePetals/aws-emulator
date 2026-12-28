@@ -764,6 +764,18 @@ impl Provisioner {
             Self::BedrockFlowAlias => {
                 Box::pin(update_bedrock_flow_alias(ctx, region, resource, declared)).await
             }
+            // `UpdateRetrievalInstruction` takes the instruction's id together with the content
+            // it is to serve and the description applied with it, so a changed declaration of
+            // either reaches the instruction in place; its identity is the id Amazon Bedrock
+            // Agent minted, which an update leaves alone. Boxed for the reason the arms above
+            // are.
+            Self::BedrockRetrievalInstruction => {
+                Box::pin(update_bedrock_retrieval_instruction(
+                    ctx, region, resource, declared,
+                ))
+                .await
+                .map(Some)
+            }
             // `UpdateSession` takes a session's identifier together with the metadata it is to
             // carry, so a changed declaration is applied to the session the stack created
             // rather than replacing it; its identity is the ARN the Bedrock Agent runtime
@@ -2092,6 +2104,18 @@ impl Provisioner {
                     resource,
                     declared,
                     propagated,
+                ))
+                .await
+            }
+            // A retrieval instruction's tags are Amazon Bedrock Agent's own
+            // `TagResource`/`UntagResource`: `CreateRetrievalInstruction`'s `tags` map applies
+            // to the instruction that call creates and to none that already exists, and
+            // `UpdateRetrievalInstruction` carries no tag member at all — so this is where the
+            // set the instruction is to end up carrying is reconciled, and a key a later
+            // deployment no longer declares comes off the live instruction.
+            Self::BedrockRetrievalInstruction => {
+                Box::pin(retag_bedrock_retrieval_instruction(
+                    ctx, region, resource, declared, propagated,
                 ))
                 .await
             }

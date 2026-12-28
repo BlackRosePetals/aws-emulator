@@ -1500,6 +1500,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // `AWS::Bedrock::RetrievalInstruction` publishes `Tags` as a MAP, which is the
+            // shape `CreateRetrievalInstruction`'s own `tags` member takes, so an instruction a
+            // stack creates carries the tags CloudFormation gives it beside the ones the
+            // declaration asks for. Boxed like the arms above: it builds the whole declared
+            // document as a request, so boxing keeps the future of this arm off the stack frame
+            // this one `match` shares with every other.
+            Self::BedrockRetrievalInstruction => {
+                Box::pin(create_bedrock_retrieval_instruction(
+                    ctx, region, resource, propagated,
+                ))
+                .await
+            }
             // `AWS::Bedrock::FlowVersion` publishes no `Tags` property and `CreateFlowVersion`
             // takes no `tags` member, so no tag is propagated to a cut flow version; an
             // `AWS::Bedrock::FlowAlias` publishes `Tags` as a MAP, which is the shape

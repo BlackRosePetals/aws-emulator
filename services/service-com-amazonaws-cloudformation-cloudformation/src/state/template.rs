@@ -3399,6 +3399,9 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     BEDROCK_BLUEPRINT,
     BEDROCK_DATA_AUTOMATION_LIBRARY,
     BEDROCK_DATA_AUTOMATION_PROJECT,
+    // The Amazon Bedrock RETRIEVAL INSTRUCTION, publishing the id Amazon Bedrock Agent mints
+    // for it — the identity its `Ref` returns — and the ARN built around that id.
+    BEDROCK_RETRIEVAL_INSTRUCTION,
     // Every Amazon Bedrock AgentCore type but the resource policy, each publishing the
     // identifier that control plane mints for the resource and the ARN built around it. (A
     // resource POLICY publishes none: it is a document attached to another resource, and the

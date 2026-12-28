@@ -434,6 +434,7 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         BEDROCK_FLOW => Some(Provisioner::BedrockFlow),
         BEDROCK_PROMPT => Some(Provisioner::BedrockPrompt),
         BEDROCK_PROMPT_VERSION => Some(Provisioner::BedrockPromptVersion),
+        BEDROCK_RETRIEVAL_INSTRUCTION => Some(Provisioner::BedrockRetrievalInstruction),
         BEDROCK_FLOW_VERSION => Some(Provisioner::BedrockFlowVersion),
         BEDROCK_FLOW_ALIAS => Some(Provisioner::BedrockFlowAlias),
         BEDROCK_SESSION => Some(Provisioner::BedrockSession),

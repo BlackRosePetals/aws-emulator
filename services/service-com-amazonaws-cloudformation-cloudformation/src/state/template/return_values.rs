@@ -987,6 +987,14 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
         // ([`bedrock_data_source_identity`]). No name CloudFormation decides satisfies that
         // pattern, so the identifier in force is the one that service answered.
         || resource_type == BEDROCK_DATA_SOURCE
+        // An Amazon Bedrock RETRIEVAL INSTRUCTION is the same case:
+        // `CreateRetrievalInstruction` takes the instruction's NAME and answers the
+        // `retrievalInstructionId` Amazon Bedrock Agent minted (`^[a-z0-9]{10}$`, exactly ten
+        // lower-case alphanumeric characters) with the `retrieval-instruction/<id>` ARN built
+        // around it — the ARN that type's `Ref` returns, whose last path segment is the label
+        // every call on one binds. No name CloudFormation decides is either, so the identity in
+        // force is the one that service answered.
+        || resource_type == BEDROCK_RETRIEVAL_INSTRUCTION
         // An Amazon Bedrock FLOW is the same case: `CreateFlow` takes the flow's NAME and
         // answers the `id` Amazon Bedrock Agent minted (`^[0-9a-zA-Z]{10}$`) with the
         // `flow/<id>` ARN built around it, which is the ARN that type's `Ref` returns and the

@@ -516,6 +516,7 @@ use super::template::{
     BEDROCK_FLOW,
     BEDROCK_GUARDRAIL,
     BEDROCK_KNOWLEDGE_BASE,
+    BEDROCK_RETRIEVAL_INSTRUCTION,
     BEDROCK_SESSION,
     BEDROCK_APPLICATION_INFERENCE_PROFILE,
     BRAKET_SPENDING_LIMIT, CLEANROOMSML_TRAINING_DATASET,
@@ -1953,6 +1954,16 @@ pub(super) enum Provisioner {
     /// publishes no update of a cut version, so every change to one is a replacement
     /// ([`super::template::replacing_properties`]).
     BedrockPromptVersion,
+    /// `AWS::Bedrock::RetrievalInstruction`: a RETRIEVAL INSTRUCTION of the same build-time
+    /// control plane, which `CreateRetrievalInstruction` stores under the name the template
+    /// states, `UpdateRetrievalInstruction` puts a new revision of under review and
+    /// `DeleteRetrievalInstruction` removes. That service MINTS the ten-character
+    /// `retrievalInstructionId` and the `retrieval-instruction/<id>` ARN the type publishes, so
+    /// both are read off that create's own answer and the ARN is the identity a `Ref` resolves
+    /// to, every call on the instruction being addressed by the id inside it
+    /// ([`bedrock_retrieval_instructions`]). Both the create and the update are ASYNCHRONOUS,
+    /// so the resource is held open until that service reports the content review settled.
+    BedrockRetrievalInstruction,
     /// `AWS::Bedrock::FlowVersion`: the immutable VERSION of a flow, which `CreateFlowVersion`
     /// cuts from the flow's draft and `DeleteFlowVersion` removes. A version carries no ARN of
     /// its own, and that service NUMBERS the cut, so this resource's identity is the flow and
@@ -3081,6 +3092,11 @@ mod bedrock_flows;
 /// plane that owns them so the handles the stack publishes resolve — for that plane's own reads
 /// and for every invocation addressed to a prompt.
 mod bedrock_prompts;
+/// The Amazon Bedrock RETRIEVAL INSTRUCTION arms: the instruction an
+/// `AWS::Bedrock::RetrievalInstruction` declares, created in the build-time control plane that
+/// owns it so the id the stack publishes resolves — for that plane's own reads and for every
+/// agentic retrieval that names the instruction.
+mod bedrock_retrieval_instructions;
 /// The arms of the resources OF a flow: the version an `AWS::Bedrock::FlowVersion` cuts and the
 /// alias an `AWS::Bedrock::FlowAlias` points at one, created in the same build-time control
 /// plane so the alias the stack publishes is one the runtime plane's `InvokeFlow` resolves.
@@ -3871,6 +3887,7 @@ use bedrock_knowledge_bases::*;
 use bedrock_data_sources::*;
 use bedrock_flows::*;
 use bedrock_prompts::*;
+use bedrock_retrieval_instructions::*;
 use bedrock_flow_versions::*;
 use bedrock_sessions::*;
 use bedrock_inference_profiles::*;

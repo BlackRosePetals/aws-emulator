@@ -191,6 +191,7 @@ use super::template::{
     APPLICATION_SIGNALS_GROUPING_CONFIGURATION, APPLICATION_SIGNALS_INSTRUMENTATION_CONFIG,
     APPLICATION_SIGNALS_SERVICE_LEVEL_OBJECTIVE, BACKUP_GATEWAY_HYPERVISOR,
     BCM_DASHBOARD, BCM_SCHEDULED_REPORT,
+    BEDROCK_RETRIEVAL_INSTRUCTION,
     BEDROCK_SESSION,
     BEDROCK_PROMPT, BEDROCK_PROMPT_VERSION, BEDROCK_FLOW_ALIAS, BEDROCK_FLOW_VERSION,
     BEDROCK_APPLICATION_INFERENCE_PROFILE,
@@ -611,6 +612,10 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     BEDROCK_BLUEPRINT,
     BEDROCK_DATA_AUTOMATION_LIBRARY,
     BEDROCK_DATA_AUTOMATION_PROJECT,
+    // The RETRIEVAL INSTRUCTION of Amazon Bedrock Agent's build-time control plane, which a
+    // stack's deployment creates there through that service's own
+    // `CreateRetrievalInstruction` (`super::provisioner`).
+    BEDROCK_RETRIEVAL_INSTRUCTION,
     // The SESSION of the Bedrock Agent RUNTIME plane, whose `CreateSession` a stack's
     // deployment mints one through (`super::provisioner`).
     BEDROCK_SESSION,

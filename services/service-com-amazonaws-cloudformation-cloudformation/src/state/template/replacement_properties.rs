@@ -613,6 +613,13 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
             BEDROCK_PROMPT_ROUTER_NAME_PROPERTY,
             "RoutingCriteria",
         ],
+        // An Amazon Bedrock RETRIEVAL INSTRUCTION keeps the customer managed key its content is
+        // encrypted at rest with: `UpdateRetrievalInstruction` takes the instruction's id, its
+        // new content and its description and nothing else, so a declaration restating the key
+        // asks for an instruction this stack can only make by creating it. (Its NAME is in that
+        // position too, and is read from the declaration by the name convention —
+        // [`name_is_create_only`] — rather than catalogued here.)
+        BEDROCK_RETRIEVAL_INSTRUCTION => &[BEDROCK_RETRIEVAL_INSTRUCTION_KEY_PROPERTY],
         // A RESOURCE POLICY is the document ON one resource, and that resource is its whole
         // identity: a declaration naming another resource is a policy on a different resource,
         // while the DOCUMENT itself is what `PutResourcePolicy` replaces in place.

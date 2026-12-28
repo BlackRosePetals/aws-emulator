@@ -1180,6 +1180,16 @@ impl Provisioner {
             Self::BedrockFlowAlias => {
                 Box::pin(describe_bedrock_flow_alias(ctx, region, physical_resource_id)).await
             }
+            // Amazon Bedrock Agent's own read of the retrieval instruction the stack created,
+            // by the id it minted for it. Boxed for the reason the arms above are.
+            Self::BedrockRetrievalInstruction => {
+                Box::pin(describe_bedrock_retrieval_instruction(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // The Bedrock Agent runtime's own read of the session the stack created, by the
             // ARN it minted for it.
             Self::BedrockSession => {

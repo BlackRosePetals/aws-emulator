@@ -2481,7 +2481,8 @@ pub(crate) fn return_values(
             (identity, attributes)
         }
         // Every other `AWS::Bedrock::*` row this table carries — the guardrail and its
-        // immutable version, the flow, the knowledge base and its data source, the session, the
+        // immutable version, the flow, the knowledge base and its data source, the retrieval
+        // instruction, the session, the
         // application inference profile, the three Amazon Bedrock Data Automation resources,
         // the account's enforced guardrail configuration, a resource policy, an automated
         // reasoning policy and a version of one, and an intelligent prompt router — lives
@@ -2491,6 +2492,7 @@ pub(crate) fn return_values(
         | BEDROCK_FLOW
         | BEDROCK_KNOWLEDGE_BASE
         | BEDROCK_DATA_SOURCE
+        | BEDROCK_RETRIEVAL_INSTRUCTION
         | BEDROCK_SESSION
         | BEDROCK_APPLICATION_INFERENCE_PROFILE
         | BEDROCK_BLUEPRINT
