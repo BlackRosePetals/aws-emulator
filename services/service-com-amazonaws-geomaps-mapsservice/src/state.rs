@@ -320,6 +320,21 @@ pub struct Palette {
     /// [`style_layers::BASEMAP_LAYERS`] are read from. A layer absent here is
     /// painted from the entry its tile layer gives it.
     pub land_cover: &'static [(&'static str, ColorStops)],
+    /// How the feature CLASSES one layer draws are told apart in paint, keyed
+    /// by the id of the layer that draws them.
+    ///
+    /// A published surface layer draws several classes at once, and the
+    /// published documents do not paint them all alike: a military ground and
+    /// an institutional campus each carry their own tint, and a commercial
+    /// parcel is drawn deeper than the working ground around it. The style
+    /// states that as a DATA-DRIVEN paint value — a `match` over the class
+    /// attribute the tiles carry — so a renderer paints each feature from its
+    /// own class rather than painting the whole layer one colour.
+    ///
+    /// Empty for a scheme that tells no class apart: a desaturated release is
+    /// one ramp, and a tint it cannot show would only be a colour in a document
+    /// that has none.
+    pub class_tints: &'static [(&'static str, &'static [ClassTint])],
 }
 
 impl Palette {
@@ -330,6 +345,51 @@ impl Palette {
             .iter()
             .find(|(layer, _)| *layer == id)
             .map(|(_, stops)| *stops)
+    }
+
+    /// The tints this scheme tells the classes of the layer `id` apart by, in
+    /// the order the release states them, and `&[]` for a layer painted one
+    /// colour throughout.
+    pub fn class_tints(&self, id: &str) -> &'static [ClassTint] {
+        self.class_tints
+            .iter()
+            .find(|(layer, _)| *layer == id)
+            .map_or(&[], |(_, tints)| *tints)
+    }
+}
+
+/// How ONE group of a layer's feature classes is told apart from the rest of
+/// the layer in paint.
+///
+/// The tint is stated as a derivation from the surface the layer draws rather
+/// than as a colour of its own, because that is what keeps it a tint: the same
+/// distinction reads the same way in every scheme, light or dark, instead of
+/// being a literal that belongs to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClassTint {
+    /// The classes drawn at this tint, as the `kind` values the tiles carry and
+    /// in the order the release lists them.
+    pub classes: &'static [&'static str],
+    /// The `(hue, saturation)` the class is drawn at where the release draws it
+    /// at its own rather than at the surface's, and `None` where it keeps the
+    /// surface's.
+    pub tone: Option<(u16, u8)>,
+    /// How many percentage points darker than the surface it is drawn.
+    pub darker: u8,
+}
+
+impl ClassTint {
+    /// This tint applied to the `surface` the layer paints.
+    pub const fn over(&self, surface: Hsla) -> Hsla {
+        let toned = match self.tone {
+            Some((hue, saturation)) => Hsla {
+                hue,
+                saturation,
+                ..surface
+            },
+            None => surface,
+        };
+        toned.darker(self.darker)
     }
 }
 
@@ -732,6 +792,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(0, 0, 20),
             marker: Hsla::new(16, 90, 45),
             land_cover: STANDARD_LIGHT_LAND_COVER,
+            class_tints: DISTINGUISHED_CLASSES,
         },
         (MapStyleKind::Standard, ColorSchemeKind::Dark) => Palette {
             land: Hsla::new(180, 5, 16),
@@ -743,6 +804,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(0, 0, 90),
             marker: Hsla::new(14, 100, 63),
             land_cover: STANDARD_DARK_LAND_COVER,
+            class_tints: DISTINGUISHED_CLASSES,
         },
         // The Monochrome styles are a single desaturated ramp, so every entry
         // keeps the ramp's hue and differs only in lightness.
@@ -756,6 +818,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(MONOCHROME_HUE, 0, 15),
             marker: Hsla::new(MONOCHROME_HUE, 0, 35),
             land_cover: MONOCHROME_LIGHT_LAND_COVER,
+            class_tints: &[],
         },
         (MapStyleKind::Monochrome, ColorSchemeKind::Dark) => Palette {
             land: Hsla::new(MONOCHROME_HUE, 0, 12),
@@ -767,6 +830,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(MONOCHROME_HUE, 0, 95),
             marker: Hsla::new(MONOCHROME_HUE, 0, 65),
             land_cover: MONOCHROME_DARK_LAND_COVER,
+            class_tints: &[],
         },
         (MapStyleKind::Hybrid | MapStyleKind::Satellite, ColorSchemeKind::Light) => Palette {
             land: Hsla::new(93, 23, 30),
@@ -778,6 +842,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(0, 0, 100),
             marker: Hsla::new(46, 100, 65),
             land_cover: IMAGERY_LIGHT_LAND_COVER,
+            class_tints: DISTINGUISHED_CLASSES,
         },
         (MapStyleKind::Hybrid | MapStyleKind::Satellite, ColorSchemeKind::Dark) => Palette {
             land: Hsla::new(93, 23, 17),
@@ -789,6 +854,7 @@ fn palette(style: MapStyleKind, scheme: ColorSchemeKind) -> Palette {
             label: Hsla::new(0, 0, 94),
             marker: Hsla::new(45, 100, 51),
             land_cover: IMAGERY_DARK_LAND_COVER,
+            class_tints: DISTINGUISHED_CLASSES,
         },
     }
 }
@@ -915,6 +981,66 @@ const DESERT_LAYER: &str = "landuse_desert";
 const URBAN_LAYER: &str = "landuse_urban";
 const GREENSPACE_LAYER: &str = "landuse_greenspace";
 const BEACH_LAYER: &str = "landuse_beach";
+
+/// The layers whose own feature classes the published documents tell apart in
+/// paint: the working ground, which draws a military reservation and a
+/// commercial parcel alongside the industrial ground, and the institutional
+/// grounds, which draw a hospital campus alongside a university and a school.
+const MISC_LAYER: &str = "landuse_misc";
+const PUBLIC_COMPLEX_LAYER: &str = "landuse_public-complex";
+const PUBLIC_COMPLEX_ABOVE_LAYER: &str = "landuse_public-complex-above";
+
+/// How each of those layers tells its classes apart (see
+/// [`Palette::class_tints`]), stated once for every scheme that CAN show a
+/// tint: the tints are derivations from the surface the layer paints, so one
+/// statement serves a light and a dark release alike.
+///
+/// Source: the style documents the Maps style-descriptor endpoint publishes,
+/// the same catalog the layer ids are read from — the model describes the
+/// document's body no further than `Blob`. The classes themselves are the
+/// `kind` values the tiles carry.
+const DISTINGUISHED_CLASSES: &[(&str, &[ClassTint])] = &[
+    (
+        MISC_LAYER,
+        &[
+            // Trade is drawn deeper than the working ground around it, in the
+            // ground's own tone.
+            ClassTint {
+                classes: &["commercial", "retail"],
+                tone: None,
+                darker: TRADE_DEEPENING,
+            },
+            // A military reservation carries the restrictive tone the published
+            // documents mark a closed ground with.
+            ClassTint {
+                classes: &["military"],
+                tone: Some(RESTRICTED_TONE),
+                darker: 0,
+            },
+        ],
+    ),
+    (PUBLIC_COMPLEX_LAYER, CAMPUS_CLASSES),
+    (PUBLIC_COMPLEX_ABOVE_LAYER, CAMPUS_CLASSES),
+];
+
+/// The classes the institutional grounds tell apart: a hospital campus is drawn
+/// in the care tone, the university and school campuses in the grounds' own.
+const CAMPUS_CLASSES: &[ClassTint] = &[ClassTint {
+    classes: &["hospital"],
+    tone: Some(CARE_TONE),
+    darker: 0,
+}];
+
+/// The tones the published documents mark a class with, as `(hue, saturation)`:
+/// the red of a restricted ground and the rose of a place of care. Both are
+/// drawn at the lightness of the surface they belong to, which is what keeps
+/// them readable in a light and a dark release alike.
+const RESTRICTED_TONE: (u16, u8) = (0, 18);
+const CARE_TONE: (u16, u8) = (354, 20);
+
+/// How many percentage points deeper than the working ground a commercial
+/// parcel is drawn.
+const TRADE_DEEPENING: u8 = 4;
 
 /// The hue the Monochrome styles' LAND COVER ramp is written at.
 const MONOCHROME_COVER_HUE: u16 = 120;
@@ -1221,8 +1347,12 @@ pub const LANDUSE_LAYER: &str = "landuse";
 /// The basemap layer that carries the road, rail and ferry network.
 pub const ROAD_LAYER: &str = "roads";
 
-/// The basemap layer that carries administrative boundaries.
-pub const ADMIN_LAYER: &str = "admin";
+/// The basemap layer that carries administrative boundaries, under the name the
+/// published basemap gives it: the style documents read their boundary layers
+/// from `boundaries`, so that is the name the tiles behind them carry too — a
+/// style layer pointed at a tile layer the tiles do not contain draws nothing at
+/// all.
+pub const ADMIN_LAYER: &str = "boundaries";
 
 /// The basemap layer that carries points of interest, which `PoiDensity` and
 /// `PoiCategories` project onto.
