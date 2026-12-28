@@ -21,8 +21,8 @@ use ::service_com_amazonaws_ec2_amazonec2::state as ec2;
 use crate::ops::types::{
     AccountSetting, Check, ConnectivityInfo, Connector, ConnectorCheck, EipAssociation, Environment,
     EnvironmentSummary, Host, InstanceTypeEsxVersionsInfo, LicenseInfo, NetworkInterface,
-    ResourceNotFoundException, ServiceAccessSecurityGroups, ValidationException, VcfHostnames,
-    VcfVersionInfo, Vlan, VmEntitlement,
+    ResourceNotFoundException, Secret, ServiceAccessSecurityGroups, ValidationException,
+    VcfHostnames, VcfVersionInfo, Vlan, VmEntitlement,
 };
 
 /// Whether IAM lets a request to this service perform the action it asks for — the
@@ -36,6 +36,10 @@ pub mod ec2_resources;
 /// The ARN of the Amazon Web Services Secrets Manager secret an Amazon EVS request
 /// named, which it may name by ARN or by name.
 pub mod secret_resources;
+
+/// The Amazon EVS MANAGED VCF credential secrets an environment's creation writes into the
+/// account's own Amazon Web Services Secrets Manager store, and its deletion removes again.
+pub mod vcf_credential_secrets;
 
 /// Whether the account holds the Amazon Web Services Premium Support subscription
 /// `CreateEnvironment` requires of it.
@@ -2030,6 +2034,18 @@ pub struct StoredEnvironment {
     pub hosts: BTreeMap<String, StoredHost>,
     /// The lifecycle transition the clock owes this environment, if any.
     pub pending: Option<PendingTransition>,
+    /// The ARNs of the Amazon EVS MANAGED VCF credential secrets created for this
+    /// environment in Amazon Web Services Secrets Manager, in the order the appliances they
+    /// belong to are listed ([`vcf_credential_secrets::VCF_CREDENTIAL_APPLIANCES`]), and
+    /// empty for an environment that has none.
+    ///
+    /// "During environment creation, the Amazon EVS control plane uses Amazon Web Services
+    /// Secrets Manager to create, encrypt, validate, and store secrets" (`Secret` doc), so
+    /// `CreateEnvironment` creates them and stores what that service allocated for each
+    /// ([`vcf_credential_secrets::create_environment_secrets`]); `Environment$credentials`
+    /// is this list ([`Self::to_wire`]), and `DeleteEnvironment` deletes the secrets it
+    /// names ([`vcf_credential_secrets::release_environment_secrets`]).
+    pub credential_secret_arns: Vec<String>,
     /// The authentication token this environment's Amazon EVS Custom Addon depot is
     /// reached with (`GetDepotUrlResponse$token`, "The authentication token for depot
     /// access"), or `None` while no token has been issued for the environment.
@@ -2938,9 +2954,11 @@ impl StoredEnvironment {
 
     /// This environment as the modelled `Environment` shape.
     ///
-    /// `credentials` is left absent: the VCF credential secrets are Secrets Manager
-    /// secrets Amazon EVS creates during installation, and this emulator does not
-    /// create them, so there is no secret ARN to report.
+    /// `credentials` reports the Amazon EVS managed VCF credential secrets this environment
+    /// holds, as the ARNs Secrets Manager allocated for them
+    /// ([`Self::credential_secret_arns`]) — `SecretList` is modelled with no minimum length,
+    /// but an environment Amazon EVS created no secret for has no list to report, so the
+    /// member is absent exactly while there is none.
     pub fn to_wire(&self) -> Environment {
         Environment {
             environment_id: Some(self.environment_id.clone()),
@@ -2962,7 +2980,14 @@ impl StoredEnvironment {
             vcf_hostnames: self.vcf_hostnames.clone(),
             kms_key_id: Some(self.kms_key_id.clone()),
             service_access_security_groups: self.service_access_security_groups.clone(),
-            credentials: None,
+            credentials: (!self.credential_secret_arns.is_empty()).then(|| {
+                self.credential_secret_arns
+                    .iter()
+                    .map(|secret_arn| Secret {
+                        secret_arn: Some(secret_arn.clone()),
+                    })
+                    .collect()
+            }),
         }
     }
 
@@ -4043,30 +4068,51 @@ pub const DEPOT_TOKEN_LENGTH: usize = 40;
 ///
 /// The token authenticates requests to the DEPOT, not to this emulator, so it must never
 /// be accepted as a SigV4 credential — but it is still a secret handed to a caller, and
-/// nothing in a service may construct a secret itself. It is therefore cut from a secret
-/// minted by the one component that generates secrets, the emulator's credential store,
-/// which is then removed from that store again: the caller gets the secret, and the
-/// emulator keeps no credential it would accept.
-///
-/// Only the alphanumeric characters of that secret are kept, because the token travels as
-/// a path component of the depot URL ("This URL includes the authentication token as a
-/// path component", `GetDepotUrlResponse$depotUrl` doc) while the store's secret alphabet
-/// also holds `+` and `/`, which no path carries unescaped.
+/// nothing in a service may construct a secret itself: it is therefore cut from the
+/// emulator's credential store through the one minter of this crate
+/// ([`mint_opaque_secret`]), which keeps only the alphanumeric characters of what the store
+/// minted — the token travels as a path component of the depot URL ("This URL includes the
+/// authentication token as a path component", `GetDepotUrlResponse$depotUrl` doc), and no
+/// path carries `+` or `/` unescaped.
 ///
 /// `None` when the store minted no secret with [`DEPOT_TOKEN_LENGTH`] usable characters,
 /// which leaves the operation to refuse rather than report a token it made up.
 pub fn mint_depot_token(store: &::emulator_server::CredentialStore) -> Option<String> {
+    mint_opaque_secret(store, DEPOT_TOKEN_LENGTH)
+}
+
+/// `length` characters of fresh secret material, for a secret value this service hands out
+/// or stores — a depot authentication token ([`mint_depot_token`]) or a field of an
+/// environment's VCF credential secrets
+/// ([`vcf_credential_secrets::create_environment_secrets`]).
+///
+/// Nothing in a service may construct a secret itself, so the material is cut from a secret
+/// minted by the one component that generates secrets, the emulator's credential store,
+/// which is then removed from that store again: what the value is used for is not a
+/// credential of this emulator, and the emulator keeps none it would accept.
+///
+/// Only the alphanumeric characters of that secret are kept, because such a value travels in
+/// places that carry no punctuation unescaped — a depot token is "a path component" of the
+/// depot URL (`GetDepotUrlResponse$depotUrl` doc) — while the store's secret alphabet also
+/// holds `+` and `/`.
+///
+/// `None` when the store minted no secret with `length` usable characters, which leaves the
+/// caller to refuse or to report nothing rather than to make a value up.
+pub fn mint_opaque_secret(
+    store: &::emulator_server::CredentialStore,
+    length: usize,
+) -> Option<String> {
     let minted = store.create(&::emulator_server::aws_credentials::AWS_SESSION);
-    let token: String = minted
+    let material: String = minted
         .secret(::emulator_server::aws_credentials::SESSION_TOKEN)
         .unwrap_or_default()
         .chars()
         .filter(char::is_ascii_alphanumeric)
-        .take(DEPOT_TOKEN_LENGTH)
+        .take(length)
         .collect();
-    // The token is not a credential of this emulator; see above.
+    // The material is not a credential of this emulator; see above.
     let _ = store.delete(&minted.id);
-    (token.chars().count() == DEPOT_TOKEN_LENGTH).then_some(token)
+    (material.chars().count() == length).then_some(material)
 }
 
 /// The URL that reaches one environment's Amazon EVS Custom Addon depot, carrying the
