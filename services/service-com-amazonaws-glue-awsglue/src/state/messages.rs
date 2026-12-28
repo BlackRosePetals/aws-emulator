@@ -1956,6 +1956,36 @@ pub fn insufficient_lake_formation_describe_table(table_name: &str) -> String {
     insufficient_lake_formation_describe(table_name)
 }
 
+/// A crawler written to read its data with Lake Formation's own credentials over a location
+/// Lake Formation grants its `Role` no access to ([`super::crawl_data_location_refusal`]),
+/// refused rather than stored in a configuration whose crawl could reach nothing.
+///
+/// RECORDED template, and the sentence this service words an insufficient Lake Formation
+/// permission with ([`insufficient_lake_formation_describe`]): the fixed text is "Insufficient
+/// Lake Formation permission(s): Required " and the permission the call needs, and the one
+/// variable part is the resource it is required on — here the Amazon S3 location the crawler
+/// targets, named as the request named it. The permission is the one that reaches the data
+/// under a registered location, in the display form the recorded sentence names `Describe` in.
+pub fn insufficient_lake_formation_data_location(location: &str) -> String {
+    format!(
+        "Insufficient Lake Formation permission(s): Required Data Location Access on {location}"
+    )
+}
+
+/// A crawler write naming more Amazon S3 locations than one such decision resolves
+/// ([`super::MAX_CHECKED_DATA_LOCATIONS`]).
+///
+/// This service's own sentence for a request whose size is past what it resolves, worded like
+/// the other ceilings a crawler write states: how many the request named and how many are
+/// resolved.
+pub fn too_many_crawl_data_locations(named: usize) -> String {
+    format!(
+        "Targets name {named} Amazon S3 locations, more than the {} this crawler write \
+         resolves against Lake Formation",
+        super::MAX_CHECKED_DATA_LOCATIONS
+    )
+}
+
 /// A data quality evaluation configuration registered over a TABLE its `Role` holds no Lake
 /// Formation `DESCRIBE` on: the evaluations are performed AS that role, and a role Lake
 /// Formation does not let describe the table reads nothing of it, so the write is refused
