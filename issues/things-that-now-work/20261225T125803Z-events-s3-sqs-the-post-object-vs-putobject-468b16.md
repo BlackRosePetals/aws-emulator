@@ -39,3 +39,37 @@ Actual: `[mismatch] events__s3__sqs.a-post-object-upload-is-withheld-from-a-puto
 2. CreateQueue twice and SetQueueAttributes on each with a Policy allowing events.amazonaws.com sqs:SendMessage from arn:*:events:<region>:<account>:rule/*.
 3. PutRule twice with EventPattern {source:["aws.s3"], detail-type:["Object Created"], detail:{bucket:{name:[<bucket>]}, reason:["PutObject"]}} and the same with reason ["POST Object"], and PutTargets each rule onto its queue.
 4. PutObject to nd-post/via-put-<suffix>.bin and poll ReceiveMessage on the PutObject-scoped queue for a message whose detail.object.key is that key. Nothing arrives; the check is cut off at the 60s cap.
+
+## Resolution
+
+The delivery path this report names does advance, and it advances in milliseconds. Driven
+beat for beat against this checkout, a bucket carrying the `EventBridgeConfiguration` alone —
+written and read back — with two reason-scoped rules on the default bus, each targeting its
+own queue whose policy admits the EventBridge service principal, hands every creation to the
+rule pinning the API that made it: `PutObject` for a signed `PUT`, `POST Object` for a signed
+browser-form `POST`, with the posted object readable afterwards and the other rule's queue
+holding, hiding and delaying nothing. Five creation runs of up to four creations each cost
+0.31 s in all (the suite added here), and the three regional rows of the existing
+`object_event_reason_routing_across_regions` suite cost 0.20 s.
+
+What the replayed check diverges on is its own wall clock, as the earlier reports of this
+replay key also found. Its `_drain` helper receives with `WaitTimeSeconds=5` and ends only on
+a receive that hands nothing over, and "if no messages are available and the wait time
+expires, the call does not return a message list" (`ReceiveMessageRequest$WaitTimeSeconds`):
+about ten of its receives are empty by construction — the queue each positive beat drains
+after its envelope, plus the negative windows, which are empty against AWS too — so roughly
+fifty seconds of the run is waiting Amazon SQS is obliged to honour, beside the check's own
+`max(3L, 15 s)` quiet hold, against the replay harness's 60 s cap (the check's own declared
+budget is 900 s). Nothing the emulator answers shortens those windows: a poll with something
+to hand over returns at once, and a poll with nothing returns exactly at the wait it asked
+for — answering it sooner would be the defect.
+
+What this commit adds is the coverage for the axis no suite pinned: a RUN of creations
+rather than one of each. `object_event_reason_split_over_a_creation_run.rs` drives five runs
+differing in how many creations they make and in which order they interleave the two creation
+paths — including a run of form uploads alone and one that writes the same key twice — and
+takes each queue the way the replayed check takes it, receiving up to ten messages and
+deleting each by its receipt handle until a receive hands nothing over, so what is asserted
+is the set of keys a consumer really took off each queue, that no envelope was published
+twice or leaked to the rule pinning the other reason, and that each drained queue reports no
+depth at all.
