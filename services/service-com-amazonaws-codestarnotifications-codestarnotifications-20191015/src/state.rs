@@ -7,6 +7,41 @@
 //! the account, the account-wide target registry, the idempotency-token
 //! ledger, and the small set of helpers (ARNs, ids, page tokens, request fingerprints)
 //! the handlers share so no two operations keep their own copy of a resource.
+//!
+//! # The input rules the MODEL cannot express
+//!
+//! The framework's constraint walk applies every modelled trait before any handler runs —
+//! [`crate::service::validation`] is the one wording this service refuses such a value
+//! with — so what a handler of this crate tests about a request is only what no trait can
+//! say. This is the ONE census of those rules, the list a handler is read against, so
+//! neither a handler nor the wording module re-derives which rules exist:
+//!
+//! * `Resource` must name a resource of a type this service supports
+//!   ([`resource_type_is_supported`], [`UNSUPPORTED_RESOURCE_TYPE`]) —
+//!   `CreateNotificationRule`.
+//! * every `EventTypeIds` entry must be an event type the service publishes
+//!   ([`event_type_ids_violation`]) — `CreateNotificationRule`, `UpdateNotificationRule`.
+//! * every submitted target must carry a `TargetType` the service publishes
+//!   ([`target_types_violation`]) — `CreateNotificationRule`, `UpdateNotificationRule`,
+//!   `Subscribe`.
+//! * every submitted target must carry BOTH of its members, neither of which the model
+//!   marks `@required` ([`rule_target_from`], [`incomplete_target`]) —
+//!   `CreateNotificationRule`, `UpdateNotificationRule`, `Subscribe`.
+//! * a caller-supplied set of tag keys is held to the per-rule count bound and may name no
+//!   key the service keeps for itself ([`tag_keys_refusal`], [`MAX_TAGS_PER_RULE`],
+//!   [`RESERVED_TAG_KEY_PREFIX`]) — `CreateNotificationRule`, `TagResource`,
+//!   `UntagResource`.
+//! * a listing request carries at most [`MAX_FILTERS`] `Filters` entries
+//!   ([`grouped_filters`]) — `ListNotificationRules`, `ListEventTypes`, `ListTargets`.
+//! * a rule carries at most [`MAX_TARGETS_PER_RULE`] targets, which the model states for
+//!   the `Targets` LIST and so not for the single target an incremental path adds
+//!   ([`over_target_limit`]) — `Subscribe`.
+//!
+//! What a request would take the STORE past is a bound of its own rather than a rule about
+//! the request's values: [`MAX_RULES_PER_REGION`] and [`MAX_RULES_TOTAL`], the rule-name
+//! uniqueness the account keeps ([`RULE_NAME_ALREADY_IN_USE`]) and the idempotency ledger's
+//! own ceiling ([`MAX_IDEMPOTENCY_TOKENS`]) are all decided against stored state, so a
+//! handler applies them where it reads that state and not with the rules above.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::SystemTime;

@@ -41,8 +41,9 @@
 //! Because this is the WHOLE wording, no handler re-checks a modelled constraint: the walk
 //! refuses a value no enum's value set lists, a value outside a `@length` or a `@pattern`
 //! and an absent `@required` member before any handler runs, so a handler states only the
-//! rules the MODEL cannot express — which resource types this service supports, which
-//! event types it publishes, how many `Filters` entries one request may carry.
+//! rules the MODEL cannot express. WHICH rules those are is enumerated ONCE, in the census
+//! [`crate::state`] opens with, and is not restated here: a second enumeration of the same
+//! set is how the two drift apart, and the census is the list a handler is read against.
 //!
 //! ONE member is the exception, and it is an exception about WHICH ERROR rather than about
 //! the wording: the `Arn` a request names a notification rule by carries `skip_validation`

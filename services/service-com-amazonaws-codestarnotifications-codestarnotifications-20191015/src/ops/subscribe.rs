@@ -7,9 +7,14 @@
 //! target registry, so the next `DescribeNotificationRule` and `ListTargets` both see
 //! it. Returns the rule's ARN.
 //!
-//! The target's `TargetType` must be one the service publishes — an input rule the MODEL
-//! cannot express, applied here as it is on the create and update paths (see
-//! [`crate::state::target_types_violation`]).
+//! The input rules the MODEL cannot express that this handler applies are the entries of
+//! the census in [`crate::state`] that bear on a single submitted target: its `TargetType`
+//! must be one the service publishes ([`crate::state::target_types_violation`]) and it must
+//! carry both of its members ([`crate::state::rule_target_from`]), exactly as on the create
+//! and update paths, and the rule it is added to carries at most
+//! [`crate::state::MAX_TARGETS_PER_RULE`] targets — a bound the model states for the
+//! `Targets` LIST and so not for the one target this path adds
+//! ([`crate::state::over_target_limit`]).
 //!
 //! ---
 //!
