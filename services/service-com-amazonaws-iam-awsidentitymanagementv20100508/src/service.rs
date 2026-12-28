@@ -556,9 +556,17 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
             // itself announces. A GET of exactly those paths is therefore claimed here, so
             // each document resolves where this account announced it instead of reaching no
             // service at all.
+            //
+            // A workload identity provider publishes its own documents the same way — its
+            // trust bundle and its key set, at the two addresses it REPORTS
+            // (`WorkloadIdentityOutboundSigners`) — fetched anonymously by the relying party
+            // or the SPIFFE workload that was told to fetch them there.
             _ => {
+                let uri = parts.uri.to_string();
                 parts.method == http::Method::GET
-                    && issuer_document_route(&parts.uri.to_string()).is_some()
+                    && (issuer_document_route(&uri).is_some()
+                        || crate::state::workload_identity_provider_document_route(&uri)
+                            .is_some())
             }
         }
     }
@@ -646,6 +654,38 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
         if req.method() != "GET" {
             return None;
         }
+
+        // A workload identity provider publishes two documents of its own, at the two
+        // addresses a create and a read of it REPORT: the SPIFFE trust bundle of its trust
+        // domain, which a workload fetches to build that domain's root set, and the key set
+        // under its OIDC discovery root, which a relying party fetches to verify the JWT SVID
+        // credentials the provider issues. Both carry only the PUBLIC half of the provider's
+        // signing keys and are served unauthenticated, exactly as the issuer documents below
+        // are. An address no provider of this account publishes — an id nothing holds, or a
+        // provider with no trust domain and so no signing material — resolves to no document.
+        if let Some((provider_id, document)) =
+            crate::state::workload_identity_provider_document_route(req.uri())
+        {
+            let state = crate::state::service_state(&*self.engine)?;
+            // A pure READ: no key is generated here and nothing is written.
+            let published = state
+                .lock()
+                .workload_identity_provider_document(provider_id, document);
+            let Some(published) = published else {
+                let refusal = ::serde_json::json!({
+                    "message": crate::state::WORKLOAD_IDENTITY_PROVIDER_DOCUMENT_NOT_PUBLISHED,
+                });
+                return ::service_common::openid_discovery::json_response(
+                    404,
+                    &refusal.to_string(),
+                );
+            };
+            return ::service_common::openid_discovery::json_response(
+                200,
+                &published.to_string(),
+            );
+        }
+
         let (segment, document) = issuer_document_route(req.uri())?;
         let state = crate::state::service_state(&*self.engine)?;
         let rendered = {
