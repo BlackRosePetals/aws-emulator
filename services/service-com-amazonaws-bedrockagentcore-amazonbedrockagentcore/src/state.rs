@@ -302,10 +302,15 @@ mod harness_tool_use;
 pub use harness_tool_use::*;
 
 /// The SKILL side of that plane: [`ConfiguredSkill`], where one configured skill keeps its
-/// instructions, and [`fetched_skill_instructions`], the fetch made with the harness's
+/// instructions, and [`fetched_skills`], the fetch made with the harness's
 /// execution role, which refuses the invocation when the permissions in force withhold it.
 mod harness_skill_fetch;
 pub use harness_skill_fetch::*;
+
+/// How a skill the fetch read is REPORTED to the caller: [`skills_tool_runs`], the loads of the
+/// skills tool the runtime carried out, whose results the stream carries the documents in.
+mod harness_skill_tool;
+pub use harness_skill_tool::*;
 
 /// What a served turn of that plane STATES: [`computed_answer_clauses`], the clauses the
 /// loop computed from the conversation in front of it, and [`returned_tool_results`], the
