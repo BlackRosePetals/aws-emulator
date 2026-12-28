@@ -262,21 +262,32 @@ pub fn node_put_placeholder(index: usize) -> String {
 const NODE_PUT_PLACEHOLDER_PREFIX: &str = "~operations/";
 
 /// The item at `index` of a change set as a READ of it reports it: the item as it was
-/// written, a node put under the placeholder this read answers in place of a node ID.
+/// written, a node put under the placeholder this read answers in place of a node ID it
+/// did not settle.
 ///
 /// A read "Returns what one change set wrote", so an item is reported as it was
 /// written — an edge names its own endpoints, and an update and a delete name the
-/// entity they act on. A node put is the one item whose entity the write does not
-/// settle: "A node needs no `entity`", the service "ignores any `entity.nodeId` that
-/// you send", and the ID it builds instead comes from "the ID rules of the node type's
-/// ontology", which is not what this read answers — it "returns a node put's
+/// entity they act on. A node put a CALLER sent is the one item whose entity the write
+/// does not settle: "A node needs no `entity`", the service "ignores any `entity.nodeId`
+/// that you send", and the ID it builds instead comes from "the ID rules of the node
+/// type's ontology", which is not what this read answers — it "returns a node put's
 /// `entity.nodeId` as a placeholder of the form `~operations/<index>`, which isn't the
 /// node's ID in the agent context".
-fn reported_operation(index: usize, operation: &ChangeSetOperation) -> ChangeSetOperation {
+///
+/// `ids_settled` is [`StoredChangeSet::node_ids_are_built`]: a change set AWS Context
+/// wrote itself names each node by the ID IT built, which its own edges name as their
+/// endpoints, so that ID is reported rather than a placeholder.
+fn reported_operation(
+    index: usize,
+    operation: &ChangeSetOperation,
+    ids_settled: bool,
+) -> ChangeSetOperation {
     match operation {
         // An edge put names the edge it writes in `entity.edgeId`, so every other put
         // is a put of a node, whatever `entity.nodeId` it carried.
-        ChangeSetOperation::Put(put) if !matches!(put.entity, Some(Entity::edgeId(_))) => {
+        ChangeSetOperation::Put(put)
+            if !ids_settled && !matches!(put.entity, Some(Entity::edgeId(_))) =>
+        {
             ChangeSetOperation::Put(PutOperation {
                 entity: Some(Entity::nodeId(node_put_placeholder(index))),
                 properties: put.properties.clone(),
@@ -326,13 +337,14 @@ impl ComAmazonawsContextContextState {
         // Only the items this page reports are projected: the position is an index
         // into the stored order, so the walk reaches the page without rendering the
         // items before or after it.
+        let ids_settled = change_set.node_ids_are_built();
         let page: Vec<ChangeSetOperation> = change_set
             .operations
             .iter()
             .enumerate()
             .skip(resume_at)
             .take(page_size)
-            .map(|(index, operation)| reported_operation(index, operation))
+            .map(|(index, operation)| reported_operation(index, operation, ids_settled))
             .collect();
         let reported_through = resume_at.saturating_add(page.len());
         Some((

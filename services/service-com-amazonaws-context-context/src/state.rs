@@ -54,6 +54,12 @@ mod sql_queries;
 
 pub use sql_queries::*;
 
+/// The data-source ingestion of a connected AWS Glue Data Catalog: what a catalog sync
+/// projects into an agent context's graph, and when that projection falls due.
+mod catalog_ingestion;
+
+pub use catalog_ingestion::*;
+
 /// The resource-based policy an agent context carries, and the conditional-write rule
 /// every operation on one shares.
 mod resource_policies;
@@ -307,7 +313,16 @@ pub struct StoredAgentContext {
     /// has. Recorded rather than slept on; a read materialises the transition the
     /// clock has already made due.
     pub settles_at: Option<SystemTime>,
+    /// When the agent context last REACHED [`STATUS_ACTIVE`], or `None` while it has
+    /// never been active. The instant the clock owed the transition, not the instant a
+    /// read materialised it, so what is derived from it is the same for every reader.
+    pub active_since: Option<SystemTime>,
     pub connection_mappings: Vec<ConnectionMapping>,
+    /// The watermark of the source each connected data source's last published ingestion
+    /// projected, keyed by the ARN of the connection that produced it: a value the next
+    /// pass compares the source against WITHOUT building its projection, so a sync is
+    /// published again exactly when the source's scoped metadata has moved.
+    pub ingested_watermarks: BTreeMap<String, String>,
     pub encryption_config: EncryptionConfig,
     pub trace_analysis_config: TraceAnalysisConfig,
     pub workforce_sign_in_config: WorkforceSignInConfig,
@@ -337,10 +352,15 @@ impl StoredAgentContext {
     /// was owed ACTIVE at [`settles_at`](Self::settles_at) whether or not anybody
     /// called, so reporting it is not a change the caller caused.
     pub fn settle(&mut self, now: SystemTime) {
-        if self.settles_at.is_some_and(|due| now >= due) {
-            self.status = STATUS_ACTIVE.to_string();
-            self.settles_at = None;
-        }
+        let Some(due) = self.settles_at.filter(|due| now >= *due) else {
+            return;
+        };
+        self.status = STATUS_ACTIVE.to_string();
+        self.settles_at = None;
+        // The instant the status was OWED, so everything a later transition is timed
+        // from — a connected source's first sync, for one — is timed from the clock
+        // rather than from whenever a reader came along.
+        self.active_since = Some(due);
     }
 
     /// Start a pending status that settles to ACTIVE one span from `now`.

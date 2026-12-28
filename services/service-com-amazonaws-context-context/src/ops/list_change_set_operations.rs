@@ -172,6 +172,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let state = crate::state::service_state(&*self.engine)
             .ok_or_else(|| crate::scaffolded::Scaffolded::validation(STORE_UNAVAILABLE))?;
         let now = ::std::time::SystemTime::now();
+
+        // The items a connected source's sync wrote are materialised here too, so this
+        // read reports the content of a change set the sync published rather than
+        // refusing it as a change set the store does not hold. Only the agent context
+        // this request addresses is settled
+        // ([`crate::state::settle_catalog_ingestions`]).
+        crate::state::settle_catalog_ingestions(
+            &*self.engine,
+            &state,
+            &input.agent_context_id,
+            now,
+        );
+
         let mut store = state.lock();
 
         // The read addresses ONE change set — "the change set whose operations to page
