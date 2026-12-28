@@ -2054,10 +2054,19 @@ pub(crate) fn rejected_request_payer<'p>(
 /// multipart upload request"): text that is no count at all is a header S3 refuses by naming
 /// it and the text it carried ([`crate::state::unreadable_size_header_message`]), where the
 /// codec could only report that the text is not an `i64`.
-const HEADER_VALUES_READ_BY_THE_HANDLER: [&str; 3] = [
+/// The DATE an object write locks the version it stores until is the fourth
+/// (`PutObjectRequest$ObjectLockRetainUntilDate`, a `date-time` timestamp): text that names no
+/// instant is a header S3 refuses by naming it, the value it carried and the FORM such a date
+/// has to be written in ([`crate::state::RETAIN_UNTIL_DATE_NOT_ISO_8601_MESSAGE`]), where the
+/// codec could only report that the text is no RFC 3339 date-time. The three writes that bind
+/// it read it off the request's own headers
+/// (`crate::service::object_write::rejected_object_lock_header`), because a withheld value
+/// binds no member to tell it by.
+const HEADER_VALUES_READ_BY_THE_HANDLER: [&str; 4] = [
     crate::state::IF_MATCH_SIZE_CONDITION,
     crate::state::IF_MATCH_LAST_MODIFIED_TIME_CONDITION,
     crate::state::MP_OBJECT_SIZE_HEADER,
+    crate::state::OBJECT_LOCK_RETAIN_UNTIL_DATE_HEADER,
 ];
 
 /// Whether `name` is one of [`HEADER_VALUES_READ_BY_THE_HANDLER`].
@@ -2206,6 +2215,46 @@ fn unreadable_bound_value(member: &Schema, name: &str, value: &str) -> bool {
             && as_bound_timestamp(value, format).is_none();
     }
     unreadable_header_value(member, name, value)
+}
+
+/// The value `parts` carried in `header` when the TIMESTAMP member that header binds cannot
+/// read it as an instant at all — or `None` for a value it can read, for a request that sent
+/// no such header, and for an operation binding no timestamp member from it.
+///
+/// The one place a WITHHELD timestamp header is recovered for the operation that answers S3's
+/// own refusal of it ([`HEADER_VALUES_READ_BY_THE_HANDLER`] is what withholds it), through the
+/// very reading that withheld it ([`unreadable_bound_value`]) — so the boundary that drops a
+/// value and the handler that refuses it cannot disagree about which texts are instants.
+pub(crate) fn unreadable_timestamp_header<'p>(
+    parts: &'p ::http::request::Parts,
+    input_schema: &Schema,
+    header: &str,
+) -> Option<&'p str> {
+    let value = parts
+        .headers
+        .get(header)
+        .and_then(|value| value.to_str().ok())?;
+    let member = header_member(input_schema, header)?;
+    if !matches!(member.shape_type(), ShapeType::Timestamp) {
+        return None;
+    }
+    unreadable_bound_value(member, header, value).then_some(value)
+}
+
+/// The text `parts` carried in `header`, exactly as the request spelled it, or `None` for a
+/// request that sent none.
+///
+/// What an `<ArgumentValue>` echoes for a value refused in a HEADER, the way
+/// [`spelled_in_request`] is what it echoes for one refused inside a request DOCUMENT: the
+/// parsed input has lost the caller's spelling — a timestamp parses to an instant, which can
+/// be written several ways and is no longer the text that arrived — and a client matching the
+/// envelope against what it sent reads that text.
+pub(crate) fn header_as_sent(parts: &::http::request::Parts, header: &str) -> Option<String> {
+    parts
+        .headers
+        .get(header)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
 }
 
 /// The `max-buckets` value `parts` carried that bounds no page of buckets, with the fault it
