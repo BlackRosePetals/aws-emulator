@@ -56,9 +56,11 @@ const AUTHORIZATION: &str = "AWS4-HMAC-SHA256 \
 pub(crate) const AUTHORIZATION_CODE: &str = "AUTHORIZATION_CODE";
 /// The grant that represents the workload itself.
 pub(crate) const CLIENT_CREDENTIALS: &str = "CLIENT_CREDENTIALS";
-/// The grant that re-scopes an existing token, kept in the fixture so a provider's grant list
-/// is more than one value.
+/// The grant that re-scopes an existing token, preserving the identity it represents.
 pub(crate) const TOKEN_EXCHANGE: &str = "TOKEN_EXCHANGE";
+/// The grant that presents a signed JWT instead of a client secret, which is how the one
+/// vendor that accepts it spells the same on-behalf-of delegation.
+pub(crate) const JWT_AUTHORIZATION_GRANT: &str = "JWT_AUTHORIZATION_GRANT";
 
 /// The ARN of the credential provider `(pool, provider)` names, in the one spelling
 /// `CredentialProviderArn` admits.
@@ -75,6 +77,12 @@ pub(crate) fn consent_provider() -> String {
 /// The OAuth provider allowing only grants that need no consent.
 pub(crate) fn workload_provider() -> String {
     provider_arn("pool1", "workload")
+}
+
+/// The OAuth provider allowing EVERY modelled grant: the consent flow that leaves a stored
+/// user token behind, the workload's own grant, and both spellings of on-behalf-of delegation.
+pub(crate) fn delegating_provider() -> String {
+    provider_arn("pool1", "delegating")
 }
 
 /// The OAuth provider that allows the consent grant but only ONE session-binding URL.
@@ -215,6 +223,16 @@ impl Broker {
         let broker = Self { engine, router };
         broker.hold_oauth_provider(consent_provider(), &[AUTHORIZATION_CODE, CLIENT_CREDENTIALS], None);
         broker.hold_oauth_provider(workload_provider(), &[CLIENT_CREDENTIALS, TOKEN_EXCHANGE], None);
+        broker.hold_oauth_provider(
+            delegating_provider(),
+            &[
+                AUTHORIZATION_CODE,
+                CLIENT_CREDENTIALS,
+                TOKEN_EXCHANGE,
+                JWT_AUTHORIZATION_GRANT,
+            ],
+            None,
+        );
         broker.hold_oauth_provider(
             restricted_provider(),
             &[AUTHORIZATION_CODE],
