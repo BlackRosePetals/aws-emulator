@@ -105,30 +105,6 @@ pub fn merge_tags(
     Ok(())
 }
 
-/// The `ResourceNotFoundException` message for an API Portal resource ARN this store
-/// holds no record of, naming the kind of resource the ARN designates.
-///
-/// A tagging request names its resource by ARN rather than by id, so the refusal names
-/// the resource the ARN designates; every one of those sentences is fixed text.
-pub fn resource_not_found_message(arn: &str) -> String {
-    if parse_portal_arn(arn).is_some() {
-        return PORTAL_NOT_FOUND_MESSAGE.to_string();
-    }
-    if parse_product_page_arn(arn).is_some() {
-        return PRODUCT_PAGE_NOT_FOUND_MESSAGE.to_string();
-    }
-    if parse_product_api_page_arn(arn).is_some() {
-        return PRODUCT_API_PAGE_NOT_FOUND_MESSAGE.to_string();
-    }
-    if parse_sharing_policy_arn(arn).is_some() {
-        return SHARING_POLICY_NOT_FOUND_MESSAGE.to_string();
-    }
-    match parse_product_arn(arn) {
-        Some(_) => PRODUCT_NOT_FOUND_MESSAGE.to_string(),
-        None => RESOURCE_NOT_FOUND_MESSAGE.to_string(),
-    }
-}
-
 /// A `nextToken` resuming after the resource id `id`.
 ///
 /// The token encodes a POSITION, not a secret and not a capability: it names the
