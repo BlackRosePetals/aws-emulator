@@ -4354,6 +4354,12 @@ pub use export_changes::*;
 mod export_ion;
 pub use export_ion::*;
 
+/// Reading a staged SOURCE written in that same encoding, which is the second of the two
+/// formats a bulk operation's `InputFormat` declares. Reached through [`import_objects`],
+/// which is what hands it the record reader's own tallies, so nothing here is named from
+/// outside `crate::state`.
+mod import_ion;
+
 /// The criteria a FILTERED export is taken with — which items it writes and which of their
 /// attributes — in its own file beside the objects it writes. Re-exported below, so every
 /// caller still names them `crate::state::…`.

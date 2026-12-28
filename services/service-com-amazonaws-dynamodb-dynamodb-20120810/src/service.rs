@@ -2568,49 +2568,35 @@ fn violation_clause(
     own_words: bool,
 ) -> Option<String> {
     match &violation.kind {
-        // A member the service checks itself: the requirement with nothing echoed, over
-        // the set that check states. Only where every violation this refusal reports is a
-        // value outside a member's set — a request whose input breaks a declared BOUND is
-        // refused by the validator before any check of the service's own reads it, so every
-        // clause of such a refusal is the validator's.
-        ViolationKind::EnumValue(_)
-            if own_words && service_checked_enum(&violation.path).is_some() =>
-        {
-            let (sets, recorded) = service_checked_enum(&violation.path)?;
-            let form = enums.form(&violation.path, recorded);
-            let stated = sets.stated_in(form);
-            match form {
-                CheckedEnumClause::RequirementAlone => Some(format!(
-                    "Failed to satisfy constraint: {}",
-                    crate::state::enum_value_requirement(stated)
-                )),
-                CheckedEnumClause::PathAndValue => Some(
-                    Violation {
-                        kind: ViolationKind::EnumValue(
-                            stated.iter().map(|value| (*value).to_string()).collect(),
-                        ),
-                        ..violation.clone()
-                    }
-                    .message(),
-                ),
+        // A value outside the set a LIST member's ELEMENTS are declared with: AWS validates
+        // the LIST and reports the whole list value at the list's own path, with the element
+        // shape's requirement NESTED inside the element-set wrapper
+        // (`service_common::validation_message::element_set_requirement`) — one clause about
+        // one member, where the walk reports one violation per offending element under
+        // `<list>.<position>.member`. The value half is the list the request carried, read
+        // off the body like every other collection a clause of this service quotes
+        // ([`served_submitted_collection`]).
+        //
+        // It comes before the arm for a member the SERVICE checks itself, and states nothing
+        // of `own_words`, because no member of that group is a list element: those are the
+        // scalar members this service's own request code reads ([`SERVICE_CHECKED_ENUMS`]). A
+        // list-of-enum member later observed to be checked by the service itself belongs in
+        // that arm, and would have to be taken out of this one.
+        ViolationKind::EnumValue(allowed) => match element_set_collection(violation) {
+            Some(list) => {
+                let stated = stated_enum_order(allowed);
+                let listed: Vec<&str> = stated.iter().map(String::as_str).collect();
+                Some(crate::state::constraint_clause(
+                    list,
+                    served_submitted_collection(list).as_deref(),
+                    &::service_common::validation_message::element_set_requirement(&[
+                        crate::state::enum_value_requirement(&listed),
+                    ]),
+                ))
             }
-        }
-        ViolationKind::MissingRequiredMember | ViolationKind::EnumValue(_) => Some(
-            Violation {
-                kind: match &violation.kind {
-                    // The admissible set is stated in the order this service states it
-                    // ([`stated_enum_order`]), which the framework cannot know because
-                    // it reads the model. Nothing else about the clause changes: the
-                    // envelope, the path and the echoed value stay the renderer's own.
-                    ViolationKind::EnumValue(allowed) => {
-                        ViolationKind::EnumValue(stated_enum_order(allowed))
-                    }
-                    other => other.clone(),
-                },
-                ..violation.clone()
-            }
-            .message(),
-        ),
+            None => enum_clause(violation, enums, own_words),
+        },
+        ViolationKind::MissingRequiredMember => Some(violation.clone().message()),
         // Every bound the validating walk checks — a `@range`, a `@length`, a
         // `@pattern`, `@uniqueItems` — in the form the served operation states THAT member
         // in ([`stated_clause_form`]).
@@ -2625,6 +2611,52 @@ fn violation_clause(
             }
         },
     }
+}
+
+/// The clause about a value outside the set ONE SCALAR member is declared with.
+///
+/// A member the SERVICE checks itself states that check's own words, over the set it states,
+/// in the form the served operation states it in — and only where every violation this refusal
+/// reports is a value outside a member's set ([`SERVICE_CHECKED_ENUMS`], `own_words`): a
+/// request whose input breaks a declared BOUND is refused by the validator before any check of
+/// the service's own reads it, so every clause of such a refusal is the validator's.
+///
+/// Every other member states the framework renderer's own clause — the envelope, the path and
+/// the echoed value are the renderer's, and the one thing this service decides is the ORDER the
+/// admissible set is stated in ([`stated_enum_order`]), which the framework cannot know because
+/// it reads the model.
+fn enum_clause(violation: &Violation, enums: &EnumClauses, own_words: bool) -> Option<String> {
+    if own_words {
+        if let Some((sets, recorded)) = service_checked_enum(&violation.path) {
+            let form = enums.form(&violation.path, recorded);
+            let stated = sets.stated_in(form);
+            return match form {
+                CheckedEnumClause::RequirementAlone => Some(format!(
+                    "Failed to satisfy constraint: {}",
+                    crate::state::enum_value_requirement(stated)
+                )),
+                CheckedEnumClause::PathAndValue => Some(
+                    Violation {
+                        kind: ViolationKind::EnumValue(
+                            stated.iter().map(|value| (*value).to_string()).collect(),
+                        ),
+                        ..violation.clone()
+                    }
+                    .message(),
+                ),
+            };
+        }
+    }
+    let ViolationKind::EnumValue(allowed) = &violation.kind else {
+        return None;
+    };
+    Some(
+        Violation {
+            kind: ViolationKind::EnumValue(stated_enum_order(allowed)),
+            ..violation.clone()
+        }
+        .message(),
+    )
 }
 
 /// The form a clause about `violation` takes: the form the served operation states that member
@@ -3010,6 +3042,9 @@ fn validation_envelope(violations: &[Violation]) -> Option<String> {
     // reported by the FIRST of them, in the order the walk ran that member's traits, because
     // the member is wrong once ([`first_per_member`]).
     let one_per_member = first_per_member(violations);
+    // ...and ONE per LIST whose elements broke a value set, since AWS states that clause at
+    // the list member rather than at each element ([`first_element_per_collection`]).
+    let one_per_member = first_element_per_collection(&one_per_member);
     let violations = one_per_member.as_slice();
     // The legacy member that COMBINES the entries of a condition map is only held to its
     // value set where the request sent a map for it to combine: with NO entry for it the
@@ -4112,6 +4147,38 @@ fn value_set_reading_order(operation: &str) -> &'static [(&'static str, ValueSet
         .iter()
         .find(|(named, _)| *named == operation)
         .map_or(&[], |(_, order)| *order)
+}
+
+/// The LIST member a violation about ONE OF ITS ELEMENTS' value set is stated at, and `None`
+/// for every other violation.
+///
+/// The walk reports such a violation under the element's own path
+/// (`<list>.<position>.member`, `service_common::validation::list_of_element`), while AWS
+/// validates the list and states one clause at the list itself — so this is the member a
+/// clause about it names, and the one two offending elements of one list are folded onto
+/// ([`first_element_per_collection`]).
+fn element_set_collection(violation: &Violation) -> Option<&str> {
+    if !matches!(violation.kind, ViolationKind::EnumValue(_)) {
+        return None;
+    }
+    ::service_common::validation::list_of_element(&violation.path)
+}
+
+/// `violations` with ONE kept per LIST whose elements broke a value set: two elements of one
+/// list outside the set are one validation error about one member, so the clause is stated
+/// once ([`element_set_collection`]).
+fn first_element_per_collection(violations: &[Violation]) -> Vec<Violation> {
+    let mut kept: Vec<Violation> = Vec::with_capacity(violations.len());
+    for violation in violations {
+        let stated_already = element_set_collection(violation).is_some_and(|list| {
+            kept.iter()
+                .any(|held| element_set_collection(held) == Some(list))
+        });
+        if !stated_already {
+            kept.push(violation.clone());
+        }
+    }
+    kept
 }
 
 /// `violations` with ONE kept per member path: the first the walk reported there.
