@@ -2125,6 +2125,13 @@ pub use instance_requirements_match::*;
 mod image_launch_permissions;
 pub use image_launch_permissions::*;
 
+// The ENA QUEUES one network interface attachment is given: what the card it sits on publishes
+// about them, the shape of a requested count, the pool a card hands out and the queues the
+// interfaces of one card already hold, in a module of its own. Re-exported, so a handler reaches
+// them as `crate::state::<item>` like every other primitive of this module.
+mod ena_queues;
+pub use ena_queues::*;
+
 // The Recycle Bin an EBS snapshot waits in between its deletion and its permanent deletion,
 // and every rule that moves one in or out of it, in a module of its own.
 mod snapshot_recycle_bin;

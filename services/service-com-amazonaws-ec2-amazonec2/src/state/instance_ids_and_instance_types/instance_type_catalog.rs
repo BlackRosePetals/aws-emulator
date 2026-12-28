@@ -1269,7 +1269,10 @@ const WHOLE_HOST_ENA_QUEUES_PER_CARD: i32 = 768;
 /// The most ENA queues ONE interface of that card may be given
 /// (`NetworkCardInfo$MaximumEnaQueueCountPerInterface`): four times the count an interface is
 /// given by default, which an interface reaches on queues the card's others give up.
-const WHOLE_HOST_ENA_QUEUES_PER_INTERFACE: i32 = 128;
+///
+/// The ceiling of the ADAPTER rather than of one size, so it is where the per-size ladder the
+/// module above derives ([`super::derived_ena_queue_limit_per_interface`]) stops climbing.
+pub(super) const WHOLE_HOST_ENA_QUEUES_PER_INTERFACE: i32 = 128;
 
 /// The interfaces a card takes BEYOND the ones its instance type publishes once its ENA queues
 /// are configured (`NetworkCardInfo$AdditionalFlexibleNetworkInterfaces`, "in addition to the

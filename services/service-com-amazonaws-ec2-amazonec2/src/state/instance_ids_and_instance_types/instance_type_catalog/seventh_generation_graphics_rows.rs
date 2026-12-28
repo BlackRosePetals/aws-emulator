@@ -36,8 +36,10 @@
 //! size of the family carries the share of that figure its vCPUs hold — the widest size's share
 //! being carried on its two cards, one half on each. The interfaces that `8xlarge` takes, the
 //! addresses each of them holds and the ENA queue figures of its card are published for that row
-//! alone; the rows this catalog has no published figures for leave those members to the
-//! derivation and to absence, rather than inventing a ladder for them.
+//! alone; the rows this catalog has no published figures for leave the interfaces and the
+//! addresses to the derivation, and their queue bounds — which a type whose queue count can be
+//! changed publishes for every card — are read off the ladder the module above derives rather
+//! than invented row by row.
 
 use super::*;
 
