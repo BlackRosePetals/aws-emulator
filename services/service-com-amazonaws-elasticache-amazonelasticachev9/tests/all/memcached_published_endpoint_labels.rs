@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! WHAT a client reads off the wire for a Memcached cache cluster placed in the account's VPC, and
-//! what the resolver of that VPC answers beside it.
+//! whether the resolver of that VPC answers it.
 //!
 //! RULE: the two halves of a placed cluster's addressing agree. What the control plane PUBLISHES —
 //! `ConfigurationEndpoint$Address` and each `CacheNode$Endpoint$Address` — is the HOSTNAME the
@@ -18,7 +18,9 @@
 //! VPC a node's name answers with exactly ONE address and no two nodes answer the same one, the
 //! configuration endpoint's name answers the addresses of the cluster's own nodes and of no others,
 //! and a name under the cluster's zone naming a node it does not hold does not exist there — which
-//! is what a client reads once a node it named has been taken away.
+//! is what a client reads once a node it named has been taken away. An address literal carries none
+//! of those labels at all, so a client that keys its behaviour off the `.cfg` form — the AWS
+//! ElastiCache Cluster Client does — could not discover the cluster from one.
 //!
 //! The sibling suites state the neighbouring halves: [`crate::memcached_endpoint_name_shape`] the
 //! form of those names on their own, [`crate::in_vpc_cache_cluster_node_names`] what each of them
