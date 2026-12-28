@@ -1685,8 +1685,13 @@ const MANAGED_VERSION_COUNTS: &[(&str, u64)] = &[
     ("aws.aidevops@InvestigationInProgress", 2),
     ("aws.aidevops@InvestigationLinked", 2),
     ("aws.aidevops@InvestigationPendingTriage", 2),
+    // The API-call entry of the zonal-shift source: the catalogue publishes two versions
+    // of it, while the other entries of that source are published at one.
+    ("aws.arc-zonal-shift@AWSAPICallviaCloudTrail", 2),
     ("aws.b2bi@AcknowledgementCompleted", 2),
+    ("aws.emr@EMRInstanceFleetStateChange", 2),
     ("aws.health@AWSHealthEvent", 4),
+    ("aws.internetmonitor@AWSAPICallviaCloudTrail", 2),
     ("aws.tag@TagChangeOnResource", 4),
 ];
 
@@ -2453,6 +2458,18 @@ const MANAGED_PUBLICATIONS: &[(&str, &[&str])] = &[
     (
         "2026-09-17T11:03:18Z",
         &["aws.social-messaging@WhatsAppCallConnect"],
+    ),
+    // The publications of 2026-12 wrote the API-call entry of two sources onboarded then,
+    // a week apart: each is the publication that wrote THAT entry, so neither covers the
+    // source's other entries, which report the instants the catalogue's own publication
+    // reached them at.
+    (
+        "2026-12-05T12:54:30Z",
+        &["aws.cti-connect@AWSAPICallviaCloudTrail"],
+    ),
+    (
+        "2026-12-12T14:06:26Z",
+        &["aws.arc-zonal-shift@AWSAPICallviaCloudTrail"],
     ),
 ];
 
