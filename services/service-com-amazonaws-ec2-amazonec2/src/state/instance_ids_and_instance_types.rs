@@ -2145,11 +2145,13 @@ pub const LOCATION_TYPE_AVAILABILITY_ZONE_ID: &str = "availability-zone-id";
 /// with when one is — no row recorded so far carries a Region, so that half of
 /// [`region_offers_instance_type`] has no case of its own to read yet, and a row whose
 /// published offering set DOES name Regions carries them there rather than staying empty.
+///
+/// The NARROW size of the newest machine learning training family (`trn2.3xlarge`) is restricted
+/// for the same reason read the other way round: a published offering set names that family's
+/// whole-host size alone, the narrow one being modelled without being offered anywhere.
 static REGION_RESTRICTED_INSTANCE_TYPES: &[(&str, &[&str])] = &[
     ("c8gb.metal-24xl", &[]),
     ("c8gb.metal-48xl", &[]),
-    ("c8gn.metal-24xl", &[]),
-    ("c8gn.metal-48xl", &[]),
     ("c8ib.metal-48xl", &[]),
     ("c8ib.metal-96xl", &[]),
     ("i3.metal", &[]),
@@ -2177,6 +2179,7 @@ static REGION_RESTRICTED_INSTANCE_TYPES: &[(&str, &[&str])] = &[
     ("r8idn.metal-96xl", &[]),
     ("r8in.metal-48xl", &[]),
     ("r8in.metal-96xl", &[]),
+    ("trn2.3xlarge", &[]),
     ("u-6tb1.metal", &[]),
     ("u-9tb1.metal", &[]),
     ("u-12tb1.metal", &[]),
