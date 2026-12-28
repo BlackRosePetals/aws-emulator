@@ -2309,14 +2309,23 @@ fn names_no_tag_set<E: ::aws_sdk_s3::error::ProvideErrorMetadata>(error: &E) -> 
     error.code() == Some(NO_TAG_SET_ERROR_CODE)
 }
 
-/// An S3 client over the in-process callback.
+/// An S3 client over the in-process callback, addressed to `region`.
 ///
 /// The callback is the framework's seam for calling another emulated service: it routes
 /// in process and signs with the emulator's own credentials, so no network client is
 /// configured here. Path-style addressing is what the emulated S3 service routes on
 /// (its operations are bound under a `{Bucket}` path label), and the host is built from
-/// the fixed service label and [`super::DEFAULT_REGION`], never from anything a caller
-/// sent.
+/// the fixed service label and the Region this client SIGNS for — never from a host, a
+/// path or any other value a caller sent.
+///
+/// The endpoint and the credential scope name the SAME Region, because a SigV4 credential
+/// scope says which Region's endpoint the request was built for: a call signed for one
+/// Region and addressed at another Region's endpoint presents a scope that endpoint does
+/// not sign under, so Amazon S3 refuses it for its authorization header
+/// (`AuthorizationHeaderMalformed`) instead of serving it — and a bucket is served only at
+/// the endpoint of the Region it was created in. So the observation of a bucket, the read
+/// of a delivery bucket's own authorization and the write a delivery makes are each
+/// addressed where that Region's buckets live.
 pub(crate) fn s3_client(
     callback: &smithy_server_runtime::EmbeddedEmulator,
     region: &str,
@@ -2324,7 +2333,7 @@ pub(crate) fn s3_client(
     let config = ::aws_sdk_s3::Config::builder()
         .behavior_version(::aws_sdk_s3::config::BehaviorVersion::latest())
         .region(::aws_sdk_s3::config::Region::new(region.to_string()))
-        .endpoint_url(format!("https://s3.{}.amazonaws.com", super::DEFAULT_REGION))
+        .endpoint_url(format!("https://s3.{region}.amazonaws.com"))
         .force_path_style(true)
         .credentials_provider(callback.aws_credentials_provider())
         .http_client(callback.http_client())
