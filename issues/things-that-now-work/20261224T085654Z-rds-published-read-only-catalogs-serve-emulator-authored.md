@@ -153,3 +153,38 @@ Model grounding (services/service-com-amazonaws-rds-amazonrdsv19/smithy-model/co
 6. Cause 6: fixture rds-catalog-describe-serverless-v2-platform-versions, step task#1 -- DescribeServerlessV2PlatformVersions; observe the aurora-mysql/aurora-postgresql attribution, the MinCapacity '0.5' where the recording has '0.0', the version 4 row marked IsDefault, and the missing aurora-mysql version 2 row.
 7. Causes 7-8: fixture rds-engine-default-parameters-filtered-pages-by-marker, steps task#1 and task#2 -- DescribeEngineDefaultParameters with a filter, then follow the returned Marker; observe sql_mode, tmp_table_size and wait_timeout absent from the pages.
 8. Cause 9: fixture rds-option-group-mutation-envelopes, step task#4 -- DescribeOptionGroupOptions; observe the SERVER_AUDIT option's settings carry the wrong SettingName/ApplyType/IsModifiable/AllowedValues/SettingDescription at the recorded indexes.
+
+## Resolution
+
+Not every cause of this bundle is served. What was fixed, and why the rest is not:
+
+* Causes 7 and 8 (DescribeEngineDefaultParameters, the filtered pages) -- FIXED. The
+  MySQL-compatible engines' published DB-parameter catalogue was missing the server SQL mode
+  (`sql_mode`) altogether, so every page cut from the catalogue past that name was short by one
+  row and misaligned from there on. The catalogue now carries it, with the mode list the engine
+  publishes as its `AllowedValues`, the mode set the engine's own build settles on as its value,
+  `dynamic` and modifiable. That fixture replays clean.
+* Cause 6 (DescribeServerlessV2PlatformVersions) -- PARTLY FIXED: the report now groups its rows
+  by engine in the published order, publishes every platform release the service still runs
+  (rather than holding the first release back behind `IncludeAll`), and carries the platform's own
+  capacity floor on every Aurora release instead of a per-release floor. The rows at the positions
+  the report quotes now carry the engine, the release and the capacity window it names.
+* Causes 3, 4 and 5 (DescribeOrderableDBInstanceOptions) -- DECLINED: every capability member and
+  every provisioned-IOPS bound these causes name is already populated per engine, class and
+  storage type. The recorded element additionally carries `SupportsOptimizedReads`,
+  `SupportsOptimizedWrites` and `RequiresCustomProcessorFeatures`, which `OrderableDBInstanceOption`
+  does not declare in this service's model, so the recorded element cannot be reproduced on the
+  wire.
+* Cause 9 (DescribeOptionGroupOptions) -- the `RebootType` half is DECLINED: `OptionGroupOption`
+  declares no such member in this service's model, so the report cannot carry it. The setting
+  ORDER and the published `MinimumRequiredMinorEngineVersion` are the published table's own
+  content, which the model does not state; the one ordering the report quotes conflicts with the
+  order the same table's group projection is recorded serving (`ModifyOptionGroup`), so the table
+  is left as the projection that does replay clean.
+* Causes 1 and 2 (DescribeDBMajorEngineVersions, DescribeEngineDefaultParameters rows) -- STILL
+  OPEN, as in the earlier bundle: each is the membership, the order or the literal text of a
+  published table that the model does not state -- a per-engine major-version list and a
+  300-plus-row per-family default-parameter set whose descriptions, defaults and allowed values
+  are published nowhere this emulator can read, and whose recorded values the replay withholds.
+  Writing in the handful of rows this report quotes, and nothing else, would fit the report's
+  example rather than the table.
