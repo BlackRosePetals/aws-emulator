@@ -1372,6 +1372,18 @@ pub struct ComAmazonawsGlueAwsglueState {
     /// again ([`Self::insert_job`]) and bounded by
     /// [`MAX_DELETED_JOB_RUN_HISTORIES`].
     pub deleted_job_runs: HashMap<String, BTreeMap<String, DeletedJobRuns>>,
+    /// The auto-upgrade analyses of the job definitions a delete removed, keyed by the REGION
+    /// the job was created in and then by the `AnalysisId` the service minted for the analysis.
+    ///
+    /// An analysis is a resource of its OWN, addressed by its id together with the job it
+    /// observed: `DeleteJob` stops the analysis that was observing the definition
+    /// ([`JobEntry::end_upgrade_analyses`]) and a read of it still reports the status that stop
+    /// left, including after a create has taken the job's name again — so what the delete
+    /// stopped stays auditable and is told apart from an analysis that never existed. Written
+    /// only by [`Self::remove_job`], read only by the analysis read path
+    /// ([`Self::retired_job_upgrade_analysis`]), and bounded by
+    /// [`MAX_RETIRED_JOB_UPGRADE_ANALYSES`].
+    pub retired_job_upgrade_analyses: HashMap<String, BTreeMap<String, RetiredJobUpgradeAnalysis>>,
     /// Every trigger this emulator holds, keyed by the REGION it was created in and then
     /// by its name, in name order.
     ///
@@ -3592,8 +3604,12 @@ impl ComAmazonawsGlueAwsglueState {
             .and_then(|jobs| jobs.remove(name))?;
         // The auto-upgrade assessment is of a job on the automatic release channel, so the
         // delete of the definition ENDS the one that was observing it: there is no job left
-        // for it to assess ([`JobEntry::end_upgrade_analyses`]).
+        // for it to assess ([`JobEntry::end_upgrade_analyses`]). It is STOPPED rather than
+        // discarded — the analysis is a resource of its own, so a read of it still reports the
+        // status the delete left ([`Self::retire_job_upgrade_analyses`]), which is what tells a
+        // stopped analysis apart from one that never existed.
         removed.end_upgrade_analyses(now);
+        self.retire_job_upgrade_analyses(region, &removed);
         if !removed.runs.is_empty() || !removed.upgrade_analyses.is_empty() {
             self.retain_deleted_job_runs(region, &removed, now);
         }

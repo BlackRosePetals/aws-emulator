@@ -1603,12 +1603,11 @@ pub fn auto_scaling_unsupported_for_worker_type(worker_type: &str) -> String {
 /// `StartJobUpgradeAnalysis` giving consent) for an `AnalysisId` the job it names holds no
 /// analysis under — including an analysis another job holds, which is no analysis of this one.
 ///
-/// NOT recorded: what is pinned is the behaviour — 400 with `EntityNotFoundException`, the
-/// modelled miss ("a specified entity does not exist") — and the sentence names the analysis
-/// asked for and the job it was looked for under, both echoed from the request.
-pub fn job_upgrade_analysis_not_found(job_name: &str, analysis_id: &str) -> String {
-    format!("Job {job_name} has no upgrade analysis with id {analysis_id}")
-}
+/// RECORDED constant, and the WHOLE message: the service states that the pairing of an analysis
+/// id and a job name resolves to nothing, and names NEITHER of them — so the refusal a client
+/// matches does not depend on what was asked, and the service discloses nothing about which job
+/// holds the analysis the caller named. There is no terminal period.
+pub const JOB_UPGRADE_ANALYSIS_NOT_FOUND: &str = "AnalysisId for job name is not found";
 
 /// A `StartJobUpgradeAnalysis` that states an `UpgradeConsent` and no `AnalysisId`.
 ///
@@ -1622,17 +1621,22 @@ pub fn job_upgrade_analysis_not_found(job_name: &str, analysis_id: &str) -> Stri
 pub const UPGRADE_CONSENT_REQUIRES_ANALYSIS_ID: &str =
     "AnalysisId is required when UpgradeConsent is provided.";
 
-/// A `StartJobUpgradeAnalysis` naming an analysis that is not waiting for a decision.
+/// A `StartJobUpgradeAnalysis` recording a consent against an analysis that is not awaiting one.
 ///
 /// "Resumes an analysis that is waiting for upgrade consent", whose `AnalysisId` "must be in
 /// WAITING_FOR_CONSENT status" (`StartJobUpgradeAnalysisRequest$AnalysisId`): an analysis in
 /// any other status — one still observing the job, one whose upgrade is already under way, one
 /// that has ended — is one such a request could not be validated against.
 ///
-/// NOT recorded: what is pinned is the behaviour — 400 in the error the operation models for a
-/// value that could not be validated — and the sentence is the requirement the member states.
-pub const UPGRADE_ANALYSIS_NOT_WAITING_FOR_CONSENT: &str =
-    "The analysis must be in WAITING_FOR_CONSENT status.";
+/// RECORDED template: fixed text around TWO variable parts — the analysis the request named and
+/// the status that analysis is in, read off the stored record — so the refusal says WHICH
+/// analysis was refused and what status blocked it.
+pub fn upgrade_consent_not_awaited(analysis_id: &str, status: &str) -> String {
+    format!(
+        "Cannot record upgrade consent for analysis {analysis_id}: it is not awaiting consent \
+         (current status: {status})."
+    )
+}
 
 /// A `StartJobUpgradeAnalysis` that names an `AnalysisId` and states no decision for it.
 ///
