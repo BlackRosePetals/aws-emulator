@@ -64,7 +64,15 @@ fn services() -> Vec<Service> {
             code: "memorydb",
             name: "Amazon MemoryDB",
             withdrawn: &["NodesPerRegion"],
-            published: &["L-7BC2A09E", "L-9DDCFD10", "L-8B9CD3D0", "L-4BFB02AA"],
+            published: &[
+                "L-7BC2A09E",
+                "L-9DDCFD10",
+                "L-8B9CD3D0",
+                "L-4BFB02AA",
+                "L-A1C3C09E",
+                "L-63EE95F8",
+                "L-48695EA8",
+            ],
         },
         Service {
             code: "mgn",
@@ -76,6 +84,9 @@ fn services() -> Vec<Service> {
                 "L-866BF8B4",
                 "L-BB9C7114",
                 "L-967C958D",
+                "L-0E532B45",
+                "L-322CA331",
+                "L-9FD6E875",
             ],
         },
         Service {
@@ -112,7 +123,13 @@ fn services() -> Vec<Service> {
             code: "mq",
             name: "Amazon MQ",
             withdrawn: &["BrokersPerRegion"],
-            published: &["L-5EF2BBC7", "L-5775772E", "L-B0F7ED94", "L-8113B3FA"],
+            published: &[
+                "L-5EF2BBC7",
+                "L-5775772E",
+                "L-B0F7ED94",
+                "L-8113B3FA",
+                "L-D9C3728B",
+            ],
         },
         Service {
             code: "neptune",

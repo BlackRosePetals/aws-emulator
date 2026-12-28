@@ -325,3 +325,56 @@ Smithy consulted: services/service-com-amazonaws-servicequotas-servicequotasv201
 5. For the wrong Value / QuotaName: call with ServiceCode='neptune-graph' (L-ACC6671C reports Value 25.0 instead of 10.0) and ServiceCode='networkinsights' (L-2AC9F231 reports QuotaName 'Network Access Analyzer concurrent Analyses' and Value 100.0 instead of 'Network Access Analyzer Concurrent Access Scope Analyses' and 25.0).
 6. For the absent rows: index Quotas by QuotaCode for each of the ten ServiceCodes and look up the QuotaCodes listed per cause in the evidence — every one is missing.
 7. After fixing, re-replay the fixture named in Issue-Trace AND every fixture named in Issue-Trace-Ids: each ServiceCode is seeded independently, so closing one cause does not close the other nine.
+
+## Resolution
+
+RESOLVED for the rows whose published facts a source available here states, and the rest DECLINED
+for want of registry data, as the same kind of report was resolved in
+`issues/things-that-now-work/20261208T120000Z-service-quotas-default-quota-catalog-group-ab-residue-unsourced-codes.md`.
+
+Served now, in `src/state/quota_rows/{license_manager_user_subscriptions,medical_imaging,memorydb,
+mgn,migrationhuborchestrator,mq,neptune_graph,network_firewall,network_security_manager,
+networkinsights}.rs`:
+
+* Every sentence this report states under a code is published under that code, verbatim: cause 1
+  (L-8BE7CFDB), cause 2 (L-3A735C4C, L-82EB2111, L-685AAB3A), cause 3 (L-9DDCFD10, L-8B9CD3D0,
+  L-4BFB02AA), cause 4 (all five rows, which this service publishes with its `QuotaName` as the
+  sentence), cause 5 (all three rows), cause 6 (L-5EF2BBC7, L-5775772E, L-B0F7ED94, L-8113B3FA),
+  cause 7 (the rate class, worded as that service words it), cause 8 (L-9E55B2E0, L-4F6C862E,
+  L-9B5B9EFB, L-00042DEC), cause 9 (L-9E165C73, L-52A995F6, L-3B39598A, L-B9F0D15B) and cause 10
+  (all five rows).
+* Every `Adjustable` flag this report states as false is published false: medical-imaging
+  L-82EB2111, mgn L-BB9C7114 and L-967C958D, mq L-5775772E, L-B0F7ED94 and L-8113B3FA,
+  network-firewall L-4F6C862E, L-9B5B9EFB and L-00042DEC, network-security-manager L-52A995F6,
+  L-3B39598A, L-B9F0D15B and L-948719E3.
+* The misstated limit and name: neptune-graph L-ACC6671C's limit, and networkinsights L-2AC9F231's
+  name and limit.
+* The whole rows whose name and limit this report states: medical-imaging L-50CE6E80 and
+  L-2020885D, memorydb L-A1C3C09E, L-63EE95F8 and L-48695EA8, mgn L-0E532B45, L-322CA331 and
+  L-9FD6E875, mq L-D9C3728B, neptune-graph L-145FBBEC, network-firewall L-DBC1A782
+  and L-801F8132, network-security-manager L-8D39D572 and networkinsights L-44B7545B.
+
+Causes 1, 5 and 10 are closed outright — their fixtures replay clean.
+
+DECLINED, and left to the default-quota-set gap until the recorded listing itself is available: the
+codes this report names with no published name and no limit beside them (medical-imaging L-09BF036A,
+L-0D1B2633, L-164416ED, L-1D182717, L-23763099, L-8588E9BF, L-8829B870 and L-A880A4C2; memorydb
+L-95D39780; mgn L-13A5D930, L-391504A2, L-4FF77426, L-50980698, L-615F978B, L-90A3F9F5, L-9A599620,
+L-CBE9E36A, L-DC1BBA2A, L-F1FD732F and L-FE2EBE17; mq L-014B4583, L-2757006A, L-2945EBE1, L-4D525FD5,
+L-7AAF71B3, L-9A922C52, L-A5C214C9, L-BAFD73B7, L-BB510D1B, L-D505D03E and L-DF9D3FFB; neptune-graph
+L-145975CA and its 23 sibling codes; network-firewall L-5BF9763F and its 26 sibling codes;
+network-security-manager L-1561EEAA, L-0074E90A, L-19B95F4A, L-1BA37BE6, L-5831AD85, L-65C82484,
+L-83C7F613, L-B276FAC5 and L-DB9915C1), plus mq L-42B434B7, whose published name this report
+states but whose limit it does not and whose plane shares a shape with no row of that catalog, so
+no class figure stands in for it; plus the sentences no source available here states and no class
+wording of their own service yields (medical-imaging L-50CE6E80 and L-2020885D, memorydb
+L-A1C3C09E, and the remainder of memorydb L-7BC2A09E's, of which only the opening is stated). A row
+minted for
+a code whose quota no source names would publish another plane's name, limit and sentence under it,
+which is the misbinding fault `src/state/quota_rows.rs` exists to avoid; candidate wordings for the
+sentences above were tried against the replay and none is the recorded one, so no row is served with
+an invented sentence.
+
+The rule is pinned by
+`tests/all/published_sentences_license_manager_user_subscriptions_through_networkinsights.rs`, beside
+the member table in `tests/all/published_rows_license_manager_user_subscriptions_through_networkinsights.rs`.

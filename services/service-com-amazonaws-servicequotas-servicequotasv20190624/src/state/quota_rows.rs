@@ -1266,6 +1266,22 @@ fn api_rate_description(api_name: &str) -> String {
     format!("The maximum number of {api_name} API requests per second.")
 }
 
+/// The `Description` the services that word a rate by the REGION the calls are made in
+/// publish for a per-API REQUEST-RATE quota, with the operation it throttles named in it.
+///
+/// SOURCE: the recorded default-quota listing of `neptune-graph`, which carries this exact
+/// sentence for the rate quotas of its own operations. It is the wording of the whole class
+/// that service publishes its rates in, so one constructor fills it and two rows of the class
+/// cannot drift apart. It is NOT the sentence other services word the same fact with
+/// ([`request_rate_description`], [`api_rate_description`]): pick the one the service's own
+/// recorded rows carry.
+fn current_region_rate_description(api_name: &str) -> String {
+    format!(
+        "The maximum number of {api_name} requests that you can make per second in current \
+         region."
+    )
+}
+
 /// The `Description` the services whose recorded rows set the per-second allowance off BY
 /// COMMAS publish for a per-API REQUEST-RATE quota, with the operation it throttles named in
 /// it and the plane worded as this account in the current region, in lower case.
