@@ -276,15 +276,18 @@ async fn a_length_clause_carries_no_elision_marker() {
 /// names it, the method the model binds it to, and the URI it carries the identifier in.
 type MicrovmSurface = (&'static str, &'static str, fn(&str) -> String);
 
-/// RULE: a MicroVM lookup that misses names the identifier the request carried, whole — the
-/// 404's message is `MicroVM not found: <microvmIdentifier>` over the value as sent, at every
-/// length the member admits.
+/// RULE: a value the member ADMITS is no length refusal at all — it passes the validating
+/// walk and reaches the lookup, and a label the service cannot read as a MicroVM address is
+/// answered the 404 that names the fixed `<invalid-microvm-id>` token rather than any value
+/// the request carried, at every length the member admits
+/// (`microvm_not_found_identifier_forms` spans the identifier FORMS of that same rule).
 #[tokio::test]
-async fn a_lookup_miss_names_the_whole_identifier_the_request_carried() {
+async fn an_admitted_identifier_reaches_the_lookup_rather_than_a_length_refusal() {
     let router = emulator();
 
-    // The four operations that address a MicroVM by `microvmIdentifier` and report a miss.
-    let rows: Vec<MicrovmSurface> = vec![
+    // The four operations that address a MicroVM by `microvmIdentifier` and report a miss:
+    // (operation, method, the URI it carries the identifier in).
+    let rows: [MicrovmSurface; 4] = [
         ("GetMicrovm", "GET", |value| {
             format!("/2025-09-09/microvms/{value}")
         }),
@@ -299,8 +302,7 @@ async fn a_lookup_miss_names_the_whole_identifier_the_request_carried() {
         }),
     ];
 
-    // Lengths span the member's whole admitted range, the maximum included: the identifier
-    // travels into the message unchanged however long it is.
+    // Lengths span the member's whole admitted range, the maximum included.
     for length in [1, 32, 150, 255, 256] {
         let value = value_of(length);
         for (operation, method, uri) in &rows {
@@ -310,10 +312,17 @@ async fn a_lookup_miss_names_the_whole_identifier_the_request_carried() {
                 status, 404,
                 "case {case:?}: an identifier naming no MicroVM is a miss, got {status} {body}"
             );
-            let expected = format!("MicroVM not found: {value}");
+            assert_eq!(
+                body["__type"].as_str(),
+                Some("ResourceNotFoundException"),
+                "case {case:?}: expected ResourceNotFoundException, got {body}"
+            );
+            // The filler is no MicroVM address at whatever length it is written, so the
+            // sentence names the fixed token and quotes none of the submitted label.
+            let expected = "MicroVM not found: <invalid-microvm-id>";
             assert_eq!(
                 body["message"].as_str(),
-                Some(expected.as_str()),
+                Some(expected),
                 "case {case:?}: expected {expected:?}, got {:?}",
                 body["message"]
             );
