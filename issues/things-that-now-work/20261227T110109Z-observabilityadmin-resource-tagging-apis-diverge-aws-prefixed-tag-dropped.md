@@ -46,6 +46,34 @@ Traces: observabilityadmin-telemetry-rule-error-paths#task#7.
 
 Note: the open issues 20261105T122721Z-observabilityadmin-telemetry-pipeline-writes-admit-unauthorized-requests-instead-of.md and 20261217T091144Z-observabilityadmin-starttelemetrypipelinerefresh-admits-an-unauthorized-request-and-answers-404.md cover the unauthorized-request divergences on this service and do NOT cover any of the three causes above.
 
+## Resolution
+
+Causes 2 and 3 are FIXED. A tagging write mutates the resource its `ResourceARN` addresses, so
+`TagResource` and `UntagResource` now refuse an ARN no record answers by naming the resource they
+would have changed — "Resource {ResourceARN} does not exist.", the sentence a telemetry rule's own
+update and delete already report — in one wording for every resource kind an ARN can address, since
+the write takes a `ResourceARN` and no per-kind identifier. `ListTagsForResource`, the reporting
+half, keeps the addressed kind's own read sentence. The change is in
+`services/service-com-amazonaws-observabilityadmin-observabilityadmin/src/state/tagging.rs`
+(`tagged_resource_write_not_found`), with a state unit test over every tagged kind and both writes
+and an end-to-end suite row per kind. Both replay keys report `fixed` and the whole
+`observabilityadmin-telemetry-rule-error-paths` unit passes.
+
+Cause 1 is DECLINED: it is a value of the recording's environment, not of any replayed request. The
+behaviour it alleges — the tagging surface filtering a key by its `aws:` prefix — does not exist and
+is now pinned against: a create carrying an `aws:tag:<name>` key, a `TagResource` adding a second one,
+read back through `ListTagsForResource` and through `GetTelemetryPipeline`'s `Pipeline$Tags`, and an
+`UntagResource` that takes only the key it names, on BOTH kinds the tagging operations document by
+name (`tests/all/success_response_projection.rs`). Inserting that one key into the read temporarily
+made steps task#7 and task#10 pass at once, so the comparator reads the emulator's map correctly and
+the key is simply absent from the store; the write path stores every submitted entry verbatim and the
+step that writes that pipeline's tags replays as passing, so no replayed request carries the key —
+the recorded resource carried it from the recording ACCOUNT. The identical pair
+`aws:tag:domain` -> `prod` appears on unrelated resources of an unrelated service in the same corpus,
+which is the fingerprint of the recording environment. Serving it would mean writing the recorded
+instance's own tag into a response. That replay key therefore stays open and is expected to stay
+open; it is not a defect of this emulator.
+
 ## Evidence
 Replay of trace set simparity-wire-aws-v1 (16 fixtures, 83 steps, 76 passed, 7 mismatched, score 91.6%, emulator_up=true).
 
