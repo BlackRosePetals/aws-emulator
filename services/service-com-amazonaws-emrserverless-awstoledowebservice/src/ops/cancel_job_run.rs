@@ -151,21 +151,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         };
 
-        // `shutdownGracePeriodInSeconds` carries no modelled range, so the window the
-        // service accepts for it is read HERE, and before the ids the route carries: a
-        // recorded cancel that named both a wait outside the window and a job-run id of no
-        // id form is answered with the window's refusal
-        // (`crate::state::shutdown_grace_period_out_of_range`).
-        if input
-            .shutdown_grace_period_in_seconds
-            .is_some_and(|seconds| !crate::state::is_shutdown_grace_period(seconds))
-        {
-            return Err(CancelJobRunErrorModeled::ValidationException(
-                crate::state::shutdown_grace_period_out_of_range(),
-            )
-            .into());
-        }
-
         // The id the route names is read BEFORE anything is resolved: a value that is not
         // of this service's id form at all names no job run of any application, so it is a
         // fault in the request rather than a resource that went missing, and the refusal
@@ -194,14 +179,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `shutdownGracePeriodInSeconds` is "the duration in seconds to wait before
         // forcefully terminating the job after cancellation is requested" — a wait the
-        // CALLER asked for, so it keeps its value. With none named, the emulator's own
-        // transition span applies. The model puts no bound on the member, so the due
-        // instant is computed with `state::due_at`, which holds a span the platform
-        // clock could not represent to one it can rather than overflowing it.
+        // CALLER asked for, so it keeps its value, and a request asking for no wait gets
+        // none. Its target shape carries no `@range`, so no value of the modelled type is
+        // refused here (`crate::state::shutdown_grace_period`). With the member absent,
+        // the emulator's own transition span applies.
         let grace = input
             .shutdown_grace_period_in_seconds
-            .and_then(|seconds| u64::try_from(seconds).ok())
-            .map(::std::time::Duration::from_secs)
+            .map(crate::state::shutdown_grace_period)
             .unwrap_or(crate::state::LIFECYCLE_TRANSITION);
 
         let output = {
