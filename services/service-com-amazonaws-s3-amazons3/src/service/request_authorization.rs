@@ -238,6 +238,15 @@ pub const GET_BUCKET_TAGGING_ACTION: &str = "s3:GetBucketTagging";
 /// [`GET_BUCKET_TAGGING_ACTION`] does not hold it.
 pub const PUT_BUCKET_TAGGING_ACTION: &str = "s3:PutBucketTagging";
 
+/// The IAM action a write of a bucket's VERSIONING STATE is authorized under: "if you set
+/// `x-amz-bucket-object-lock-enabled` to true, the `s3:PutBucketObjectLockConfiguration` and
+/// `s3:PutBucketVersioning` permissions are required" (`CreateBucket`'s own documentation of
+/// the permissions a create that turns versioning on needs) — so the operation that sets that
+/// state on an existing bucket is charged for the same action, which is also the one the
+/// service's policy catalogue publishes for the bucket's versioning
+/// ([`crate::state::policy_action_scope`]).
+pub const PUT_BUCKET_VERSIONING_ACTION: &str = "s3:PutBucketVersioning";
+
 /// The IAM action a read of an OBJECT's tag set is authorized under: "to use this operation,
 /// you must have permission to perform the `s3:GetObjectTagging` action"
 /// (`GetObjectTagging`'s own documentation). It is a permission of its own: the permission to
