@@ -383,13 +383,13 @@ fn rows() -> Vec<Row> {
             expected_version: "9.4",
         },
         Row {
-            case: "a minor version move",
+            case: "a version move to the next version the service offers",
             created_version: "9.4",
             change: Change::Configuration {
-                grafana_version: Some("9.10"),
+                grafana_version: Some("10.4"),
             },
             expected_status: WORKSPACE_VERSION_UPDATING,
-            expected_version: "9.10",
+            expected_version: "10.4",
         },
         Row {
             case: "a major version move",
@@ -401,13 +401,13 @@ fn rows() -> Vec<Row> {
             expected_version: "12.4",
         },
         Row {
-            case: "a version move that only adds a component",
+            case: "a version move that skips the versions in between",
             created_version: "10.4",
             change: Change::Configuration {
-                grafana_version: Some("10.4.1"),
+                grafana_version: Some("13.2"),
             },
             expected_status: WORKSPACE_VERSION_UPDATING,
-            expected_version: "10.4.1",
+            expected_version: "13.2",
         },
         Row {
             case: "a version move off an unnumbered version",

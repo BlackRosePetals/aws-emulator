@@ -1403,7 +1403,12 @@ pub fn is_downgrade(current: &str, requested: &str) -> bool {
 ///
 /// `UpdateWorkspaceConfigurationRequest$grafanaVersion` is what consumes this
 /// set — it "[c]an only be used to upgrade ..., not downgrade" — so the current
-/// version and every older one is not an upgrade target.
+/// version and every older one is not an upgrade target. The member's own
+/// documentation sends the caller here for the admissible set ("To know what
+/// versions are available to upgrade to for a specific workspace, see the
+/// ListVersions operation"), so the writer admits exactly what this set holds
+/// ([`refused_version_move`]) rather than any string that orders above the
+/// workspace's version.
 pub fn upgrade_targets(current: &str) -> Vec<String> {
     let current = version_order(current);
     SUPPORTED_GRAFANA_VERSIONS
@@ -1411,6 +1416,75 @@ pub fn upgrade_targets(current: &str) -> Vec<String> {
         .filter(|candidate| version_order(candidate) > current)
         .map(|candidate| (*candidate).to_string())
         .collect()
+}
+
+/// The modelled refusal of a `grafanaVersion` a workspace running `current` cannot
+/// be moved to, or `None` when `requested` is a move this service serves.
+///
+/// This is the ONE reading of that member's admissible set, so the writer and the
+/// reader cannot disagree about it: `UpdateWorkspaceConfigurationRequest$grafanaVersion`
+/// says "To know what versions are available to upgrade to for a specific workspace,
+/// see the ListVersions operation", and [`upgrade_targets`] is the set that operation
+/// publishes for the workspace. A request naming the version the workspace already
+/// runs moves it nowhere ("If not specified, keeps the current version") and is
+/// admitted whatever the catalogue holds — a workspace pinned by `CreateWorkspace` to
+/// a version the service has retired keeps running it. Anything else is refused: an
+/// EARLIER version because the member "[c]an only be used to upgrade ..., not
+/// downgrade", and a later one outside the catalogue because it is a version this
+/// service does not offer and never published for the workspace.
+pub fn refused_version_move(current: &str, requested: &str) -> Option<ValidationException> {
+    if requested == current {
+        return None;
+    }
+    if is_downgrade(current, requested) {
+        return Some(ValidationException {
+            message: format!(
+                "grafanaVersion {requested} is earlier than the version this workspace \
+                 runs ({current}); the version can only be upgraded"
+            ),
+            reason: "FIELD_VALIDATION_FAILED".to_string(),
+            field_list: Some(vec![ValidationExceptionField {
+                name: "grafanaVersion".to_string(),
+                message: format!("cannot downgrade from {current}"),
+            }]),
+        });
+    }
+    let targets = upgrade_targets(current);
+    if targets.iter().any(|target| target == requested) {
+        return None;
+    }
+    Some(version_not_an_upgrade_target(requested, &targets))
+}
+
+/// The modelled `ValidationException` for a `grafanaVersion` that is later than the
+/// version a workspace runs but is not one of the versions it can be upgraded to.
+///
+/// `reason` is `FIELD_VALIDATION_FAILED`, the value this service states for a member
+/// whose value it could not honour, and the field list names the member at fault, as
+/// every other refusal here does. The field entry states the whole condition on the
+/// member — the set `ListVersions` publishes for the workspace, spelled out, or the
+/// fact that the workspace already runs the newest version this service offers, in
+/// which case there is nothing to upgrade it to.
+fn version_not_an_upgrade_target(requested: &str, targets: &[String]) -> ValidationException {
+    ValidationException {
+        message: format!(
+            "grafanaVersion {requested} is not a version this workspace can be upgraded to"
+        ),
+        reason: "FIELD_VALIDATION_FAILED".to_string(),
+        field_list: Some(vec![ValidationExceptionField {
+            name: "grafanaVersion".to_string(),
+            message: if targets.is_empty() {
+                "this workspace runs the latest version of Grafana, so there is no \
+                 version to upgrade it to"
+                    .to_string()
+            } else {
+                format!(
+                    "must be one of the versions ListVersions reports for this workspace: {}",
+                    targets.join(", ")
+                )
+            },
+        }]),
+    }
 }
 
 /// The ordering key a `ListVersions` page resumes at, for a `nextToken` that
