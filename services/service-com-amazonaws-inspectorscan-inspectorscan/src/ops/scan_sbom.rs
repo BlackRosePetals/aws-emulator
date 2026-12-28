@@ -417,14 +417,20 @@ fn resolves_to_a_scanned_package(component: &ScannedComponent) -> bool {
 /// duplicate of that entry, and a first occurrence never is one, so skipping
 /// the duplicates still rules on every distinct package the document carries.
 ///
-/// The coordinate is folded exactly as the advisory lookup folds it
-/// ([`crate::state::lookup_key`]) with the resolved release beside it, so two
-/// entries are one package here exactly when the lookup would read them as one.
+/// The coordinate is folded exactly as the advisory lookup folds it — its
+/// ecosystem, distribution and name through [`crate::state::lookup_key`] and
+/// its release through [`crate::state::release_key`], the same reduction
+/// [`crate::state::version_in_range`] matches an advisory's bounds against — so
+/// two entries are one package here exactly when the lookup would read them as
+/// one. A release an SBOM spells with a `v` prefix, a Debian epoch or a
+/// distribution release suffix is therefore the release it decorates, since the
+/// lookup matches it against the identical advisory set.
 /// The returned refs are the ones this scan ASSIGNED
 /// ([`ScannedComponent::bom_ref`]), which is how every other per-component
 /// decision of the report names a component.
 fn duplicate_component_refs(components: &[ScannedComponent]) -> BTreeSet<String> {
-    let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
+    let mut seen: BTreeSet<(String, String, String, crate::state::ResolvedRelease)> =
+        BTreeSet::new();
     let mut duplicates: BTreeSet<String> = BTreeSet::new();
     for component in components {
         let (package_type, distribution, package_name) = crate::state::lookup_key(
@@ -436,7 +442,7 @@ fn duplicate_component_refs(components: &[ScannedComponent]) -> BTreeSet<String>
             package_type,
             distribution,
             package_name,
-            component.version.clone(),
+            crate::state::release_key(&component.version),
         );
         if !seen.insert(coordinate) {
             duplicates.insert(component.bom_ref.clone());
