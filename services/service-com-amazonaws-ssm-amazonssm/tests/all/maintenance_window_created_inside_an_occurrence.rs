@@ -14,8 +14,11 @@
 //! series) is read to the second exactly as it states it, so its first occurrence stands ahead of
 //! the create and the run of it is the brought-forward first one
 //! (`all/maintenance_window_first_run_inside_the_lead.rs`). Either way the window holds exactly one
-//! run, and it never stands before the window existed: it opens at the create at the earliest, so a
-//! caller reading straight after it still sees the run `PENDING`.
+//! run, and it never stands before the window existed: it opens at the create at the earliest. A
+//! window created INSIDE a named occurrence has that run on the first read, while one whose first
+//! occurrence stands AHEAD of the create has it once the span this emulator compresses that gap to
+//! has passed (`maintenance_window_runs::FIRST_RUN_LEAD_IN`) — which is what the first read below
+//! looks again for — and a caller reading it there still sees the run `PENDING`.
 //!
 //! Which instant a schedule's own search for the first occurrence starts after — the minute the
 //! window was created in, or the create itself for a body stating a second of its own — is pinned
@@ -31,7 +34,7 @@
 
 use serde_json::json;
 
-use crate::maintenance_window_first_run_lead::{runs, upcoming, window_on, LOOKS};
+use crate::maintenance_window_first_run_lead::{opened_runs, runs, upcoming, window_on, LOOKS};
 use crate::parameter_store::{call, router_with_engine};
 
 /// Every `MaintenanceWindowExecutionStatus` the modelled enum declares
@@ -103,8 +106,8 @@ fn cron_naming_a_second_inside_minutes_from_now(ahead: u32) -> String {
 }
 
 /// RULE: a window created inside a minute its own schedule names opens its run AT that occurrence,
-/// and one whose first occurrence stands ahead of the create opens that first run all the same —
-/// either way the run is owed from the create and the first read reports it.
+/// and one whose first occurrence stands ahead of the create opens that first run all the same, a
+/// span after it had work to run — either way the window ends up holding exactly one run of it.
 #[tokio::test]
 async fn a_window_runs_at_the_occurrence_it_was_created_inside() {
     // (case, the schedule, whether the schedule names another occurrence the CLOCK can reach while
@@ -161,9 +164,11 @@ async fn a_window_runs_at_the_occurrence_it_was_created_inside() {
         )
         .await;
 
-        // The run is owed from the create, so the first read reports it, and reading again neither
-        // opens another nor replaces it — except where the CLOCK can reach a later occurrence of
-        // the series while the looks are made, which is a run of its own.
+        // The run is owed from the create — at once for an occurrence the create fell inside, and a
+        // span later for a first occurrence still ahead of it, which this read looks again for — and
+        // reading again neither opens another nor replaces it, except where the CLOCK can reach a
+        // later occurrence of the series while the looks are made, which is a run of its own.
+        let _ = opened_runs(&router, case, &window_id).await;
         for look in 0..LOOKS {
             let listed = runs(&router, case, &window_id).await;
             if may_run_again {
