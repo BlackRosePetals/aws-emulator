@@ -135,6 +135,8 @@ mod identifiers;
 /// Whether the CALLER's own identity-based IAM policies allow the action a request asks for
 /// on the resource it addresses, decided before anything the request names is resolved.
 pub mod identity_authorization;
+/// WHO a build records as the entity that started it.
+mod build_initiator;
 /// Whether CodeBuild could assume the service role a request hands it, and the sentence a
 /// request naming one it could not is refused with.
 mod service_role_trust;
@@ -182,6 +184,7 @@ pub use build_cache::*;
 pub use build_concurrency::*;
 pub use build_events::*;
 pub use build_image::*;
+pub use build_initiator::*;
 pub use idempotency_token::*;
 pub use project_environment::*;
 pub use build_log_object::*;
@@ -3476,10 +3479,14 @@ pub fn request_region(parts: &::http::request::Parts) -> String {
         .unwrap_or_else(|| DEFAULT_REGION.to_string())
 }
 
-/// Who started a build: the access key id the request was signed with, or
-/// `"default"` on an unsigned request. CodeBuild reports "the entity that started
-/// the build", which is the calling identity and nothing from the request body.
-pub fn request_initiator(parts: &::http::request::Parts) -> String {
+/// The ACCESS KEY ID a request was signed with, or `"default"` on an unsigned
+/// request — the credential a record of the call names it by.
+///
+/// It names the CREDENTIAL and not the principal: which identity that credential
+/// speaks for is a question about the account's identities, answered once in
+/// [`identity_authorization`] and reported as a build's initiator by
+/// [`build_initiator`].
+pub fn request_access_key_id(parts: &::http::request::Parts) -> String {
     ::emulator_server::extract_akid(&parts.headers)
 }
 
