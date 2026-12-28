@@ -4289,3 +4289,4 @@ pub(super) const GUARDDUTY_DETECTOR_URI: &str = "/detector";
 /// reading the detector back rather than reading "already deleted" off the code.
 pub(super) const GUARDDUTY_INVALID_INPUT: &str = "InvalidInputException";
 pub(super) const GUARDDUTY_BAD_REQUEST: &str = "BadRequestException";
+
