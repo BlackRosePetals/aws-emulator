@@ -30,8 +30,8 @@
 //!   (`tests/all/application_version_processing.rs`,
 //!   `tests/all/launched_environment_settles_by_tier.rs`,
 //!   `tests/all/launch_answers_beside_the_application_start.rs`,
-//!   `tests/all/enhanced_health.rs`, `tests/all/bundle_provisioned_instance.rs`,
-//!   `tests/all/source_bundle_download.rs`).
+//!   `tests/all/enhanced_health.rs`, `tests/all/health_reporting_system_settles.rs`,
+//!   `tests/all/bundle_provisioned_instance.rs`, `tests/all/source_bundle_download.rs`).
 //!
 //! What is knowingly given up: the whole loop driven as ONE stack, with CloudFormation, Elastic
 //! Beanstalk, Amazon S3 and IAM agreeing in one process.
