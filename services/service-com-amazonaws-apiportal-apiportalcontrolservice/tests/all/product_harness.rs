@@ -120,6 +120,41 @@ impl Emulator {
         }
     }
 
+    /// Dispatch a request and hand back the status and the RAW body, for an address this
+    /// emulator serves something other than a modelled API envelope at — a page a caller
+    /// FOLLOWS rather than calls.
+    pub async fn call_raw(&self, method: &str, uri: &str) -> RawAnswer {
+        let request = http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "apiportal.us-west-2.amazonaws.com")
+            .header(
+                "authorization",
+                format!(
+                    "AWS4-HMAC-SHA256 \
+                     Credential=AKIDEXAMPLE/20260101/{REGION}/apiportal/aws4_request, \
+                     SignedHeaders=host, Signature=deadbeef"
+                ),
+            )
+            .body(bytes::Bytes::new())
+            .expect("a well-formed test request");
+
+        let response = self.router.dispatch(request).await;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let body = String::from_utf8_lossy(&response.into_body()).into_owned();
+        RawAnswer {
+            status,
+            content_type,
+            body,
+        }
+    }
+
     pub async fn create_product(&self, request: &Value) -> Answer {
         self.call("POST", "/products", request).await
     }
@@ -167,6 +202,22 @@ impl Emulator {
         self.call(
             "GET",
             &format!("/portals/{}", encode(portal_id)),
+            &Value::Null,
+        )
+        .await
+    }
+
+    /// `UpdatePortal`: `PATCH /portals/{portalId}`.
+    pub async fn update_portal(&self, portal_id: &str, request: &Value) -> Answer {
+        self.call("PATCH", &format!("/portals/{}", encode(portal_id)), request)
+            .await
+    }
+
+    /// `CreatePortalPreview`: `POST /portals/{portalId}/preview`.
+    pub async fn create_portal_preview(&self, portal_id: &str) -> Answer {
+        self.call(
+            "POST",
+            &format!("/portals/{}/preview", encode(portal_id)),
             &Value::Null,
         )
         .await
@@ -381,6 +432,14 @@ impl Default for Emulator {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// What the emulator answered at an address it serves a document at: the HTTP status, the
+/// media type it announced and the document itself.
+pub struct RawAnswer {
+    pub status: u16,
+    pub content_type: String,
+    pub body: String,
 }
 
 /// What the emulator answered: the HTTP status, the JSON body and the wire error code the

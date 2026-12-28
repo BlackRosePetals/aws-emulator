@@ -10,9 +10,9 @@
 //!    domains the service assigns it, and PERSISTS the portal: a later `GetPortal`
 //!    answers the same record member for member, and `ListPortals` reports a
 //!    `PortalSummary` for it.
-//! 2. A portal is created unpublished and unpreviewed, so `publishStatus`, `publishedAt`,
-//!    `publishDescription`, `statusException` and `preview` are all absent until the
-//!    operations that publish or preview it make one; `theme.logoUploadedAt` is "when the
+//! 2. A portal is created with publishing OFF, so `publishStatus` is `DISABLED` while
+//!    `publishedAt`, `publishDescription` and `statusException` stay absent until a publish
+//!    request makes one; `theme.logoUploadedAt` is "when the
 //!    portal logo was last uploaded. Absent if the portal has no logo", so it is present
 //!    exactly for a create that brought a `logoUri`.
 //! 3. `includedProductArns` are REFERENCES to product resources: an entry naming a
@@ -56,10 +56,9 @@ const PORTAL_NOT_FOUND: &str = "Portal not found";
 /// is refused with — the same sentence every other reader of a missing product reports.
 const PRODUCT_NOT_FOUND: &str = "Product not found";
 
-/// The DNS zone a resolver answers with the interface this process is reached on, which
-/// is where the domain the service assigns a portal is written
-/// (`service_common::data_plane_addressing::LOOPBACK_ZONE`).
-const LOOPBACK_ZONE: &str = "localhost";
+/// The publish state a portal that nothing has published reports (`PublishStatus`'
+/// `DISABLED`, `smithy_query(query="shape", shape="PublishStatus")`).
+const PUBLISH_STATUS_DISABLED: &str = "DISABLED";
 
 /// A colour set every portal in these tables carries, since `CustomColors` makes all six
 /// members `@required` (`smithy_query(query="shape", shape="CustomColors")`).
@@ -341,6 +340,15 @@ async fn a_created_portal_is_reported_by_every_reader() {
             );
         }
 
+        // Every member the three shapes share must agree, the preview included: a read and
+        // a listing of one portal report one record.
+        assert_eq!(
+            read.body["preview"], summary["preview"],
+            "case {:?}: the ListPortals summary must report the preview GetPortal reports, \
+             got {:?} against {:?}",
+            case.case, summary["preview"], read.body["preview"]
+        );
+
         // The display settings are the request's, and so is the order of the products.
         assert_eq!(
             read.body["portalContent"]["displayName"],
@@ -378,14 +386,18 @@ async fn a_created_portal_is_reported_by_every_reader() {
             case.case
         );
 
-        // Nothing has published or previewed this portal.
-        for absent in [
-            "publishStatus",
-            "publishedAt",
-            "publishDescription",
-            "statusException",
-            "preview",
-        ] {
+        // Nothing has published this portal, so it reports the publish state a portal
+        // that was never published is in and none of the members a publish request fills.
+        assert_eq!(
+            read.body["publishStatus"],
+            json!(PUBLISH_STATUS_DISABLED),
+            "case {:?}: a portal nothing has published must report publishStatus {:?}, got \
+             {:?}",
+            case.case,
+            PUBLISH_STATUS_DISABLED,
+            read.body["publishStatus"]
+        );
+        for absent in ["publishedAt", "publishDescription", "statusException"] {
             assert!(
                 read.body[absent].is_null(),
                 "case {:?}: a portal nothing has published or previewed must report no \
@@ -395,17 +407,24 @@ async fn a_created_portal_is_reported_by_every_reader() {
             );
         }
 
-        // The domains: the default domain and its hosted zone are the service's, and the
-        // custom domain is reported only for the alternative that brought one.
+        // The domains: the default domain is a host this emulator answers on, its hosted
+        // zone is the service's, and the custom domain is reported only for the alternative
+        // that brought one.
         let endpoint = &read.body["endpointConfiguration"];
         let default_domain = endpoint["portalDefaultDomainName"]
             .as_str()
             .unwrap_or_default();
         assert!(
-            default_domain.starts_with(&format!("{portal_id}."))
-                && default_domain.ends_with(&format!(".{LOOPBACK_ZONE}")),
-            "case {:?}: the assigned portalDefaultDomainName must name this portal in the \
-             zone that resolves to this emulator, got {default_domain:?}",
+            service_common::data_plane_addressing::is_announceable_host(default_domain)
+                && !service_common::data_plane_addressing::addresses_an_aws_endpoint(
+                    default_domain
+                )
+                && service_common::data_plane_addressing::names_the_loopback_interface(
+                    default_domain
+                ),
+            "case {:?}: the assigned portalDefaultDomainName must be a host this emulator \
+             answers on — here the interface its listeners are bound on — got \
+             {default_domain:?}",
             case.case
         );
         let hosted_zone = endpoint["portalDomainHostedZoneId"]

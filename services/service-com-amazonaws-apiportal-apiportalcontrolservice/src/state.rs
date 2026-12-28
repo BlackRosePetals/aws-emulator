@@ -17,11 +17,13 @@
 //! The portal — the resource that publishes the documentation of
 //! the products it includes — lives in [`portals`], which also owns the forms of its
 //! identifiers, the domains the service assigns it and the resolution an included-product
-//! reference goes through.
+//! reference goes through; the preview of a portal's content — the address this emulator
+//! publishes for it and the page served there — lives in [`portal_preview`].
 
 mod api_inventory;
 mod discovery;
 mod pages;
+mod portal_preview;
 mod portals;
 mod products;
 mod sharing_policy;
@@ -30,6 +32,7 @@ mod tagging;
 pub use api_inventory::*;
 pub use discovery::*;
 pub use pages::*;
+pub use portal_preview::*;
 pub use portals::*;
 pub use products::*;
 pub use sharing_policy::*;
@@ -273,10 +276,14 @@ impl ComAmazonawsApiportalApiportalcontrolserviceState {
     /// came due is `ACTIVE` from that instant onward whether or not anybody called, so
     /// its `updatedAt` is the instant the transition fell due, not the instant it was
     /// observed. A started discovery source whose provisioning came due is `RUNNING`
-    /// from that instant for the same reason.
+    /// from that instant for the same reason, and a portal's preview build whose
+    /// completion came due is ready from that instant.
     pub fn settle(&mut self, now_millis: i64) {
         for product in self.products.values_mut() {
             product.settle(now_millis);
+        }
+        for portal in self.portals.values_mut() {
+            portal.settle(now_millis);
         }
         if let Some(configuration) = self.discovery_configuration.as_mut() {
             configuration.settle(now_millis);
