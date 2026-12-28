@@ -4,10 +4,12 @@
 //! what the resolver of that VPC answers beside it.
 //!
 //! RULE: the two halves of a placed cluster's addressing agree. What the control plane PUBLISHES —
-//! `ConfigurationEndpoint$Address` and each `CacheNode$Endpoint$Address` — is an ADDRESS of this
-//! emulator's own that a client dials exactly as it was handed, carrying the port the cluster's
-//! engine accepts connections on, and no two endpoints of the account share one. The NAMES the
-//! cluster's own VPC resolves stand BESIDE those addresses, and their LABELS say which endpoint of
+//! `ConfigurationEndpoint$Address` and each `CacheNode$Endpoint$Address` — is the HOSTNAME the
+//! cluster's own VPC resolves for that endpoint (`Endpoint$Address` is "the DNS hostname of the
+//! cache node"), which this emulator serves as an address the endpoint's own plane answers at, so a
+//! client dials exactly what it was handed; it carries the port the cluster's engine accepts
+//! connections on, and no two endpoints of the account share one. The LABELS of that name say which
+//! endpoint of
 //! the cluster each is: the cluster's own `CacheClusterId` is the first label, a label the service
 //! generated for that cluster the second, and the third is [`CONFIGURATION_LABEL`] for the
 //! configuration endpoint ("the configuration endpoint will always have `.cfg` in it. Example:
@@ -22,8 +24,8 @@
 //! form of those names on their own, [`crate::in_vpc_cache_cluster_node_names`] what each of them
 //! resolves to, and [`crate::memcached_data_plane`] that the published pairs really serve the
 //! Memcached wire. This one states that the published endpoints and the resolved names describe ONE
-//! cluster: every endpoint published for it is an own address, and every label of the name standing
-//! beside it names the endpoint it belongs to.
+//! cluster: every endpoint published for it is the name its VPC answers for that endpoint, and every
+//! label of that name names the endpoint it belongs to.
 //!
 //! The rows span what the rule generalises over: how many nodes the cluster holds, so the node id
 //! moves through `0001`, `0002`, `0003`; the form of the cluster's own id, with and without the
@@ -296,25 +298,20 @@ fn name_of(names: &[(String, String)], case: &str, cache_node_id: &str) -> Strin
         .unwrap_or_else(|| panic!("case {case:?}: the stored cluster must hold node {cache_node_id}"))
 }
 
-/// Assert that `published` is an ADDRESS a client dials exactly as it was handed it, on the
-/// interface this emulator's listeners are bound on — what the control plane publishes for an
-/// endpoint this emulator serves, with the name the VPC resolves standing beside it.
-fn assert_published_address(case: &str, what: &str, published: &str) {
-    let parsed: Ipv4Addr = published.parse().unwrap_or_else(|_| {
-        panic!(
-            "case {case:?}: {what} must be published as an address a client dials, got \
-             {published:?}"
-        )
-    });
-    assert!(
-        parsed.is_loopback(),
-        "case {case:?}: {what} must be an address on the interface this emulator's listeners are \
-         bound on, got {published:?}"
+/// Assert that `published` is the NAME `expected` the cluster's own VPC resolves for that
+/// endpoint — the value `Endpoint$Address` is documented as, "the DNS hostname of the cache
+/// node", which this emulator serves as an address that endpoint's own plane answers at, so a
+/// client dials exactly what it was handed.
+fn assert_published_name(case: &str, what: &str, published: &str, expected: &str) {
+    assert_eq!(
+        published, expected,
+        "case {case:?}: {what} must be published at the name its VPC resolves for it, got \
+         {published:?}"
     );
 }
 
 #[tokio::test]
-async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names_stand_beside() {
+async fn a_published_memcached_endpoint_is_the_name_its_vpc_resolves_and_its_labels_name_it() {
     let emulator = Emulator::new();
     let vpc = placement(&emulator).await;
     // Every address a node of this suite's clusters answers at, so no two of them share one.
@@ -333,10 +330,14 @@ async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names
                 )
             })
             .to_string();
-        assert_published_address(
+        // The name the cluster's own VPC resolves for each of its endpoints, which is what the
+        // control plane publishes for them.
+        let (configuration, node_names) = published_names(&emulator, row.id);
+        assert_published_name(
             row.case,
             "the configuration endpoint",
             &published_configuration,
+            &configuration,
         );
         let port = described.text("CacheCluster/ConfigurationEndpoint/Port");
         if let Some(asked) = row.port {
@@ -360,8 +361,7 @@ async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names
             );
         }
 
-        // The name that stands beside it, which is what the cluster's own VPC resolves.
-        let (configuration, node_names) = published_names(&emulator, row.id);
+        // The LABELS of that name, which say which endpoint of the cluster it is.
         let parts = labels(&configuration);
         assert!(
             parts.len() > ENDPOINT_LABEL + 1,
@@ -395,7 +395,17 @@ async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names
         let mut held: BTreeSet<Ipv4Addr> = BTreeSet::new();
         for node in &nodes {
             let what = format!("the endpoint of node {}", node.cache_node_id);
-            assert_published_address(row.case, &what, &node.published);
+            // The name standing where the configuration endpoint's carries `cfg` is this node's
+            // own id, and that is the endpoint the control plane published for it.
+            let name = name_of(&node_names, row.case, &node.cache_node_id);
+            assert_eq!(
+                name,
+                host_of(&parts, &node.cache_node_id),
+                "case {:?}: {what}'s name must be the cluster's hostname with this node's id \
+                 where the configuration endpoint carries {CONFIGURATION_LABEL:?}",
+                row.case
+            );
+            assert_published_name(row.case, &what, &node.published, &name);
             assert_eq!(
                 Some(node.port.as_str()),
                 port,
@@ -413,17 +423,8 @@ async fn a_published_memcached_endpoint_is_an_own_address_its_cfg_and_node_names
                 );
             }
 
-            // The name standing beside that address is the cluster's own hostname with this
-            // node's id where the configuration endpoint carries `cfg`, and it answers, inside
-            // the cluster's VPC, with exactly one address that leads to this node alone.
-            let name = name_of(&node_names, row.case, &node.cache_node_id);
-            assert_eq!(
-                name,
-                host_of(&parts, &node.cache_node_id),
-                "case {:?}: {what}'s name must be the cluster's hostname with this node's id \
-                 where the configuration endpoint carries {CONFIGURATION_LABEL:?}",
-                row.case
-            );
+            // That name answers, inside the cluster's VPC, with exactly one address that leads to
+            // this node alone.
             let answers = resolved(&emulator, row.case, &vpc, &name);
             assert_eq!(
                 answers.len(),
