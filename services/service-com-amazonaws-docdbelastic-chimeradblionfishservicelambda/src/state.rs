@@ -1048,6 +1048,31 @@ pub fn page_of<R: SettlingRecord, T>(
     Page { items, next_token }
 }
 
+/// How many entries a listing answers a request with, from the `maxResults` that request
+/// carried.
+///
+/// Every list operation reads its page size the same way, so the rule lives here once,
+/// beside the way they all read their cursor ([`page_start_bound`]) and walk their page
+/// ([`page_of`]): a request naming `maxResults` is answered at most that many entries, and
+/// a request naming NONE is answered the largest page the member can ask for. The bounds
+/// a named value must lie within are the model's, and the boundary validator has already
+/// refused anything outside them by the time this runs, so nothing is clamped here that
+/// would hide a change to them.
+///
+/// That largest page is one value for every listing this serves, because the CEILING of
+/// the member's modelled range is one value for all of them, even though their floors are
+/// not: `ListClustersInput$maxResults` and `ListPendingMaintenanceActionsInput$maxResults`
+/// are modelled `range(min: 1, max: 100)` and `ListClusterSnapshotsInput$maxResults`
+/// `range(min: 20, max: 100)` — so a request naming no `maxResults` is answered
+/// [`DEFAULT_PAGE_SIZE`], the ceiling all three share.
+pub fn page_size(max_results: Option<i32>) -> usize {
+    max_results.unwrap_or(DEFAULT_PAGE_SIZE) as usize
+}
+
+/// The page size every listing of this service answers a request that names no
+/// `maxResults` with: the largest page the member can ask for, as [`page_size`] documents.
+pub const DEFAULT_PAGE_SIZE: i32 = 100;
+
 /// The wording every handler uses when the shared engine does not carry this
 /// service's store. It is a server-side fault, so it is answered as the modelled
 /// `InternalServerException` (HTTP 500) — never with a freshly built engine.
@@ -1125,12 +1150,6 @@ pub fn is_printable_ascii(value: char) -> bool {
 ///
 /// Source: their `CreateClusterInput` docs — "from 1 to 63".
 pub const NAME_LEN: (usize, usize) = (1, 63);
-
-/// The page size `ListClusters` uses when the caller names no `maxResults`.
-///
-/// `ListClustersInput$maxResults` is modelled `range(min: 1, max: 100)`, so the
-/// largest page the member can ask for is the natural default.
-pub const DEFAULT_PAGE_SIZE: i32 = 100;
 
 // ---------------------------------------------------------------------------
 // Resource guards
