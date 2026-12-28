@@ -35,6 +35,13 @@ pub use organization_roster::*;
 mod organizational_unit_scope;
 pub use organizational_unit_scope::*;
 
+/// The reading of a policy's `IncludeMap` / `ExcludeMap` as the accounts that
+/// map names, under either of the two keys a `CustomerPolicyScopeMap` has: one
+/// concern of this store's own, in its own file, re-exported so a handler
+/// reaches it as `crate::state::…` like everything else here.
+mod policy_scope_map;
+pub use policy_scope_map::*;
+
 /// The shape a page boundary of ONE third-party firewall vendor's firewall
 /// policies has, and the decoder that holds a `NextToken` to it: one concern of
 /// this store's own, in its own file, re-exported so a handler reaches it as
@@ -491,8 +498,8 @@ impl OrganizationAdminRecord {
 }
 
 /// The `CustomerPolicyScopeIdType` key under which a policy's `IncludeMap` /
-/// `ExcludeMap` holds ACCOUNT IDS (the only other key, `ORG_UNIT`, holds
-/// organizational-unit ids). One of
+/// `ExcludeMap` holds ACCOUNT IDS (the only other key,
+/// [`SCOPE_ID_TYPE_ORG_UNIT`], holds organizational-unit ids). One of
 /// [`crate::ops::types::CUSTOMER_POLICY_SCOPE_ID_TYPE_VALUES`].
 pub const SCOPE_ID_TYPE_ACCOUNT: &str = "ACCOUNT";
 
@@ -1851,19 +1858,14 @@ impl ComAmazonawsFmsAwsfms20180101State {
     /// Manager applies the policy to all accounts except for those specified by
     /// the `ExcludeMap`."
     ///
-    /// The accounts a scope map names are the values under its
-    /// [`SCOPE_ID_TYPE_ACCOUNT`] key that ARE account ids ([`is_account_id`]): a
-    /// `CustomerPolicyScopeId` is a free-form string, so a value that is not an
-    /// `AWSAccountId` names no account — the same reading [`Self::member_accounts`]
-    /// applies to the same maps. "All accounts" is the organisation's accounts
-    /// this store records, which is exactly that set.
-    ///
-    /// An `ORG_UNIT` key contributes no accounts: specifying an OU "is the
-    /// equivalent of specifying all accounts in the OU and in any of its child
-    /// OUs", which is membership Organizations holds and this emulator stands in
-    /// for no Organizations — so those accounts are UNKNOWN here rather than
-    /// guessed at, and a policy scoped only to OUs applies to no account this
-    /// store can name.
+    /// The accounts a scope map names are what its two keys name
+    /// ([`scope_map_accounts`]): the values under [`SCOPE_ID_TYPE_ACCOUNT`] that
+    /// ARE account ids, and — because specifying an OU "is the equivalent of
+    /// specifying all accounts in the OU and in any of its child OUs" — every
+    /// account the organization holds in a unit named under
+    /// [`SCOPE_ID_TYPE_ORG_UNIT`], which is the hierarchy AWS Organizations holds
+    /// ([`caller_organization_account_units`]). "All accounts" is the
+    /// organisation's accounts this store records.
     ///
     /// The ADMINISTRATIVE scope in force narrows that set. An `AccountScope`
     /// "configures the accounts within the administrator's Organizations
@@ -1941,21 +1943,6 @@ impl ComAmazonawsFmsAwsfms20180101State {
         organizational_units: &AccountOrganizationalUnits,
         now: SystemTime,
     ) -> BTreeSet<String> {
-        /// The account ids a scope map names, or none when it names no account.
-        fn scoped_accounts(
-            map: Option<&HashMap<String, Vec<String>>>,
-        ) -> BTreeSet<String> {
-            map.and_then(|map| map.get(SCOPE_ID_TYPE_ACCOUNT))
-                .map(|scoped| {
-                    scoped
-                        .iter()
-                        .filter(|id| is_account_id(id))
-                        .map(String::clone)
-                        .collect()
-                })
-                .unwrap_or_default()
-        }
-
         // "If you specify an IncludeMap": a map that names nothing scopes the
         // policy to nothing (the reading `PutPolicy` applies to the same two
         // maps when it refuses a document that scopes with both), so it is no
@@ -1965,9 +1952,10 @@ impl ComAmazonawsFmsAwsfms20180101State {
             .as_ref()
             .is_some_and(|map| map.values().any(|ids| !ids.is_empty()));
         let policy_scope: BTreeSet<String> = if included {
-            scoped_accounts(policy.include_map.as_ref())
+            scope_map_accounts(policy.include_map.as_ref(), organizational_units)
         } else {
-            let excluded = scoped_accounts(policy.exclude_map.as_ref());
+            let excluded =
+                scope_map_accounts(policy.exclude_map.as_ref(), organizational_units);
             organization
                 .into_iter()
                 .filter(|account| !excluded.contains(account))
