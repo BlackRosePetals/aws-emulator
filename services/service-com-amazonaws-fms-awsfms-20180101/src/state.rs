@@ -3510,10 +3510,20 @@ pub fn resolve_resource_set_id(
 }
 
 /// What a batch membership call classifies its items against: the resource
-/// set's own declared `ResourceTypeList` and the membership it currently holds,
-/// both read ONCE from the stored record.
+/// set's own Region, its declared `ResourceTypeList` and the membership it
+/// currently holds, all read ONCE from the stored record.
 #[derive(Debug, Clone)]
 pub struct ResourceSetBatchBasis {
+    /// The Region the resource set BELONGS TO ([`ResourceSetRecord::region`]):
+    /// the one its ARN names, the one its `ResourceSetStatus` and the refusal
+    /// that follows from it are derived from
+    /// ([`ComAmazonawsFmsAwsfms20180101State::resource_set_status`]), and so the
+    /// one [`resource_set_item_failure_reason`] weighs an item's ARN Region
+    /// against. A resource set is a REGIONAL resource holding the resources of
+    /// its own Region, so which resources it can hold is a property of the SET,
+    /// not of the caller: the same stored set admits and refuses the same items
+    /// whichever Region the call that edits it was signed for.
+    pub region: String,
     /// The set's declared `ResourceTypeList`, the catalog
     /// [`resource_set_item_failure_reason`] classifies an item against.
     pub resource_types: Vec<String>,
@@ -3537,6 +3547,12 @@ pub struct ResourceSetBatchBasis {
 /// which [`resource_set_item_failure_reason`] fails every item. The caller
 /// lifts the returned exception into its own modelled `ResourceNotFoundException`
 /// variant.
+///
+/// The set's own Region comes back with them ([`ResourceSetBatchBasis::region`])
+/// because it is read from the SAME record under the SAME held lock as the
+/// mutation gate's ([`ComAmazonawsFmsAwsfms20180101State::resource_set_status`])
+/// — so one call cannot weigh the set's Region when it decides whether the set
+/// may be edited and the caller's when it decides what the set may hold.
 pub fn resource_set_batch_basis(
     store: &ComAmazonawsFmsAwsfms20180101State,
     id: &str,
@@ -3545,6 +3561,7 @@ pub fn resource_set_batch_basis(
         return Err(resource_not_found());
     };
     Ok(ResourceSetBatchBasis {
+        region: record.region.clone(),
         resource_types: record.resource_set.resource_type_list.clone(),
         held: record.resources.clone(),
     })
@@ -3760,7 +3777,15 @@ fn arn_names_one_of_resource_types(arn: &ParsedArn<'_>, declared: &[String]) -> 
 }
 
 /// Why `uri` cannot be a member of a resource set that holds `resource_types`
-/// in `region`, or `None` when it can.
+/// and belongs to `region`, or `None` when it can.
+///
+/// `region` is the Region of the SET — the one its own record carries
+/// ([`ResourceSetBatchBasis::region`]) — and not the Region the calling request
+/// was signed for: a resource set is a regional resource holding the resources
+/// of its Region, which is the same Region its `ResourceSetStatus` and the
+/// refusal that governs editing it are derived from, so one call cannot decide
+/// whether the set may be edited from the set's Region and which resources it
+/// may hold from the caller's.
 ///
 /// Every reason is a value of the model's `FailedItemReason`
 /// (`crate::ops::types::FAILED_ITEM_REASON_VALUES`), and the checks run from the
@@ -3770,8 +3795,9 @@ fn arn_names_one_of_resource_types(arn: &ParsedArn<'_>, declared: &[String]) -> 
 /// * not an ARN at all -> `NOT_VALID_ARN`;
 /// * another partition than the one this emulator's resources live in
 ///   (`partition`) -> `NOT_VALID_PARTITION`;
-/// * another Region than the one the request addresses -> `NOT_VALID_REGION`,
-///   because a resource set holds the resources of the administrator's Region;
+/// * another Region than the one the resource set belongs to ->
+///   `NOT_VALID_REGION`, because a resource set holds the resources of its own
+///   Region;
 /// * an account that is not in this organization (`accounts`) ->
 ///   `NOT_VALID_ACCOUNT_ID`;
 /// * a resource whose type no entry of the set's `ResourceTypeList` names ->
