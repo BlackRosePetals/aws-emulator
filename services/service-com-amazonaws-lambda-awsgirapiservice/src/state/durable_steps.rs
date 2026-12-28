@@ -135,6 +135,37 @@ pub const CHAINED_INVOKE_TYPE: &str = "CHAINED_INVOKE";
 /// context a handler ran carry this subtype beside the context's own name.
 pub const RUN_IN_CHILD_CONTEXT_SUB_TYPE: &str = "RunInChildContext";
 
+/// The `OperationSubType` the durable programming model names a WAIT FOR CALLBACK's operation
+/// with: the operation of the model the handler called to open it
+/// (`DurableContext.wait_for_callback`), exactly as a child context is named by the call that
+/// opens it ([`RUN_IN_CHILD_CONTEXT_SUB_TYPE`]).
+///
+/// Recorded behaviour: corpus `simparity-behavioral-aws-v1`, trace
+/// `lambda.durable-history-reports-callback-timeout-error-type`, where every event of each wait
+/// a handler took — the `CallbackStarted` and the terminal event that closed it — carries this
+/// subtype, which is what lets a reader group one execution's history by the operation family
+/// without enumerating every `EventType`.
+pub const CALLBACK_SUB_TYPE: &str = "Callback";
+
+/// The `OperationSubType` the durable programming model ITSELF names an operation of the
+/// `OperationType` `operation` with, and `None` for a type whose operations the model names no
+/// subtype for.
+///
+/// A subtype is "the subtype of the operation, providing additional categorization"
+/// (`OperationUpdate$SubType`), so it belongs to the operation rather than to one event of it:
+/// where the programming model's own call is what opened the operation, that call's family is
+/// the categorization, and every event of the operation reports it. An operation the handler
+/// itself named — a step, a wait, a chained invocation — is categorized by nothing but the
+/// subtype its checkpoint carried, so none is supplied for it.
+#[must_use]
+pub fn model_sub_type(operation: &str) -> Option<&'static str> {
+    if operation == super::durable_callbacks::CALLBACK_TYPE {
+        Some(CALLBACK_SUB_TYPE)
+    } else {
+        None
+    }
+}
+
 /// The `OperationAction` values a checkpoint carries (`smithy_query(query="shape",
 /// shape="OperationAction")`: `START`, `SUCCEED`, `FAIL`, `RETRY`, `CANCEL`).
 pub const START_ACTION: &str = "START";
@@ -519,10 +550,13 @@ pub fn append_checkpoint(
     // …and the further categorization the operation carried, which is the operation's own fact
     // rather than one of this event: `Event$SubType` reports what
     // `OperationUpdate$SubType` carried, kept at the width that member declares
-    // (`@length(min: 1, max: 32)`).
+    // (`@length(min: 1, max: 32)`) — and, for an operation the programming model's own call
+    // opened, that call's family where the checkpoint named no subtype of its own
+    // ([`model_sub_type`]).
     event.sub_type = checkpoint
         .sub_type
         .clone()
+        .or_else(|| model_sub_type(&checkpoint.operation).map(str::to_string))
         .map(|sub_type| clipped(sub_type, MAX_SUB_TYPE_BYTES).0);
     // "The JSON response payload from the step operation": what the operation's own work
     // produced, held to what one checkpoint may carry of it and reported as `Truncated` when
