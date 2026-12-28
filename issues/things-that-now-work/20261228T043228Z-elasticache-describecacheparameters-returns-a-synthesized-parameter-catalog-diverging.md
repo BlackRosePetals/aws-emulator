@@ -79,3 +79,44 @@ In every cluster the emulator serves CacheNodeTypeSpecificParameters with NO mem
 3. Causes 2-10: replay fixture elasticache-catalog-describe-cache-parameters, steps task#1, task#4, task#5, task#6, task#8, task#10, task#12, task#14, task#18 — each issues DescribeCacheParameters for one cache parameter group family.
 4. In each response assert that DescribeCacheParametersResult.CacheNodeTypeSpecificParameters contains the recorded CacheNodeTypeSpecificParameter members (each with AllowedValues, MinimumEngineVersion and a CacheNodeTypeSpecificValues table with one CacheNodeTypeSpecificValue per supported CacheNodeType), and that Parameters.Parameter[] matches the recorded catalog member-for-member including Description, DataType, AllowedValues, IsModifiable, ParameterName and ParameterValue.
 5. Re-replay the listed fixture#step bindings to confirm; all ten must pass.
+
+## Resolution
+
+One fault in the per-family catalog both parameter reads project
+(`src/state/parameters.rs`) is fixed here: the command-rename row's published
+`AllowedValues` — the field the issue quotes verbatim for cause 1's
+`Parameter[47]`.
+
+`Parameter$AllowedValues` is a catalog FACT about the parameter, so a row whose
+value set names the COMMANDS a rename may name reports the engine's published
+renameable-command list, in the published order, the same list for every family
+line that publishes the row and in either read that reports a catalog. That row
+was instead projected from this emulator's own data-plane command surface —
+uppercased and sorted — so it published commands the engine withholds from
+renaming (the connection, configuration and cluster-administration commands),
+omitted the published terms no cache of this emulator answers (the read-only and
+legacy spellings the published list closes with) and ordered the set
+alphabetically rather than as published. The set is now the transcribed published
+list, read by the catalog projection and by the write that validates a value
+against it alike, so a rename naming a published command is accepted whether or
+not this data plane answers it and a rename naming a command the published list
+withholds is refused with that set.
+
+Declined residuals, so they are not lost. Both are catalog CONTENT the replay
+withholds and no rule in the model or in this service produces, so closing them
+would mean writing one recording's literal values into the table to fit it:
+
+- the per-node-type value tables of causes 7-10, whose recorded rows carry node
+  types this service publishes none of — `CacheNodeType`'s own catalogue in this
+  service's model names M7g, M6g, M5, M4, T4g, T3, T2, T1, M1, M3, C1, R7g, R6g,
+  R5, R4, M2 and R3 and no others, and states no capacity for any of them, so a
+  row for one of those names would be an invented node-type family with an
+  invented capacity per size; and the per-node-type figures of causes 1-6, where
+  the two published tables a node type appears in (the byte capacity and the same
+  node's cache size in whole mebibytes) do not agree on rounding, so no single
+  stored capacity reproduces both.
+- the remaining per-row columns of the plain `Parameters` list: the published
+  description of the rows this crate has not transcribed yet, and the rows a
+  family's published set carries that it has not transcribed at all (the two the
+  recording holds beyond the tail of cause 1's list). The replay reports which
+  INDEX differs and withholds what it should say.
