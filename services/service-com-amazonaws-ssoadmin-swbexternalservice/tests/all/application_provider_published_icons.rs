@@ -109,6 +109,12 @@ const PUBLISHED_HEAD: &[(&str, Option<&str>)] = &[
     ("catalog/AdobeSign", Some("f0f566e3d73bee15")),
     ("catalog/Panorama9", None),
     ("transfer-webapp", None),
+    ("catalog/TargetProcess", Some("bc7e47720a0ae23a")),
+    // The custom provider is published HERE, among the entries the catalog publishes first.
+    ("custom", Some("efbe0dd582ec4f87")),
+    // The recorded page reports this entry by ARN alone, so no recorded address names its
+    // asset and it is published under the asset derived from its own id.
+    ("appstudio", None),
 ];
 
 /// The access scopes the published catalog reports on an entry's resource server:
@@ -934,8 +940,8 @@ async fn a_listed_position_round_trips_through_describe() {
 ///
 /// The rows are [`PUBLISHED_HEAD`] — entries of both id forms, with a recorded and with a
 /// derived asset id, including entries no recorded case of this fix cites
-/// (`catalog/Statuspage`, `glue`, `catalog/Buildkite`) — plus the custom provider, which the
-/// head does not hold and whose asset a recorded address names.
+/// (`catalog/Statuspage`, `glue`, `catalog/Buildkite`) — plus an entry the head does NOT hold,
+/// so the address is shown to follow the entry's RECORD rather than its position.
 #[tokio::test]
 async fn the_published_head_of_the_catalog_is_served_in_its_published_order() {
     let router = router();
@@ -982,30 +988,31 @@ async fn the_published_head_of_the_catalog_is_served_in_its_published_order() {
         }
     }
 
-    // The custom provider is not in the head and its asset a recorded address names: the rule
-    // is the record's, not the position's.
-    let arn = provider_arn("custom");
+    // An entry the published head does not hold is addressed by the same rule: the address
+    // comes from the entry's own record, not from where the catalog publishes it.
+    let outside_the_head = state::BUILT_IN_APPLICATION_PROVIDERS
+        .iter()
+        .find(|provider| !PUBLISHED_HEAD.iter().any(|(id, _)| *id == provider.id))
+        .expect("the catalog must hold entries beyond its published head");
+    let arn = provider_arn(outside_the_head.id);
     let (status, described) = describe(&router, &arn).await;
-    assert_eq!(status, 200, "custom: expected 200, got {status} {described}");
-    let custom = state::built_in_application_provider(&arn)
-        .expect("the catalog must hold the custom provider");
+    let case = outside_the_head.id;
     assert_eq!(
-        custom.recorded_icon_asset_id,
-        Some("efbe0dd582ec4f87"),
-        "custom: expected its recorded asset id, got {:?}",
-        custom.recorded_icon_asset_id
+        status, 200,
+        "case {case:?}: expected 200, got {status} {described}"
     );
     assert_entry_icon_address(
-        "custom",
-        described["DisplayData"]["IconUrl"]
-            .as_str()
-            .unwrap_or_else(|| panic!("custom: expected a reported IconUrl, got {described}")),
-        custom,
+        case,
+        described["DisplayData"]["IconUrl"].as_str().unwrap_or_else(|| {
+            panic!("case {case:?}: expected a reported IconUrl, got {described}")
+        }),
+        outside_the_head,
     );
     assert_eq!(
         described["ApplicationProvider"]["DisplayData"]["IconUrl"],
         described["DisplayData"]["IconUrl"],
-        "custom: the whole-provider structure must report the same address, got {described}"
+        "case {case:?}: the whole-provider structure must report the same address, got \
+         {described}"
     );
 }
 

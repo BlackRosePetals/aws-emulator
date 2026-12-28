@@ -400,10 +400,15 @@ const fn published_consent_text(
 /// provider, `catalog/AdobeConnect`, `catalog/CMNTY`, `catalog/Dmarcian`,
 /// `catalog/Buildkite`, the Athena provider, `catalog/Jamf`, the `codewhisperer`
 /// provider a portal displays as `Kiro`, `catalog/Accredible`, `catalog/AdobeSign`,
-/// `catalog/Panorama9` and the `transfer-webapp` provider), so the first page a client
+/// `catalog/Panorama9`, the `transfer-webapp` provider, `catalog/TargetProcess`, the
+/// CUSTOM provider and the `appstudio` provider), so the first page a client
 /// sees is the
 /// published one; the entries after them are the ones this emulator publishes, in the order
 /// written here, which is not the published order of any larger catalog.
+/// An entry's POSITION is published data like the rest of its record: a provider is written
+/// where the published catalog publishes it, whichever of the groups below it belongs to —
+/// which is why the custom provider is written among the entries above rather than beside the
+/// other OAuth providers.
 /// An entry's DISPLAY NAME is per-entry published data too — the label a portal shows,
 /// written out as the catalog publishes it (`Athena`, `Kiro`) and never composed from the
 /// entry's id — and so is the asset its icon is published under.
@@ -431,7 +436,8 @@ pub const BUILT_IN_APPLICATION_PROVIDERS: &[BuiltInApplicationProvider] = &[
     // entry's under `app-e033e0abe6cf11d2`, the Athena provider's under
     // `app-ef2b73498322a6ec`, the Jamf entry's under `app-6609afc77952eb2a`, the Kiro
     // provider's under `app-2c5d6d7f36b1cdfa`, the Accredible entry's under
-    // `app-4ab34e9999a1985f` and the custom provider's under
+    // `app-4ab34e9999a1985f`, the TargetProcess entry's under `app-bc7e47720a0ae23a` and the
+    // custom provider's under
     // `app-efbe0dd582ec4f87`. An asset
     // id is per-entry data, so an entry whose published asset id is not written out here is
     // published under the asset derived from its own id
@@ -556,6 +562,22 @@ pub const BUILT_IN_APPLICATION_PROVIDERS: &[BuiltInApplicationProvider] = &[
     ),
     catalog_application("catalog/Panorama9", "Panorama9"),
     aws_managed_provider("transfer-webapp", "AWS Transfer Family Web App", &[]),
+    // The three entries the recorded catalog publishes immediately after the Transfer Family
+    // web app provider: one more pre-integrated application of the catalog, published under the
+    // asset id written out here, then the CUSTOM provider — the published catalog carries it at
+    // this position, among the entries it publishes first, and not after the Amazon Web
+    // Services managed providers — and then the App Studio provider, which the recorded page
+    // reports by ARN alone, so its label is the one that product is published under and its
+    // protocol the one every Amazon Web Services managed provider federates over.
+    recorded_icon(
+        catalog_application("catalog/TargetProcess", "TargetProcess"),
+        "bc7e47720a0ae23a",
+    ),
+    recorded_icon(
+        customer_managed_provider("custom", "SSO Custom Application Provider", &[]),
+        "efbe0dd582ec4f87",
+    ),
+    aws_managed_provider("appstudio", "AWS App Studio", &[]),
     // ---- AWS managed providers -------------------------------------------------------
     aws_managed_provider("emr", "Amazon EMR", &[]),
     aws_managed_provider("emr-serverless", "Amazon EMR Serverless", &[]),
@@ -574,11 +596,6 @@ pub const BUILT_IN_APPLICATION_PROVIDERS: &[BuiltInApplicationProvider] = &[
         "s3",
         "Amazon S3",
         &[propagation_scope("s3:access_grants:read_write", "S3")],
-    ),
-    // ---- The custom (customer managed) provider ---------------------------------------
-    recorded_icon(
-        customer_managed_provider("custom", "SSO Custom Application Provider", &[]),
-        "efbe0dd582ec4f87",
     ),
     // ---- The application catalog -----------------------------------------------------
     catalog_application("catalog/15Five", "15Five"),
