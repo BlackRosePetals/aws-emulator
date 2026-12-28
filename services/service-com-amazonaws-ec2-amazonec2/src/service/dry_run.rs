@@ -65,6 +65,11 @@
 //!   which is the service's own request validation rather than a rule of the model: the
 //!   service reads that value to decide whether the request could have succeeded at all, so it
 //!   is refused ahead of the verdict ([`MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE`]).
+//!
+//! And so does every value of an operation that answers the probe only once it has READ the
+//! request's own values ([`OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES`]): where
+//! the probe stands in an operation's sequence is a fact of that operation, so the gate
+//! below is not given one whose own sequence puts the verdict last.
 
 use ::std::cell::Cell;
 
@@ -122,6 +127,20 @@ pub const OPERATIONS_WHOSE_HANDLER_ANSWERS_NOT_IMPLEMENTED: &[&str] = &[
     "RunInstances",
     "UnassignPrivateIpAddresses",
 ];
+
+/// The operations whose probe is answered only after the request's own VALUES have been read,
+/// so a value outside the rules the model declares is refused for that value whether or not the
+/// flag is set.
+///
+/// Where the probe stands among an operation's checks is a fact of that operation, recorded per
+/// operation: most answer it in front of those rules, which is what the gate below is for, while
+/// a LAUNCH resolves what it was asked for first — "if you have the required permissions, the
+/// error response is DryRunOperation", whose sentence SAYS the request would have succeeded, so
+/// a launch carrying a value its member does not publish is refused for that value and only a
+/// launch that got past every check is answered the verdict. Its handler answers the flag at
+/// that point itself (`crate::ops::run_instances`), and this gate leaves the refusals the
+/// framework found in front of it exactly as they were.
+pub const OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES: &[&str] = &["RunInstances"];
 
 /// Whether `request` sets the `DryRun` flag.
 ///
@@ -310,16 +329,22 @@ fn is_a_stated_value(violation: &Violation) -> bool {
 
 /// The verdict EC2 gives a `DryRun` request the framework refused against a rule the MODEL
 /// declares for a value the request stated, or `None` when the request does not set the flag,
-/// when its input declares no such member, or when the framework refused it for anything else.
+/// when its input declares no such member, when `operation` answers the probe only once it has
+/// read those values ([`OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES`]), or when the
+/// framework refused it for anything else.
 ///
 /// The flag is answered without the request being made, so those values are never reached: a
 /// probe carrying one outside its enum catalog, its `@range`, its `@length` or its `@pattern`
 /// is answered the verdict rather than the value's refusal — where the same request without the
 /// flag is refused for the value exactly as before.
 #[must_use]
-pub fn verdict_for_a_refused_probe(request: &RtRequest) -> Option<RtResponse> {
+pub fn verdict_for_a_refused_probe(request: &RtRequest, operation: &str) -> Option<RtResponse> {
     let probed = PROBED.with(Cell::get);
-    if !probed.probeable || !probed.refused_against_a_value || !requested(request) {
+    if !probed.probeable
+        || !probed.refused_against_a_value
+        || OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES.contains(&operation)
+        || !requested(request)
+    {
         return None;
     }
     verdict()

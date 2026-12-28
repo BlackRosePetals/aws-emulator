@@ -1406,8 +1406,12 @@ impl<Eng: Send + Sync + 'static> FinishedEnvelope<Eng> {
         // in front of their refusal ([`dry_run`]). It is stated here because that refusal is
         // found while the input is BUILT, which leaves no handler to answer the flag from its
         // own place in its own sequence — and a request the framework accepted reaches this
-        // with nothing recorded, so its operation's own answer stands.
-        if let Some(verdict) = dry_run::verdict_for_a_refused_probe(req) {
+        // with nothing recorded, so its operation's own answer stands. The operation's name is
+        // read for the same reason the gate above reads it: an operation that answers the probe
+        // only once it has read the request's own values keeps the refusal it was given.
+        if let Some(verdict) = modeled_operation_key(svc, req)
+            .and_then(|operation| dry_run::verdict_for_a_refused_probe(req, operation))
+        {
             response = verdict;
         }
         // The PARAMETER BINDER's own refusal, answered last because it is found while the
