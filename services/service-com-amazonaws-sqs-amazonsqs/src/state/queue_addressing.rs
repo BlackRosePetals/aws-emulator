@@ -1042,4 +1042,174 @@ mod tests {
             }
         }
     }
+
+    /// Amazon SQS's own sentence for a queue the account does not hold, as the `awsJson1_0`
+    /// surface every current SDK sends words it — written out here rather than read off the
+    /// service, so the served text stays pinned to AWS's.
+    ///
+    /// RECORDED: a call on the url of a queue that was deleted is refused HTTP 400
+    /// `AWS.SimpleQueueService.NonExistentQueue` with exactly this text. The model
+    /// (`smithy_query(query="shape", shape="QueueDoesNotExist",
+    /// model_path="services/service-com-amazonaws-sqs-amazonsqs/smithy-model/com-amazonaws-sqs-amazonsqs.json")`)
+    /// fixes no message text, so the served sentence is the requirement; it names no queue,
+    /// so it has no variable part.
+    const JSON_SURFACE_SENTENCE: &str = "The specified queue does not exist.";
+
+    /// The sentence the WSDL-versioned AWS Query surface of the same API words that one class
+    /// with, which the surface above never serves.
+    const QUERY_SURFACE_SENTENCE: &str = "The specified queue does not exist for this wsdl version.";
+
+    /// One row of the wire-form table: the case, the headers the request carries, and the
+    /// sentence a refusal of an absent queue is worded with on that form.
+    type FormRow = (&'static str, Vec<(&'static str, &'static str)>, &'static str);
+
+    /// A request carrying exactly `headers`, which is all the reading of a wire form takes.
+    fn request_carrying(headers: &[(&str, &str)]) -> ::http::request::Parts {
+        let mut builder = ::http::Request::builder().uri("/");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        builder
+            .body(())
+            .expect("a request this endpoint was reached by")
+            .into_parts()
+            .0
+    }
+
+    /// RULE: the sentence a `QueueDoesNotExist` refusal carries is decided by the WIRE FORM
+    /// the request arrived in and by nothing else — the WSDL-versioned statement only for a
+    /// request that arrived in the AWS Query form (`content-type:
+    /// application/x-www-form-urlencoded`), and Amazon SQS's own sentence for every request
+    /// that did not, whichever operation it named, however the absent queue was addressed, and
+    /// whether or not the caller opted into the legacy report of the class.
+    ///
+    /// The rows span what the rule generalises over: the WIRE FORM the request names (the JSON
+    /// one by its target header, by its media type, with the query-compatible report opted
+    /// into, and asking for a JSON document; the query form plainly, with a charset parameter
+    /// and asking for a JSON document; and a request naming no form at all), the ADDRESS the
+    /// absent queue was named by (a url of this account, that url with a further segment, the
+    /// account path alone, a bare name, no text), and WHAT the call does with that address (a
+    /// call that answers about the queue and one that delivers a message to it, the two
+    /// classifications every operation of this API refuses an unresolved address through).
+    #[test]
+    fn the_wire_form_alone_decides_the_sentence_an_absent_queue_is_refused_with() {
+        let account = ::engine::emulator_account_id();
+        let name = "wire-form-unit";
+        // (case, the headers the request carries, the sentence it is refused with)
+        let forms: Vec<FormRow> = vec![
+            (
+                "the JSON request every current SDK sends",
+                vec![
+                    ("content-type", "application/x-amz-json-1.0"),
+                    ("x-amz-target", "AmazonSQS.GetQueueAttributes"),
+                ],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "a JSON request naming its target and no media type",
+                vec![("x-amz-target", "AmazonSQS.SendMessage")],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "a JSON request naming its media type and no target",
+                vec![("content-type", "application/x-amz-json-1.0")],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "a JSON request that opted into the legacy report of the class",
+                vec![
+                    ("content-type", "application/x-amz-json-1.0"),
+                    ("x-amz-target", "AmazonSQS.GetQueueAttributes"),
+                    ("x-amzn-query-mode", "true"),
+                ],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "a JSON request asking for a JSON document",
+                vec![
+                    ("content-type", "application/x-amz-json-1.0"),
+                    ("x-amz-target", "AmazonSQS.GetQueueAttributes"),
+                    ("accept", "application/json"),
+                ],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "a request naming no wire form at all",
+                vec![],
+                JSON_SURFACE_SENTENCE,
+            ),
+            (
+                "the AWS Query form an older client sends",
+                vec![("content-type", "application/x-www-form-urlencoded")],
+                QUERY_SURFACE_SENTENCE,
+            ),
+            (
+                "that form stating its charset",
+                vec![("content-type", "application/x-www-form-urlencoded; charset=utf-8")],
+                QUERY_SURFACE_SENTENCE,
+            ),
+            (
+                "that form asking for a JSON document",
+                vec![
+                    ("content-type", "application/x-www-form-urlencoded"),
+                    ("accept", "application/json"),
+                ],
+                QUERY_SURFACE_SENTENCE,
+            ),
+        ];
+        // (case, the value the absent queue was addressed by, the text the refusal must not
+        // report back)
+        let addresses: Vec<(&str, String, Option<&str>)> = vec![
+            (
+                "this account's url of a queue that is not here",
+                format!("https://sqs.us-east-1.amazonaws.com/{account}/{name}"),
+                Some(name),
+            ),
+            (
+                "this account's url with a further segment after the name",
+                format!("https://sqs.us-east-1.amazonaws.com/{account}/{name}/inbound"),
+                Some(name),
+            ),
+            (
+                "this account's path with no endpoint before it",
+                format!("{account}/{name}"),
+                Some(name),
+            ),
+            ("a bare queue name", name.to_string(), Some(name)),
+            ("no text at all", String::new(), None),
+        ];
+
+        for (form, headers, expected) in &forms {
+            let parts = request_carrying(headers);
+            for (address, value, probed) in &addresses {
+                // The two classifications every operation refuses an unresolved address
+                // through: one that answers ABOUT the queue, and one that DELIVERS to it.
+                let refusals = [
+                    ("a call about the queue", unresolved_queue_address(value, &parts)),
+                    ("a delivery to the queue", unresolved_send_address(value, &parts)),
+                ];
+                for (call, refusal) in refusals {
+                    let UnresolvedQueueAddress::NoSuchQueue(error) = refusal else {
+                        panic!(
+                            "case {form} / {address} / {call} ({value:?}): expected the absent \
+                             queue refusal, got an address this endpoint does not serve"
+                        );
+                    };
+                    let message = error.message.unwrap_or_default();
+                    assert_eq!(
+                        message, *expected,
+                        "case {form} / {address} / {call} ({value:?}): expected \
+                         {expected:?}, got {message:?}"
+                    );
+                    if let Some(probed) = probed {
+                        assert!(
+                            !message.contains(probed),
+                            "case {form} / {address} / {call} ({value:?}): the refusal must not \
+                             report the probed {probed:?} back, got {message:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
