@@ -54,7 +54,8 @@ const REFUSAL_STATUS: u16 = 400;
 /// the class the registry holds a record for and nothing here provisions a resource of. Catalog
 /// source: the entries of
 /// `service_com_amazonaws_cloudformation_cloudformation::state::published_resource_types`, which
-/// the first case below holds this list to.
+/// the first case below holds this list to — so a type this workspace GAINS a provisioner for
+/// leaves this table and is covered by the sibling suite for declarable types instead.
 const PUBLISHED_WITHOUT_A_PROVISIONER: &[&str] = &[
     "AWS::AppStream::AppBlockBuilder",
     "AWS::Amplify::Webhook",

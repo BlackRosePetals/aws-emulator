@@ -649,6 +649,10 @@ pub fn evaluate_image_pulls<Eng: Send + Sync + 'static>(engine: &Eng) {
             // a container whose definition names none runs it.
             verdict.image_working_directories =
                 declared_image_working_directories(engine, launch, &verdict.cached_image_sources);
+            // And the environment each image declares, which is what a container of it starts
+            // with whatever program it runs.
+            verdict.image_environments =
+                declared_image_environments(engine, launch, &verdict.cached_image_sources);
             let uncreatable =
                 unstartable_container_image(engine, launch, &verdict.cached_image_sources)
                     .or_else(|| {
@@ -935,6 +939,35 @@ fn declared_image_working_directories<Eng: Send + Sync + 'static>(
         .collect()
 }
 
+/// The ENVIRONMENT each image of `launch` declares, as the registry that holds the image reports
+/// it (`config.Env`, whose entries "act as defaults and are merged with any specified when
+/// creating a container", which an `ENV` instruction of the document the image was built from
+/// sets).
+///
+/// Collected here for the same reason [`declared_image_working_directories`] is, and for EVERY
+/// image of the launch: a container starts with the variables its image declares whatever program
+/// it runs, so a definition that states none of its own still runs its program with them
+/// ([`super::container_runtime`] merges the launch's own over them).
+fn declared_image_environments<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    launch: &TaskLaunch,
+    cached_image_sources: &[(String, String)],
+) -> Vec<(String, Vec<(String, String)>)> {
+    use ::service_com_amazonaws_ecr_amazonec2containerregistry_v20150921::state::image_program::declared_image_environment;
+
+    launch
+        .containers
+        .iter()
+        .map(|container| &container.image)
+        .filter_map(|image| {
+            let running = running_reference(image, cached_image_sources);
+            let addressed = reference_into_this_registry(engine, running, &launch.task_arn);
+            let declared = declared_image_environment(engine, &addressed);
+            (!declared.is_empty()).then(|| (image.clone(), declared))
+        })
+        .collect()
+}
+
 /// The reference the container that runs `image` really runs: the UPSTREAM image a repository
 /// that caches one served, and `image` itself for every other reference
 /// ([`ContainerRecord::running_image`] is the same reading off the stored record).
@@ -1020,6 +1053,12 @@ pub struct ImagePullVerdict {
     /// ([`ContainerRecord::image_declared_working_directory`]) so the run performs the program
     /// there. Empty for a task no image of which declares one.
     pub image_working_directories: Vec<(String, String)>,
+    /// `(image reference, the ENVIRONMENT that image declares)` for each of the task's images
+    /// whose configuration carries one ([`declared_image_environments`]): the `(name, value)`
+    /// pairs a container of that image starts with, recorded on the container
+    /// ([`ContainerRecord::image_declared_environment`]) so the run performs its program with
+    /// them. Empty for a task no image of which declares any.
+    pub image_environments: Vec<(String, Vec<(String, String)>)>,
     /// Whether the failure is one the fetch WAITED for rather than one it was answered: a
     /// placement with no path to the registry answers nothing, so the attempt ends in a
     /// connection timeout ([`FAILED_IMAGE_FETCH_TIMEOUT`]), while a registry that refused the
@@ -1049,6 +1088,7 @@ impl ImagePullVerdict {
             cached_image_sources: Vec::new(),
             image_programs: Vec::new(),
             image_working_directories: Vec::new(),
+            image_environments: Vec::new(),
         }
     }
 
@@ -1989,6 +2029,16 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
                         .find(|(image, _)| Some(image.as_str()) == container.image.as_deref())
                     {
                         container.image_declared_working_directory = Some(directory.clone());
+                    }
+                    // And the ENVIRONMENT that image declares, which a container of it starts
+                    // with under every variable its own launch states
+                    // ([`super::container_runtime`]).
+                    if let Some((_, declared)) = verdict
+                        .image_environments
+                        .iter()
+                        .find(|(image, _)| Some(image.as_str()) == container.image.as_deref())
+                    {
+                        container.image_declared_environment = declared.clone();
                     }
                 }
                 if task.launch_failure.is_none() && task.is_pending() {

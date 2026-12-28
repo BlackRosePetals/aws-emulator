@@ -347,6 +347,14 @@ pub struct ContainerLaunch {
     /// sit UNDER everything the revision and the launch state, so a name one of those spells is
     /// what the process sees.
     environment: BTreeMap<String, String>,
+    /// The environment its IMAGE declares, as the pull of that image reported it
+    /// ([`ContainerRecord::image_declared_environment`]): `config.Env`, whose entries "act as
+    /// defaults and are merged with any specified when creating a container". They sit UNDER
+    /// everything above — the variables Amazon ECS injects, the ones the container's environment
+    /// files state and the ones the revision and the launch declare — so a name any of those
+    /// spells is the value the process sees, and a name only the image spells is the value the
+    /// image baked in.
+    image_environment: BTreeMap<String, String>,
     /// The environment the revision and the launch DECLARE: the container definition's own
     /// `environment` with the launch's `ContainerOverride$environment` applied. It sits over the
     /// variables injected above and over the ones the container's environment FILES state, which
@@ -827,6 +835,12 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
                     task_arn: task.task_arn.clone(),
                     program,
                     environment,
+                    // What its IMAGE declares, which the variables above are merged over.
+                    image_environment: container
+                        .image_declared_environment
+                        .iter()
+                        .cloned()
+                        .collect(),
                     declared_environment,
                     // The environment files this container takes, read where the run is
                     // performed for the same reason its secrets are: reading one is a call to
@@ -1566,14 +1580,16 @@ async fn run_container<Eng: Send + Sync + 'static>(
     // it could not retrieve starts NO program, so the container reports no exit code —
     // nothing ran to produce one ([`super::container_secrets::fetched_environment`]).
     //
-    // What they are fetched ON TOP OF is the environment the launch composed: the variables
-    // Amazon ECS injects, then the ones the container's environment FILES state
-    // ([`super::container_secrets::environment_file_variables`], read here because reading one
-    // is a call to the service holding the object), then the ones the revision and the launch
-    // declare — "if there are environment variables specified using the `environment` parameter
-    // in a container definition, they take precedence over the variables contained within an
-    // environment file".
-    let mut composed = launch.environment.clone();
+    // What they are fetched ON TOP OF is the environment the launch composed: the variables the
+    // IMAGE declares ("these values act as defaults and are merged with any specified when
+    // creating a container"), then the ones Amazon ECS injects, then the ones the container's
+    // environment FILES state ([`super::container_secrets::environment_file_variables`], read
+    // here because reading one is a call to the service holding the object), then the ones the
+    // revision and the launch declare — "if there are environment variables specified using the
+    // `environment` parameter in a container definition, they take precedence over the variables
+    // contained within an environment file".
+    let mut composed = launch.image_environment.clone();
+    composed.extend(launch.environment.clone());
     composed.extend(environment_file_variables(&callback, &launch.environment_files).await);
     composed.extend(launch.declared_environment.clone());
     let environment = match fetched_environment(&callback, &composed, &launch.secrets).await {
