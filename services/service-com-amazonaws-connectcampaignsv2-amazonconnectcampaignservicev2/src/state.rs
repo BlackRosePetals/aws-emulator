@@ -1725,6 +1725,66 @@ channel_subtype_blocks! {
     Task => task as None,
 }
 
+/// Whether `id` was PROVIDED: an optional id the request left out, and one it sent
+/// empty, both name nothing.
+///
+/// `ContactFlowId` declares a `@length` maximum alone, so the empty string is a value
+/// its shape admits and a member carrying it reaches a handler — the same reading
+/// `StartInstanceOnboardingJob` gives the key of an `encryptionConfig` that enables
+/// encryption (`crate::ops::start_instance_onboarding_job`), so "named" means one thing
+/// across this crate.
+fn names_an_id(id: Option<&String>) -> bool {
+    id.is_some_and(|id| !id.is_empty())
+}
+
+/// Whether a campaign holding `config` could create the contact `parameters` ask for:
+/// whether everything that contact cannot be created without is named, by the request
+/// itself or, failing that, by the campaign's stored default config for that channel.
+///
+/// Only what the channel's own documentation states, which its shapes cannot express.
+/// The TASK channel is the one channel of this service whose config carries such a
+/// sentence: `TaskOutboundConfig`'s own documentation
+/// (`smithy_query(query="doc", shape="TaskOutboundConfig")`) states that at least one of
+/// `contactFlowId` or `taskTemplateId` must be provided when the task is created, while
+/// both members are optional on it and on `TaskChannelSubtypeParameters` alike, so no
+/// modelled trait carries the rule and the centralized constraint walk cannot enforce it
+/// on either side. A task request for which NEITHER side names one is a request no task
+/// could ever be created from, so the campaign does not buffer it.
+///
+/// The requirement is on the pair, not on the request: the request's own
+/// `contactFlowId` / `taskTemplateId` override the campaign's defaults for the task it
+/// creates, so either side naming one satisfies it. It is weighed at the call that
+/// CREATES the task, which is where the documentation puts it — a campaign's stored
+/// `task.defaultOutboundConfig` may hold neither member, and the writers of that block
+/// (`CreateCampaign`, `UpdateCampaignChannelSubtypeConfig`) store it as sent.
+///
+/// The remaining channels' outbound configs state no such requirement, so parameters
+/// naming one of them are answered on their own members alone; matched member by member
+/// rather than through a catch-all, so a channel this union gains is a decision made here
+/// rather than defaulted.
+pub fn request_names_what_its_contact_needs(
+    config: Option<&ChannelSubtypeConfig>,
+    parameters: &ChannelSubtypeParameters,
+) -> bool {
+    match parameters {
+        ChannelSubtypeParameters::Task(task) => {
+            let default = config
+                .and_then(|config| config.task.as_ref())
+                .map(|block| &block.default_outbound_config);
+            names_an_id(task.contact_flow_id.as_ref())
+                || names_an_id(task.task_template_id.as_ref())
+                || default.is_some_and(|default| {
+                    names_an_id(default.contact_flow_id.as_ref())
+                        || names_an_id(default.task_template_id.as_ref())
+                })
+        }
+        ChannelSubtypeParameters::Telephony(_)
+        | ChannelSubtypeParameters::Sms(_)
+        | ChannelSubtypeParameters::Email(_)
+        | ChannelSubtypeParameters::whatsApp(_) => true,
+    }
+}
+
 /// State, once, which member of `CommunicationTimeConfig` carries the time window of
 /// which `CommunicationTimeConfigType` catalog value — and under which member name a
 /// refusal reports that window — and derive from that one table everything this service
