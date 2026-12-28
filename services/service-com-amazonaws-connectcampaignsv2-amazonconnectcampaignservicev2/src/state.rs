@@ -3213,14 +3213,16 @@ pub fn service_linked_role_arn() -> String {
 /// an instance's integrations, and the two on the instance's communication limits), so
 /// two of them cannot disagree about a request they both refuse.
 ///
-/// Each of the other FOUR instance-scoped sentences is stated by its own operations: the
+/// Each of the other FIVE instance-scoped sentences is stated by its own operations: the
 /// ones whose wire states the instance's CONFIGURATION answer
 /// [`instance_config_not_found_message`], the onboarding START reports the instance id
 /// itself as unresolved ([`instance_id_not_found_message`]), the two whose own resource
 /// IS the instance's onboarding JOB report that record as not existing
-/// ([`onboarding_job_not_found_message`]), and the campaign listing and the removal of an
+/// ([`onboarding_job_not_found_message`]), the campaign listing and the removal of an
 /// instance's configuration report the instance as not onboarded
-/// ([`INSTANCE_NOT_ONBOARDED_MESSAGE`]).
+/// ([`INSTANCE_NOT_ONBOARDED_MESSAGE`]), and the removal of one INTEGRATION of an
+/// instance this service can serve reports that the instance holds none under the
+/// identity the request named ([`instance_integration_not_found_message`]).
 ///
 /// The sentence itself is the shared gate's
 /// ([`::service_common::connect_instance_registry::INSTANCE_NOT_USABLE_MESSAGE`]), stated
@@ -3436,6 +3438,32 @@ pub fn integration_identifier_key(
             (IntegrationKind::Lambda, identifier.function_arn.as_str())
         }
     }
+}
+
+/// What this service answers when a Connect instance it CAN serve holds no integration
+/// under the identity a request names: nothing is stored under that kind-and-ARN pair
+/// ([`integration_identifier_key`]), so the request addresses no resource and nothing is
+/// removed.
+///
+/// Composed from the request: the instance the caller asked about, and the union member
+/// the identity was carried in ([`IntegrationKind::member_name`]), so a caller that named
+/// the wrong kind learns which of the instance's integration planes was looked in, while
+/// the ARN it asked under is named by the parameter the sentence points at rather than
+/// echoed. No trailing period: the sentence ends on that parameter.
+///
+/// The one text the integration plane states about a record it does not hold — the sixth
+/// instance-scoped `ResourceNotFoundException` sentence beside the five
+/// [`INSTANCE_NOT_FOUND_MESSAGE`] enumerates — so two operations of that plane cannot
+/// disagree about an identity they both resolve to nothing.
+pub fn instance_integration_not_found_message(
+    connect_instance_id: &str,
+    kind: IntegrationKind,
+) -> String {
+    format!(
+        "Connect instance {connect_instance_id} has no {} integration under the \
+         integrationIdentifier provided",
+        kind.member_name()
+    )
 }
 
 /// One integration of one Connect instance: the config the
