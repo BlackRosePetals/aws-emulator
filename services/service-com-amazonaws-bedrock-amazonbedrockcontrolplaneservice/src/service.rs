@@ -755,6 +755,17 @@ fn serve<'r, Eng: Send + Sync + 'static>(
             &region,
             &refused,
         );
+        // The value's own LENGTH, read before any field inside it: this control plane reads a
+        // submitted ARN only up to [`crate::state::ARN_READ_MAX_LENGTH`] characters, and a
+        // longer value is one it could not read AT ALL — so neither the region nor the
+        // partition it spells places anything, and the family whose form the member declares
+        // answers with its own sentence for an identifier it could not read. The member's own
+        // `@length` admits longer values than that
+        // ([`crate::state::AUTOMATED_REASONING_POLICY_ARN_MAX_LENGTH`] is 2048), which is why
+        // this is read here rather than left to the modelled walk.
+        if let Some((path, value, sentence)) = read.too_long_to_read {
+            return rejection(svc, req, path, value, readings.input_schema, sentence);
+        }
         if let Some((path, value)) = read.cross_region {
             return rejection(
                 svc,
@@ -914,6 +925,15 @@ struct RequestArns {
     /// the model declares for the shape reached there) and whose value it could not read, as
     /// its member path, the value it carried and the sentence that family answers.
     unreadable_identifier: Option<(String, String, &'static str)>,
+    /// The first member whose identifier this service reads itself
+    /// ([`crate::state::SELF_READ_IDENTIFIER_SHAPES`]) carrying a value LONGER than any ARN this
+    /// control plane reads ([`crate::state::ARN_READ_MAX_LENGTH`]), as its member path, the
+    /// value it carried and the sentence that family answers for an identifier it could not
+    /// read.
+    ///
+    /// Read of the value's own length, ahead of every field inside it: a value no ARN of that
+    /// length could be is one this service could not read, so nothing in it places a resource.
+    too_long_to_read: Option<(String, String, &'static str)>,
 }
 
 /// The strings a request carries at an operation's own top-level members, each with the
@@ -990,6 +1010,21 @@ fn request_arns(
             let declared = declared_pattern(input_schema, member_path)?;
             let sentence = crate::state::unreadable_addressed_identifier(declared, value)?;
             Some((member_path.clone(), value.clone(), sentence))
+        }),
+        too_long_to_read: leaves.iter().find_map(|(member_path, value)| {
+            if value.len() <= crate::state::ARN_READ_MAX_LENGTH {
+                return None;
+            }
+            let declared = declared_pattern(input_schema, member_path)?;
+            let identifier = crate::state::self_read_identifier_for(declared, Some(operation))?;
+            // Only an entry that NAMES this operation: those are the operations the corpus
+            // records answering this family's own sentence ahead of the modelled walk, and an
+            // operation the catalog words by its fall-through entry keeps the refusal the
+            // model's own constraints state.
+            identifier
+                .operations
+                .contains(&operation)
+                .then(|| (member_path.clone(), value.clone(), identifier.sentence))
         }),
         named_resource: leaves
             .iter()
