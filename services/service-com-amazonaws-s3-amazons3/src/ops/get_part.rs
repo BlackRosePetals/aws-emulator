@@ -269,12 +269,34 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         // "Confirms that the requester knows that they will be charged for the request"
-        // (`GetPartRequest$RequestPayer`) asks to be charged for the request, which nothing
-        // here does — so a request asking for it is refused rather than answered as if it had
-        // been honoured, exactly as `ListParts` refuses the same member.
-        if input.request_payer.is_some() {
-            return Err(crate::scaffolded::Scaffolded::not_implemented(
-                "GetPart with RequestPayer",
+        // (`GetPartRequest$RequestPayer`) states no instruction at all — "bucket owners need
+        // not specify this parameter in their requests" (`RequestPayer`) — so a read that
+        // confirms a charge is served exactly as one that confirms none, and nothing here
+        // charges a requester (the one account this emulator serves owns every bucket in it,
+        // so the requester of any read is the owner, whom S3 charges as the owner rather than
+        // as a requester; `RequestCharged` is reported for no read).
+        //
+        // A value outside the set that member publishes is another matter: this read judges
+        // EVERY enumerated header of its own request against the member's own value set — the
+        // mode below is judged the same way — and refuses a value naming none of them as the
+        // bad ARGUMENT it is, with the code S3 answers a value that is not valid for the field
+        // carrying it, the sentence it publishes for such a header
+        // ([`crate::state::invalid_header_argument_message`]) and the `<ArgumentName>` /
+        // `<ArgumentValue>` pair naming the header and the value as sent. Recorded behaviour of
+        // this read, where every other operation that binds the member serves the call whatever
+        // the confirmation says (`crate::service::wire`'s own
+        // `ACKNOWLEDGEMENT_HEADERS` states that rule and why the value is read from the
+        // request's own headers here).
+        if let Some(value) = crate::service::wire::rejected_request_payer(
+            ctx.parts(),
+            super::types::GET_PART_INPUT_SCHEMA,
+        ) {
+            return Err(crate::scaffolded::Scaffolded::invalid_argument(
+                crate::service::wire::REQUEST_PAYER_HEADER,
+                Some(value),
+                crate::state::invalid_header_argument_message(
+                    crate::service::wire::REQUEST_PAYER_HEADER,
+                ),
             ));
         }
 
@@ -482,7 +504,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // 9110) — which is the one place the two readers of a `Range` differ.
                 crate::state::RangeRequest::Ignored => {
                     return Err(crate::scaffolded::Scaffolded::invalid_argument(
-                        crate::state::RANGE_ARGUMENT,
+                        crate::state::PART_READ_RANGE_ARGUMENT,
                         Some(header),
                         crate::state::UNREADABLE_RANGE_MESSAGE,
                     ))
@@ -514,9 +536,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         // "To retrieve the checksum, this mode must be enabled"
-        // (`GetPartRequest$ChecksumMode`): the checksum recorded for the part is reported only
-        // to a read that asked for it, through the one mapping every reader of a stored
-        // checksum reports one through ([`crate::state::reported_checksums`]).
+        // (`GetPartRequest$ChecksumMode`): the digest the part write RECORDED — the value the
+        // caller asked S3 to compute, under the algorithm the upload was created with — is
+        // reported only to a read that asked for it, through the one mapping every reader of a
+        // stored checksum reports one through ([`crate::state::reported_checksums`]).
         //
         // And only to a read that carries the WHOLE part: each `Checksum*` member is "the
         // Base64 encoded … checksum of the part" (`GetPartOutput$ChecksumSHA256` and its
@@ -530,6 +553,34 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .as_ref()
                 .filter(|_| input.checksum_mode.is_some() && carries_the_whole_part),
         );
+        // The part's own `CRC64NVME` digest is reported beside it to EVERY read that carries the
+        // whole part, whether or not the mode was enabled and whatever algorithm the upload
+        // named: that value "is always a full object checksum"
+        // (`CompleteMultipartUploadRequest$ChecksumCRC64NVME`) of the bytes it covers, which is
+        // the integrity value S3 keeps for every part it holds — it is what an upload that named
+        // NO algorithm is protected by ("the object was uploaded without a checksum and Amazon S3
+        // added the default checksum, CRC64NVME, to the uploaded object", `Part$ChecksumCRC64NVME`,
+        // [`crate::state::DEFAULT_CHECKSUM_ALGORITHM`]) and what the full-object checksum of the
+        // object the parts assemble into is composed from, so S3 has it for every part either
+        // way. `GetPartOutput$ChecksumCRC64NVME` states no condition on reporting it, where the
+        // WRITE of the same part publishes one ("this will only be present if the checksum was
+        // provided in the request", `UploadPartOutput$ChecksumCRC64NVME`); recorded behaviour of
+        // this read is that the header is there.
+        //
+        // Computed over the bytes the part really holds, through the one place this service
+        // computes a digest of a whole value, so the value describes the part rather than
+        // reporting anything a request supplied — and, like the digests above, only for a read
+        // that carries the whole of it, since a narrowed response carries bytes it would not
+        // describe. The recorded digest of an upload named under this very algorithm is the same
+        // value, and is what is reported where it exists.
+        let default_digest = carries_the_whole_part
+            .then(|| {
+                crate::state::full_object_checksum(
+                    crate::state::DEFAULT_CHECKSUM_ALGORITHM,
+                    &part.body,
+                )
+            })
+            .flatten();
 
         // The bytes this response carries, materialised through the one place that bounds how
         // large a buffer this process holds: a `None` is the answer above for the same reason.
@@ -565,7 +616,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             multipart_upload_status: Some(part.status.to_string()),
             checksum_crc32: reported.crc32,
             checksum_crc32_c: reported.crc32c,
-            checksum_crc64_nvme: reported.crc64nvme,
+            checksum_crc64_nvme: reported.crc64nvme.or(default_digest),
             checksum_sha1: reported.sha1,
             checksum_sha256: reported.sha256,
             checksum_sha512: reported.sha512,

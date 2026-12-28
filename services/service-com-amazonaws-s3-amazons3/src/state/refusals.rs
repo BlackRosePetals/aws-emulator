@@ -2077,10 +2077,19 @@ pub const RANGE_AND_PART_NUMBER_MESSAGE: &str =
 
 /// The request field a `Range` header S3 refuses is reported against — the header as HTTP
 /// spells it, which is how S3's `InvalidArgument` document names it: on a COPY no member binds
-/// it at all (`smithy_query(query="operation",operation="CopyObject")` binds no `Range`), and
-/// on a part read the header's own name is what the caller has to change, so in both the
-/// header's name is the whole of what the refusal can point at.
+/// it at all (`smithy_query(query="operation",operation="CopyObject")` binds no `Range`), so
+/// the header's own name is the whole of what that refusal can point at.
 pub const RANGE_ARGUMENT: &str = "Range";
+
+/// The same field as a PART-SCOPED read reports it: the header name in the LOWER CASE spelling,
+/// which is how S3's `InvalidArgument` document names it for that one read (recorded
+/// behaviour), where the whole-object surfaces name it as [`RANGE_ARGUMENT`] spells it.
+///
+/// The two spellings are the same header — the `@httpHeader` the read binds its range from
+/// (`smithy_query(query="operation",operation="GetPart")` reports
+/// `Range: {httpHeader: "Range"}`) — named as each surface's own document names it; a caller
+/// re-spells the same header either way, field names being case-insensitive in HTTP.
+pub const PART_READ_RANGE_ARGUMENT: &str = "range";
 
 /// The `<Message>` S3 sends with [`INVALID_ARGUMENT_CODE`] for a `Range` header that states no
 /// ONE span of what the read addresses: several ranges at once, or a specifier that is no range

@@ -6,12 +6,14 @@
 //! RULE: `Endpoint$Address` is "the DNS hostname of the cache node" — "the information required for
 //! client programs to connect to a cache node" — so a node this emulator serves an engine for is
 //! published at a HOST this emulator answers at for that node, carrying the port its cache's engine
-//! was configured to accept connections on, whichever wire its clients speak. That host is an
-//! ADDRESS of this emulator's own: a client dials exactly what it was handed, and no resolver such
-//! a client has answers a name this service composed — the names the account's VPC resolves for a
-//! node ([`crate::in_vpc_replication_group_node_names`], [`crate::in_vpc_cache_cluster_node_names`])
-//! stand beside the published address, for a client inside that VPC. The value is the node's own and
-//! no two nodes of
+//! was configured to accept connections on, whichever wire its clients speak. WHICH host that is
+//! follows from the socket behind it: a node with a socket of its OWN in a cache placed in the
+//! account's VPC — a Memcached cluster's, whose nodes replicate nothing — publishes the NAME that
+//! VPC resolves for it, which this emulator serves as an address that node's own plane answers at
+//! ([`crate::in_vpc_cache_cluster_node_names`]); a cache served at ONE socket, and a cache in no VPC
+//! of the account, publish an ADDRESS of this emulator's own, with the names that VPC resolves
+//! standing beside it ([`crate::in_vpc_replication_group_node_names`]). Either way a client dials
+//! exactly what it was handed. The value is the node's own and no two nodes of
 //! the account share one, and a client that takes `Address`:`Port` verbatim reaches that node's own
 //! engine.
 //!
@@ -123,8 +125,8 @@ const ROWS: &[Row] = &[
     },
     Row {
         // Another wire: a Memcached cluster's nodes each have a socket of their own, so each of
-        // them publishes an address of its own too — the protocol those sockets answer is driven
-        // by [`crate::memcached_data_plane`].
+        // them publishes the name its VPC resolves for that node — the protocol those sockets answer
+        // is driven by [`crate::memcached_data_plane`].
         case: "a three-node memcached cluster in the account's VPC",
         id: "own-node-memcached",
         extra: &[("Engine", "memcached"), ("NumCacheNodes", "3")],
@@ -201,10 +203,22 @@ async fn available_cache(emulator: &Emulator, row: &Row) {
     }
 }
 
-/// Assert that `address` is the host `row`'s cache publishes for one of its nodes: an ADDRESS of
-/// this emulator's own, whether or not the cache was placed in a VPC of the account — the names
-/// that VPC resolves for the node stand beside it and are not what the control plane publishes.
+/// Assert that `address` is the host `row`'s cache publishes for one of its nodes: the NAME its own
+/// VPC resolves for the node where that node has a SOCKET of its own — a Memcached cluster's, whose
+/// nodes replicate nothing — and an ADDRESS of this emulator's own otherwise, which is every cache
+/// served at ONE socket and every cache in no VPC of the account (the names that VPC resolves stand
+/// beside such an address and are not what the control plane publishes).
 fn assert_published_node_host(row: &Row, what: &str, address: &str) {
+    if row.placed && !row.group && !row.resp_wire {
+        assert!(
+            address.parse::<::std::net::IpAddr>().is_err()
+                && ::service_common::data_plane_addressing::names_the_loopback_interface(address),
+            "case {:?}: {what} is a node of a placed cluster with a socket of its own, so it \
+             publishes the name that VPC resolves for the node, got {address:?}",
+            row.case
+        );
+        return;
+    }
     let parsed: ::std::net::IpAddr = address.parse().unwrap_or_else(|_| {
         panic!(
             "case {:?}: {what} publishes the pair its own socket answers at, so it must be an \

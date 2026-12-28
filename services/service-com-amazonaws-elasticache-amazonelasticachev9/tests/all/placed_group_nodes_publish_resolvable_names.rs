@@ -371,6 +371,8 @@ async fn a_placed_members_node_is_published_at_an_own_address_and_named_by_its_v
             // What is PUBLISHED for a node is an ADDRESS of this emulator's own, whether or not
             // its cache was placed in a VPC of the account: a client dials exactly what it was
             // handed, and the NAME that VPC's own resolver answers for the node stands beside it.
+            // (A node with a SOCKET of its own — a Memcached cluster's — publishes that name
+            // instead; every cache of this suite is served at one socket per cache.)
             {
                 let parsed: ::std::net::IpAddr = address.parse().unwrap_or_else(|_| {
                     panic!(
