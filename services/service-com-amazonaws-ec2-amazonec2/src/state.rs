@@ -2501,9 +2501,9 @@ pub use launch_resource_tags::*;
 pub mod launch_template_instance_tags;
 pub use launch_template_instance_tags::*;
 
-/// The security groups a launch-template VERSION declares — on its own members, or on the
-/// network interfaces it declares, which is where a version that declares them names its
-/// groups. The reading every launch from that version shares, this service's own and the one
+/// The launch facts a launch-template VERSION declares — its security groups, on its own
+/// members or on the network interfaces it declares, and the subnet its primary interface
+/// names. The readings every launch from that version shares, this service's own and the one
 /// Amazon EC2 Auto Scaling makes for a group. Everything it declares is re-exported below.
 pub mod launch_template_security_groups;
 pub use launch_template_security_groups::*;

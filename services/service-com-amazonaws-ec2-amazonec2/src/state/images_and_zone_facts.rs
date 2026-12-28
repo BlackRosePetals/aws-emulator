@@ -812,6 +812,21 @@ pub fn parameters_cannot_be_combined<E>(first: &str, second: &str) -> Scaffolded
     ))
 }
 
+/// Refuse two parameters that cannot be given in one request, in the OTHER sentence EC2 words
+/// that rule with: the fixed `Parameter: <first> and Parameter: <second> can not be specified
+/// together.` — same code, same rule, a different fixed text.
+///
+/// Beside [`parameters_cannot_be_combined`] rather than replacing it, because WHICH of the two
+/// sentences an operation answers is a fact of that operation, recorded per operation: the
+/// reads of the fleet surface word the pair this way, naming each parameter as that
+/// operation's wire form spells it. The sentence ends in a full stop, which the other does
+/// not.
+pub fn parameters_may_not_be_specified_together<E>(first: &str, second: &str) -> Scaffolded<E> {
+    invalid_parameter_combination(format!(
+        "Parameter: {first} and Parameter: {second} can not be specified together."
+    ))
+}
+
 /// Refuse a request that named more than one of a SET of members that select mutually
 /// exclusively: HTTP 400 `InvalidParameterCombination`, worded with the sentence EC2 states
 /// such a rule in — the fixed text `You may specify one and only one of `, the members named

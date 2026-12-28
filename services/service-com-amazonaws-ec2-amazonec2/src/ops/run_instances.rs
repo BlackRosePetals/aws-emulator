@@ -1887,18 +1887,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             crate::state::RESOURCE_TYPE_NETWORK_INTERFACE,
         ));
         // A launch that READ A LAUNCH TEMPLATE adds the two system tags Amazon EC2 puts on an
-        // instance launched from one, naming the template and the version it read
-        // ([`crate::state::LAUNCH_TEMPLATE_ID_TAG`]): they are the service's own, so they are
-        // written after the caller's and cannot be set — or overwritten — by a request.
+        // instance launched from one, naming the template and the version it read, through the
+        // one writer of that pair ([`crate::state::apply_launch_template_system_tags`], which
+        // every launch from a version shares): they are the service's own, so they are written
+        // after the caller's and cannot be set — or overwritten — by a request.
         if let Some((launch_template_id, version)) = launched_template.as_ref() {
-            tags.insert(
-                crate::state::LAUNCH_TEMPLATE_ID_TAG.to_string(),
-                launch_template_id.clone(),
-            );
-            tags.insert(
-                crate::state::LAUNCH_TEMPLATE_VERSION_TAG.to_string(),
-                version.to_string(),
-            );
+            crate::state::apply_launch_template_system_tags(&mut tags, launch_template_id, *version);
         }
 
         // Each instance retains a copy of EVERY caller-chosen string of the launch —
