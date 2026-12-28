@@ -37,8 +37,18 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 pub const ARN_NAMESPACE: &str = "app-integrations";
 
 /// The page size a paginated `List` uses when the caller sends no `MaxResults`: the
-/// largest page the model allows (`MaxResults` range 1..50 on both
-/// `ListEventIntegrations` and `ListDataIntegrations`).
+/// largest page the model allows.
+///
+/// Every listing of this service binds the same `MaxResults` `range 1..50` and reports a
+/// page under the same `@length 1..50`, so one number serves them all —
+/// `ListApplications`, `ListApplicationAssociations`, `ListDataIntegrations`,
+/// `ListDataIntegrationAssociations`, `ListEventIntegrations` and
+/// `ListEventIntegrationAssociations` (`smithy_query(query="operation",
+/// operation="ListApplications,ListApplicationAssociations,ListDataIntegrations,
+/// ListDataIntegrationAssociations,ListEventIntegrations,ListEventIntegrationAssociations")`).
+/// That census is the whole listing surface, since each of those six derives its page
+/// size from here through [`page_size`]: a listing added or re-bound with another range
+/// is what would make this number wrong, and all six are where to check it.
 pub const DEFAULT_MAX_RESULTS: usize = 50;
 
 /// The most event integrations this emulator stores at once.
