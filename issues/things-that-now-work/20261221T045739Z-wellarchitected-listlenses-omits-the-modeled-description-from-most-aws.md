@@ -15,6 +15,25 @@ Issue-Commit: e180db0f6c983ad3cb56e8817ee578318d3c838a
 
 > _Note: this issue was identified against the code base at commit `e180db0f6c983ad3cb56e8817ee578318d3c838a`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+## FIXED
+
+The Government Lens and Healthcare Industry Lens rows of `OFFICIAL_LENS_CATALOG` now carry the
+description AWS's lens catalog publishes for them — the text this report's recorded evidence
+quotes — so `ListLenses`, a page narrowed by `LensName` and `GetLens` all report it for those
+lenses. Replay: `$.LensSummaries[8]` (healthcare) no longer diverges.
+
+RESIDUE, for whoever picks the key up next: `$.LensSummaries[7]` and `[9]`..`[15]` still differ.
+The recording holds MORE of the Government Lens's published paragraph than the sentence this
+report quotes (that sentence is now the row's text, carried no further than the recording
+discloses), and neither the published text nor the versions and publication instants AWS
+publishes for `iot`, `machinelearning`, `mergersandacquisitions`, `migration`, `sap`,
+`softwareasaservice` and `serverless` are quoted by this report or by the replay, which
+withholds recorded values for a wire step. Those seven rows therefore still hold no description,
+report no instants and carry this catalog's own content revision, as the module documents: the
+catalog's short form over a lens's own `LensName` is text this emulator would be composing, not
+AWS's published data, and an earlier report on this key (20261219T201804Z) filed exactly that
+composition as the defect.
+
 ## Operation
 ListLenses
 
