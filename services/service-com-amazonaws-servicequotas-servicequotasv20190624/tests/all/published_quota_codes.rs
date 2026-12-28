@@ -92,6 +92,7 @@ fn services() -> Vec<Service> {
                 "L-6300B446",
                 "L-5E141212",
                 "L-EE839489",
+                "L-25F0DE0E",
                 "L-6753900D",
                 "L-9FFA42D2",
                 "L-787E531D",
@@ -104,6 +105,7 @@ fn services() -> Vec<Service> {
                 "L-C1B4557E",
                 "L-6411EBD9",
                 "L-C1FE0F5C",
+                "L-857D2C24",
             ],
         },
         Service {
@@ -140,7 +142,13 @@ fn services() -> Vec<Service> {
             code: "ses",
             name: "Amazon Simple Email Service(Amazon SES)",
             withdrawn: &["DailySendingQuota", "SendingRate"],
-            published: &["L-CDEF9B6B", "L-804C8AE8", "L-E7F21B4C", "L-10E24536"],
+            published: &[
+                "L-CDEF9B6B",
+                "L-804C8AE8",
+                "L-E7F21B4C",
+                "L-10E24536",
+                "L-5C01A92C",
+            ],
         },
         Service {
             code: "signer",

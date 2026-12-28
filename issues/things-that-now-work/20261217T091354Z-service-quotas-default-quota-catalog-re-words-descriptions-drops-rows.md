@@ -141,3 +141,22 @@ Replay of simparity-wire-aws-v1, ListAWSDefaultServiceQuotas, all 200 -> 200:
 1. Boot the emulator from this checkout and replay the corpus.
 2. Call ListAWSDefaultServiceQuotas with {"ServiceCode":"<code>"} for firehose, rds, sso, monitoring, ses, directconnect, emr-containers, iottwinmaker, ivschat (fixture step task#1).
 3. Compare Adjustable, QuotaContext, Value, UsageMetric and Description per QuotaCode against the recorded response, and check for the QuotaCodes listed in the evidence.
+
+## Residual gap after the fix
+Every member of every row that a source available in this repository states is now published:
+the firehose per-delivery-stream capacities carry `Adjustable` true and the whole
+`QuotaContext`, the sso user population is published at its own figure, and the rds, monitoring,
+ses, directconnect, emr-containers, iottwinmaker and ivschat rows this report names are
+published with their own names, limits, units, windows, usage series and sentences. The
+`firehose` and `sso` recordings replay clean.
+
+What is NOT published, deliberately: the quota codes this report lists as missing whose
+published `QuotaName` and limit no source here states (the five further rds codes, the four
+further monitoring codes, the 34 further emr-containers throttle codes, the five further
+iottwinmaker codes and the three further ivschat codes), and the handful of `Description`s whose
+own text no source states (rds L-ECDFB241 / L-75AC651F, ses L-5C01A92C, directconnect
+L-62B7491E, iottwinmaker L-6A666826, ivschat L-12580D29 / L-2D7A45DA, plus the limit and the
+usage `Service` dimension of ivschat L-2D7A45DA). A `QuotaName` is the identity a client
+resolves a limit by: minting one would publish a quota AWS never published under that code, so
+those codes stay in the default-quota-set gap that `src/state/quota_rows.rs` documents, and each
+unsourced member is marked where its row is built and is replaced the moment it can be sourced.

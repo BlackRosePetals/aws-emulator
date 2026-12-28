@@ -203,6 +203,7 @@ mod s3;
 mod sagemaker;
 mod scheduler;
 mod secretsmanager;
+mod ses;
 mod sns;
 mod sqs;
 mod sso;
@@ -358,6 +359,7 @@ pub(super) use s3::s3_quotas;
 pub(super) use sagemaker::sagemaker_quotas;
 pub(super) use scheduler::scheduler_quotas;
 pub(super) use secretsmanager::secretsmanager_quotas;
+pub(super) use ses::ses_quotas;
 pub(super) use sns::sns_quotas;
 pub(super) use sqs::sqs_quotas;
 pub(super) use sso::sso_quotas;
@@ -1418,7 +1420,11 @@ fn request_rate(
 /// `ListDeliveryStreams`, `PutRecord` and `PutRecordBatch` call rates this catalog had
 /// published under them; those three call rates name no code the listing states, so
 /// they are left to the default-quota-set gap rather than served under a data-plane
-/// quota's code.
+/// quota's code. Those three rows are the DELIVERY STREAM's own capacity rather than an
+/// account-wide allowance, so that listing publishes each as a quota that may be raised
+/// for an individual stream and names the stream resource type on it
+/// ([`FIREHOSE_DELIVERY_STREAM`]); a client that read them as hard limits without a scope
+/// would be told a per-stream capacity cannot be raised at all.
 pub(super) fn firehose_quotas() -> Vec<QuotaRow> {
     // Firehose publishes its control-plane API rates as NOT adjustable.
     let rate = |code: &str, api: &str, per_second: f64| {
@@ -1453,10 +1459,13 @@ pub(super) fn firehose_quotas() -> Vec<QuotaRow> {
         // three codes. Each is a rate, so it carries the one-second window the service
         // publishes it over, and none of them is an API call count. Each carries the
         // sentence the recorded listing states for it, which describes the capacity of ONE
-        // delivery stream in the current Region rather than an account-wide allowance.
+        // delivery stream in the current Region rather than an account-wide allowance —
+        // which is also why that listing publishes all three as raisable FOR ONE STREAM,
+        // with the stream's own resource type named in the context every record of them
+        // reports.
         quota("Rate of records", 500_000.0)
             .code("L-17D4EADE")
-            .fixed()
+            .adjustable_at(LEVEL_PER_RESOURCE, FIREHOSE_DELIVERY_STREAM)
             .period(1, "SECOND")
             .describe(
                 "The maximum capacity in records per second for a delivery stream in the \
@@ -1478,7 +1487,7 @@ pub(super) fn firehose_quotas() -> Vec<QuotaRow> {
         rate("L-61E2CA1D", "DescribeDeliveryStream", 5.0),
         quota("Rate of Put requests", 2000.0)
             .code("L-7681C790")
-            .fixed()
+            .adjustable_at(LEVEL_PER_RESOURCE, FIREHOSE_DELIVERY_STREAM)
             .period(1, "SECOND")
             .describe(
                 "The maximum number of combined PutRecord and PutRecordBatch requests per \
@@ -1486,7 +1495,7 @@ pub(super) fn firehose_quotas() -> Vec<QuotaRow> {
             ),
         quota("Rate of data", 5.0)
             .code("L-937C879B")
-            .fixed()
+            .adjustable_at(LEVEL_PER_RESOURCE, FIREHOSE_DELIVERY_STREAM)
             .period(1, "SECOND")
             .describe(
                 "The maximum capacity in mebibyte per second for a delivery stream in the \
@@ -1527,6 +1536,14 @@ fn firehose_request_metric(metric_name: &str) -> MetricInfo {
 /// default-quota listing of `firehose` carries. It is the value a `GetMetricData` query
 /// has to name, so it is held once here rather than spelled at each row.
 const FIREHOSE_USAGE_SERVICE: &str = "Kinesis Firehose";
+
+/// The resource type Amazon Data Firehose names on the quotas it publishes as quotas OF ONE
+/// DELIVERY STREAM.
+///
+/// SOURCE: the `QuotaContext$ContextScopeType` the recorded default-quota listing of
+/// `firehose` carries on its per-stream capacity rows. It is held once here so the three rows
+/// of that plane cannot name the resource type two ways.
+const FIREHOSE_DELIVERY_STREAM: &str = "AWS::KinesisFirehose::DeliveryStream";
 
 /// AWS Firewall Manager's published default-quota catalog.
 ///
