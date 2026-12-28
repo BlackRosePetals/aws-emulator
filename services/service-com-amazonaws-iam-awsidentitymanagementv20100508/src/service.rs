@@ -130,6 +130,9 @@
 
 pub mod management_events;
 mod audited_resources;
+/// The refusal of a credential another service vended for its OWN data plane, which names no
+/// principal of this account at all.
+mod data_plane_credential;
 mod element_clauses;
 #[cfg(test)]
 mod quoted_submitted_values;
@@ -427,6 +430,10 @@ pub struct EmulatedService<Eng: Send + Sync + 'static> {
     engine: Arc<Eng>,
     /// Answers a request presenting a credential this service will not accept.
     unusable_credential: UnusableCredential,
+    /// Answers a request presenting a credential another service vended for its own data
+    /// plane ([`data_plane_credential`]), held here because [`Service::override_operation`]
+    /// hands back a reference borrowed from `&self`.
+    data_plane_credential: data_plane_credential::DataPlaneCredentialRefused,
     /// The envelope wrapper every modelled operation of this service is served through, so
     /// a modelled error and a refusal the centralized walk raised while an operation was
     /// being served name the request they answer too. Held in a field, not built per
@@ -461,6 +468,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
             ),
             engine,
             unusable_credential: UnusableCredential::stated_as(UNUSABLE_CREDENTIAL_CODE),
+            data_plane_credential: data_plane_credential::DataPlaneCredentialRefused,
             envelope: NegotiatedEnvelopeOperation,
         }
     }
@@ -468,16 +476,18 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// This service's pre-dispatch refusal for `req`, or `None` when the credential it
     /// presents is one this account accepts for a call to IAM (see the module docs).
     ///
-    /// Three credentials are not, and each is an AUTHENTICATION outcome — nothing about the
+    /// Four credentials are not, and each is an AUTHENTICATION outcome — nothing about the
     /// documents in force on any identity, so none of them is reached by reading a policy:
     ///
     /// * a long-term access key whose stored `Status` the account has moved off `Active`;
     /// * a temporary credential this account has WITHDRAWN, whose principal it no longer
     ///   holds — the session of a deleted role
     ///   ([`crate::state::ComAmazonawsIamAwsidentitymanagementv20100508State::credential_is_withdrawn`]);
-    ///   and
     /// * a temporary credential of a CLASS that may not call IAM at all
-    ///   ([`crate::state::TemporaryCredentialRecord::may_call_iam`]).
+    ///   ([`crate::state::TemporaryCredentialRecord::may_call_iam`]); and
+    /// * a credential another service vended for its OWN data plane, which no token service
+    ///   issued and which therefore names no principal of this account at all
+    ///   ([`::service_common::data_plane_session_credentials`]).
     ///
     /// Which fixed sentence the refusal carries follows from what the request PRESENTED, as
     /// the shared statement of these failures has it
@@ -493,6 +503,13 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// A READ: it takes the store's lock to look one key up and writes nothing, so a
     /// refused request changes nothing a later caller sees.
     fn unusable_credential_refusal(&self, req: &RtRequest) -> Option<&dyn ErasedOperation> {
+        // A credential another service vended for its OWN data plane is the fourth, and it is
+        // answered by this service's own renderer: the sentence it carries is the
+        // credential-resolution stage's, which the layer the entry is wrapped in would restate
+        // as the token stage's ([`data_plane_credential`]).
+        if self.presents_a_data_plane_credential(req) {
+            return Some(&self.data_plane_credential);
+        }
         self.unusable_credential
             .refusal_for(req, self.definition().protocol(), |access_key_id| {
                 crate::state::service_state(&*self.engine).is_none_or(|state| {
@@ -505,6 +522,32 @@ impl EmulatedService<::engine::InMemoryEngine> {
                             .is_none_or(crate::state::TemporaryCredentialRecord::may_call_iam)
                 })
             })
+    }
+
+    /// Whether `req` presents a credential ANOTHER service vended for its own data plane, so
+    /// the access key id it presented names no principal of this account at all
+    /// ([`::service_common::data_plane_session_credentials`] is the rule, asked for the
+    /// signing name this endpoint serves under).
+    ///
+    /// Asked only of a request that both names an operation this service's protocol can route
+    /// and presents a credential at all, exactly as the sibling pre-dispatch refusal is
+    /// ([`::service_common::unusable_credential::UnusableCredential::refusal_for`]).
+    ///
+    /// A READ of one register and of nothing else.
+    fn presents_a_data_plane_credential(&self, req: &RtRequest) -> bool {
+        if self.definition().protocol().routing_key(req).is_err() {
+            return false;
+        }
+        let Some(access_key_id) =
+            ::service_common::unusable_credential::presented_access_key_id(req)
+        else {
+            return false;
+        };
+        ::service_common::data_plane_session_credentials::vended_for_another_service(
+            &*self.engine,
+            &access_key_id,
+            self.definition().identity().signing_name(),
+        )
     }
 }
 

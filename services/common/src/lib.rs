@@ -561,6 +561,11 @@ pub mod due_object_deliveries;
 /// a host names a service at all — for every service that serves one, so the planes cannot
 /// drift on which requests they claim.
 pub mod data_plane_addressing;
+/// The credentials a service vends for its OWN data plane — which access key id names one and
+/// which signing names it authenticates requests for — written by the service that MINTS such
+/// a credential and read by every service one can be presented to, so a credential scoped to
+/// one service's resource resolves to nothing anywhere else.
+pub mod data_plane_session_credentials;
 /// WHICH service answers at an ADDRESS this emulator published for a resource's own data
 /// plane — recorded by the service that OPENED the core listener and read by whatever has to
 /// route an in-process client that was handed that address, which cannot read a service off

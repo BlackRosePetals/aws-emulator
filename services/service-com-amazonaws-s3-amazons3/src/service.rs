@@ -228,7 +228,26 @@ const PEER_PATH_SEGMENTS: &[&str] = &["v20180820"];
 /// for `s3express` (the endpoint ruleset's signing name for a directory bucket), not for
 /// `s3` — the emulator's own signature verification already treats the two as one family —
 /// so a request carrying that scope is this service's, and is claimed as such.
-const S3_EXPRESS_SIGNING_NAME: &str = "s3express";
+pub(crate) const S3_EXPRESS_SIGNING_NAME: &str = "s3express";
+
+/// The SigV4 signing name the GENERAL PURPOSE surface of this model is signed for: this
+/// service's own, as the generated identity carries it from the model's `sigv4Name`
+/// (`smithy_query(query="service_info")`). Pinned against that identity by this file's own
+/// test, so the two cannot drift.
+pub(crate) const S3_SIGNING_NAME: &str = "s3";
+
+/// The signing names a session vended on a directory bucket authenticates requests for: both
+/// names this service claims a request under ([`EmulatedService::can_handle`]), because an
+/// SDK signs a Zonal endpoint call for `s3express` while the general purpose surface of the
+/// same model is signed for `s3`.
+///
+/// Recorded with every vended session in the register every service reads to resolve a
+/// presented credential
+/// ([`::service_common::data_plane_session_credentials`]), which is what makes such a
+/// credential resolve to nothing at the endpoint of any OTHER service while this service goes
+/// on accepting it and narrows it to the one bucket itself ([`express_session`]).
+pub(crate) const ZONAL_SESSION_SIGNING_NAMES: [&str; 2] =
+    [S3_SIGNING_NAME, S3_EXPRESS_SIGNING_NAME];
 
 /// Whether `req`'s SigV4 credential scope names the S3 EXPRESS signing name
 /// ([`S3_EXPRESS_SIGNING_NAME`]).
