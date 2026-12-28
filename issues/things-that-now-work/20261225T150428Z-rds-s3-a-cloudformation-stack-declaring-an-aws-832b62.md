@@ -6,6 +6,37 @@ Issue-Finder-Service: com.amazonaws.s3#AmazonS3
 Issue-Trace-Services: com.amazonaws.rds#AmazonRDSv19 com.amazonaws.s3#AmazonS3
 Issue-Commit: 8e57ecce6978d431e3491d75d7a4af20ca4c3539
 
+## Fix record
+
+- Cause 1 of 1 — DECLINED, on a measurement this change adds the suite for. The reported
+  behaviour is not this emulator's: a `CreateStack` whose template declares an
+  `AWS::RDS::DBInstance` beside its export `AWS::IAM::Role`, `AWS::KMS::Key` and destination
+  `AWS::S3::Bucket` reaches the terminal `CREATE_COMPLETE` and publishes its outputs, Amazon RDS
+  reports the declared instance `available`, the manual snapshot of it leaves `creating` for
+  `available`, and `StartExportTask` is decided ON the call — refused `InvalidS3BucketFault`
+  (HTTP 400) with AWS's own sentence for a destination the object store holds no bucket under,
+  recording no task, and accepted for the bucket the stack created. Not one call of the chain is
+  refused or left unserved.
+- What this change adds is the axis none of the existing suites covered, and the one the recorded
+  client is killed by: the POLL BUDGET. Driven with the intervals the check source quoted in these
+  reports uses (a `DescribeStacks` loop every 5 s, then a `DescribeDBSnapshots` loop), every phase
+  of the chain — the deploy, the DB instance the deploy waits on, the manual snapshot, the export
+  and the teardown — is settled within ONE interval of that client, for the shallowest estate the
+  suite declares and for the deepest alike: the measured run spent 2, 1, 1, 2 and 1 reads on those
+  five phases, about 15 s of the client's own sleeping, and the emulator's share of it is under a
+  second per phase. See
+  `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_s3_export_estate_stack.rs`
+  (`the_estate_is_decided_within_the_poll_budget_of_a_client_that_drives_it`).
+- Why the budget still runs out: it is spent by the check's own poll intervals and client-side
+  setup, not by this emulator. Each phase costs that client exactly one interval of its own
+  because the status the phase begins in has to be OBSERVABLE — a caller reading straight after
+  `CreateStack`, `CreateDBSnapshot` or `StartExportTask` is owed the in-flight status and the
+  state errors that go with it — so no emulator that reports those statuses at all can cost the
+  client less, and reporting any of them terminal on the first read would announce an outcome
+  before the work it stands for was due. The same measurement is already recorded in
+  `20261222T223826Z-rds-s3-a-cloudformation-stack-carrying-an-rds.md` and
+  `20261225T105916Z-rds-s3-cloudformation-stacks-carrying-rds-resources-never.md`.
+
 # rds__s3: a CloudFormation stack declaring an AWS::RDS::DBInstance never reaches a terminal status, so StartExportTask's missing-destination-bucket refusal is never graded
 
 > _Note: this issue was identified against the code base at commit `8e57ecce6978d431e3491d75d7a4af20ca4c3539`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
