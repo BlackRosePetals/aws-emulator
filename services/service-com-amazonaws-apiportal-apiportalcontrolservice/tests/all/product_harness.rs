@@ -35,8 +35,9 @@ pub const DISPLAY_NAME_MAX: usize = 255;
 /// `ProductDescription`'s modelled `@length`, from the same operation.
 pub const DESCRIPTION_MAX: usize = 1024;
 
-/// `MaxResults`' modelled `@range`, from
-/// `smithy_query(query="operation", operation="ListProducts")`.
+/// `MaxResults`' modelled `@range`, the same bound every listing of this service carries,
+/// from `smithy_query(query="operation", operation="ListProducts")` and
+/// `smithy_query(query="operation", operation="ListDiscoveryStatuses")`.
 pub const MAX_RESULTS_MIN: i64 = 1;
 pub const MAX_RESULTS_MAX: i64 = 100;
 
@@ -445,6 +446,30 @@ impl Answer {
     pub fn display_order(&self) -> &Value {
         &self.body["displayOrder"]
     }
+}
+
+/// `ListDiscoveryStatuses` with the query string `query` (already assembled, without
+/// `?`), shared by every suite that lists the account's discovery statuses.
+pub async fn list_statuses(emulator: &Emulator, query: &str) -> Answer {
+    let uri = if query.is_empty() {
+        "/discovery/statuses".to_string()
+    } else {
+        format!("/discovery/statuses?{query}")
+    };
+    emulator.call("GET", &uri, &Value::Null).await
+}
+
+/// `PutDiscoveryConfiguration` naming `sources`, omitting the member entirely when there
+/// are none — which is what removes every source from the configuration.
+pub async fn put_sources(emulator: &Emulator, sources: &[&str]) -> Answer {
+    let request = if sources.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({ "discoverySources": sources })
+    };
+    emulator
+        .call("PUT", "/discovery-configuration", &request)
+        .await
 }
 
 /// Percent-encode a value for one URI path segment, the way an AWS SDK encodes an
