@@ -234,15 +234,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // callers are rejected." A caller of this control plane signs as an account
         // principal, never as that service principal, so the member is refused rather
         // than written: a lineage a caller asserted for itself would claim the record was
-        // detected from a source nothing detected it from.
+        // detected from a source nothing detected it from. The create path for the same
+        // member answers the same refusal, from the same sentence.
         if input.provenance.is_some() {
             return Err(UpdateRegistryRecordErrorModeled::AccessDeniedException(
                 AccessDeniedException {
-                    message: Some(
-                        "provenance is reserved for the Agent Registry auto-detection service \
-                         principal and cannot be asserted by this caller"
-                            .to_string(),
-                    ),
+                    message: Some(crate::state::PROVENANCE_RESERVED.to_string()),
                 },
             )
             .into());

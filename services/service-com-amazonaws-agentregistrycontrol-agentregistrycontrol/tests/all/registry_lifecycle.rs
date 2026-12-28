@@ -634,17 +634,12 @@ async fn create_registry_record_persists_every_member_and_get_registry_record_re
             }),
         ),
         (
-            "SKILL with provenance",
+            "SKILL with a dated version",
             json!({
                 "name": "summarise.skill",
                 "recordType": "SKILL",
                 "descriptors": descriptors_for("SKILL"),
-                "recordVersion": "2026-01-01",
-                "provenance": [{
-                    "relation": "DETECTED_FROM",
-                    "sourceId": "arn:aws:bedrock-agentcore:us-west-2:000000000000:runtime/abc",
-                    "sourceType": "AWS::BedrockAgentCore::Runtime"
-                }]
+                "recordVersion": "2026-01-01"
             }),
         ),
         (
@@ -727,6 +722,11 @@ async fn create_registry_record_persists_every_member_and_get_registry_record_re
             got.body
         );
 
+        // Every member a create may supply, read back from the stored record. No row
+        // supplies `provenance`: that member is reserved for the auto-detection service
+        // principal, so a create that carries it is refused rather than stored (the refusal
+        // is pinned in `reserved_provenance.rs`), and a record created through the API
+        // reports no lineage.
         for member in [
             "name",
             "recordType",

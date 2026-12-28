@@ -220,6 +220,16 @@ pub const RESOURCE_CONFLICT: &str = "ResourceConflict";
 pub const NOT_SUBMITTABLE_IN_STATUS: &str =
     "Cannot submit the record for approval in current status: ";
 
+/// The fixed text this service refuses a write with that asserts a record's provenance
+/// lineage for itself. The member "is reserved for the Amazon Web Services Agent Registry
+/// auto-detection service principal. Requests that include this field from other callers are
+/// rejected", and a caller of this control plane signs as an account principal, never as
+/// that service principal — so EVERY write path the model declares the member on answers
+/// this, with the modelled 403. The ONE place this sentence is written.
+pub const PROVENANCE_RESERVED: &str =
+    "provenance is reserved for the Agent Registry auto-detection service principal and \
+     cannot be asserted by this caller";
+
 /// How many `@idempotencyToken` replays are remembered at once. Entries are dropped
 /// when the resource they name is removed; this cap bounds what is left, oldest first,
 /// so a long-lived process cannot accumulate tokens for ever.

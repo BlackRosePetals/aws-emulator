@@ -9,7 +9,9 @@
 //! `customMetadataSchemaConfiguration`, so a descriptor or metadata this service does not
 //! admit is refused before anything is written; a
 //! create that supplies none is accepted, and the record's conformity to the registry's
-//! schema is then the verdict a read reports.
+//! schema is then the verdict a read reports. `provenance` is reserved for the
+//! auto-detection service principal, so a request that includes it is refused with the
+//! modelled 403 instead of stored.
 //! Creation is asynchronous, so the record is stored `CREATING` with the clock owing it
 //! `DRAFT`.
 //!
@@ -212,6 +214,27 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
+
+        // `provenance` "is reserved for the Amazon Web Services Agent Registry auto-detection
+        // service principal. Requests that include this field from other callers are
+        // rejected." A caller of this control plane signs as an account principal, never as
+        // that service principal, so the member is refused rather than written — a lineage a
+        // caller asserted for itself would claim the record was detected from a source
+        // nothing detected it from, on a record this very handler records as not
+        // auto-detected. The sibling write path for the member answers the same way; what is
+        // refused is the member being there at all, whatever it carries, so an empty lineage
+        // is refused with the rest. This is a fact about the REQUEST, so it is answered
+        // before any state is read, and after the modelled constraints below the member,
+        // which the framework's own walk would have applied before the handler ran.
+        if input.provenance.is_some() {
+            return Err(CreateRegistryRecordErrorModeled::AccessDeniedException(
+                AccessDeniedException {
+                    message: Some(crate::state::PROVENANCE_RESERVED.to_string()),
+                },
+            )
+            .into());
+        }
+
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(CreateRegistryRecordErrorModeled::InternalServerException(
                 InternalServerException {
@@ -492,7 +515,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             record_version: input.record_version.unwrap_or_else(|| "1".to_string()),
             status: crate::state::RECORD_CREATING.to_string(),
             status_reason: None,
-            provenance: input.provenance.unwrap_or_default(),
+            // No lineage: the member is reserved for the auto-detection service principal
+            // and is refused above, so a record this operation creates carries none —
+            // consistent with the `createdByAutoDetection: false` below.
+            provenance: Vec::new(),
             custom_metadata: input.custom_metadata,
             created_by: Some(::engine::emulator_account_id().to_string()),
             // false: the record was created through a control-plane API call.
