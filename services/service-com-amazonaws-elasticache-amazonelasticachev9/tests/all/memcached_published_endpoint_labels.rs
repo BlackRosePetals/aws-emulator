@@ -37,8 +37,8 @@
 //! Every assertion goes over a wire or through a register another crate reads: the control-plane
 //! reads are `awsQuery` requests through the production router, and the in-VPC answers come out of
 //! the register the DNS of a VPC resolves a resource name through
-//! (`service_common::vpc_resource_names`). Nothing sleeps for a span: a cluster is waited for by
-//! LOOKING AGAIN at what it reports.
+//! (`service_common::vpc_resource_names`).
+//! Nothing sleeps for a span: a cluster is waited for by LOOKING AGAIN at what it reports.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
