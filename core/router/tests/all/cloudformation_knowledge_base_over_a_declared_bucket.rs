@@ -25,6 +25,12 @@
 //! and the data source's identifiers, which are the owning service's to mint: what is asserted
 //! about those is their FORM (the modelled `^[0-9a-zA-Z]{10}$`), that the stack's outputs carry
 //! them, and that the owning service resolves them.
+//!
+//! Each row then drives the estate's whole LIFE, because the same rule decides the later stack
+//! operations: an `UpdateStack` whose template no longer declares the data source removes exactly
+//! that resource from Amazon Bedrock Agent and leaves every other resource — the knowledge base it
+//! read for among them — standing, and the `DeleteStack` that follows takes each remaining
+//! resource away from the service that owns it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -66,6 +72,16 @@ const KNOWLEDGE_BASE_ACTIVE: &str = "ACTIVE";
 const DATA_SOURCE_AVAILABLE: &str = "AVAILABLE";
 /// The `IngestionJobStatus` a finished job rests in.
 const INGESTION_COMPLETE: &str = "COMPLETE";
+/// The statuses the two further stack operations of this estate's life settle at, as
+/// `com.amazonaws.cloudformation#StackStatus` spells them: the update that takes one resource out
+/// of the template, and the delete that takes the whole estate away.
+const UPDATE_COMPLETE: &str = "UPDATE_COMPLETE";
+const DELETE_COMPLETE: &str = "DELETE_COMPLETE";
+
+/// The error Amazon Bedrock Agent answers about a knowledge base or a data source it no longer
+/// holds (`ResourceNotFoundException`, HTTP 404), which is what a resource the stack really took
+/// away reads as.
+const RESOURCE_NOT_FOUND: &str = "ResourceNotFoundException";
 
 /// The Region whose buckets carry NO location constraint: "if you don't specify a Region, the
 /// bucket is created in the US East (N. Virginia) Region (us-east-1) by default"
@@ -301,11 +317,23 @@ fn bucket_arn(bucket: &str) -> String {
 /// the role Amazon Bedrock assumes, the knowledge base itself and the data source reading the
 /// bucket — with the three handles a client deploys this estate for published as outputs.
 fn template(row: &Row) -> String {
+    declared_template(row, true)
+}
+
+/// The SAME template with the data source — and the output publishing its identifier — taken out:
+/// what the client submits to remove only that one resource from the deployed estate.
+fn template_without_the_data_source(row: &Row) -> String {
+    declared_template(row, false)
+}
+
+/// The template of one row, with the data source declared or not ([`template`],
+/// [`template_without_the_data_source`]).
+fn declared_template(row: &Row, with_data_source: bool) -> String {
     let declared_bucket_arn = match row.bucket_arn {
         BucketArn::GetAtt => json!({ "Fn::GetAtt": [DATA_BUCKET, "Arn"] }),
         BucketArn::SubOverRef => json!({ "Fn::Sub": "arn:aws:s3:::${DataBucket}" }),
     };
-    json!({
+    let mut document = json!({
         "AWSTemplateFormatVersion": "2010-09-09",
         "Resources": {
             DATA_BUCKET: {
@@ -359,30 +387,31 @@ fn template(row: &Row) -> String {
                         "S3VectorsConfiguration": { "IndexArn": { "Ref": VECTOR_INDEX } }
                     }
                 }
-            },
-            DATA_SOURCE: {
-                "Type": "AWS::Bedrock::DataSource",
-                "Properties": {
-                    "KnowledgeBaseId": { "Ref": KNOWLEDGE_BASE },
-                    "Name": format!("{}-source", row.stack),
-                    "DataSourceConfiguration": {
-                        "Type": "S3",
-                        "S3Configuration": { "BucketArn": declared_bucket_arn }
-                    }
-                }
             }
         },
         "Outputs": {
             KNOWLEDGE_BASE_ID_OUTPUT: {
                 "Value": { "Fn::GetAtt": [KNOWLEDGE_BASE, "KnowledgeBaseId"] }
             },
-            DATA_SOURCE_ID_OUTPUT: {
-                "Value": { "Fn::GetAtt": [DATA_SOURCE, "DataSourceId"] }
-            },
             DATA_BUCKET_NAME_OUTPUT: { "Value": { "Ref": DATA_BUCKET } }
         }
-    })
-    .to_string()
+    });
+    if with_data_source {
+        document["Resources"][DATA_SOURCE] = json!({
+            "Type": "AWS::Bedrock::DataSource",
+            "Properties": {
+                "KnowledgeBaseId": { "Ref": KNOWLEDGE_BASE },
+                "Name": format!("{}-source", row.stack),
+                "DataSourceConfiguration": {
+                    "Type": "S3",
+                    "S3Configuration": { "BucketArn": declared_bucket_arn }
+                }
+            }
+        });
+        document["Outputs"][DATA_SOURCE_ID_OUTPUT] =
+            json!({ "Value": { "Fn::GetAtt": [DATA_SOURCE, "DataSourceId"] } });
+    }
+    document.to_string()
 }
 
 /// Start an ingestion job for the deployed data source and poll `GetIngestionJob` until the clock
@@ -458,6 +487,12 @@ async fn a_declared_bucket_completes_beside_the_knowledge_base_it_feeds() {
             opt_element(&described, "StackStatus").as_deref(),
             Some(CREATE_COMPLETE),
             "case {case:?}: expected the stack to reach {CREATE_COMPLETE}, got {described}"
+        );
+        // The handle a client keeps hold of to describe this stack once it has been deleted.
+        let stack_id = opt_element(&described, "StackId").unwrap_or_default();
+        assert!(
+            !stack_id.is_empty(),
+            "case {case:?}: expected the stack to report a StackId, got {described}"
         );
 
         // Every resource of the template completed, the declared bucket among them — the row the
@@ -678,5 +713,207 @@ async fn a_declared_bucket_completes_beside_the_knowledge_base_it_feeds() {
                  in {job}"
             );
         }
+
+        // The estate's life goes on past the create, and each further stack operation acts on the
+        // resource whose own type it names: the update takes only the data source away, and the
+        // delete takes the rest.
+        removes_only_the_data_source(&router, case, &row, &knowledge_base_id, &data_source_id)
+            .await;
+        deletes_every_resource_it_created(&router, case, &row, &stack_id, &knowledge_base_id)
+            .await;
     }
+}
+
+/// An `UpdateStack` whose template no longer declares the data source removes EXACTLY that
+/// resource: the stack's roll and its outputs stop carrying it, Amazon Bedrock Agent stops
+/// resolving its identifier, and the knowledge base it read for — still declared — is untouched.
+async fn removes_only_the_data_source(
+    router: &MultiServiceRouter,
+    case: &str,
+    row: &Row,
+    knowledge_base_id: &str,
+    data_source_id: &str,
+) {
+    let region = row.region;
+    let (status, body) = cloudformation(
+        router,
+        region,
+        "UpdateStack",
+        &[
+            ("StackName", row.stack),
+            ("TemplateBody", &template_without_the_data_source(row)),
+            ("Capabilities.member.1", "CAPABILITY_NAMED_IAM"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected HTTP 200 from UpdateStack, got {status} with body {body}"
+    );
+    let described = settled_stack(router, case, region, row.stack).await;
+    assert_eq!(
+        opt_element(&described, "StackStatus").as_deref(),
+        Some(UPDATE_COMPLETE),
+        "case {case:?}: expected the update to reach {UPDATE_COMPLETE}, got {described}"
+    );
+
+    // The removed resource is off the stack's roll; every resource the template still declares,
+    // the knowledge base among them, is still on it and still complete.
+    let (status, resources) = cloudformation(
+        router,
+        region,
+        "DescribeStackResources",
+        &[("StackName", row.stack)],
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected HTTP 200 from DescribeStackResources after the update, got \
+         {status} with {resources}"
+    );
+    let statuses: BTreeMap<String, String> =
+        pairs_of(&resources, "LogicalResourceId", "ResourceStatus");
+    let removed = statuses.get(DATA_SOURCE);
+    assert_eq!(
+        removed, None,
+        "case {case:?}: expected {DATA_SOURCE} to be off the stack after the update, got \
+         {removed:?} in {resources}"
+    );
+    for logical_id in [
+        DATA_BUCKET,
+        VECTOR_BUCKET,
+        VECTOR_INDEX,
+        KNOWLEDGE_BASE_ROLE,
+        KNOWLEDGE_BASE,
+    ] {
+        let reported = statuses.get(logical_id);
+        assert!(
+            reported.is_some_and(|status| status.ends_with("_COMPLETE")),
+            "case {case:?}: expected {logical_id} to still stand after the update, got \
+             {reported:?} in {resources}"
+        );
+    }
+    let outputs = outputs_of(&described);
+    let published = outputs.get(DATA_SOURCE_ID_OUTPUT);
+    assert_eq!(
+        published, None,
+        "case {case:?}: expected the update to stop publishing {DATA_SOURCE_ID_OUTPUT}, got \
+         {published:?} in {described}"
+    );
+
+    // The owning service no longer holds the data source...
+    let (status, answered) = bedrock_agent(
+        router,
+        region,
+        "GET",
+        &format!("/knowledgebases/{knowledge_base_id}/datasources/{data_source_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "case {case:?}: expected HTTP 404 from GetDataSource on the removed data source, got \
+         {status} with {answered}"
+    );
+    let reported_code = text_at(&answered, &["__type"]);
+    assert!(
+        reported_code.contains(RESOURCE_NOT_FOUND),
+        "case {case:?}: expected GetDataSource to refuse with {RESOURCE_NOT_FOUND}, got \
+         {reported_code:?} in {answered}"
+    );
+
+    // ...and still holds the knowledge base, which the template still declares.
+    let (status, answered) = bedrock_agent(
+        router,
+        region,
+        "GET",
+        &format!("/knowledgebases/{knowledge_base_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected HTTP 200 from GetKnowledgeBase after the update, got {status} \
+         with {answered}"
+    );
+    let reported_status = text_at(&answered, &["knowledgeBase", "status"]);
+    assert_eq!(
+        reported_status, KNOWLEDGE_BASE_ACTIVE,
+        "case {case:?}: expected the knowledge base to still be {KNOWLEDGE_BASE_ACTIVE} after the \
+         update, got {reported_status:?} in {answered}"
+    );
+}
+
+/// A `DeleteStack` takes every resource the stack created away from the service that owns it: the
+/// knowledge base is gone from Amazon Bedrock Agent and the declared bucket from Amazon S3.
+///
+/// The staged document is removed first, as a client does: Amazon S3 refuses to delete a bucket
+/// that still holds an object, and that refusal would fail the stack's delete rather than this
+/// rule.
+async fn deletes_every_resource_it_created(
+    router: &MultiServiceRouter,
+    case: &str,
+    row: &Row,
+    stack_id: &str,
+    knowledge_base_id: &str,
+) {
+    let region = row.region;
+    let (status, emptied) = s3(
+        router,
+        region,
+        "DELETE",
+        &format!("/{}/{DOCUMENT_KEY}", row.bucket),
+        "",
+    )
+    .await;
+    assert_eq!(
+        status, 204,
+        "case {case:?}: expected HTTP 204 from DeleteObject on the staged document, got {status} \
+         with {emptied}"
+    );
+
+    let (status, body) =
+        cloudformation(router, region, "DeleteStack", &[("StackName", row.stack)]).await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected HTTP 200 from DeleteStack, got {status} with body {body}"
+    );
+    // A deleted stack is described BY ITS ID: "if the stack has been deleted ... you must specify
+    // the unique stack ID". The id is the one the create's own description reported.
+    let settled = settled_stack(router, case, region, stack_id).await;
+    assert_eq!(
+        opt_element(&settled, "StackStatus").as_deref(),
+        Some(DELETE_COMPLETE),
+        "case {case:?}: expected the delete to reach {DELETE_COMPLETE}, got {settled}"
+    );
+
+    // What the stack created is gone from each owning service: the knowledge base from Amazon
+    // Bedrock Agent...
+    let (status, answered) = bedrock_agent(
+        router,
+        region,
+        "GET",
+        &format!("/knowledgebases/{knowledge_base_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "case {case:?}: expected HTTP 404 from GetKnowledgeBase after the delete, got {status} \
+         with {answered}"
+    );
+    let reported_code = text_at(&answered, &["__type"]);
+    assert!(
+        reported_code.contains(RESOURCE_NOT_FOUND),
+        "case {case:?}: expected GetKnowledgeBase to refuse with {RESOURCE_NOT_FOUND}, got \
+         {reported_code:?} in {answered}"
+    );
+
+    // ...and the declared bucket from Amazon S3, which answers a bucket it does not hold with 404.
+    let (status, gone) = s3(router, region, "HEAD", &format!("/{}", row.bucket), "").await;
+    assert_eq!(
+        status, 404,
+        "case {case:?}: expected HTTP 404 from HeadBucket after the delete, got {status} with \
+         {gone}"
+    );
 }
