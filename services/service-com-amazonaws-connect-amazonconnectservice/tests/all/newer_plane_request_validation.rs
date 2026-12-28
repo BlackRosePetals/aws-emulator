@@ -209,12 +209,12 @@ fn media_processing_stopped(connect: &Connect, instance_id: &str, contact_id: &s
 /// RULE (resolution before the edge): `StopContactMediaProcessing` resolves the contact its
 /// members name and reports the TYPE of what it could not resolve, whatever the length or form
 /// of the identifier the request carried — so a `ContactId` past its modelled bound is a 404,
-/// not a 400 quoting the 257 characters back. Which name that type carries follows WHETHER the
-/// value could be READ as an identifier at all: a value outside the form this service mints is
-/// reported as the MEMBER it arrived in, the instance ahead of the contact it holds, and a pair
-/// both of whose values ARE of that form is LOOKED UP, with the KIND of resource reported for
-/// every lookup that resolves no contact — the instance this account does not hold as much as
-/// the contact an instance it does hold never carried.
+/// not a 400 quoting the 257 characters back. Which name that type carries follows WHICH of the
+/// two nested resources failed to resolve: the containing instance is resolved first, so a value
+/// naming no instance this account holds is reported as the MEMBER it arrived in, and only
+/// inside an instance that resolved is the contact judged — its own MEMBER for a value outside
+/// the form this service mints, and the KIND of resource for a contact of that form the instance
+/// does not hold.
 ///
 /// The rows span what the rule generalises over: the contact that EXISTS, an identifier of the
 /// minted form that names none, both ends of the modelled `@length` bound (1 and 256
@@ -286,7 +286,7 @@ async fn the_contact_lookup_decides_the_refusal_rather_than_the_modelled_bound()
             "a contact of an instance this account does not hold",
             ABSENT_ID.to_string(),
             contact_id.clone(),
-            CONTACT_RESOURCE_TYPE,
+            INSTANCE_ID_MEMBER_TYPE,
         ),
         (
             "a contact of a value naming no instance this service could have minted",

@@ -3,12 +3,14 @@
 //! WHICH token the contact media-processing pair names in `Resource not found of Type: <token>`,
 //! for every way the pair of identifiers a request carries can fail to name a contact.
 //!
-//! RULE: an identifier member of these two operations is reported by its own MEMBER name exactly
-//! when the value it carries could not be READ as an identifier this service mints
-//! (`state::is_resource_id`) — the instance ahead of the contact it holds — and a pair both of
-//! whose values ARE of that form is LOOKED UP, with the KIND of resource (`CONTACT`) reported for
-//! every lookup that resolves no contact, whether the instance this account does not hold or the
-//! contact an instance it does hold never carried is the missing one.
+//! RULE: these two operations resolve the resources their two identifier members name in the
+//! order those resources are NESTED — the containing INSTANCE first, the contact only inside the
+//! instance that resolved — and report the token of the one that failed: the MEMBER name
+//! `InstanceId` for every value that names no instance this account holds (a value of the minted
+//! form naming none as much as a value outside the form this service mints,
+//! `state::is_resource_id`), the MEMBER name `ContactId` for a contact value outside that minted
+//! form inside an instance that resolved, and the KIND of resource (`CONTACT`) for a contact of
+//! the minted form the resolved instance does not hold.
 //!
 //! The rows span what the rule generalises over: both operations, each of the two members, a
 //! value of the minted form that names nothing, a value in another case, a value carrying an ARN
@@ -39,13 +41,14 @@ const OTHER_ABSENT_ID: &str = "99999999-8888-7777-6666-555555555555";
 /// (`smithy_query(query="shape",shape="ContactId")` -> length min 1 max 256).
 const CONTACT_ID_MAX_LENGTH: usize = 256;
 
-/// The member name reported for an `InstanceId` that is no identifier this service mints.
+/// The member name reported for an `InstanceId` that resolves to no instance this account holds.
 const INSTANCE_ID_MEMBER: &str = "InstanceId";
 
 /// The member name reported for a `ContactId` that is no identifier this service mints.
 const CONTACT_ID_MEMBER: &str = "ContactId";
 
-/// The resource KIND reported for a readable pair a lookup resolved no contact for.
+/// The resource KIND reported for a contact of the minted form the resolved instance does not
+/// hold.
 const CONTACT_KIND: &str = "CONTACT";
 
 /// One member of `com.amazonaws.connect#ContactMediaProcessingFailureMode`
@@ -107,9 +110,10 @@ fn sentence_of(body: &Value) -> String {
         .to_string()
 }
 
-/// RULE: the token a 404 of either media-processing operation names is the MEMBER a value
-/// arrived in when that value is no identifier this service mints, and the resource KIND when
-/// the readable pair simply resolved no contact.
+/// RULE: the token a 404 of either media-processing operation names is the one of the resource
+/// that failed to resolve, the containing instance judged before the contact inside it: the
+/// member name for a value that names no resource that member could address, and the resource
+/// KIND when the instance resolved and the contact inside it did not.
 #[tokio::test]
 async fn the_unresolved_type_names_the_member_only_when_its_value_is_no_identifier() {
     let connect = Connect::new();
@@ -134,13 +138,13 @@ async fn the_unresolved_type_names_the_member_only_when_its_value_is_no_identifi
             "an instance of the minted form this account does not hold",
             ABSENT_ID.to_string(),
             contact_id.clone(),
-            CONTACT_KIND,
+            INSTANCE_ID_MEMBER,
         ),
         (
             "neither identifier naming anything, both of the minted form",
             ABSENT_ID.to_string(),
             OTHER_ABSENT_ID.to_string(),
-            CONTACT_KIND,
+            INSTANCE_ID_MEMBER,
         ),
         (
             "a contact of the minted form the instance does not hold",
