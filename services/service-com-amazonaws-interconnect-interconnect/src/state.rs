@@ -309,15 +309,30 @@ pub struct IdempotentCreate {
     pub tags: StoredTagSet,
 }
 
-/// Whether `stored` is a connection a request signed for `region` can see.
+/// A stored record that belongs to ONE Region: every resource this service's regional
+/// endpoints hold is one, so the Region a record belongs to is read through this and the
+/// scoping predicate below is written once for all of them.
+pub trait RegionScoped {
+    /// The Region this record belongs to: the one whose endpoint allocated it.
+    fn region(&self) -> &str;
+}
+
+impl RegionScoped for StoredConnection {
+    fn region(&self) -> &str {
+        &self.region
+    }
+}
+
+/// Whether `stored` is a record a request signed for `region` can see.
 ///
 /// This service's endpoints are regional (`https://interconnect.{Region}.{dnsSuffix}`),
-/// so a connection belongs to the Region it was created in: every read, update and
+/// so a record belongs to the Region it was created in: every read, update and
 /// delete issued against another Region's endpoint sees nothing, exactly as it sees
 /// nothing for an identifier that was never allocated. ONE predicate, so every
-/// resolution path below scopes the store the same way.
-pub fn visible_in(stored: &StoredConnection, region: &str) -> bool {
-    stored.region == region
+/// resolution path below — of a connection and of a partner availability search alike —
+/// scopes the store the same way.
+pub fn visible_in<T: RegionScoped>(stored: &T, region: &str) -> bool {
+    stored.region() == region
 }
 
 impl IdempotentCreate {
@@ -506,7 +521,7 @@ impl ComAmazonawsInterconnectInterconnectState {
     pub fn connection_in(&self, region: &str, identifier: &str) -> Option<&StoredConnection> {
         self.connections
             .get(identifier)
-            .filter(|stored| visible_in(stored, region))
+            .filter(|stored| visible_in(*stored, region))
     }
 
     /// The proposal the partner-portal `activation_key` names in `region` — the only
@@ -566,7 +581,7 @@ impl ComAmazonawsInterconnectInterconnectState {
     ) -> Option<&mut StoredConnection> {
         self.connections
             .get_mut(identifier)
-            .filter(|stored| visible_in(stored, region))
+            .filter(|stored| visible_in(*stored, region))
     }
 
     /// Every connection a request signed for `region` sees, in `ConnectionId` order
@@ -577,7 +592,7 @@ impl ComAmazonawsInterconnectInterconnectState {
     ) -> impl Iterator<Item = (&'a String, &'a StoredConnection)> {
         self.connections
             .iter()
-            .filter(move |(_, stored)| visible_in(stored, region))
+            .filter(move |(_, stored)| visible_in(*stored, region))
     }
 
     /// The stored connection an `AmazonResourceName` ADDRESSES in `region`, for the
