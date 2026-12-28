@@ -1135,6 +1135,20 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     "AWS::Glue::Schema",
     "AWS::Glue::SecurityConfiguration",
     "AWS::Glue::Table",
+    // The eight further AWS Glue types a template declares, each created in AWS Glue itself
+    // (`super::provisioner`): the ONE encryption configuration of a Data Catalog, a connector
+    // registration, the pattern sensitive-data detection recognises an entity by, the rules a
+    // data-quality run checks a table against, a Hive-compatible function of a catalog
+    // database, the processing properties of an integration resource, and a version of a
+    // registered schema with the metadata pairs put on it.
+    crate::state::provisioner::glue_catalog_encryption::GLUE_DATA_CATALOG_ENCRYPTION_SETTINGS,
+    crate::state::provisioner::glue_connections::GLUE_CONNECTION_TYPE,
+    crate::state::provisioner::glue_data_quality::GLUE_CUSTOM_ENTITY_TYPE,
+    crate::state::provisioner::glue_data_quality::GLUE_DATA_QUALITY_RULESET,
+    crate::state::provisioner::glue_integration_properties::GLUE_INTEGRATION_RESOURCE_PROPERTY,
+    crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA_VERSION,
+    crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA_VERSION_METADATA,
+    crate::state::provisioner::glue_user_defined_functions::GLUE_USER_DEFINED_FUNCTION,
     // The optimizer of one of those tables, created in AWS Glue itself
     // (`super::provisioner`): the compaction, retention or orphan-file-deletion optimizer a
     // template declares on an open-table-format table.

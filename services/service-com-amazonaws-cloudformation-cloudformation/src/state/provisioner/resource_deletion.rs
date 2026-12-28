@@ -348,6 +348,54 @@ impl Provisioner {
             Self::GlueTableOptimizer => {
                 delete_glue_table_optimizer(ctx, region, resource).await
             }
+            // The AWS Glue resources addressed by a NAME or a minted identifier, which is this
+            // resource's physical id.
+            Self::GlueClassifier => {
+                delete_glue_classifier(ctx, region, physical_resource_id).await
+            }
+            Self::GlueConnectionType => {
+                delete_glue_connection_type(ctx, region, resource).await
+            }
+            Self::GlueRegistry => {
+                delete_glue_registry(ctx, region, physical_resource_id).await
+            }
+            Self::GlueSchema => delete_glue_schema(ctx, region, physical_resource_id).await,
+            Self::GlueSchemaVersion => {
+                delete_glue_schema_version(ctx, region, physical_resource_id).await
+            }
+            Self::GlueDataQualityRuleset => {
+                delete_glue_data_quality_ruleset(ctx, region, physical_resource_id).await
+            }
+            Self::GlueCustomEntityType => {
+                delete_glue_custom_entity_type(ctx, region, physical_resource_id).await
+            }
+            Self::GlueIntegrationResourceProperty => {
+                delete_glue_integration_resource_property(ctx, region, physical_resource_id)
+                    .await
+            }
+            Self::GlueWorkflow => {
+                delete_glue_workflow(ctx, region, physical_resource_id).await
+            }
+            Self::GlueSecurityConfiguration => {
+                delete_glue_security_configuration(ctx, region, physical_resource_id).await
+            }
+            // The AWS Glue resources addressed by SEVERAL values their own declaration carries
+            // — the catalog and the database a connection or a function lives in, the values a
+            // partition is keyed by, the version a metadata pair is on — so each delete takes
+            // the whole record rather than the id.
+            Self::GlueConnection => delete_glue_connection(ctx, region, resource).await,
+            Self::GluePartition => delete_glue_partition(ctx, region, resource).await,
+            Self::GlueUserDefinedFunction => {
+                delete_glue_user_defined_function(ctx, region, resource).await
+            }
+            Self::GlueSchemaVersionMetadata => {
+                remove_glue_schema_version_metadata(ctx, region, resource).await
+            }
+            // A catalog always carries an encryption configuration, so the resource leaving the
+            // stack returns the catalog to the one a catalog nothing encrypts carries.
+            Self::GlueDataCatalogEncryptionSettings => {
+                reset_glue_data_catalog_encryption_settings(ctx, region, resource).await
+            }
             Self::GrafanaWorkspace => {
                 delete_workspace(ctx, region, physical_resource_id).await
             }

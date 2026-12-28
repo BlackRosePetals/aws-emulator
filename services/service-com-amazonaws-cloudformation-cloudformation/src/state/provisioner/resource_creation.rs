@@ -439,6 +439,51 @@ impl Provisioner {
             Self::GlueTableOptimizer => {
                 create_glue_table_optimizer(ctx, region, resource).await
             }
+            // Neither a classifier, a connection, a partition nor a user-defined function
+            // publishes a `Tags` property: none is a resource AWS Glue holds tags on, so no
+            // tags are propagated to one and the declared document is the create's request,
+            // with the name or the values CloudFormation decided set where the owning call
+            // takes them.
+            Self::GlueClassifier => create_glue_classifier(ctx, region, resource).await,
+            Self::GlueConnection => create_glue_connection(ctx, region, resource).await,
+            Self::GluePartition => create_glue_partition(ctx, region, resource).await,
+            Self::GlueUserDefinedFunction => {
+                create_glue_user_defined_function(ctx, region, resource).await
+            }
+            // A connection type registration, a registry, a schema set, a data-quality ruleset,
+            // a custom entity type and a workflow ARE taggable: each type's `Tags` property is
+            // the tag MAP its own create takes, so each carries the stack's tags beside its own.
+            Self::GlueConnectionType => {
+                register_glue_connection_type(ctx, region, resource, propagated).await
+            }
+            Self::GlueRegistry => create_glue_registry(ctx, region, resource, propagated).await,
+            Self::GlueSchema => create_glue_schema(ctx, region, resource, propagated).await,
+            Self::GlueDataQualityRuleset => {
+                create_glue_data_quality_ruleset(ctx, region, resource, propagated).await
+            }
+            Self::GlueCustomEntityType => {
+                create_glue_custom_entity_type(ctx, region, resource, propagated).await
+            }
+            Self::GlueWorkflow => create_glue_workflow(ctx, region, resource, propagated).await,
+            // A schema version, a version's metadata pair, a catalog's encryption
+            // configuration, an integration resource's processing properties and a security
+            // configuration publish no `Tags` property either, and none of their calls takes
+            // tags.
+            Self::GlueSchemaVersion => {
+                register_glue_schema_version(ctx, region, resource).await
+            }
+            Self::GlueSchemaVersionMetadata => {
+                put_glue_schema_version_metadata(ctx, region, resource).await
+            }
+            Self::GlueDataCatalogEncryptionSettings => {
+                put_glue_data_catalog_encryption_settings(ctx, region, resource).await
+            }
+            Self::GlueIntegrationResourceProperty => {
+                create_glue_integration_resource_property(ctx, region, resource).await
+            }
+            Self::GlueSecurityConfiguration => {
+                create_glue_security_configuration(ctx, region, resource).await
+            }
             // `AWS::Grafana::Workspace` publishes no `Tags` property either, so the type
             // is not taggable and no stack tags are propagated to it.
             Self::GrafanaWorkspace => create_workspace(ctx, region, resource).await,

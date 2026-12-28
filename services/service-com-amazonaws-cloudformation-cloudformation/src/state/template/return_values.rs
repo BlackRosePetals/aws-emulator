@@ -365,6 +365,28 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
     // them, and every later call on the resource takes it
     // ([`crate::state::provisioner::datazone_resources`]).
     crate::state::provisioner::datazone_resources::resource_of(resource_type).is_some()
+        // The three AWS Glue SCHEMA REGISTRY types are three more: that service MINTS a
+        // five-character id for every registry and embeds it in the registry's ARN and in the
+        // ARN of every schema set inside it, and it mints a `SchemaVersionId` UUID for every
+        // version registered. A CONNECTION TYPE registration is a fourth: `RegisterConnectionType`
+        // answers the `ConnectionTypeArn` that service built for it. Each of those is what the
+        // type's `Ref` returns and the handle a client addresses the resource by, so no naming
+        // rule could compute one and the declaration states only what the resource is CALLED
+        // ([`crate::state::provisioner::glue_schema_registry`],
+        // [`crate::state::provisioner::glue_connections`]).
+        || matches!(
+            resource_type,
+            crate::state::provisioner::glue_schema_registry::GLUE_REGISTRY
+                | crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA
+                | crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA_VERSION
+                | crate::state::provisioner::glue_connections::GLUE_CONNECTION_TYPE
+        )
+        // An `AWS::Glue::UserDefinedFunction` is one more: the type's `Ref` returns the
+        // function's ARN, and the naming rules compute the function's NAME — so no stand-in for
+        // the ARN exists before the create and the identity in force is the one the create
+        // reported ([`crate::state::provisioner::glue_user_defined_functions`]).
+        || resource_type
+            == crate::state::provisioner::glue_user_defined_functions::GLUE_USER_DEFINED_FUNCTION
         // An `AWS::Translate::Terminology` is one: the ARN Amazon Translate names a custom
         // terminology by carries a REVISION beside the name
         // (`…:terminology/<name>/<revision>`), derived from the imported FILE rather than from
@@ -1989,6 +2011,24 @@ pub fn composite_identity_properties(resource_type: &str) -> &'static [&'static 
         // service takes), and re-pointing it at another pool asks for a DIFFERENT attachment:
         // the pool this one is on would keep the roles it put there.
         COGNITO_IDENTITY_POOL_ROLE_ATTACHMENT => &["IdentityPoolId"],
+        // An `AWS::Glue::DataCatalogEncryptionSettings` is identified by the ONE Data Catalog
+        // whose encryption it configures: the configuration is no entity of AWS Glue's own — a
+        // catalog carries at most one, which `PutDataCatalogEncryptionSettings` REPLACES and
+        // `GetDataCatalogEncryptionSettings` reports, each addressed by the `CatalogId` and
+        // nothing else — so that service mints no identifier for one and the type declares no
+        // name of its own
+        // ([`crate::state::provisioner::glue_catalog_encryption`]).
+        crate::state::provisioner::glue_catalog_encryption::GLUE_DATA_CATALOG_ENCRYPTION_SETTINGS => {
+            crate::state::provisioner::glue_catalog_encryption::GLUE_DATA_CATALOG_ENCRYPTION_IDENTITY
+        }
+        // An `AWS::Glue::SchemaVersionMetadata` is identified by the version the pair is on
+        // together with the pair itself: `PutSchemaVersionMetadata` stores and
+        // `RemoveSchemaVersionMetadata` removes one by the three together, AWS Glue minting no
+        // identifier for a pair, so re-pointing any of them asks for a DIFFERENT pair
+        // ([`crate::state::provisioner::glue_schema_registry`]).
+        crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA_VERSION_METADATA => {
+            crate::state::provisioner::glue_schema_registry::GLUE_SCHEMA_VERSION_METADATA_IDENTITY
+        }
         // The six Amazon Cognito types a template declares ON a user pool that exists. The four
         // CONFIGURATION ones are in the position the role attachment above is in: each is a
         // record Amazon Cognito keeps about resources that already exist, which one call
@@ -2459,6 +2499,15 @@ pub fn composite_identity(resource_type: &str, properties: &Value) -> Option<Str
             return crate::state::provisioner::client_vpn::client_vpn_authorization_rule_identity(
                 properties,
             );
+        }
+        // An `AWS::Glue::Partition` is identified by the catalog, the database, the table and
+        // the partition's own VALUES — the last of which live INSIDE its `PartitionInput`
+        // rather than beside it, and the first of which defaults to the account's own catalog
+        // where the declaration states none, so the identity is composed rather than joined off
+        // a fixed property list
+        // ([`crate::state::provisioner::glue_partitions::glue_partition_identity`]).
+        crate::state::provisioner::glue_partitions::GLUE_PARTITION => {
+            return crate::state::provisioner::glue_partitions::glue_partition_identity(properties);
         }
         _ => {}
     }

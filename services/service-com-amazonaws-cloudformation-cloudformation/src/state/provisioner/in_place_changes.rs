@@ -604,6 +604,50 @@ impl Provisioner {
             Self::GlueCrawler => update_glue_crawler(ctx, region, resource, declared)
                 .await
                 .map(Some),
+            // The AWS Glue resources whose owning service publishes a call that changes one in
+            // place, each taking the declaration this deployment states against the handle the
+            // resource is held under. The five that have no such call — a connection type
+            // registration, a schema version, a version's metadata pair, a custom entity type
+            // and a security configuration — fall through to `Ok(None)` and are REPLACED by a
+            // changed declaration instead.
+            Self::GlueClassifier => update_glue_classifier(ctx, region, resource, declared)
+                .await
+                .map(Some),
+            Self::GlueConnection => update_glue_connection(ctx, region, resource, declared)
+                .await
+                .map(Some),
+            Self::GluePartition => update_glue_partition(ctx, region, declared)
+                .await
+                .map(Some),
+            Self::GlueRegistry => update_glue_registry(ctx, region, resource, declared)
+                .await
+                .map(Some),
+            Self::GlueSchema => update_glue_schema(ctx, region, resource, declared)
+                .await
+                .map(Some),
+            Self::GlueUserDefinedFunction => {
+                update_glue_user_defined_function(ctx, region, resource, declared)
+                    .await
+                    .map(Some)
+            }
+            Self::GlueDataQualityRuleset => {
+                update_glue_data_quality_ruleset(ctx, region, resource, declared)
+                    .await
+                    .map(Some)
+            }
+            Self::GlueDataCatalogEncryptionSettings => {
+                update_glue_data_catalog_encryption_settings(ctx, region, resource, declared)
+                    .await
+                    .map(Some)
+            }
+            Self::GlueIntegrationResourceProperty => {
+                update_glue_integration_resource_property(ctx, region, resource, declared)
+                    .await
+                    .map(Some)
+            }
+            Self::GlueWorkflow => update_glue_workflow(ctx, region, resource, declared)
+                .await
+                .map(Some),
             // EventBridge Scheduler's `UpdateSchedule` "uses all values, including empty
             // values, specified in the request and overrides the existing schedule", which
             // is exactly what a declaration states about a schedule — so the document that

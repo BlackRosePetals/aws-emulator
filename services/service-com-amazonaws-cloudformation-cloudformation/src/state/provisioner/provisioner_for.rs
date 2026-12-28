@@ -140,6 +140,33 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         GLUE_TABLE => Some(Provisioner::GlueTable),
         GLUE_CRAWLER => Some(Provisioner::GlueCrawler),
         GLUE_TABLE_OPTIMIZER => Some(Provisioner::GlueTableOptimizer),
+        glue_classifiers::GLUE_CLASSIFIER => Some(Provisioner::GlueClassifier),
+        glue_connections::GLUE_CONNECTION => Some(Provisioner::GlueConnection),
+        glue_connections::GLUE_CONNECTION_TYPE => Some(Provisioner::GlueConnectionType),
+        glue_partitions::GLUE_PARTITION => Some(Provisioner::GluePartition),
+        glue_schema_registry::GLUE_REGISTRY => Some(Provisioner::GlueRegistry),
+        glue_schema_registry::GLUE_SCHEMA => Some(Provisioner::GlueSchema),
+        glue_schema_registry::GLUE_SCHEMA_VERSION => Some(Provisioner::GlueSchemaVersion),
+        glue_schema_registry::GLUE_SCHEMA_VERSION_METADATA => {
+            Some(Provisioner::GlueSchemaVersionMetadata)
+        }
+        glue_catalog_encryption::GLUE_DATA_CATALOG_ENCRYPTION_SETTINGS => {
+            Some(Provisioner::GlueDataCatalogEncryptionSettings)
+        }
+        glue_user_defined_functions::GLUE_USER_DEFINED_FUNCTION => {
+            Some(Provisioner::GlueUserDefinedFunction)
+        }
+        glue_data_quality::GLUE_DATA_QUALITY_RULESET => {
+            Some(Provisioner::GlueDataQualityRuleset)
+        }
+        glue_data_quality::GLUE_CUSTOM_ENTITY_TYPE => Some(Provisioner::GlueCustomEntityType),
+        glue_integration_properties::GLUE_INTEGRATION_RESOURCE_PROPERTY => {
+            Some(Provisioner::GlueIntegrationResourceProperty)
+        }
+        glue_workflows::GLUE_WORKFLOW => Some(Provisioner::GlueWorkflow),
+        glue_workflows::GLUE_SECURITY_CONFIGURATION => {
+            Some(Provisioner::GlueSecurityConfiguration)
+        }
         GRAFANA_WORKSPACE => Some(Provisioner::GrafanaWorkspace),
         GUARDDUTY_DETECTOR => Some(Provisioner::GuardDutyDetector),
         GUARDDUTY_IP_SET => Some(Provisioner::GuardDutyIpSet),

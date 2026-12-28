@@ -1122,6 +1122,76 @@ pub(super) enum Provisioner {
     /// optimizer by (the catalog, the database, the table and the optimizer's own type),
     /// which the declaration carries and which are this resource's physical id.
     GlueTableOptimizer,
+    /// `AWS::Glue::Classifier`: the classifier a crawler of AWS Glue recognises a data format
+    /// with, which `CreateClassifier` creates under the name its one classifier definition
+    /// states, `UpdateClassifier` overwrites and `DeleteClassifier` deletes
+    /// ([`glue_classifiers`]).
+    GlueClassifier,
+    /// `AWS::Glue::Connection`: the connection a crawler, a job or a session of AWS Glue
+    /// reaches a data store through, which `CreateConnection` creates under the name its
+    /// `ConnectionInput` states, `UpdateConnection` overwrites and `DeleteConnection` deletes
+    /// ([`glue_connections`]).
+    GlueConnection,
+    /// `AWS::Glue::ConnectionType`: the connector registration `RegisterConnectionType` makes
+    /// under the type name the declaration states and `DeleteConnectionType` removes — a
+    /// registration no call of that service changes in place ([`glue_connections`]).
+    GlueConnectionType,
+    /// `AWS::Glue::Partition`: one partition OF a catalog table, which `CreatePartition`
+    /// creates and `DeletePartition` removes — addressed by the four values that service keys
+    /// a partition by (the catalog, the database, the table and the partition's own values),
+    /// which the declaration carries and which are this resource's physical id
+    /// ([`glue_partitions`]).
+    GluePartition,
+    /// `AWS::Glue::Registry`: a registry of the AWS Glue schema registry, which
+    /// `CreateRegistry` creates under the name the declaration states and `DeleteRegistry`
+    /// deletes. That service mints the ARN the type's `Ref` returns ([`glue_schema_registry`]).
+    GlueRegistry,
+    /// `AWS::Glue::Schema`: a schema set IN one of those registries, which `CreateSchema`
+    /// creates — refusing a name the registry already holds — `UpdateSchema` changes and
+    /// `DeleteSchema` deletes. That service mints the schema's ARN.
+    GlueSchema,
+    /// `AWS::Glue::SchemaVersion`: one version registered against such a set, which
+    /// `RegisterSchemaVersion` registers and `DeleteSchemaVersions` removes. That service mints
+    /// the `SchemaVersionId` the type's `Ref` returns.
+    GlueSchemaVersion,
+    /// `AWS::Glue::SchemaVersionMetadata`: one metadata pair ON such a version, which
+    /// `PutSchemaVersionMetadata` stores and `RemoveSchemaVersionMetadata` removes — addressed
+    /// by the version, the key and the value together, which are this resource's identity.
+    GlueSchemaVersionMetadata,
+    /// `AWS::Glue::DataCatalogEncryptionSettings`: the ONE encryption configuration of a Data
+    /// Catalog, which `PutDataCatalogEncryptionSettings` REPLACES and
+    /// `GetDataCatalogEncryptionSettings` reports — no entity of AWS Glue's own, so what
+    /// identifies it is the catalog it is on ([`glue_catalog_encryption`]).
+    GlueDataCatalogEncryptionSettings,
+    /// `AWS::Glue::UserDefinedFunction`: a Hive-compatible function IN one of the catalog's
+    /// databases, which `CreateUserDefinedFunction` creates under the `FunctionName` its
+    /// `FunctionInput` states, `UpdateUserDefinedFunction` overwrites and
+    /// `DeleteUserDefinedFunction` deletes ([`glue_user_defined_functions`]).
+    GlueUserDefinedFunction,
+    /// `AWS::Glue::DataQualityRuleset`: the rules an evaluation run of AWS Glue data quality
+    /// checks a table against, which `CreateDataQualityRuleset` creates under the name the
+    /// declaration states, `UpdateDataQualityRuleset` changes and `DeleteDataQualityRuleset`
+    /// deletes ([`glue_data_quality`]).
+    GlueDataQualityRuleset,
+    /// `AWS::Glue::CustomEntityType`: the pattern sensitive-data detection recognises an entity
+    /// by, which `CreateCustomEntityType` creates under the name the declaration states and
+    /// `DeleteCustomEntityType` deletes — no call of that service changes one in place.
+    GlueCustomEntityType,
+    /// `AWS::Glue::IntegrationResourceProperty`: the source and target processing properties OF
+    /// one integration resource, which `CreateIntegrationResourceProperty` stores,
+    /// `UpdateIntegrationResourceProperty` replaces and `DeleteIntegrationResourceProperty`
+    /// removes — no entity of AWS Glue's own, so what identifies it is the resource's ARN
+    /// ([`glue_integration_properties`]).
+    GlueIntegrationResourceProperty,
+    /// `AWS::Glue::Workflow`: the workflow the triggers of a Glue deployment belong to, which
+    /// `CreateWorkflow` creates under the name the declaration states, `UpdateWorkflow` changes
+    /// and `DeleteWorkflow` deletes ([`glue_workflows`]).
+    GlueWorkflow,
+    /// `AWS::Glue::SecurityConfiguration`: the encryption settings the jobs and crawlers that
+    /// name it run under, which `CreateSecurityConfiguration` creates under the name the
+    /// declaration states and `DeleteSecurityConfiguration` deletes — no call of that service
+    /// changes one in place.
+    GlueSecurityConfiguration,
     GrafanaWorkspace,
     GuardDutyDetector,
     /// `AWS::GuardDuty::IPSet`: a trusted IP list of one of those detectors, which
@@ -3262,6 +3332,39 @@ mod glue_crawler_targets;
 /// because the type's own NAME lives here, beside the arms that provision it, and the table of
 /// properties a change REPLACES the resource over keys its entry by it.
 pub(in crate::state) mod glue_triggers;
+/// The AWS Glue CLASSIFIER arms: the classifier an `AWS::Glue::Classifier` declares, which is
+/// what the crawlers [`platform_services`] creates recognise a data format with. Visible to the
+/// rest of this service's state because the type's own NAME and the nested member paths its
+/// declaration states the classifier's name at live here, beside the arms that provision it.
+pub(in crate::state) mod glue_classifiers;
+/// The AWS Glue CONNECTION arms: the connection an `AWS::Glue::Connection` declares — what a
+/// crawler, a job or a session reaches a data store through — and the connection TYPE an
+/// `AWS::Glue::ConnectionType` registers. Visible for the same reason.
+pub(in crate::state) mod glue_connections;
+/// The AWS Glue PARTITION arms: the partition an `AWS::Glue::Partition` declares on one of the
+/// catalog tables [`platform_services`] creates, which that service keys by the catalog, the
+/// database, the table and the partition's own values together.
+pub(in crate::state) mod glue_partitions;
+/// The AWS Glue SCHEMA REGISTRY arms: the registry, the schema set, the schema version and the
+/// version metadata pair a stack declares in that registry.
+pub(in crate::state) mod glue_schema_registry;
+/// The AWS Glue DATA CATALOG ENCRYPTION arm: the one encryption configuration an
+/// `AWS::Glue::DataCatalogEncryptionSettings` puts on a Data Catalog.
+pub(in crate::state) mod glue_catalog_encryption;
+/// The AWS Glue USER-DEFINED FUNCTION arms: the function an `AWS::Glue::UserDefinedFunction`
+/// declares in one of the catalog databases [`platform_services`] creates.
+pub(in crate::state) mod glue_user_defined_functions;
+/// The AWS Glue DATA QUALITY and SENSITIVE-DATA arms: the ruleset an
+/// `AWS::Glue::DataQualityRuleset` declares and the custom entity type an
+/// `AWS::Glue::CustomEntityType` declares.
+pub(in crate::state) mod glue_data_quality;
+/// The AWS Glue INTEGRATION RESOURCE PROPERTY arm: the processing properties an
+/// `AWS::Glue::IntegrationResourceProperty` declares for one integration resource.
+pub(in crate::state) mod glue_integration_properties;
+/// The AWS Glue WORKFLOW and SECURITY CONFIGURATION arms: the workflow the triggers
+/// [`glue_triggers`] creates belong to, and the encryption settings the jobs and crawlers
+/// [`platform_services`] creates name.
+pub(in crate::state) mod glue_workflows;
 /// The AWS Elemental MediaConvert CERTIFICATE ASSOCIATION arm: the trust an
 /// `AWS::MediaConvert::CertificateAssociation` declares between an AWS Certificate Manager
 /// certificate and the account's MediaConvert service, made in the service that owns it so
@@ -3991,6 +4094,15 @@ use neptune_graphs::*;
 use redshift_serverless::*;
 use glue_table_optimizers::*;
 use glue_triggers::*;
+use glue_classifiers::*;
+use glue_connections::*;
+use glue_partitions::*;
+use glue_schema_registry::*;
+use glue_catalog_encryption::*;
+use glue_user_defined_functions::*;
+use glue_data_quality::*;
+use glue_integration_properties::*;
+use glue_workflows::*;
 use mediaconvert_certificates::*;
 use lake_formation_permissions::*;
 use lake_formation_data_cells_filters::*;

@@ -355,6 +355,7 @@ mod table_rows;
 mod tagged_resources;
 mod triggers;
 mod usage_profile_limits;
+mod user_defined_functions;
 /// The elastic network interfaces a job run or an interactive session holds in the subnet its
 /// connections name, placed in and released from Amazon EC2's own inventory.
 mod vpc_interfaces;
@@ -450,6 +451,7 @@ pub use table_rows::*;
 pub use tagged_resources::*;
 pub use triggers::*;
 pub use usage_profile_limits::*;
+pub use user_defined_functions::*;
 pub use vpc_interfaces::*;
 pub use workflow_runs::*;
 pub use workflows::*;
@@ -546,6 +548,7 @@ use crate::ops::types::{
     UpdateWorkflowInput,
     UpgradeAnalysisMetadata,
     UsageProfileDefinition,
+    ResourceUri, UserDefinedFunction, UserDefinedFunctionInput,
     Workflow, WorkflowGraph,
     WorkflowRun,
     WorkflowRunStatistics, XMLClassifier,
@@ -4119,17 +4122,20 @@ impl ComAmazonawsGlueAwsglueState {
             .filter(|registry| !registry.is_deleting())
     }
 
-    /// Materialise the registry removals the CLOCK already owes: a registry whose delete's due
-    /// instant has been reached is gone — it and every schema set and version it held —
-    /// whether or not anybody reads it, so a reader does not DECIDE the removal; it only
-    /// writes down what that instant already decided
-    /// ([`REGISTRY_DELETE_SETTLES_AFTER`]).
+    /// Materialise the registry and schema-set removals the CLOCK already owes: a registry
+    /// whose delete's due instant has been reached is gone — it and every schema set and version
+    /// it held — and so is a schema SET whose own delete's due instant has been reached, whether
+    /// or not anybody reads either, so a reader does not DECIDE the removal; it only writes down
+    /// what that instant already decided ([`REGISTRY_DELETE_SETTLES_AFTER`]).
     ///
     /// `now` is read as the clock, so a caller that passes an instant of its own asks for the
     /// registries as they stand then.
     pub fn settle_due_registry_removals(&mut self, now: SystemTime) {
         self.registries
             .retain(|_, registry| !registry.removal_due(now));
+        for registry in self.registries.values_mut() {
+            registry.schemas.retain(|_, schema| !schema.removal_due(now));
+        }
     }
 
     /// The stored schema set `schema_name` of registry `registry_name`, or `None` when
@@ -4166,7 +4172,9 @@ impl ComAmazonawsGlueAwsglueState {
             .ok_or_else(|| schema_miss(schema_id))
     }
 
-    /// The stored schema set `schema_name` of registry `registry_name`, mutably.
+    /// The stored schema set `schema_name` of registry `registry_name`, mutably — and only while
+    /// it is still LIVE: a set a delete has accepted serves no write, exactly as a registry a
+    /// delete has accepted serves none ([`Self::live_registry_mut`]).
     pub fn schema_mut(
         &mut self,
         registry_name: &str,
@@ -4174,6 +4182,7 @@ impl ComAmazonawsGlueAwsglueState {
     ) -> Option<&mut SchemaEntry> {
         self.live_registry_mut(registry_name)
             .and_then(|registry| registry.schemas.get_mut(schema_name))
+            .filter(|schema| !schema.is_deleting())
     }
 
     /// How many schema sets the whole store holds. Bounded by [`MAX_REGISTRIES`], so this

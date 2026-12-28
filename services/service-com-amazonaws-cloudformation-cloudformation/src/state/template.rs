@@ -2692,8 +2692,9 @@ fn physical_name(
     {
         return issued;
     }
-    let nested_name = declared_name_path(&declared.resource_type)
-        .and_then(|path| property_at(&declared.properties, path))
+    let nested_name = declared_name_paths(&declared.resource_type)
+        .iter()
+        .find_map(|path| property_at(&declared.properties, path))
         .and_then(|value| text(value, naming, 0, budget));
     let declared_name = nested_name.or_else(|| {
         name_property_candidates(&declared.resource_type)

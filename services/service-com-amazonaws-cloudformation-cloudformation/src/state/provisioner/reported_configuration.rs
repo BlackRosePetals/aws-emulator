@@ -345,6 +345,48 @@ impl Provisioner {
             Self::GlueTableOptimizer => {
                 describe_glue_table_optimizer(ctx, region, resource).await
             }
+            // Read back by the same handles the deletes address each AWS Glue resource by, and
+            // reported as the type's own properties.
+            Self::GlueClassifier => {
+                describe_glue_classifier(ctx, region, physical_resource_id).await
+            }
+            Self::GlueConnection => describe_glue_connection(ctx, region, resource).await,
+            Self::GlueConnectionType => {
+                describe_glue_connection_type(ctx, region, resource).await
+            }
+            Self::GluePartition => describe_glue_partition(ctx, region, resource).await,
+            Self::GlueRegistry => {
+                describe_glue_registry(ctx, region, physical_resource_id).await
+            }
+            Self::GlueSchema => describe_glue_schema(ctx, region, physical_resource_id).await,
+            Self::GlueSchemaVersion => {
+                describe_glue_schema_version(ctx, region, physical_resource_id).await
+            }
+            Self::GlueSchemaVersionMetadata => {
+                describe_glue_schema_version_metadata(ctx, region, resource).await
+            }
+            Self::GlueDataCatalogEncryptionSettings => {
+                describe_glue_data_catalog_encryption_settings(ctx, region, resource).await
+            }
+            Self::GlueUserDefinedFunction => {
+                describe_glue_user_defined_function(ctx, region, resource).await
+            }
+            Self::GlueDataQualityRuleset => {
+                describe_glue_data_quality_ruleset(ctx, region, physical_resource_id).await
+            }
+            Self::GlueCustomEntityType => {
+                describe_glue_custom_entity_type(ctx, region, physical_resource_id).await
+            }
+            Self::GlueIntegrationResourceProperty => {
+                describe_glue_integration_resource_property(ctx, region, physical_resource_id)
+                    .await
+            }
+            Self::GlueWorkflow => {
+                describe_glue_workflow(ctx, region, physical_resource_id).await
+            }
+            Self::GlueSecurityConfiguration => {
+                describe_glue_security_configuration(ctx, region, physical_resource_id).await
+            }
             Self::GrafanaWorkspace => {
                 describe_workspace(ctx, region, physical_resource_id).await
             }

@@ -1886,6 +1886,32 @@ pub fn database_not_found(name: &str) -> String {
     format!("Database {} not found.", super::fold_name(name))
 }
 
+/// Any Data Catalog operation whose `FunctionName` names no user-defined function of the
+/// database the request resolved (`GetUserDefinedFunction`, `UpdateUserDefinedFunction`,
+/// `DeleteUserDefinedFunction`).
+///
+/// Not recorded: what is pinned is the behaviour — 400 with the operation's modelled
+/// `EntityNotFoundException` — and the sentence states the function the request addressed,
+/// which is what tells a client WHICH of the names it sent was not found. Worded as the
+/// database miss beside it is ([`database_not_found`]), the two being the same kind of miss of
+/// the same catalog.
+pub fn function_not_found(name: &str) -> String {
+    format!("Function {name} not found.")
+}
+
+/// `CreateUserDefinedFunction` for a `FunctionInput$FunctionName` the database already holds a
+/// function under: the create is refused with its modelled `AlreadyExistsException` and
+/// nothing is written, so the function the first create stored stays as it was.
+pub fn function_already_exists(name: &str) -> String {
+    format!("Function {name} already exists.")
+}
+
+/// `CreateUserDefinedFunction` whose `FunctionInput` carries no `FunctionName`: the name is
+/// what every later call addresses a function by, so a definition without one names no
+/// function at all and nothing is stored for it.
+pub const FUNCTION_NAME_REQUIRED: &str =
+    "FunctionInput.FunctionName is required to create a user-defined function.";
+
 /// `CreateDatabase` for a `DatabaseInput$Name` already taken. Recorded constant: the
 /// requested name is deliberately withheld. `UpdateDatabase` never reaches it, because a
 /// submitted name that differs from the database being updated is refused as a rename
@@ -2938,6 +2964,17 @@ pub fn registry_not_found_at(registry_name: Option<&str>, registry_arn: Option<&
 /// sentence states the registry the request resolved to and nothing else.
 pub fn registry_is_being_deleted(name: &str) -> String {
     format!("Registry {name} is already being deleted.")
+}
+
+/// A `DeleteSchema` addressing a schema set whose own delete has already been accepted and
+/// whose removal the clock has not yet made due: the write it asks for is the one already under
+/// way, which is what its modelled `ConcurrentModificationException` describes — the position a
+/// registry's second delete is in ([`registry_is_being_deleted`]).
+///
+/// Not recorded: what is pinned is the behaviour — 400 with that modelled error — and the
+/// sentence states the schema set the request resolved to and nothing else.
+pub fn schema_is_being_deleted(name: &str) -> String {
+    format!("Schema {name} is already being deleted.")
 }
 
 /// The schema READ (`GetSchema`) for a `SchemaId` whose registry this endpoint holds
