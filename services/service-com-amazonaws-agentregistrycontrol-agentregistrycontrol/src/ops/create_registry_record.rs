@@ -147,6 +147,11 @@ impl From<CreateRegistryRecordErrorModeled> for CreateRegistryRecordError {
     }
 }
 
+/// The input member this operation carries the record's provenance lineage at, as the model
+/// names it (`smithy_query(query="operation", operation="CreateRegistryRecord")`): the first
+/// segment of the member path a clause refusing a value under that lineage names.
+const PROVENANCE_MEMBER: &str = "provenance";
+
 /// The `CreateRegistryRecord` operation.
 ///
 /// Owns the shared engine (the constructor seam) and implements
@@ -184,6 +189,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         let _ = ctx;
+        // A provenance entry's source details carry the authorizer configuration of the
+        // resource the record was detected from, so the same constrained union members are
+        // reachable through it as through a registry's discovery settings. Each is held to
+        // what the model declares for it before any state is read or written, because a value
+        // outside one is a fact about the REQUEST, and the framework's own walk applies none
+        // of them: each sits inside a union, whose generated member schema carries no
+        // constraint traits at all (see [`crate::service::union_member_constraints`]).
+        if let Some(message) = input.provenance.as_deref().and_then(|provenance| {
+            crate::service::union_member_constraints::provenance_refusal(
+                Self::INPUT_SCHEMA,
+                PROVENANCE_MEMBER,
+                provenance,
+            )
+        }) {
+            return Err(CreateRegistryRecordErrorModeled::ValidationException(
+                ValidationException {
+                    message,
+                    reason: crate::state::FIELD_VALIDATION_FAILED.to_string(),
+                    field_list: None,
+                },
+            )
+            .into());
+        }
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(CreateRegistryRecordErrorModeled::InternalServerException(
                 InternalServerException {
