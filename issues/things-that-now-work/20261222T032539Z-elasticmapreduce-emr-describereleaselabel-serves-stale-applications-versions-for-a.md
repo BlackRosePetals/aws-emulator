@@ -61,3 +61,25 @@ Status (200) and the list's names/ordering agree; only the version values diverg
 3. Compare the response's `Applications` list against the recorded one entry by entry: assert HTTP 200 and that each entry's `Name` AND `Version` match the recorded catalog for that release label (the recording's indices 1, 2, 9, 11, 13, 14, 15, 17 and 19 are the ones that currently report an older version).
 4. Replay #task#2, #task#3 and #task#4 of the same fixture (the other MaxResults values) and assert the same `Applications` versions come back for each, i.e. the catalog is MaxResults-independent.
 5. All four steps must pass before this issue is closed.
+
+## Resolution
+
+Cause 1 FIXED. The release catalog's application table in
+`services/service-com-amazonaws-emr-elasticmapreduce/src/state/release_catalog.rs`
+(`APPLICATION_CATALOG`) held no row for nine applications on the release line the request
+names, so `CatalogApplication::version_at` resolved each of them to the newest row AT OR
+BELOW that line — a row published several lines (for some of them a whole series) earlier —
+and the release advertised the component versions an older release bundles. The table now
+carries a row for the line that bumps each of Flink, HBase, Livy, Phoenix, Presto, Spark,
+TensorFlow, Trino and ZooKeeper, so every release from that line on reports the version it
+ships. The projection was already right and is unchanged: `DescribeReleaseLabel` reports the
+whole entry whatever the reserved `MaxResults` carries, which is why the same versions came
+back for every value of the sweep.
+
+Covered by test
+`services/service-com-amazonaws-emr-elasticmapreduce/tests/all/release_line_application_version_bumps.rs`:
+a table over thirteen version boundaries spanning the 5.x, 6.x and 7.x series asserts that the
+line that bumps an application reports the bumped version, the line below it its own, and a
+later release the bumped one until the next bump; a second test reads the same versions back
+off a launched cluster's `Applications` (one catalog, two readers); a third asserts the
+published versions do not depend on the reserved page size.
