@@ -197,10 +197,10 @@ pub const EXPORTING_WAREHOUSE_ENVIRONMENTS: &[EnvironmentProfile] = &[
 /// optional. The catalog records the POSITION it presents each of these at, which is what a
 /// client renders this environment's own form in ([`PropertySpec::at_position`]).
 pub const EXPORTED_QUERY_SPILL_PROPERTIES: &[PropertySpec] = &[
-    SPILL_KMS_KEY_ID.at_position(1),
-    SPILL_ENCRYPTION_SWITCH.at_position(2),
-    SPILL_BUCKET.at_position(3),
-    SPILL_PREFIX.at_position(4),
+    SPILL_KMS_KEY_ID,
+    SPILL_ENCRYPTION_SWITCH,
+    SPILL_BUCKET,
+    SPILL_PREFIX,
     EXPORT_BUCKET.at_position(5),
 ];
 
@@ -314,45 +314,69 @@ const SPILL_BUCKET: PropertySpec = PropertySpec::new("spill_bucket", "Spill buck
     .required()
     .labelled("Spill Bucket")
     .documented()
+    .at_position(SPILL_BUCKET_ORDER)
     .matching(S3_BUCKET_NAME_PATTERN, S3_BUCKET_NAME_VALIDATION);
 
 /// Where within it they are written; see [`FEDERATED_QUERY_SPILL_PROPERTIES`].
 const SPILL_PREFIX: PropertySpec = PropertySpec::new("spill_prefix", "Spill prefix.")
     .labelled("Spill Prefix")
-    .documented();
+    .documented()
+    .at_position(SPILL_PREFIX_ORDER);
 
 /// The key they are encrypted with; see [`FEDERATED_QUERY_SPILL_PROPERTIES`]. The value is a
 /// KMS key, which is a FORM, so the descriptor publishes the pattern a client matches it
-/// against.
+/// against, with what that pattern requires of the value
+/// ([`KMS_KEY_VALIDATION`]). The label is the one the catalog publishes the key under, which
+/// names the KEY rather than the words of the property's own name.
 const SPILL_KMS_KEY_ID: PropertySpec = PropertySpec::new("spill_kms_key_id", "KMS Key ID.")
-    .labelled("Spill KMS Key ID")
+    .labelled("KMS Key ID")
     .documented()
-    .matching(KMS_KEY_PATTERN, REGULAR_EXPRESSION_VALIDATION);
+    .at_position(SPILL_KMS_KEY_ID_ORDER)
+    .matching(KMS_KEY_PATTERN, KMS_KEY_VALIDATION);
 
 /// Whether they are written unencrypted; see [`FEDERATED_QUERY_SPILL_PROPERTIES`].
 const SPILL_ENCRYPTION_SWITCH: PropertySpec =
     PropertySpec::new("disable_spill_encryption", "Disable spill encryption.")
         .labelled("Disable Spill Encryption")
         .documented()
+        .at_position(SPILL_ENCRYPTION_SWITCH_ORDER)
         .admitting(SPILL_ENCRYPTION_CHOICES)
         .defaulting_to("false");
 
+/// The positions the connector framework presents its own spill parameters at, which is the
+/// order a client renders that environment's form in: the key the spill is encrypted with, the
+/// switch that turns the encryption off, the bucket the rows are written to and the prefix
+/// within it. One set of positions for every source queried through a connector of this
+/// service's own, because these are the framework's own parameters and not one source's.
+const SPILL_KMS_KEY_ID_ORDER: i32 = 1;
+/// See [`SPILL_KMS_KEY_ID_ORDER`].
+const SPILL_ENCRYPTION_SWITCH_ORDER: i32 = 2;
+/// See [`SPILL_KMS_KEY_ID_ORDER`].
+const SPILL_BUCKET_ORDER: i32 = 3;
+/// See [`SPILL_KMS_KEY_ID_ORDER`].
+const SPILL_PREFIX_ORDER: i32 = 4;
+
 /// The two values the spill-encryption switch admits, each under the label a console renders
-/// it as and with the value as the catalog states it: machine-written metadata, which states
-/// the literal itself rather than a sentence about it.
+/// it as and with what SETTING that value is: the catalog states what turning the switch on
+/// and leaving it off each do to the rows the query spills, which is what a client renders
+/// beside the choice.
 const SPILL_ENCRYPTION_CHOICES: &[PublishedValue] = &[
-    described_value("true", "true").named("True"),
-    described_value("false", "false").named("False"),
+    described_value("true", "If set to 'true', spill encryption is disabled").named("True"),
+    described_value(
+        "false",
+        "If set to 'false' data spilled to S3 is encrypted with AES GCM",
+    )
+    .named("False"),
 ];
 
-/// The form a KMS key is written in: the key's own identifier, an alias of it, or the ARN of
-/// either, which are the ways a key is named to the engine that encrypts the spill with it.
-const KMS_KEY_PATTERN: &str = concat!(
-    r"^(?:arn:(?:aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:\d{12}:",
-    r"(?:key\/[A-Za-z0-9-]+|alias\/[A-Za-z0-9\/_-]+)",
-    r"|alias\/[A-Za-z0-9\/_-]+",
-    r"|[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12})$",
-);
+/// The form a KMS key is written in: the key's own identifier, or the ARN of a key of this
+/// account in any partition that form names, which are the ways a key is named to the engine
+/// that encrypts the spill with it.
+const KMS_KEY_PATTERN: &str =
+    r"^[a-zA-Z0-9-]*$|^arn:aws[a-z0-9-]*:kms:[a-z0-9-]+:\d{12}:key\/[a-zA-Z0-9-]+$";
+
+/// What that form requires of the value: a key of that service, named as such.
+const KMS_KEY_VALIDATION: &str = "Entry must be a valid KMS key ID";
 
 /// What a validation the catalog publishes as a PATTERN alone requires of the value: that it
 /// match the pattern, which is all such a check states about it.
@@ -545,6 +569,10 @@ pub const SEARCH_ENGINE_ENVIRONMENTS: &[EnvironmentProfile] = &[
         )
         .required()
         .matching(WHOLE_SECONDS_PATTERN, WHOLE_SECONDS_VALIDATION),
+        // The spill this connector's row records: the bucket, the prefix within it and the
+        // switch that turns the encryption off, each at the position the connector framework
+        // presents it at ([`SPILL_KMS_KEY_ID_ORDER`] states those positions). This row records
+        // no key for the spill, so the positions it publishes begin at the switch's.
         SPILL_BUCKET,
         SPILL_PREFIX,
         SPILL_ENCRYPTION_SWITCH,

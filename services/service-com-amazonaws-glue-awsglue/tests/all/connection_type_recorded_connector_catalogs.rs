@@ -35,6 +35,7 @@ use fancy_regex::Regex;
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
+use crate::connection_type_connector_published_members::{published_label, published_wording};
 use crate::wire::{emulator, ok, string_list};
 
 /// Read one connection type's published catalog, which must be answered.
@@ -689,15 +690,18 @@ async fn the_shared_members_carry_the_one_published_wording() {
             if value["Value"].as_str() != Some("BASIC") {
                 continue;
             }
+            // An account's own credentials are published under the WORD that kind is named by,
+            // except where the connector's own row records its provider's account of the
+            // mechanism, which names it as that account spells it (`MIXPANEL`'s row).
             assert_eq!(
                 value.get("DisplayName").and_then(Value::as_str),
-                Some("Basic"),
+                Some(published_label(connection_type, "BASIC").as_str()),
                 "case {connection_type}: an account's own credentials are published under the \
-                 word that kind is named by, got {value}"
+                 label the catalog records, got {value}"
             );
             assert_eq!(
                 value.get("Description").and_then(Value::as_str),
-                Some("Basic Authentication"),
+                Some(published_wording(connection_type, "BASIC")),
                 "case {connection_type}: and described by that same word, got {value}"
             );
         }

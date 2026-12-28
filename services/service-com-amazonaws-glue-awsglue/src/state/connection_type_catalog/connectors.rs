@@ -957,6 +957,24 @@ const fn entity_name(description: &'static str) -> PropertySpec {
 /// addressed through.
 pub(super) const ENTITY_NAME_PATTERN: &str = r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$";
 
+/// The form the entity option of the CRM read over the provider's v1.0 API takes: the entities
+/// that provider's own API publishes and no other name, which is what its row records for the
+/// option instead of the form every entity name is written in ([`ENTITY_NAME_PATTERN`]).
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const FRESHSALES_ENTITY_PATTERN: &str = "^(sales_accounts|contacts)$";
+
+/// The form the catalog publishes for the authorization endpoint of the collaboration
+/// platform's own provider: the authorize endpoint of ONE tenant on that provider's identity
+/// host, the tenant being the label of the path a create fills in. Recorded per connector, like
+/// every other published form of an address.
+const MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN: &str =
+    r"^https:\/\/login\.microsoftonline\.com\/([-0-9a-zA-Z]+)\/oauth2\/v2.0\/authorize";
+
+/// What that form requires of the value.
+const MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION: &str =
+    "Entry must be in valid Microsoft Teams Authorization Code URL format.";
+
 /// What that form requires of the value.
 pub(super) const ENTITY_NAME_VALIDATION: &str = "Entry must be in entity name format";
 
@@ -1579,14 +1597,32 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     )
     .required()
     .credential()]),
-    profile("FRESHSALES").credentials(&[
-        PropertySpec::new("apiKey", "Your Freshsales API key.")
-            .required()
-            .credential(),
-        PropertySpec::new("apiSecretKey", "Your Freshsales API secret key.")
-            .required()
-            .credential(),
-    ]),
+    // The CRM read with the pair of credentials the account issues, under the keys that provider
+    // names them by and with the provider's own instruction for the first of them: one version of
+    // its API a job reads through, and the entities that version publishes.
+    profile("FRESHSALES")
+        .credentials(&[
+            // The provider names the keys it issues itself, and this connector's row publishes
+            // each of them under the key as that provider writes it.
+            PropertySpec::new("apiKey", "Please provide 'token' as value.")
+                .required()
+                .credential()
+                .labelled("apiKey"),
+            PropertySpec::new("apiSecretKey", "Your Freshsales API secret key.")
+                .required()
+                .credential()
+                .labelled("apiSecretKey"),
+        ])
+        .options(&[
+            api_version("Select the Freshsales API version.")
+                .required()
+                .admitting(&[value("v1.0")])
+                .defaulting_to("v1.0"),
+            // The entities of this product a job reads are the ones the provider's own API
+            // publishes, so the form the option's value takes admits those names and no other.
+            entity_name("Select the Freshsales entity a job reads.")
+                .matching(FRESHSALES_ENTITY_PATTERN, ENTITY_NAME_VALIDATION),
+        ]),
     // The delivery platform read with the API key the account issues, under the key the provider
     // names it by: the key itself, the one version of its API a job reads through, and the secret
     // of this cloud every create of such a connection names the credentials in.
@@ -2086,6 +2122,16 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // the authorization exchange rather than on the create.
         .supplied_at_authentication()
         .documented()])
+        // The form the catalog publishes for this provider's authorization endpoint: the
+        // address of the tenant's own authorize endpoint on the provider's identity host, the
+        // tenant being the part of it a create fills in. Recorded per connector, like every
+        // other published form of an address ([`PublishedForm`]).
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl")
+            .published()
+            .matching(
+                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN,
+                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION,
+            )])
         .authorization_urls(&[described_value(
             "https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/authorize",
             "MicrosoftTeams auth code URL.",
@@ -2891,6 +2937,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("MONGODB")
         .properties(DOCUMENT_STORE_PROPERTIES)
         .listening_on("27017")
+        // The form this connector's row records for the secret its credentials may be held in:
+        // what the catalog publishes of that value is recorded per connector
+        // ([`ConnectorProfile::secret_form`]), and this row states the ARN form of an identity
+        // resource over the one a row recording none is served.
+        .matching_the_secret(SECRET_ARN_PATTERN, ARN_VALIDATION_DESCRIPTION)
         .in_environments(DOCUMENT_STORE_ENVIRONMENTS),
     profile("DOCUMENTDB")
         .properties(DOCUMENT_STORE_PROPERTIES)
@@ -2912,6 +2963,10 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // SERVICE ACCOUNT of the project, which is what that provider calls the two halves of an
     // account's own credential, read one version of that API at a time.
     profile("MIXPANEL")
+        // The mechanism this provider's API takes is named in that API's own vocabulary, where
+        // it is spelled as the value spells it rather than as the word the catalog names an
+        // account's credentials by.
+        .describing_authentication(&[(AUTHENTICATION_TYPE_BASIC, "BASIC Authentication")])
         .basic_credentials(&[
             PropertySpec::new(
                 USERNAME_PROPERTY,

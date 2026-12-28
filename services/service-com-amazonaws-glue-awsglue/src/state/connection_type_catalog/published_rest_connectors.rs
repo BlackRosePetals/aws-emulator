@@ -230,13 +230,16 @@ const REST_CONNECTOR_CREDENTIAL_DESCRIPTION: &str =
      request it makes.";
 
 /// The credentials a connection of such a type is created with, keyed as a create states them:
-/// the key the provider issues, supplied as a secret and sent in a request header.
+/// the key the provider issues, supplied as a secret and sent in a request header, published
+/// under the key AS THE CONNECTOR WRITES IT — the connector's own name for the credential,
+/// which the catalog publishes unchanged rather than as a label composed from the key's words.
 #[must_use]
 pub fn rest_connector_credential_descriptors() -> HashMap<String, Property> {
     let mut credential = secret_property(
         REST_CONNECTOR_CREDENTIAL_KEY,
         REST_CONNECTOR_CREDENTIAL_DESCRIPTION,
     );
+    credential.display_name = Some(REST_CONNECTOR_CREDENTIAL_KEY.to_string());
     credential.property_location = Some(PROPERTY_LOCATION_HEADER.to_string());
     property_map(vec![credential])
 }
