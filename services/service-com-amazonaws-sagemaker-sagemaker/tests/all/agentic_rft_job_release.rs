@@ -53,9 +53,10 @@ const STOPPED_DEADLINE: Duration = Duration::from_secs(120);
 /// How often a poll looks again. Only the loop's condition decides when it stops.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// The job TYPE a category is spelled by in the sentence a job the account does not hold is
-/// reported with, written out here rather than derived, so the expectation does not come from
-/// the code under test.
+/// The job TYPE a category is spelled by in the sentence the READER of a job the account does
+/// not hold is reported with, written out here rather than derived, so the expectation does
+/// not come from the code under test. (The stop and the delete of a job word the same fact by
+/// the composite job KEY instead, which those cases state in full.)
 fn job_type_of(category: &str) -> &'static str {
     match category {
         "AgentRFT" => "AGENT_RFT",
@@ -558,8 +559,8 @@ async fn a_pair_that_names_no_job_cannot_be_deleted() {
         assert_eq!(
             message(&refused),
             format!(
-                "Job '{name}' not found for jobType {}",
-                job_type_of(category)
+                "RFT job not found for key: arn:aws:sagemaker:{region}:{ACCOUNT}:job/\
+                 {category}/{name}"
             ),
             "case {case:?}: the not-found sentence, got {refused}"
         );
