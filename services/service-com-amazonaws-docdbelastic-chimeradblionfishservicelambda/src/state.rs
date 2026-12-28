@@ -1000,8 +1000,18 @@ pub struct Page<T> {
 ///   re-applies the filters, so the record the cursor names is neither lost nor listed
 ///   twice.
 ///
-/// Only the records up to the end of the page are visited, so the work done — and the
-/// lock held — is bounded by the page size rather than by the store.
+/// What the walk REACHES is therefore the records from `first` up to and INCLUDING the
+/// first selected record the page has no room for, and nothing past that one: the page's
+/// own entries, every record the filters excluded along the way, and the record the
+/// cursor names. That reach is bounded by the collection rather than by `page_size`, and
+/// it is the cursor rule above that makes it so — a response carries a cursor only while
+/// matching data is left (`ListClustersOutput$nextToken`: "If there is no more data in
+/// the responce, the `nextToken` will not be returned.") — so deciding whether to mint
+/// one at all means finding the next record the filters select, and the records they
+/// exclude lie between. A request whose filters select nothing therefore reaches the end
+/// of the collection, reports an empty page and mints no cursor, however small a
+/// `page_size` it named; what bounds that walk is the collection's own ceiling
+/// ([`MAX_CLUSTERS`], [`MAX_CLUSTER_SNAPSHOTS`]).
 pub fn page_of<R: SettlingRecord, T>(
     records: &mut BTreeMap<String, R>,
     token_key: &PageTokenKey,
