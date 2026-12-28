@@ -309,7 +309,7 @@ pub mod calendar_fields;
 /// beside them, and is re-exported here for the same reason as [`capacity_provider`]: the
 /// mapping record carrying those criteria stays in this module.
 pub mod event_source_filter;
-pub use event_source_filter::criteria_carry_no_filter;
+pub use event_source_filter::criteria_state_no_filters;
 
 /// Which records of a batch the function it was handed to reported it did not process — the
 /// ONE reading of a partial batch response, which both pollers above decide what to consume
