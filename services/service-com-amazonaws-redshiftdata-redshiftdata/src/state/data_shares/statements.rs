@@ -200,6 +200,25 @@ impl DataShareConsumer {
             Self::Namespace { namespace } => namespace,
         }
     }
+
+    /// `VIA DATA CATALOG`: whether the grant named the consumer's Glue Data
+    /// Catalog rather than the consumer itself.
+    #[must_use]
+    pub fn via_data_catalog(&self) -> bool {
+        matches!(
+            self,
+            Self::Account {
+                via_data_catalog: true,
+                ..
+            }
+        )
+    }
+
+    /// Whether the grant named a NAMESPACE rather than a whole account.
+    #[must_use]
+    pub fn is_namespace(&self) -> bool {
+        matches!(self, Self::Namespace { .. })
+    }
 }
 
 /// `PUBLICACCESSIBLE` of a datashare whose `CREATE DATASHARE` names none:
