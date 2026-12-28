@@ -385,14 +385,34 @@ impl AssetTypeEntry {
         }
     }
 
-    /// This asset type's identity in the catalog-qualified form a READ of it reports:
-    /// `glue_<accountId>::<name>` ([`catalog_qualified_id`]).
+    /// The record for an asset type the SERVICE itself defines, whose identity is the
+    /// namespace-qualified id the catalog publishes it under ([`BUILT_IN_ASSET_TYPES`])
+    /// rather than one derived from the name.
+    pub fn built_in(id: &str, name: &str, forms: BTreeMap<String, String>) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+            forms,
+        }
+    }
+
+    /// This asset type's identity in the qualified form a READ of it reports: the record's
+    /// own id where that id already names the namespace that defines the type
+    /// ([`qualified_type_namespace`], which is the form the service's built-in types carry),
+    /// and `glue_<accountId>::<name>` ([`catalog_qualified_id`]) for a type of THIS account's
+    /// catalog, whose record holds its bare name as its id.
     ///
-    /// Derived from the name each time rather than stored, so it cannot drift from the
-    /// record's own name, and the catalog's own reference to the asset type — the `Type` a
-    /// read of an asset reports — is the same text.
+    /// Derived each time rather than stored, so it cannot drift from the record, and the
+    /// catalog's own reference to the asset type — the `Type` a read of an asset reports —
+    /// is the same text. `AssetTypeName` admits no `:` at all
+    /// (`smithy_query(query="shape",shape="AssetTypeName")`: pattern
+    /// `^(?![0-9_])\w+$|^_\w*[a-zA-Z0-9]\w*$`), so an id carrying a namespace separator is
+    /// never one [`Self::new`] derived from a name.
     pub fn qualified_id(&self) -> String {
-        catalog_qualified_id(&self.name)
+        match qualified_type_namespace(&self.id) {
+            Some(_) => self.id.clone(),
+            None => catalog_qualified_id(&self.name),
+        }
     }
 
     /// This record's forms as the modelled `AssetTypeFormOutputMap`, which is what every
@@ -411,6 +431,44 @@ impl AssetTypeEntry {
             .collect()
     }
 }
+
+/// The asset types the SERVICE defines, which every account's catalog therefore holds: the
+/// `(id, name)` of each, keyed by the name the listing orders them by.
+///
+/// "Lists the asset types defined in Glue Data Catalog" (`ListAssetTypes`) — the model binds
+/// no operation that writes one, so the types a client can enumerate are the catalog's own.
+/// RECORDED: a listing of a fresh account reports the service's built-in types, among them the
+/// Data Catalog table and the reference link below, each under a namespace-qualified id
+/// (`amazon.glue::Table`, `amazon::ReferenceLink`) — which is also the `AssetTypeId` a recorded
+/// `PutAsset` names its asset as an instance of. Only the types a recording shows are listed
+/// here.
+///
+/// Each carries NO forms: `AssetTypeItem` is the pair of members a listing reports
+/// (`smithy_query(query="shape",shape="AssetTypeItem")`) and no recording of this surface
+/// states the form list of a type the service defines, so nothing is invented for it — a form
+/// a read reported would name a form type no client registered.
+const BUILT_IN_ASSET_TYPE_IDENTITIES: [(&str, &str); 2] =
+    [("amazon.glue::Table", "Table"), ("amazon::ReferenceLink", "ReferenceLink")];
+
+/// The records [`BUILT_IN_ASSET_TYPE_IDENTITIES`] names, keyed by name — the order a listing
+/// of them walks ([`ComAmazonawsGlueAwsglueState::defined_asset_types`]).
+///
+/// Built once per process and held as reference data rather than written into the store: no
+/// request adds to, changes or removes an asset type the service defines, so there is nothing
+/// for a write to keep in step with and a read of a fresh account reports them exactly as one
+/// of an account that has been written to.
+pub static BUILT_IN_ASSET_TYPES: ::std::sync::LazyLock<BTreeMap<String, AssetTypeEntry>> =
+    ::std::sync::LazyLock::new(|| {
+        BUILT_IN_ASSET_TYPE_IDENTITIES
+            .iter()
+            .map(|(id, name)| {
+                (
+                    (*name).to_string(),
+                    AssetTypeEntry::built_in(id, name, BTreeMap::new()),
+                )
+            })
+            .collect()
+    });
 
 /// The message the catalog's asset type surface refuses an identifier it holds no asset
 /// type under with: the value of that refusal's `EntityNotFoundException$Message`.
@@ -516,8 +574,24 @@ pub fn unassociable_glossary_term_message(identifier: &str) -> String {
     format!("Glossary term not found: {identifier}")
 }
 
-/// The message this surface refuses a request that names an `IterableFormName` without the
-/// `ItemIdentifier` beside it with: the value of that refusal's
+/// The message the catalog refuses an association that would take an asset past
+/// [`MAX_ASSET_GLOSSARY_TERMS`] with: the value of that refusal's
+/// `InvalidInputException$Message`.
+///
+/// RECORDED template: the fixed text states the ceiling an asset's associations are held to,
+/// whose one variable part is that ceiling itself, read off the bound the model declares
+/// (`AssociateGlossaryTermsRequest$GlossaryTermIdentifiers`, `@length 1..10`) rather than
+/// written into the sentence. It names neither the asset nor any term: what it reports is the
+/// limit, which a caller can read off its own request.
+///
+/// One copy, shared by every writer that merges terms onto an asset, so none of them can
+/// disagree about how the one ceiling is worded.
+pub fn asset_glossary_term_limit_message() -> String {
+    format!("Cannot exceed {MAX_ASSET_GLOSSARY_TERMS} associated glossary terms per asset")
+}
+
+/// The message this surface refuses a request that names one half of the iterable-form
+/// target without the other with: the value of that refusal's
 /// `InvalidInputException$Message`.
 ///
 /// "The identifier of the item within the iterable form. Required when iterableFormName is
@@ -525,17 +599,25 @@ pub fn unassociable_glossary_term_message(identifier: &str) -> String {
 /// "rather than the asset itself" (`IterableFormName`), so the two name ONE target together
 /// and a request carrying one without the other names no target at all.
 ///
+/// RECORDED sentence, fixed in full and naming neither member's value: it states the rule
+/// about the PAIR rather than about whichever half arrived, so it answers a request carrying
+/// only the form name and one carrying only the item alike — which is why the two halves share
+/// it ([`iterable_form_name_required_message`]).
+///
 /// One copy, shared by every operation of this surface that takes the pair — the glossary
-/// term association, the attachment write and the attachment delete — so three of them
-/// cannot disagree about how the one bad request is worded.
+/// term association and disassociation, the attachment write and the attachment delete — so
+/// none of them can disagree about how the one bad request is worded.
 pub fn item_identifier_required_message() -> String {
-    "ItemIdentifier is required when IterableFormName is specified".to_string()
+    "Both iterableFormName and itemIdentifier must be present to target an item within an \
+     iterable form, or both be absent to target the asset."
+        .to_string()
 }
 
 /// The same for the other half of that pair: an `ItemIdentifier` named without the
-/// `IterableFormName` the item lives in.
+/// `IterableFormName` the item lives in, which is the same sentence about the same pair
+/// ([`item_identifier_required_message`]).
 pub fn iterable_form_name_required_message() -> String {
-    "IterableFormName is required when ItemIdentifier is specified".to_string()
+    item_identifier_required_message()
 }
 
 /// Whether `identifiers` lists any identifier more than once.
@@ -598,6 +680,23 @@ pub fn item_not_found_message() -> String {
 /// asked of it.
 pub fn asset_type_identifier_required_message() -> String {
     "AssetTypeIdentifier is required".to_string()
+}
+
+/// The message this surface refuses a `PutAttachment` that names no form type with: the value
+/// of that refusal's `InvalidInputException$Message`.
+///
+/// "The JSON content of the form, conforming to the schema of the specified form type"
+/// (`PutAttachmentRequest$Content`): the attachment's content is validated against a form type,
+/// so a write that names none has no schema to hold its content to. The member carries no
+/// `@required` trait, so the request-boundary walk admits a body without it and this surface is
+/// what states the requirement.
+///
+/// RECORDED template: the member is named as the REQUEST MODEL spells it (lowercase first
+/// letter), then what is asked of it — where the asset type of a put of the asset is named as
+/// that request's own refusal spells it ([`asset_type_identifier_required_message`]), which is
+/// why the two sentences differ in the member's case.
+pub fn form_type_identifier_required_message() -> String {
+    "formTypeIdentifier is required".to_string()
 }
 
 /// The asset type the `PutAsset` request `input` names, or `None` where it names none.
@@ -715,15 +814,53 @@ pub fn unknown_form_type_message(form_type_identifier: &str) -> String {
     )
 }
 
+/// The iterable forms this catalog supports, in the order a refusal of a name outside the set
+/// lists them ([`unknown_iterable_form_message`]).
+///
+/// RECORDED set: the refusal of a name this catalog does not support enumerates the supported
+/// ones itself, so the set is read off that sentence rather than off the model — the model
+/// gives `IterableFormName` a `@pattern` and a `@length` and no value set at all
+/// (`smithy_query(query="shape",shape="IterableFormName")`).
+pub const SUPPORTED_ITERABLE_FORMS: [&str; 3] = ["columns", "fields", "tags"];
+
+/// Whether `iterable_form_name` names an iterable form this catalog supports: one of
+/// [`SUPPORTED_ITERABLE_FORMS`], compared byte for byte because the model gives the member no
+/// case folding.
+///
+/// One copy, shared by every operation that reads the member, so none of them can disagree
+/// about which names this catalog has an iterable form for.
+pub fn is_supported_iterable_form(iterable_form_name: &str) -> bool {
+    SUPPORTED_ITERABLE_FORMS.contains(&iterable_form_name)
+}
+
+/// The message this surface refuses a request naming an iterable form outside
+/// [`SUPPORTED_ITERABLE_FORMS`] with: the value of that refusal's
+/// `InvalidInputException$Message`.
+///
+/// RECORDED template: the fixed opening, the name the request asked for, and then the set this
+/// catalog does support, listed as [`SUPPORTED_ITERABLE_FORMS`] holds it. A name the catalog has
+/// no iterable form for at all makes the REQUEST unservable rather than naming an entity that
+/// might appear later, which is why this is the operation's invalid-input error and not the
+/// miss [`iterable_form_not_found_message`] words.
+///
+/// One copy, shared by every operation of this surface that reads the member, so none of them
+/// can disagree about how the one bad request is worded.
+pub fn unknown_iterable_form_message(iterable_form_name: &str) -> String {
+    format!(
+        "Unknown iterable form: {iterable_form_name}. Supported: {}",
+        SUPPORTED_ITERABLE_FORMS.join(", ")
+    )
+}
+
 /// The message this surface refuses a request that targets an item inside an iterable form
 /// an asset does not carry with: the value of that refusal's
 /// `EntityNotFoundException$Message`.
 ///
 /// Nothing writes an iterable form onto an asset — the model binds no operation that stores
-/// one, so every asset this store holds carries none — so such a request names an entity
-/// that does not exist. The wording is pinned by no recording or doc, so it is derived from
-/// the request: it names the iterable form and the asset it was looked for on, which are its
-/// two variable parts.
+/// one, so every asset this store holds carries none — so a request naming a SUPPORTED form
+/// ([`is_supported_iterable_form`]) still names an entity that does not exist. The wording is
+/// pinned by no recording or doc, so it is derived from the request: it names the iterable form
+/// and the asset it was looked for on, which are its two variable parts.
 ///
 /// One copy, shared by every operation of this surface that takes that target, so none of
 /// them can disagree about how the one miss is worded.
@@ -977,8 +1114,9 @@ impl AssetEntry {
     /// [`Self::updated_at`] moves to `now` when the request named a member and stays where it
     /// is for one that named none: it reports when this asset last CHANGED.
     ///
-    /// [`Self::client_token`] keeps the PUT's token, which is what a retry of that put is
-    /// recognised by and not something an update of the asset restates.
+    /// [`Self::client_token`] records the token this update carried, when it carried one, so
+    /// a retry of that update is recognised as the retry it is; an update that carries none
+    /// leaves the token of the write that last named one where it is.
     ///
     /// An empty `Description` is STORED here rather than clearing the member, which is where
     /// this update parts from the glossary's ([`cleared_description`]): both the member this

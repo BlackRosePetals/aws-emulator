@@ -1782,6 +1782,14 @@ pub const INVALID_PAGINATION_TOKEN: &str = "Invalid pagination token.";
 /// cursor is reflected.
 pub const INVALID_MARKER_STRING: &str = "Invalid marker string";
 
+/// The BUSINESS-METADATA catalog's ASSET TYPE listing handed a `NextToken` this account's store
+/// did not issue for it (`crate::ops::list_asset_types`).
+///
+/// RECORDED constant, and another wording of that one refusal — Glue words it per surface, as
+/// the ones above already show. Entirely fixed text, with nothing of the value echoed, for the
+/// reason they carry none.
+pub const MALFORMED_PAGINATION_TOKEN: &str = "The token is malformed";
+
 /// A SCHEMA REGISTRY listing handed a `NextToken` it cannot resolve to a position of its own
 /// enumeration (`crate::ops::list_schemas`).
 ///
