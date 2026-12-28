@@ -68,6 +68,18 @@ pub fn listener_protocol_message(member: &str) -> String {
     format!("{member} must be one of {}", LISTENER_PROTOCOLS.join(", "))
 }
 
+/// The refusal a listener that TERMINATES TLS but names no server certificate earns.
+///
+/// A listener whose `Protocol` is one of the TLS-terminating ones
+/// ([`TLS_TERMINATING_PROTOCOLS`]) presents a server certificate to every client that
+/// connects to it, and `SSLCertificateId` is the only member that names one — so a listener
+/// created without it could terminate no connection at all, and the request is refused
+/// instead of stored. The sentence is FIXED text in full: it states the rule the caller has
+/// to satisfy and names nothing of the request, so nothing is interpolated into it.
+pub fn secure_listener_certificate_message() -> String {
+    "Secure Listeners need to specify a SSLCertificateId".to_string()
+}
+
 /// Published Classic Load Balancer quotas, from the "Elastic Load Balancing endpoints
 /// and quotas" page of the AWS General Reference. Each one bounds a collection a
 /// CALLER drives; together with [`MAX_REGIONS`], which bounds the one store dimension
@@ -360,10 +372,14 @@ pub enum ListenerRejection {
         protocol: String,
         instance_protocol: String,
     },
+    /// A front-end protocol that terminates TLS, with no `SSLCertificateId` naming the
+    /// certificate such a listener presents ([`secure_listener_certificate_message`]).
+    SecureListenerWithoutCertificate,
 }
 
-/// Project one requested listener onto the record this service stores, applying the two
-/// rules the model states over a listener's protocols.
+/// Project one requested listener onto the record this service stores, applying the rules
+/// the model states over a listener's protocols and over the certificate a secure one
+/// presents.
 ///
 /// `instance_protocol` of `None` takes the documented default ("The protocol to use for
 /// routing traffic to instances" defaults to the front-end protocol), and both protocols
@@ -396,6 +412,14 @@ pub fn listener_entry(
             protocol,
             instance_protocol,
         });
+    }
+    // A listener that terminates TLS presents a server certificate, and `SSLCertificateId`
+    // is the one member that names it: a value that names none — the member left out, or
+    // carrying nothing but blanks — is a listener that could terminate no connection, so it
+    // is refused rather than stored.
+    let ssl_certificate_id = ssl_certificate_id.filter(|named| !named.trim().is_empty());
+    if terminates_tls(&protocol) && ssl_certificate_id.is_none() {
+        return Err(ListenerRejection::SecureListenerWithoutCertificate);
     }
 
     Ok(ListenerEntry {
