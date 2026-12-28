@@ -6,11 +6,9 @@
 //! Each one is paired with the route that serves it (`crate::service`), so a
 //! locator this service hands out and the request a client then makes with it
 //! cannot drift, and this emulator answers the published path whichever authority
-//! the locator carries. The LOGO locator addresses a blob this process alone
-//! holds, so it names an endpoint of this emulator; the STYLE SHEET locator
-//! states where the pool's hosted UI publishes that document, so it names the
-//! authority the pool's hosted UI is served on — the authority the pool's own
-//! domain announces for it. The pre-signed upload
+//! the locator carries. Both the LOGO and the STYLE SHEET locator address a
+//! document this process serves itself, so both name an endpoint of this
+//! emulator. The pre-signed upload
 //! address of a user import job's CSV file is a locator of the OBJECT STORE
 //! rather than of this endpoint, so it lives beside the file it addresses
 //! (`crate::state::user_import_upload`).
@@ -33,9 +31,8 @@ pub const HOSTED_LOGO_FILE: &str = "assets/login_logo.png";
 /// authority the POOL's hosted UI is served on
 /// ([`UserPool::hosted_ui_asset_authority`]) instead, which is the authority
 /// AWS itself publishes there
-/// ([`UserPool::to_ui_customization_type`] chooses between the two for this
-/// locator; the style sheet's beside it names that distribution for every
-/// caller).
+/// ([`UserPool::to_ui_customization_type`] chooses between the two for both
+/// locators).
 ///
 /// `asset_host` is taken only when it LOOKS like a `host[:port]`, so no locator
 /// is published with an empty or invented authority.
@@ -77,14 +74,15 @@ pub enum CssLocator {
 /// customization reports beside the `CSSVersion` it is published under.
 ///
 /// The stylesheet is published per pool, per app client and per CSS version,
-/// rooted at the authority the pool's hosted UI publishes its assets under —
-/// which is what `asset_host` carries here
-/// ([`UserPool::to_ui_customization_type`] hands it the pool's asset
-/// authority, the address a read of the pool's own domain announces for
-/// them). This emulator serves the document on that same path itself (see
+/// rooted at the authority the answered request reached — which is what
+/// `asset_host` carries here
+/// ([`UserPool::to_ui_customization_type`] hands it the endpoint of this
+/// emulator the caller is already talking to, and the authority the pool's
+/// hosted UI is served on only for a caller that reached no endpoint of this
+/// emulator at all). This
+/// emulator serves the document on that same path (see
 /// `crate::service`), which is claimed by the PATH alone, so a client that
-/// dials the published authority reads the stored document
-/// there. The
+/// follows the locator reads the stored document there. The
 /// version it names is the one the document being answered is stored under, so a
 /// read locates the very document it just rendered.
 ///

@@ -2604,34 +2604,29 @@ impl UserPool {
     /// The modelled view of the stored classic hosted UI branding
     /// `customization` of this pool, rendered from what is stored.
     ///
-    /// The two locators it publishes answer two different questions, so they are
-    /// rooted at two authorities:
+    /// Both locators address a document a client FETCHES LATER, so both are
+    /// rooted at the endpoint of this emulator the answered request reached
+    /// ([`reached_endpoint_authority`], passed in as `reached_endpoint`) — this
+    /// process serves both documents on the very paths they carry
+    /// (`crate::service`), so a locator this answer hands out leads back to where
+    /// the caller is already talking:
     ///
-    /// * `CSSUrl` states WHERE the pool's hosted UI publishes the stylesheet of
-    ///   this level, and the stylesheet's own text travels in this very answer
-    ///   (`UICustomizationType.CSS`), so it is rooted at the authority that
-    ///   pool's hosted UI is served on
-    ///   ([`UserPool::hosted_ui_asset_authority`], the address a read of this
-    ///   pool's Amazon Cognito domain reports as its
-    ///   `DomainDescriptionType.CloudFrontDistribution`) for every caller alike,
-    ///   whichever endpoint the answered request reached. A pool's assets are
-    ///   published under THAT authority whichever kind of domain it holds: a
-    ///   CUSTOM domain provisions a distribution of its own, which is the
-    ///   caller's to point an alias record at
-    ///   ([`UserPoolDomain::created_cloud_front_domain`]) rather than where the
-    ///   pool's hosted UI assets are served;
     /// * `ImageUrl` addresses the logo BLOB a `SetUICustomization` uploaded,
-    ///   which travels in no answer at all and is held by THIS process alone, so
-    ///   it leads back to the endpoint of this emulator the request reached
-    ///   ([`reached_endpoint_authority`], passed in as `reached_endpoint`) — the
-    ///   process serving those bytes (`crate::service`) — and names the pool's
-    ///   asset authority only for the caller that resolves AWS's own
-    ///   hostnames and so reached no endpoint of this emulator at all.
+    ///   which travels in no answer at all and is held by THIS process alone;
+    /// * `CSSUrl` states where the pool's hosted UI publishes the stylesheet of
+    ///   this level, which this process serves under the same path.
     ///
-    /// The stylesheet stays fetchable from this emulator all the same: the route
-    /// that serves it is claimed by the PATH the locator carries (`crate::service`),
-    /// so a client that dials the published authority reads the stored document
-    /// there.
+    /// A caller that resolves AWS's own hostnames reaches no endpoint of this
+    /// emulator at all, and is published the authority that pool's hosted UI is
+    /// served on instead
+    /// ([`UserPool::hosted_ui_asset_authority`], the address a read of
+    /// this pool's Amazon Cognito domain reports as its
+    /// `DomainDescriptionType.CloudFrontDistribution`), which is the authority
+    /// AWS itself publishes there. A pool's assets are published under that
+    /// authority whichever kind of domain it holds: a CUSTOM domain provisions a
+    /// distribution of its own, which is the caller's to point an alias record at
+    /// ([`UserPoolDomain::created_cloud_front_domain`]) rather than where the
+    /// pool's hosted UI assets are served.
     ///
     /// Everything else in both locators — the pool and the level — comes from
     /// STATE, so the write's own answer and every later read of the same level
@@ -2662,13 +2657,13 @@ impl UserPool {
             // a level holding no stylesheet publishes none to fetch.
             css_url: customization.css.as_ref().and_then(|_| match css_locator {
                 CssLocator::AtStoredVersion => hosted_css_url(
-                    published_assets,
+                    held_assets,
                     &self.id,
                     &customization.client_id,
                     &customization.css_version,
                 ),
                 CssLocator::Templated => {
-                    hosted_css_url_template(published_assets, &self.id, &customization.client_id)
+                    hosted_css_url_template(held_assets, &self.id, &customization.client_id)
                 }
             }),
         }

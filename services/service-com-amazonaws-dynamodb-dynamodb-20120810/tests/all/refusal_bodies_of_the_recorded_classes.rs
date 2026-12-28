@@ -273,20 +273,13 @@ async fn a_combining_member_outside_its_set_is_refused_as_each_write_words_it() 
                 _ => request["Key"] = json!({"pk": {"S": "one"}, "sk": {"N": "1"}}),
             }
             let (status, body) = call(&router, operation, request).await;
-            // The keyed update and the keyed delete name the member path and the value they
-            // refused; the single-item put states the requirement alone, over the set THAT
-            // form publishes (`tests/all/legacy_conditional_operator_refusals.rs` reads the
-            // two forms back side by side).
-            let expected = if operation == "PutItem" {
-                "1 validation error detected: Failed to satisfy constraint: Member must satisfy \
-                 enum value set: [ALL, OR]"
-                    .to_string()
-            } else {
-                format!(
-                    "1 validation error detected: Value '{value}' at 'conditionalOperator' failed \
-                     to satisfy constraint: Member must satisfy enum value set: [AND, OR]"
-                )
-            };
+            // Every single-item write names the member path and the value it refused
+            // (`tests/all/legacy_conditional_operator_refusals.rs` reads that form back beside
+            // the requirement-alone form the table walk states).
+            let expected = format!(
+                "1 validation error detected: Value '{value}' at 'conditionalOperator' failed \
+                 to satisfy constraint: Member must satisfy enum value set: [AND, OR]"
+            );
             assert_eq!(
                 (status, error_code(&body).as_str(), message(&body).as_str()),
                 (400, "ValidationException", expected.as_str()),

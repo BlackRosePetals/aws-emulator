@@ -7,15 +7,15 @@
 //! AWSCognitoIdentityProviderService.<Op>`, and an anonymous `GET` of the
 //! published path).
 //!
-//! The rule under test: the hosted UI style sheet (`UICustomizationType`'s
-//! `CSSUrl`) is published by the pool's hosted UI, so its locator is rooted at the
-//! CloudFront distribution that fronts THAT POOL's hosted UI assets — held in
+//! The rule under test: both assets a level holds — the hosted UI style sheet
+//! (`UICustomizationType`'s `CSSUrl`) and the uploaded logo beside it
+//! (`UICustomizationType.ImageUrl`) — are documents THIS emulator serves, so each
+//! locator is rooted at the endpoint of this emulator the request reached, and at
+//! the CloudFront distribution that fronts THAT POOL's hosted UI assets — held in
 //! service state, the same asset domain a read of the pool's Amazon Cognito domain
-//! reports as `DomainDescriptionType.CloudFrontDistribution` — for every caller
-//! alike; the uploaded logo beside it (`UICustomizationType.ImageUrl`) is a blob
-//! only THIS emulator holds, so its locator is rooted at the endpoint of this
-//! emulator the request reached, and at that same asset domain for the caller that
-//! reached none, which is what a caller that resolves AWS's own hostnames does.
+//! reports as `DomainDescriptionType.CloudFrontDistribution` — for the caller that
+//! reached no endpoint of this emulator, which is what a caller that resolves AWS's
+//! own hostnames does.
 //! That asset domain is a property of the pool: the same for
 //! the write's own answer and every later read, the pool's own rather than
 //! another pool's, and never a host of some other pool's custom domain.
@@ -490,11 +490,10 @@ async fn a_locator_names_the_emulator_endpoint_the_request_reached_or_the_pools_
     // publishes this service at, which is no endpoint of this emulator and is
     // answered the pool's asset domain for both locators, and a bare address and
     // port — the shape this emulator's own listener carries — which is answered
-    // that address for the LOGO, since this emulator is the only process holding
-    // the uploaded blob and a browser that follows that locator has to reach it,
-    // and the pool's asset domain for the style sheet, which the pool's hosted UI
-    // publishes.
-    for (case, endpoint, expected_logo) in [
+    // that address for both, since this emulator is the process holding the
+    // uploaded blob and the stored style sheet and a browser that follows either
+    // locator has to reach it.
+    for (case, endpoint, expected_own) in [
         ("the service endpoint", ENDPOINT, asset_domain.as_str()),
         ("an address and port", OTHER_ENDPOINT, OTHER_ENDPOINT),
     ] {
@@ -518,11 +517,7 @@ async fn a_locator_names_the_emulator_endpoint_the_request_reached_or_the_pools_
                 let url = rendered[member].as_str().unwrap_or_else(|| {
                     panic!("case {case:?}: {operation} publishes {member}, got {rendered}")
                 });
-                let expected = if member == "CSSUrl" {
-                    asset_domain.as_str()
-                } else {
-                    expected_logo
-                };
+                let expected = expected_own;
                 assert_eq!(
                     authority(case, url),
                     expected,

@@ -5,17 +5,16 @@
 //! AWSCognitoIdentityProviderService.<Op>`, then an anonymous `GET` of the
 //! published URL at the authority it carries).
 //!
-//! The rule under test: `UICustomizationType.ImageUrl` addresses the logo blob a
-//! `SetUICustomization` uploaded, which travels in no answer and is held by this
-//! emulator alone, so it is rooted at an endpoint this emulator answers on and
-//! the browser that follows it reaches the process that holds the bytes — the
+//! The rule under test: each locator of a rendered UI customization —
+//! `UICustomizationType.ImageUrl`, which addresses the logo blob a
+//! `SetUICustomization` uploaded, and the `CSSUrl` beside it, which addresses the
+//! style sheet that level has stored — addresses a document a client FETCHES
+//! LATER, so it is rooted at an endpoint this emulator answers on and
+//! the browser that follows it reaches the process that holds those bytes — the
 //! endpoint the request itself reached when the request reached one of this
 //! emulator's own addresses, and the CloudFront distribution that fronts the
 //! pool's hosted UI assets for a caller that addressed a host AWS publishes this
-//! service at and so reached no endpoint of this emulator. The `CSSUrl` beside it
-//! states where the pool's hosted UI publishes the level's style sheet, so it
-//! carries that asset distribution for every caller alike; this emulator serves
-//! the document on the published path all the same.
+//! service at and so reached no endpoint of this emulator.
 //!
 //! The rows differ along what the rule generalises over: the FORM of the
 //! endpoint the request reached (loopback by address and by name, with and
@@ -48,17 +47,16 @@ const ALL_CLIENTS: &str = "ALL";
 const LOCATOR_MEMBERS: [&str; 2] = ["ImageUrl", "CSSUrl"];
 
 /// The authority `member`'s locator is owed for a call that reached `endpoint`:
-/// this emulator holds the uploaded logo blob, so that locator names the
-/// endpoint the call reached and the pool's asset `distribution` for the caller
-/// that reached no endpoint of this emulator at all, while the style sheet is
-/// published under the pool's asset `distribution` for every caller.
+/// this emulator holds the documents both locators address, so each of them names
+/// the endpoint the call reached, and the pool's asset `distribution` for the
+/// caller that reached no endpoint of this emulator at all.
 fn expected_authority(
-    member: &str,
+    _member: &str,
     own_endpoint: bool,
     endpoint: &str,
     distribution: &str,
 ) -> String {
-    if own_endpoint && member != "CSSUrl" {
+    if own_endpoint {
         endpoint.to_string()
     } else {
         distribution.to_string()
@@ -390,9 +388,9 @@ async fn a_published_asset_locator_leads_back_to_an_endpoint_that_serves_it() {
     }
 }
 
-/// The LOGO locator's authority follows the endpoint, not the pool: one pool read
-/// at two endpoints publishes the logo each caller can reach, while the style
-/// sheet stays on the pool's asset distribution for both, and the path — the
+/// Each locator's authority follows the endpoint, not the pool: one pool read
+/// at two endpoints publishes both assets where each caller can reach them, and
+/// the path — the
 /// pool, the level and the stored document's version — is the same in both.
 #[tokio::test]
 async fn one_pool_publishes_each_caller_the_endpoint_it_reached() {

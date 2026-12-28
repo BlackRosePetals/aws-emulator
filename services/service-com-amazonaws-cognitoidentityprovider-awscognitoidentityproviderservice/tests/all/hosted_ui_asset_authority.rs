@@ -14,12 +14,13 @@
 //! the bytes each one serves), this suite asserts what holds BETWEEN them:
 //!
 //! > Each locator of one answer (`UICustomizationType.ImageUrl` and the `CSSUrl`
-//! > beside it) carries the authority that publishes THAT asset — this emulator
-//! > is the only process holding the uploaded logo, so that locator names the
-//! > endpoint of this emulator the request reached, while the style sheet is
-//! > published by the pool's hosted UI and so carries the pool's own hosted UI
+//! > beside it) carries the authority that SERVES that asset — this emulator
+//! > is the process holding both the uploaded logo and the stored style sheet, so
+//! > each locator names the
+//! > endpoint of this emulator the request reached, and the pool's own hosted UI
 //! > asset distribution held in service state, the value `DescribeUserPoolDomain`
-//! > reports as `DomainDescriptionType.CloudFrontDistribution`, for every caller
+//! > reports as `DomainDescriptionType.CloudFrontDistribution`, for the caller that
+//! > reached no endpoint of this emulator at all
 //! > — the write's answer and every later read of the same level publish that
 //! > same authority per member to the same caller, and a caller that reaches no
 //! > endpoint of this emulator is never published the hostname it addressed, but
@@ -150,13 +151,12 @@ async fn one_answer_publishes_one_asset_authority_and_the_read_back_agrees() {
         let distribution =
             hosted_domain_distribution(&router, &user_pool_id, &format!("asset-authority-{index}"))
                 .await;
-        // The authority each member is owed: this emulator holds the uploaded
-        // logo, so that locator names the endpoint the call reached — and, for a
+        // The authority each member is owed: this emulator holds both documents,
+        // so each locator names the endpoint the call reached — and, for a
         // caller that reached no endpoint of this emulator, the pool's own asset
-        // distribution from state, which is where the style sheet is published
-        // for every caller.
-        let expected_authority = |member: &str| -> String {
-            if row.own_endpoint && member != "CSSUrl" {
+        // distribution from state.
+        let expected_authority = |_member: &str| -> String {
+            if row.own_endpoint {
                 row.endpoint.to_string()
             } else {
                 distribution.clone()
