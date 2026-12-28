@@ -1149,6 +1149,16 @@ pub const UNSUPPORTED_DYNAMIC_PARTITIONING_CHANGE: &str =
 /// away, and names neither the destination kind nor either mode.
 pub const UNSUPPORTED_S3_BACKUP_DISABLE: &str = "Disabling S3 backup is not currently supported.";
 
+/// An update that would take away the append-only delivery an Apache Iceberg Tables
+/// destination already performs, which Firehose refuses once that delivery is in force
+/// (`crate::state::destination_change`).
+///
+/// Wholly fixed text: the sentence names the FIELD whose setting cannot be moved back and
+/// neither the stream, nor the destination it addresses, nor the version it was submitted
+/// against, because the fault is the change itself rather than any value of the request.
+pub const UNSUPPORTED_APPEND_ONLY_DISABLE: &str =
+    "AppendOnly field cannot be disabled once set to true.";
+
 /// A create of a stream type whose source configuration is absent: the configuration that
 /// type is fed by, and the type that requires it.
 pub fn mandatory_source_configuration_message(configuration: &str, stream_type: &str) -> String {

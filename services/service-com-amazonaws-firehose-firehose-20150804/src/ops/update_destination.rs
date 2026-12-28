@@ -31,10 +31,15 @@
 //!   target it had;
 //! * and a few parameters a destination already holds are not settings an update may move in
 //!   every direction ([`crate::state::destination_change`]): the dynamic partitioning of an
-//!   Amazon S3 destination's objects may not be switched on or off, and the Amazon S3 backup
-//!   a destination performs may only be widened. Such a change is refused with
-//!   `InvalidArgumentException` and neither the destination configuration nor the stream's
-//!   `VersionId` moves.
+//!   Amazon S3 destination's objects may not be switched on or off, the Amazon S3 backup
+//!   a destination performs may only be widened, and the append-only delivery an Apache
+//!   Iceberg Tables destination performs is settled when that destination is CREATED — the
+//!   update's own `AppendOnly` re-states what is in force rather than moving it, so an update
+//!   of a destination delivering append-only that does not state it (one leaving the member
+//!   out just as one stating it `false`) is refused, and a served update leaves the setting
+//!   the create settled standing, which is what the description it is read back from reports.
+//!   Such a refused change is answered with `InvalidArgumentException` and neither the
+//!   destination configuration nor the stream's `VersionId` moves.
 //!
 //! The stream's own status is untouched: "The target Firehose stream remains active while
 //! the configurations are updated." A stream that is not `ACTIVE` (still `CREATING`, or
@@ -406,6 +411,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         };
 
+        // The append-only delivery an Apache Iceberg Tables destination performs is not a
+        // setting this update may take away, and an update of such a destination has to carry
+        // it forward rather than inherit it (`crate::state::destination_change`). Judged
+        // against the update AS SUPPLIED rather than against the merge below, because a
+        // member the update leaves out is exactly what it refuses — and judged before the
+        // destination and the version counter are touched, so a refused update leaves the
+        // stream's configuration, its buffering and its version id as they were.
+        if let Some(message) = disabled_append_only(&destination.config, &update) {
+            return Err(invalid_argument(message));
+        }
+
         let updated = applied(&destination.config, update)?;
         // Not every difference between the configuration in force and the one the merge
         // leaves behind is a change Firehose applies to a stream that is already delivering:
@@ -485,6 +501,12 @@ fn merges_nothing(
     else {
         return false;
     };
+    // An update this operation refuses for the append-only delivery it would take away
+    // merges nothing either, but the refusal is the answer it gets: the version guard asks
+    // this question only to let a REPEATED update through, and such an update is not one.
+    if disabled_append_only(&destination.config, update).is_some() {
+        return false;
+    }
     let Ok(mut merged) = applied(&destination.config, update.clone()) else {
         return false;
     };
@@ -493,6 +515,16 @@ fn merges_nothing(
     // would be written is what is already there.
     merged.normalise_processors();
     !changes_configuration(&destination.config, &merged)
+}
+
+/// Why Firehose does not apply `update` to the destination `in_force` once that destination
+/// delivers append-only ([`crate::state::destination_change::disabled_append_only`]); `None`
+/// for an update of any other destination kind, which the setting takes no part in.
+fn disabled_append_only(
+    in_force: &crate::state::DestinationConfigKind,
+    update: &DestinationUpdateKind,
+) -> Option<String> {
+    crate::state::destination_change::disabled_append_only(in_force, update.iceberg()?)
 }
 
 /// Whether `merged` is a different configuration from `current`.
@@ -893,6 +925,16 @@ impl DestinationUpdateKind {
             Self::Snowflake(update) => update.processing_configuration.as_ref(),
             Self::AmazonOpenSearchServerless(update) => update.processing_configuration.as_ref(),
             Self::Iceberg(update) => update.processing_configuration.as_ref(),
+        }
+    }
+
+    /// The Apache Iceberg Tables update this is, and `None` for an update of any other
+    /// destination kind: the one kind whose own rules are read off the update AS SUPPLIED
+    /// rather than off the configuration the merge leaves behind.
+    fn iceberg(&self) -> Option<&IcebergDestinationUpdate> {
+        match self {
+            Self::Iceberg(update) => Some(update),
+            _ => None,
         }
     }
 
@@ -1776,7 +1818,13 @@ fn merge_iceberg(
     merge_optional(&mut stored.s3_backup_mode, &update.s3_backup_mode);
     merge_optional(&mut stored.retry_options, &update.retry_options);
     merge_required(&mut stored.role_arn, &update.role_arn);
-    merge_optional(&mut stored.append_only, &update.append_only);
+    // `AppendOnly` is NOT merged: the append-only delivery a destination performs is settled
+    // when that destination is created, and the member on the update re-states what is in
+    // force rather than moving it. An update of a destination delivering append-only that
+    // does not state it is refused before this runs
+    // (`crate::state::destination_change::disabled_append_only`), and the setting a served
+    // update leaves in force — the one `DescribeDeliveryStream` reports, so a client reads
+    // which setting holds rather than assuming one — is the one the create settled.
     merge_required(
         &mut stored.catalog_configuration,
         &update.catalog_configuration,

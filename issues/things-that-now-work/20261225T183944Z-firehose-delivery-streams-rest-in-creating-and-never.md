@@ -13,6 +13,31 @@ Issue-Commit: 0abba6cd2e86d8f3b9f5cf06b92835c41ae1f1f7
 
 # firehose: delivery streams rest in CREATING and never settle — plain ExtendedS3, SSE-enabled, and Iceberg destinations (3 causes)
 
+## Resolution: the Iceberg control-plane rule behind Cause 3 is FIXED; the three status causes are DECLINED as a per-run clock instant
+
+What changed: `UpdateDestination` no longer moves an Apache Iceberg Tables destination's
+`AppendOnly`. The setting is settled when the destination is created; an update of a
+destination already delivering append-only that does not state `AppendOnly` as in force —
+stating it `false` or leaving the member out alike — is refused with `InvalidArgumentException`
+and "AppendOnly field cannot be disabled once set to true.", leaving the destination
+configuration (its `BufferingHints` among it) and the stream's `VersionId` untouched, and
+every other update is served and leaves the stored setting standing whatever it states. Pinned
+by `tests/all/iceberg_append_only.rs`.
+
+What did not change: the `CREATING` -> `ACTIVE` and `ENABLING` -> `ENABLED` spans. The emulator
+already implements the documented contract — a create answers the stream `CREATING` (and the
+SSE it asks for `ENABLING`), the settled state is owed by the CLOCK alone and reached by
+repeated `DescribeDeliveryStream` reads with no other call
+(`tests/all/created_stream_readiness_convergence.rs`), and the create-then-use sequence is
+served once it has settled (`tests/all/created_stream_is_usable_once_settled.rs`). What differs
+from the recording is only the INSTANT the asynchronous transition completes, a clock time AWS
+itself varies per run and fixes nowhere in the model. Measured here: each of the four checks
+admits exactly ONE `DescribeDeliveryStream`, issued immediately after the create returns — with
+the span cut to 1 ms all four pass end to end (which is how the refusal above was checked
+against the recording), at 250 ms, 500 ms and 3 s they fail on that first poll. A zero span is
+not available: it would make the transient status and every state-dependent refusal of this
+service unobservable.
+
 > _Note: this issue was identified against the code base at commit `0abba6cd2e86d8f3b9f5cf06b92835c41ae1f1f7`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
