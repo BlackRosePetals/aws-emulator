@@ -2,11 +2,12 @@
 
 //! Engine state for the com-amazonaws-networkflowmonitor-networkflowmonitor service.
 //!
-//! The records here are the ONLY place a Network Flow Monitor scope, monitor or
-//! top-contributors query exists: every implemented handler in `src/ops/` mints
-//! into this store or reads out of it, so a create is observable by the next
-//! get/list, a delete by the next reader, and a started query by the next status
-//! poll.
+//! The records here are the ONLY place a Network Flow Monitor scope, monitor,
+//! performance monitor or query of any of this service's query families exists
+//! ([`QueryKind`], the performance-monitor plane included): every implemented handler
+//! in `src/ops/` mints into this store or reads out of it, so a create is observable
+//! by the next get/list, a delete by the next reader, and a started query by the next
+//! status poll.
 //!
 //! Two things this slice deliberately does NOT emulate, so a reader does not
 //! mistake a modelled error for reachable behaviour: PRINCIPAL authorization (the
@@ -131,12 +132,14 @@ pub const MAX_SCOPES: usize = 100;
 /// own ceiling rather than a published quota.
 pub const MAX_MONITORS: usize = 100;
 
-/// The most top-contributors queries this emulator holds at once, for the same
+/// The most queries this emulator holds at once — every query family of this service
+/// counted together, because one map holds them all
+/// ([`ComAmazonawsNetworkflowmonitorNetworkflowmonitorState::queries`]) — for the same
 /// reason and with the same refusal as [`MAX_MONITORS`]: a `StartQuery*` past it is
 /// refused with the modelled `ServiceQuotaExceededException` (HTTP 402), which all
-/// three `StartQuery*` operations declare, rather than letting an unauthenticated
+/// four `StartQuery*` operations declare, rather than letting an unauthenticated
 /// caller grow this process's memory one query record at a time. A query record is
-/// fixed size (the window, the metric and the status it was started with), so the
+/// fixed size (the window, the terms it was started with and its status), so the
 /// store's query half is bounded by this number alone. AWS publishes its own query
 /// quota and it is not this number; this is the emulator's own ceiling, chosen well
 /// above what a client script needs.
@@ -146,8 +149,8 @@ pub const MAX_QUERIES: usize = 200;
 /// `RUNNING`, and how long it stays `RUNNING` before the clock owes it the terminal
 /// `SUCCEEDED` (`QueryStatus`: QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELED).
 ///
-/// AWS does not document how long a top-contributors query takes, so both spans are
-/// chosen rather than cited: long enough that a caller polling straight after
+/// AWS does not document how long a query of this service's query interface takes, so
+/// both spans are chosen rather than cited: long enough that a caller polling straight after
 /// `StartQuery*` still observes `QUEUED`, short enough that a client script does not
 /// wait. The due instants are stored on the record ([`Query::running_at`],
 /// [`Query::succeeded_at`]) and materialized by whichever call runs after they fall
@@ -529,11 +532,11 @@ impl Monitor {
     }
 }
 
-/// Which family of top-contributors query a record is, and so which operations
-/// reach it: the model binds three independent query lifecycles over three
-/// different URI families, each with its own `StartQuery*`, `StopQuery*`,
-/// `GetQueryStatus*` and `GetQueryResults*`. A `queryId` minted by one is not a
-/// query of another, so the kind is part of a lookup.
+/// Which query family a record is, and so which operations reach it: the model binds
+/// FOUR independent query lifecycles over four different URI families — the three
+/// top-contributors families and the performance-monitor one — each with its own
+/// `StartQuery*`, `StopQuery*`, `GetQueryStatus*` and `GetQueryResults*`. A `queryId`
+/// minted by one is not a query of another, so the kind is part of a lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryKind {
     /// `POST /monitors/{monitorName}/topContributorsQueries`.
@@ -1239,10 +1242,11 @@ pub struct ComAmazonawsNetworkflowmonitorNetworkflowmonitorState {
     /// `scopeArn` or a `resourceArn` resolves it without scanning the store. This
     /// is how `CreateMonitor` refuses a `scopeArn` that is not a stored scope.
     pub arn_index: HashMap<String, ResourceRef>,
-    /// Every top-contributors query, keyed by `queryId` — a `BTreeMap`, so a walk
-    /// over the store is in a stable order. One map holds all three query families
+    /// Every query of every family, keyed by `queryId` — a `BTreeMap`, so a walk over
+    /// the store is in a stable order. One map holds all FOUR query families
+    /// ([`QueryKind`]), the sealed handles of the performance-monitor plane included,
     /// because a `queryId` is unique across the store and each record names its own
-    /// [`QueryKind`]; splitting them would mean three lookups for one id.
+    /// kind; splitting them would mean four lookups for one id.
     pub queries: BTreeMap<String, Query>,
     /// Source of the sequence number behind every minted `scopeId`. Monotonic, so
     /// no two scopes in one store ever share an id.
