@@ -12,7 +12,7 @@
 //! opaque value, authenticating a client, resolving the request's region), so
 //! they live beside the state rather than being written once per handler.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// IAM Identity Center's own control plane, which holds the account's instances:
@@ -820,29 +820,46 @@ impl ComAmazonawsSsooidcAwsssooidcserviceState {
     /// once the registration is gone nothing can authenticate for those records,
     /// so leaving them resident would be growth nothing could ever reclaim.
     ///
+    /// WHICH records those are is one reading for every kind of them: the registration a
+    /// record names as its own `client_id` is the registration it belongs to, so a device
+    /// authorization, an access token and a refresh grant are each reclaimed exactly when
+    /// the registration they name is one this sweep takes. Nothing about a record other
+    /// than whose it is bears on this — in particular an access token bound to an identity
+    /// is a registration's token like any other when its `client_id` names one (the token
+    /// exchange carries the subject token's identity over to the token it mints for the
+    /// registration that asked, [`Self::issue_token_bound_to`]), so it goes with that
+    /// registration together with the refresh grant minted beside it rather than
+    /// outliving the credential that was to authenticate for it.
+    ///
     /// A token minted for an APPLICATION rather than for a registration is none of this
     /// sweep's business: the token the JWT-bearer exchange mints carries the application
     /// ARN it was issued to as its [`IssuedToken::client_id`]
     /// ([`Self::issue_identity_bound_token`]), which names no registration this store
     /// holds, and nothing authenticates for such a token with a client secret — the
-    /// identity it is bound to is what it is spent on. So it is kept until its own lifetime
-    /// runs out ([`Self::purge_expired_tokens`]), the way every other record here is
-    /// reclaimed by the clock that made it due.
+    /// identity it is bound to is what it is spent on. So no registration this sweep takes
+    /// is ever the one it belongs to, and it is kept until its own lifetime runs out
+    /// ([`Self::purge_expired_tokens`]), the way every other record here is reclaimed by
+    /// the clock that made it due.
     pub fn purge_expired_clients(&mut self, now: SystemTime) {
         let at = epoch_seconds(now);
+        // The registrations this pass takes, read BEFORE they are dropped: once they are
+        // gone the store can no longer tell a record of one of them from a record that
+        // named no registration at all.
+        let reclaimed: HashSet<String> = self
+            .clients
+            .values()
+            .filter(|client| client.client_secret_expires_at <= at)
+            .map(|client| client.client_id.clone())
+            .collect();
         self.clients
-            .retain(|_, client| client.client_secret_expires_at > at);
-        let live_clients = &self.clients;
+            .retain(|client_id, _| !reclaimed.contains(client_id));
         self.device_auths
-            .retain(|_, authorization| live_clients.contains_key(&authorization.client_id));
-        self.access_tokens.retain(|_, token| {
-            token.identity.is_some() || live_clients.contains_key(&token.client_id)
-        });
+            .retain(|_, authorization| !reclaimed.contains(&authorization.client_id));
+        self.access_tokens
+            .retain(|_, token| !reclaimed.contains(&token.client_id));
         self.refresh_tokens
-            .retain(|_, grant| live_clients.contains_key(&grant.client_id));
-        let live_authorizations = &self.device_auths;
-        self.user_codes
-            .retain(|_, device_code| live_authorizations.contains_key(device_code));
+            .retain(|_, grant| !reclaimed.contains(&grant.client_id));
+        self.drop_orphaned_user_codes();
     }
 
     /// Drops every device authorization whose advertised `expiresIn` has elapsed,
