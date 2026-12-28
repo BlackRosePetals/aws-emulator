@@ -282,6 +282,16 @@ pub fn definition_quality_report(
         .collect();
     let unused_type_values: Vec<AutomatedReasoningPolicyDefinitionTypeValuePair> = types
         .iter()
+        // A type already reported in `unusedTypes` is reported ONCE, by name: the two members
+        // PARTITION the finding, so the values of a type nothing uses are not listed again one by
+        // one. `unusedTypes` is the "custom types that are defined but not referenced by any
+        // variables or rules" and `unusedTypeValues` the "type values that are defined but never
+        // used in any rules"
+        // (`smithy_query(query="shape",shape="AutomatedReasoningPolicyDefinitionQualityReport")`),
+        // so what the value list names is the unused values of the types that ARE in use — which
+        // is what a client cleaning a definition up acts on: it drops an unused type whole and
+        // re-authors only the values of the types it keeps.
+        .filter(|declared| !unused_types.contains(&declared.name))
         .flat_map(|declared| {
             declared
                 .values
