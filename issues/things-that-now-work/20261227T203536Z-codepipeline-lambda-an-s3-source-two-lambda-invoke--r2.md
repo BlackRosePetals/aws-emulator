@@ -49,3 +49,45 @@ Pipeline, bucket and function names, the job UUID, timestamps and the residual p
 5. CreatePipeline with artifactStore {type 'S3', location <bucket>}; stage 'Ingest' = one Source/AWS/S3 action on that object (PollForSourceChanges 'false') producing artifact 'Feed'; stage 'Work' = two Invoke/AWS/Lambda actions at runOrder 1 ('Echo' with UserParameters 'pass-<nonce>', 'Trip' with UserParameters 'fail:<note>'), both with inputArtifacts [{'name': 'Feed'}].
 6. Poll ListPipelineExecutions(pipelineName=<pipeline>): AWS settles the newest summary at 'Failed'; the emulator leaves it 'InProgress' indefinitely, the function is never invoked, and no job is ever settled.
 7. Then observe that GetPipelineState's 'Trip' errorDetails, ListActionExecutions' 'Echo' outputVariables and the InvalidJobStateException refusal of PutJobSuccessResult on the terminated job are all unreachable.
+
+## Resolution: the one cause is DECLINED as a per-run wall clock, and the rule behind it is now pinned over the wire
+
+The execution this check waits for IS carried to a terminal status, and the SERVICE is what carries
+it there — no call of its own API is needed:
+
+* `CreatePipeline` starts the execution, and every step that execution is then owed carries the
+  instant the clock made it due (`state::execution::ACTION_STEP`, 300 ms per step, stored on the
+  record and compared against the clock — nothing sleeps). `state::clock` waits for those instants
+  on the service's own behalf, so an execution converges with no further client call at all.
+* The `Source`/`S3` action reads its object and writes the artifact, each `Invoke`/`Lambda` action's
+  job is DISPATCHED to the configured function, and the result that function reports for its own job
+  (`PutJobSuccessResult` / `PutJobFailureResult`) is what settles that action; the stage and then the
+  execution roll up on those reports, reaching `Failed` when any sibling's job was reported failed and
+  `Succeeded` when none was. The failing action's `errorDetails` carry `JobFailed` with the worker's
+  own message, the succeeding sibling's history carries the `outputVariables` its worker reported, and
+  a success reported for the already-terminated job is refused `InvalidJobStateException` with
+  "Job with id <job id> has already terminated".
+
+What this report records on top of that is its own residual wall clock, which the report itself calls
+a per-run value: `_finished` was entered with `-32 s` of budget, so it takes ONE read and gives up.
+Measured on this checkout, that single read reaches `ListPipelineExecutions` less than 100 ms after
+the execution started — under a tenth of a second for a two-stage pipeline whose second stage has to
+invoke a function and wait for that function to report two jobs. Neither AWS (where such an execution
+is `InProgress` for minutes) nor this emulator answers a terminal status there, and a span that is
+deliberately NOT zero is what makes the transient status — and the state errors that go with it, such
+as a stop of a run that has not finished — observable at all. Narrowing every step of the run to 1 ms,
+and even dispatching the invocation synchronously, leaves that same read reporting a non-terminal
+status, because it is taken before the first step of the run is due.
+
+Pinned, over the `awsJson1_1` wire with request authentication ON and with IAM and the token service
+mounted beside CodePipeline, Amazon S3 and Lambda, by
+`services/service-com-amazonaws-codepipeline-codepipeline-20150709/tests/all/unattended_lambda_invoke_execution.rs`:
+three pipelines whose second stage holds one, two and three `Invoke`/`Lambda` actions at one run
+order (on a versioned and on an unversioned source bucket) are each created and then left ALONE — the
+wait watches the service's own store, so not one operation of this service is called while the run is
+in flight — and each reaches the terminal status its reported jobs give it; the client's FIRST read is
+then answered that status, each action carries the outcome its own job was reported with, the failing
+action's `errorDetails` carry the worker's note, the succeeding sibling's `outputVariables` are the
+ones its worker reported, and the terminated job refuses a later success. The Region half of the same
+chain stays pinned by `tests/all/execution_work_reaches_the_signed_region.rs` and the per-result rules
+by `tests/all/lambda_invoke_job_results.rs`.
