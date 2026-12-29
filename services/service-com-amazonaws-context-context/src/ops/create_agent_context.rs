@@ -279,7 +279,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A connection whose cleanup the clock has already finished is gone, so a
         // mapping naming it is a reference to a connection this account no longer
         // holds rather than one that is still being deleted.
-        store.purge_deleted_connections(now);
+        store.advance_connections(now);
 
         // Each referenced connection "must exist, be owned by your account, and be
         // ACTIVE", and the mapping's `type` is read-only — both answered from the

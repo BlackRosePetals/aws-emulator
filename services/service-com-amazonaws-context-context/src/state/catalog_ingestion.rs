@@ -973,6 +973,7 @@ mod tests {
             glue_connection_mappings: Vec::new(),
             status: STATUS_ACTIVE.to_string(),
             sub_status: None,
+            settles_at: None,
             failure: None,
             acknowledgements: Vec::new(),
             tags: BTreeMap::new(),
