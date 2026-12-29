@@ -1758,6 +1758,12 @@ pub use tag_namespace::*;
 pub mod hub_content;
 pub use hub_content::*;
 
+/// The hub content ARTIFACT slice: the files one stored content version holds, where each of
+/// them lives, and the pre-signed address a caller downloads it from. Re-exported below, so a
+/// handler names them as `crate::state::…` like every other slice.
+pub mod hub_content_artifacts;
+pub use hub_content_artifacts::*;
+
 /// The AWS-MANAGED PUBLIC HUB slice: the hub Amazon Web Services publishes its model
 /// catalogue in and the catalogue entry a reference to one of its models resolves to.
 /// Re-exported below, so a handler names them as `crate::state::…` like every other slice.
