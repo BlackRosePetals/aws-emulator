@@ -63,6 +63,25 @@ pub struct ServiceLastAccessedJob {
     /// service data ("if you don't include this optional parameter, the operation
     /// generates service data"), which is [`USAGE_GRANULARITY_SERVICE_LEVEL`].
     pub granularity: String,
+    /// The ARN of the principal that GENERATED this report
+    /// ([`super::authorization::caller_principal_arn`]).
+    ///
+    /// A report job belongs to the principal that asked for it: "you can generate a report
+    /// for … your account" and then "retrieve the generated report" with the job id the
+    /// generate answered with, so the id names a report OF THE GENERATOR'S and nobody
+    /// else's. Any other principal reading it is told there is no such job
+    /// ([`super::report_job_not_found`]) rather than handed another principal's access
+    /// report.
+    pub principal: String,
+    /// The permissions policies in force on [`Self::arn`] AT THE INSTANT this job was
+    /// generated, collected by [`ComAmazonawsIamAwsidentitymanagementv20100508State::report_resource_policies`].
+    ///
+    /// "The report is generated … when you make the request", and then "when the report is
+    /// complete, you can retrieve the generated report": the report is a point-in-time
+    /// ARTEFACT, so what it covers is decided once, here, and a policy attached or detached
+    /// afterwards changes a later report rather than this one. A caller comparing two reports
+    /// to see what changed is comparing two instants.
+    pub policies: Vec<SourcedPolicy>,
     /// "The date and time, in ISO 8601 date-time format, when the report job was
     /// created" (`GetServiceLastAccessedDetails$JobCreationDate`).
     pub created: ::aws_smithy_types::DateTime,
@@ -2494,6 +2513,27 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
             },
             document: self.default_version_document(arn),
         }])
+    }
+
+    /// The service-last-accessed report job `job_id` names when `principal` is the
+    /// principal that generated it, and `None` both for an id the account holds no job
+    /// under and for a job ANOTHER principal generated.
+    ///
+    /// A report job is private to its generator ([`ServiceLastAccessedJob::principal`]), so
+    /// the two reads of one answer a principal that did not generate it exactly as they
+    /// answer an id nothing was ever recorded under: an id another principal holds a report
+    /// under is not this caller's to read, and telling the two apart would report that
+    /// another principal has a report at all.
+    ///
+    /// A READ: it only consults the store.
+    pub fn service_last_accessed_job_of(
+        &self,
+        job_id: &str,
+        principal: &str,
+    ) -> Option<&ServiceLastAccessedJob> {
+        self.service_last_accessed_reports
+            .get(job_id)
+            .filter(|job| job.principal == principal)
     }
 
     /// What the inline policies embedded in the user keyed by `user_key` take up,
