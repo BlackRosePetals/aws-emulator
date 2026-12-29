@@ -735,15 +735,18 @@ pub fn target_batch_size_cap(target: &str) -> Option<(&str, i32)> {
 /// for every source type, whichever member carries it.
 ///
 /// Not one of the `BatchSize` members declares a `@default` (each declares only its
-/// `@range`), so the value in force where a configuration names none is the SERVICE's own,
-/// and nothing in the model states it: it is RECORDED, from reads of pipes over an Amazon
-/// SQS source and over a stream source whose stored parameters carry no `BatchSize` at all —
-/// such a read reports this number. It is NOT a value any request carried: a `BatchSize` a
+/// `@range`), and the model documents the default of the members that have one — a
+/// `ParallelizationFactor` of 1, a `MaximumRetryAttempts` of -1 — while documenting none for
+/// this one, so the value in force where a configuration names none is the SERVICE's own and
+/// nothing in the model states it: it is RECORDED, from a read of a pipe over an Amazon SQS
+/// source whose stored parameters carry no `BatchSize` at all — such a read reports ONE
+/// record per batch, the low end of the member's own `@range`. It is NOT a value any request
+/// carried: a `BatchSize` a
 /// request DID carry is stored and reported verbatim ([`stored_source_parameters`], and the
 /// `get_or_insert` of [`SOURCE_TYPE_MEMBERS`], which fills an absent member and never replaces
 /// a supplied one), so this constant is read back only where no write ever named one. A pipe
 /// that wants another number says so.
-pub const DEFAULT_BATCH_SIZE: i32 = 10;
+pub const DEFAULT_BATCH_SIZE: i32 = 1;
 
 /// The largest batch a source read PER SHARD — a DynamoDB or a Kinesis stream — may be
 /// configured for without naming a batching window.
@@ -2222,14 +2225,15 @@ mod tests {
 
     /// The `BatchSize` a read of a pipe reports where its configuration names none, written
     /// out here rather than read off [`DEFAULT_BATCH_SIZE`], so a row fails if the number
-    /// this service reports changes: ONE number, whichever kind of source the pipe reads.
-    const IN_FORCE: i32 = 10;
+    /// this service reports changes: ONE number, whichever kind of source the pipe reads —
+    /// one record per batch.
+    const IN_FORCE: i32 = 1;
 
     /// Sizes a configuration can NAME: both published bounds of every `BatchSize` member
-    /// (`@range(min: 1, max: 10000)` on the `LimitMax10000` shape each of them targets), the
-    /// number a read fills an absent member with, the per-shard threshold
-    /// ([`DEFAULT_STREAM_BATCH_SIZE`]) and one between.
-    const SUPPLIED: &[i32] = &[1, 5, IN_FORCE, DEFAULT_STREAM_BATCH_SIZE, 10_000];
+    /// (`@range(min: 1, max: 10000)` on the `LimitMax10000` shape each of them targets) — the
+    /// lower of which is also the number a read fills an absent member with — the per-shard
+    /// threshold ([`DEFAULT_STREAM_BATCH_SIZE`]) and two between.
+    const SUPPLIED: &[i32] = &[IN_FORCE, 5, 10, DEFAULT_STREAM_BATCH_SIZE, 10_000];
 
     /// A `Source` whose ARN resolves to the source type `source_type`
     /// ([`source_type_of`]) — only the ARN's vendor decides that — or the one non-ARN form

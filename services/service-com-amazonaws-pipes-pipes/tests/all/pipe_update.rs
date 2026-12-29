@@ -1444,7 +1444,7 @@ async fn the_batch_size_in_force_is_the_one_the_last_write_of_the_object_stated(
     // here rather than imported from the crate, so this row fails if the service's number
     // changes: it is RECORDED, from a read of an Amazon SQS-sourced pipe created with no
     // `SourceParameters` at all.
-    let default_batch_size: i64 = 10;
+    let default_batch_size: i64 = 1;
 
     let cases = vec![
         InForce {
