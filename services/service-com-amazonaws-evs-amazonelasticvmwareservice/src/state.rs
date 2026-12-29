@@ -3665,7 +3665,11 @@ impl ComAmazonawsEvsAmazonelasticvmwareserviceState {
     /// handler lifts the refusal into its own modelled errors with one `map_err`.
     ///
     /// A list is a request that acts on the environment it names, so it addresses exactly
-    /// the records its thirteen siblings do: an environment that has reached `DELETED` is
+    /// the records its fourteen siblings do — the handlers that reach the same rule
+    /// without this step, through [`Self::live_environment_in_region`], its mutable form
+    /// or its ARN form ([`Self::live_environment_by_arn`], which the three ARN-addressed
+    /// tagging operations reach through [`Self::tagged_environment`]), which is where a
+    /// reader recounts them: an environment that has reached `DELETED` is
     /// gone for a reader of its inventory as much as for a writer ("The resource might
     /// not be specified correctly, or it may have a `state` of `DELETED`",
     /// `ResourceNotFoundException` doc). The two readers that deliberately report a
@@ -4831,6 +4835,122 @@ mod tests {
                 "case {case:?}: an applied change is a later change than the record's own \
                  stamp, got {stamped} against {stored}"
             );
+        }
+    }
+
+    /// One stored environment, in `state` and held in `region`. Only the members the
+    /// addressing rule reads — the Region the record is held at, its id, its ARN and its
+    /// `EnvironmentState` — carry anything the cases below vary.
+    fn stored_environment(region: &str, environment_id: &str, state: &str) -> StoredEnvironment {
+        StoredEnvironment {
+            environment_id: environment_id.to_string(),
+            region: region.to_string(),
+            environment_arn: environment_arn(region, environment_id),
+            environment_name: None,
+            state: state.to_string(),
+            state_details: None,
+            created_at_ms: 1_000,
+            modified_at_ms: 1_000,
+            vpc_id: "vpc-0123456789abcdef0".to_string(),
+            service_access_subnet_id: "subnet-0123456789abcdef0".to_string(),
+            vcf_version: "VCF-5.2.1".to_string(),
+            terms_accepted: true,
+            kms_key_id: "aws/secretsmanager".to_string(),
+            site_id: None,
+            license_info: Vec::new(),
+            connectivity_info: None,
+            vcf_hostnames: None,
+            service_access_security_groups: None,
+            tags: BTreeMap::new(),
+            vlans: Vec::new(),
+            checks: Vec::new(),
+            impaired_since_ms: BTreeMap::new(),
+            entitlements: BTreeMap::new(),
+            connectors: BTreeMap::new(),
+            hosts: BTreeMap::new(),
+            pending: None,
+            depot_token: None,
+            credential_secret_arns: Vec::new(),
+        }
+    }
+
+    /// The claim the doc of [`ComAmazonawsEvsAmazonelasticvmwareserviceState::listed_environment`]
+    /// makes about the step the environment-scoped lists share: a list addresses exactly
+    /// the records its siblings do, by `environmentId`
+    /// ([`ComAmazonawsEvsAmazonelasticvmwareserviceState::live_environment_in_region`]) and
+    /// by `resourceArn`
+    /// ([`ComAmazonawsEvsAmazonelasticvmwareserviceState::live_environment_by_arn`]) alike,
+    /// so a reader of one environment's inventory reports absent exactly the records a
+    /// writer cannot act on.
+    ///
+    /// The rows span what the rule generalises over: every `EnvironmentState` the model
+    /// declares (`smithy_query(query="shape", shape="EnvironmentState")`) and the Region
+    /// the request is signed for. The refusal a list adds ON TOP of the rule — the
+    /// environment still initializing — is not part of it, so a `CREATING` record is
+    /// addressed by a list as much as by its siblings, and refused for its state rather
+    /// than reported absent.
+    #[test]
+    fn an_environment_scoped_list_addresses_the_records_its_siblings_do() {
+        /// The Region the stored record is held at.
+        const HELD_IN: &str = "us-east-1";
+        /// Another Region, so a request signed for it reaches another endpoint of this
+        /// service and resolves no record this one holds.
+        const OTHER_REGION: &str = "eu-central-1";
+        const ENVIRONMENT_ID: &str = "env-0123456789";
+        // (case, the `EnvironmentState` the stored record is in, the Region the request
+        //  is signed for, whether a request addresses the record at all)
+        let rows: &[(&str, &str, &str, bool)] = &[
+            ("an environment still being built", STATE_CREATING, HELD_IN, true),
+            ("a built environment", STATE_CREATED, HELD_IN, true),
+            ("an environment on its way out", STATE_DELETING, HELD_IN, true),
+            ("an environment whose creation failed", "CREATE_FAILED", HELD_IN, true),
+            ("an environment that has reached DELETED", STATE_DELETED, HELD_IN, false),
+            ("a built environment, asked at another Region", STATE_CREATED, OTHER_REGION, false),
+            ("a DELETED environment, asked at another Region", STATE_DELETED, OTHER_REGION, false),
+        ];
+        for (case, state, signed_for, addressed) in rows {
+            let mut store = ComAmazonawsEvsAmazonelasticvmwareserviceState::default();
+            let record = stored_environment(HELD_IN, ENVIRONMENT_ID, state);
+            let arn = record.environment_arn.clone();
+            store.environments.insert(ENVIRONMENT_ID.to_string(), record);
+
+            let by_id = store
+                .live_environment_in_region(signed_for, ENVIRONMENT_ID)
+                .map(|environment| environment.environment_id.clone());
+            let by_arn = store
+                .live_environment_by_arn(signed_for, &arn)
+                .map(|environment| environment.environment_id.clone());
+            let listed = store.listed_environment(signed_for, ENVIRONMENT_ID);
+            let reported_absent = matches!(listed, Err(EnvironmentListRefusal::NotFound(_)));
+
+            assert_eq!(
+                by_id.is_some(),
+                *addressed,
+                "case {case:?}: the record is addressed by `environmentId` iff it is live in \
+                 the Region asked at, expected {addressed}, got {by_id:?}"
+            );
+            assert_eq!(
+                by_arn, by_id,
+                "case {case:?}: the ARN form resolves the same record as the id form, \
+                 expected {by_id:?}, got {by_arn:?}"
+            );
+            assert_eq!(
+                reported_absent,
+                by_id.is_none(),
+                "case {case:?}: a list reports absent exactly the records its siblings cannot \
+                 address, expected {}, got {}",
+                by_id.is_none(),
+                reported_absent
+            );
+            if let Ok(listed) = &listed {
+                assert_eq!(
+                    Some(&listed.environment_id),
+                    by_id.as_ref(),
+                    "case {case:?}: a list that resolves a record resolves the one its \
+                     siblings do, expected {by_id:?}, got {:?}",
+                    listed.environment_id
+                );
+            }
         }
     }
 }
