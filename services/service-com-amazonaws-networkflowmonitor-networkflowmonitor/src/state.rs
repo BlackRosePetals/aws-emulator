@@ -494,11 +494,12 @@ impl Monitor {
             .unwrap_or_default();
 
         let local = merged_entries(&self.local_resources, local_to_remove, local_to_add);
-        if local.len() > MAX_MONITOR_RESOURCES {
-            return Err(field_validation(
-                "localResourcesToAdd",
-                too_many_resources(local.len()),
-            ));
+        if let Some(refusal) = list_overflow(
+            &[("localResourcesToAdd", local.len())],
+            MAX_MONITOR_RESOURCES,
+            too_many_resources,
+        ) {
+            return Err(refusal);
         }
         if local.len() < MIN_MONITOR_LOCAL_RESOURCES {
             return Err(field_validation(
@@ -507,11 +508,12 @@ impl Monitor {
             ));
         }
         let remote = merged_entries(&self.remote_resources, remote_to_remove, remote_to_add);
-        if remote.len() > MAX_MONITOR_RESOURCES {
-            return Err(field_validation(
-                "remoteResourcesToAdd",
-                too_many_resources(remote.len()),
-            ));
+        if let Some(refusal) = list_overflow(
+            &[("remoteResourcesToAdd", remote.len())],
+            MAX_MONITOR_RESOURCES,
+            too_many_resources,
+        ) {
+            return Err(refusal);
         }
 
         // The Region rule of this monitor's own Region, over the lists this update
@@ -994,49 +996,78 @@ pub fn cross_region_targets(
         })
 }
 
+/// Which list-shaped member of a request names more entries than this service
+/// holds, as the modelled 400 to refuse that request with — or `None` when every
+/// `(member, length)` pair is within `ceiling`.
+///
+/// The ONE place this service decides that rule. Every list a record of this
+/// service holds is bounded by a stored ceiling, and a request past it is always
+/// refused the same way: take the request's `(member, length)` pairs in the order
+/// the member list is written, find the FIRST one past the ceiling, and render
+/// [`field_validation`] from that member's own name and the reason the family's
+/// renderer words for that length ([`too_many_resources`] for a monitor's
+/// resource lists, [`too_many_targets`] for a scope's `targets`). Both write
+/// paths of each record call it with the lists they would store, so a ceiling can
+/// never be sidestepped by creating the oversized record instead of growing one
+/// into it, and which member is named, which length is measured and the order the
+/// pairs are examined in change for every caller at once.
+pub fn list_overflow(
+    named: &[(&'static str, usize)],
+    ceiling: usize,
+    reason: fn(usize) -> String,
+) -> Option<ValidationException> {
+    named
+        .iter()
+        .find(|(_, length)| *length > ceiling)
+        .map(|&(member, length)| field_validation(member, reason(length)))
+}
+
 /// Which member of an `UpdateMonitor` request this service will not accept on the
-/// request's own terms, and why — or `None` when every one of its four resource
-/// lists is within [`MAX_MONITOR_RESOURCES`].
+/// request's own terms, as the modelled 400 to refuse it with — or `None` when
+/// every one of its four resource lists is within [`MAX_MONITOR_RESOURCES`].
 ///
 /// This is the FIRST thing the handler checks, before it reads the monitor,
 /// fingerprints the request or merges anything: no list a monitor may hold can
 /// name more entries than a monitor holds, whether it adds them or removes them,
 /// so every later step — the work the merge does, and the digest the remembered
 /// `clientToken` keeps — is derived from a request this ceiling already bounds.
-pub fn request_overflow(input: &UpdateMonitorInput) -> Option<(&'static str, String)> {
-    [
-        (
-            "localResourcesToAdd",
-            input.local_resources_to_add.as_deref().unwrap_or_default().len(),
-        ),
-        (
-            "localResourcesToRemove",
-            input
-                .local_resources_to_remove
-                .as_deref()
-                .unwrap_or_default()
-                .len(),
-        ),
-        (
-            "remoteResourcesToAdd",
-            input
-                .remote_resources_to_add
-                .as_deref()
-                .unwrap_or_default()
-                .len(),
-        ),
-        (
-            "remoteResourcesToRemove",
-            input
-                .remote_resources_to_remove
-                .as_deref()
-                .unwrap_or_default()
-                .len(),
-        ),
-    ]
-    .into_iter()
-    .find(|(_, named)| *named > MAX_MONITOR_RESOURCES)
-    .map(|(member, named)| (member, too_many_resources(named)))
+/// The refusal itself is rendered by [`list_overflow`], the one place this
+/// service words a list past its ceiling.
+pub fn request_overflow(input: &UpdateMonitorInput) -> Option<ValidationException> {
+    list_overflow(
+        &[
+            (
+                "localResourcesToAdd",
+                input.local_resources_to_add.as_deref().unwrap_or_default().len(),
+            ),
+            (
+                "localResourcesToRemove",
+                input
+                    .local_resources_to_remove
+                    .as_deref()
+                    .unwrap_or_default()
+                    .len(),
+            ),
+            (
+                "remoteResourcesToAdd",
+                input
+                    .remote_resources_to_add
+                    .as_deref()
+                    .unwrap_or_default()
+                    .len(),
+            ),
+            (
+                "remoteResourcesToRemove",
+                input
+                    .remote_resources_to_remove
+                    .as_deref()
+                    .unwrap_or_default()
+                    .len(),
+            ),
+        ],
+        MAX_MONITOR_RESOURCES,
+        too_many_resources,
+    )
 }
 
 /// The list a create stores for the list a request carried: the same entries in
