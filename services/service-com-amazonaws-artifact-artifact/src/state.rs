@@ -526,6 +526,15 @@ pub const ACCEPTANCE_TYPE_PASSTHROUGH: &str = "PASSTHROUGH";
 /// rather than repeating the text.
 pub const CERTIFICATIONS_CATEGORY: &str = "Certifications and Attestations";
 
+/// The `category` AWS publishes a document written to help a customer align its own
+/// obligations with the services it uses in — a guide to a regulation, an
+/// information-security FAQ, a sector framework's certification — as the recorded catalog
+/// entries of those reports carry it.
+///
+/// One spelling for the whole catalog, for the same reason [`CERTIFICATIONS_CATEGORY`] is: the
+/// published category is a value of the record, not of the class file a row is seeded in.
+pub const ALIGNMENT_CATEGORY: &str = "Alignment Documents";
+
 /// One version of one AWS Artifact report, as this emulator persists it.
 ///
 /// Every member of `ReportSummary` and `ReportDetail` that can differ between two
