@@ -4,11 +4,10 @@
 //! A decision on a subscription request: this operation moves a request that is still
 //! awaiting one to `ACCEPTED`, recording the reviewer, the comment and the asset scopes
 //! and permissions the decision narrows the access to, and materialises the `APPROVED`
-//! subscription that access is held under. A decision is TAKEN once, and the operation is
-//! `@idempotent`: an accept of a request already resolved `ACCEPTED` whose access is still
-//! held reports that request as it stands and writes nothing, while an accept with no access
-//! to report — one the access was given up under, and one a decision resolved `REJECTED` —
-//! is refused and nothing is written.
+//! subscription that access is held under. A decision is TAKEN once: an accept of a request
+//! that no longer awaits one — one an earlier decision resolved, and one the ask itself
+//! resolved because the asker owns what it asked for — has no decision left to take, so it
+//! is refused with the service's fixed sentence and nothing is written.
 //!
 //! ## Shape of an operation
 //!
@@ -219,9 +218,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         use crate::state::{
-            accept_disposition, acting_identity_of, caller_principal_arn, check_asset_references,
-            now_ms, record_approved_subscription, subscribed_asset_ids, AcceptDisposition,
-            AssetReferenceRefusal, ResourceKind, SUBSCRIPTION_ALREADY_DECIDED_MESSAGE,
+            acting_identity_of, caller_principal_arn, check_asset_references, now_ms,
+            record_approved_subscription, subscribed_asset_ids, AssetReferenceRefusal,
+            ResourceKind, SUBSCRIPTION_ALREADY_DECIDED_MESSAGE,
             SUBSCRIPTION_REQUEST_STATUS_ACCEPTED,
         };
 
@@ -282,17 +281,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // decision takes no further decision — the state-machine guard this operation and
         // `RejectSubscriptionRequest` both apply, each answering it its own way.
         //
-        // A decision is TAKEN once, but this operation is `@idempotent`: an accept of a
-        // request already resolved ACCEPTED reaches no further state, so while the access
-        // that resolution materialised is still held the call is answered with the request
-        // as it stands, whether an earlier accept took that decision or the ask itself
-        // resolved it (`crate::state::created_subscription_request_status`). An accept whose
-        // access is NOT there to report — one the producer revoked or the subscriber
-        // withdrew, and the request a decision rejected, which granted none — is refused
-        // instead, which is what the service's own refusal sentence says
-        // (`crate::state::accept_disposition`). Neither path writes anything, and nothing is
-        // resolved against the request's listings on them: a call that narrows nothing
-        // validates nothing.
+        // A decision is TAKEN once: an accept of a request that no longer awaits one has no
+        // decision left to take, whether an earlier decision resolved it or the ask itself
+        // did because the asker owns what it asked for
+        // (`crate::state::created_subscription_request_status`), and whether the access such
+        // a resolution materialised still stands or has since been given up. Every one of
+        // those is refused with the one fixed sentence the service words this refusal in,
+        // and nothing is written — so nothing the refused call carries is applied and
+        // nothing is resolved against the request's listings on that path: a call that
+        // narrows nothing validates nothing.
         {
             let domain = store.live_domain(&input.domain_identifier).ok_or_else(|| {
                 AcceptSubscriptionRequestErrorModeled::ResourceNotFoundException(
@@ -311,21 +308,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         },
                     )
                 })?;
-            match accept_disposition(domain, request) {
-                AcceptDisposition::TakeTheDecision => {}
-                AcceptDisposition::ReportAsItStands => {
-                    let rendered = crate::state::subscription_request_view(domain, request)
-                        .ok_or_else(lost_listing)?;
-                    return Ok(answer(rendered));
-                }
-                AcceptDisposition::Refuse => {
-                    return Err(AcceptSubscriptionRequestErrorModeled::ValidationException(
-                        ValidationException {
-                            message: SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string(),
-                        },
-                    )
-                    .into());
-                }
+            if !request.awaits_a_decision() {
+                return Err(AcceptSubscriptionRequestErrorModeled::ValidationException(
+                    ValidationException {
+                        message: SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string(),
+                    },
+                )
+                .into());
             }
             // The assets the stored request is about: what an `assetScopes` or
             // `assetPermissions` entry this decision carries may name, by the rule

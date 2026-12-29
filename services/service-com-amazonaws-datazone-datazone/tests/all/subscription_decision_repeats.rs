@@ -3,16 +3,13 @@
 //! End-to-end HTTP tests for a DataZone subscription-request decision asked for AGAIN.
 //!
 //! The rule under test: a decision on a subscription request is TAKEN once, so a request
-//! that no longer awaits one moves no further — but `AcceptSubscriptionRequest` is
-//! `@idempotent`, so asking again for the accept a request already carries is not an error by
-//! itself. What the accept is answered with turns on the ACCESS that acceptance
-//! materialised, which is what its refusal sentence names: while that subscription still
-//! grants the access, the accept reports the request as it stands; once the access is gone —
-//! the producer revoked it, the subscriber withdrew it, or the request was never accepted at
-//! all because a decision REJECTED it — the accept is refused 400 `ValidationException` with
-//! the service's fixed sentence. `RejectSubscriptionRequest` keeps its own refusal, which
-//! names the status the record carries now. Neither the repeat nor the refusal writes
-//! anything: no further reviewer, no comment, no later `updatedAt` and no further access.
+//! that no longer awaits one takes no further decision — and both decision operations REFUSE
+//! such a call with the `ValidationException` they model, each in the service's own wording:
+//! `AcceptSubscriptionRequest` answers the one fixed sentence it refuses a decided ask with,
+//! and `RejectSubscriptionRequest` names the status the record carries now. How the request
+//! reached its status, and whatever became of the access an acceptance materialised, do not
+//! enter into it. Neither refusal writes anything: no further reviewer, no comment, no later
+//! `updatedAt` and no further access.
 //!
 //! The rows differ along what the rule generalises over: which decision the request carries,
 //! HOW it reached that status (a decision call took it, or the ask itself resolved it because
@@ -73,10 +70,10 @@ struct Repeat {
     /// for again: `revoke` (the producer takes it away), `cancel` (the subscriber withdraws
     /// it), or nothing at all, which leaves the access standing.
     gave_the_access_up: Option<&'static str>,
-    /// How many accesses the request still HOLDS when the repeats are made, as the listing
-    /// of its accesses reports them: an accepted ask granted one, which a revoke or a cancel
-    /// takes away again; a rejected ask granted none. This is what the accept asked for again
-    /// turns on.
+    /// How many accesses the request still HOLDS when the decisions are asked for again, as
+    /// the listing of its accesses reports them: an accepted ask granted one, which a revoke
+    /// or a cancel takes away again; a rejected ask granted none. The refusal does not turn
+    /// on it, and nothing further may be granted by the refused call.
     held_accesses: usize,
 }
 
@@ -103,7 +100,7 @@ async fn give_the_access_up(dz: &Emulator, domain: &str, access: &str, how: &str
 }
 
 #[tokio::test]
-async fn a_decision_asked_for_again_turns_on_the_access_it_granted() {
+async fn a_decided_request_takes_no_further_decision_however_it_was_decided() {
     let rows = [
         Repeat {
             label: "an accept a decision call took, asked for again with another comment",
@@ -131,6 +128,16 @@ async fn a_decision_asked_for_again_turns_on_the_access_it_granted() {
             decision: "accept",
             first_comment: None,
             repeat_comment: Some("the owner asks again"),
+            status: SUBSCRIPTION_REQUEST_STATUS_ACCEPTED,
+            gave_the_access_up: None,
+            held_accesses: 1,
+        },
+        Repeat {
+            label: "the accept the ask itself resolved, asked for with no comment at all",
+            resolved_by_the_ask: true,
+            decision: "accept",
+            first_comment: None,
+            repeat_comment: None,
             status: SUBSCRIPTION_REQUEST_STATUS_ACCEPTED,
             gave_the_access_up: None,
             held_accesses: 1,
@@ -264,14 +271,12 @@ async fn a_decision_asked_for_again_turns_on_the_access_it_granted() {
             "case {:?}: the accesses the request still holds, got {granted:?}",
             row.label
         );
-        // Whether the access still stands is what the accept turns on.
+        // Whether the access still stands, which the refusal does not turn on.
         let still_held = row.held_accesses > 0;
 
         // Both decisions asked for on the resolved request — the one it already carries and
-        // the opposite one. The accept of a request whose access still stands reaches no
-        // further state and reports the request as it stands; every other combination is
-        // refused in its own wording. None of them writes anything, whatever comment it
-        // carries.
+        // the opposite one. Neither has a decision left to take, so each is refused in its
+        // own wording. None of them writes anything, whatever comment it carries.
         for asked_for in ["accept", "reject"] {
             let answered = dz
                 .call(
@@ -280,58 +285,36 @@ async fn a_decision_asked_for_again_turns_on_the_access_it_granted() {
                     comment_body(row.repeat_comment),
                 )
                 .await;
-            if asked_for == "accept" && still_held {
-                assert_eq!(
-                    (
-                        answered.status,
-                        answered.body.get("status").cloned(),
-                        answered.body.get("updatedAt").cloned(),
-                        answered.body.get("decisionComment").cloned(),
-                    ),
-                    (
-                        200,
-                        stored.get("status").cloned(),
-                        stored.get("updatedAt").cloned(),
-                        stored.get("decisionComment").cloned(),
-                    ),
-                    "case {:?}: the accept asked for again must report the request as it \
-                     stands ({stored:?}), got {} {:?}",
-                    row.label,
-                    answered.status,
-                    answered.body
-                );
+            let expected = if asked_for == "accept" {
+                SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string()
             } else {
-                let expected = if asked_for == "accept" {
-                    SUBSCRIPTION_ALREADY_DECIDED_MESSAGE.to_string()
-                } else {
-                    cannot_reject_message(row.status)
-                };
-                assert_eq!(
-                    (
-                        answered.status,
-                        answered.error_code.as_str(),
-                        answered.body.get("message").and_then(Value::as_str)
-                    ),
-                    (400, "ValidationException", Some(expected.as_str())),
-                    "case {:?}: the {asked_for} on a request carrying {} whose access is \
-                     {}: expected 400 ValidationException {expected:?}, got {} {:?}",
-                    row.label,
-                    row.status,
-                    if still_held { "held" } else { "gone" },
+                cannot_reject_message(row.status)
+            };
+            assert_eq!(
+                (
                     answered.status,
-                    answered.body
-                );
-            }
+                    answered.error_code.as_str(),
+                    answered.body.get("message").and_then(Value::as_str)
+                ),
+                (400, "ValidationException", Some(expected.as_str())),
+                "case {:?}: the {asked_for} on a request carrying {} whose access is \
+                 {}: expected 400 ValidationException {expected:?}, got {} {:?}",
+                row.label,
+                row.status,
+                if still_held { "held" } else { "gone" },
+                answered.status,
+                answered.body
+            );
             assert_eq!(
                 record(&dz, &domain, &id).await,
                 stored,
-                "case {:?}: the repeated {asked_for} wrote nothing",
+                "case {:?}: the refused {asked_for} wrote nothing",
                 row.label
             );
             assert_eq!(
                 accesses(&dz, &domain, &id).await,
                 granted,
-                "case {:?}: the repeated {asked_for} granted nothing further",
+                "case {:?}: the refused {asked_for} granted nothing further",
                 row.label
             );
         }

@@ -177,21 +177,6 @@ impl Subscription {
     }
 }
 
-/// Whether the access the subscription request `request_id` materialised is still HELD in
-/// `domain`: whether the domain holds a subscription that came from that request whose
-/// access still stands ([`Subscription::grants_access`]).
-///
-/// False for a request that granted nothing — one still awaiting a decision, and one a
-/// decision REJECTED — and for one whose access has since been given up, by the producer
-/// revoking it or the subscriber withdrawing it, or whose record left the domain with the
-/// projects the access ran between ([`remove_project_subscriptions`]).
-#[must_use]
-pub fn request_access_is_held(domain: &Domain, request_id: &str) -> bool {
-    domain.subscriptions.values().any(|subscription| {
-        subscription.subscription_request_id == request_id && subscription.grants_access()
-    })
-}
-
 /// The project that PUBLISHED what `subscription` is on: the project that owns the
 /// listing revision the subscription records, i.e. the one that published the entity and
 /// whose owners the ask for access was reviewed by.
