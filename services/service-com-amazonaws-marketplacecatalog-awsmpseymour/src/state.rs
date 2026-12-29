@@ -4429,10 +4429,20 @@ const UNPUBLISHED_VALUE_SET: &str = "[]";
 /// '…' does not exist.", "Requested assessment '…' does not exist."). The error
 /// code and the 404 are the contract; the prose follows that one form so a client
 /// reading any of them reads the same sentence.
+///
+/// The id is quoted through [`quoting`] for the reason
+/// [`entity_missing_message`] states: a change set read holds its `ChangeSetId`
+/// to the modelled `ResourceId` at the boundary, but a surface addressed by a
+/// resource ARN reaches this sentence with the id segment THAT ARN carried
+/// ([`resource_not_found`]), which no entity-or-change-set form has judged. So
+/// the sentence holds the id to the contract of the member carrying it here,
+/// where it is built.
 pub fn change_set_not_found(change_set_id: &str) -> ResourceNotFoundException {
     ResourceNotFoundException {
-        message: Some(format!(
-            "Requested change set '{change_set_id}' does not exist."
+        message: Some(quoting(
+            "Requested change set '",
+            change_set_id,
+            "' does not exist.",
         )),
     }
 }
@@ -4452,16 +4462,24 @@ pub fn entity_not_found(entity_id: &str) -> ResourceNotFoundException {
 }
 
 /// The sentence that states `entity_id` names no entity, shared by the
-/// `ResourceNotFoundException` a single entity read answers and the
+/// `ResourceNotFoundException` a single entity read answers, the
 /// `BatchDescribeErrorDetail$ErrorMessage` the batch read reports for the same
-/// entity.
+/// entity, and every surface addressed by a resource ARN
+/// ([`resource_not_found`], [`policy_resource_not_found`]).
 ///
-/// Both paths have judged the id an entity id before they look it up, so it is
-/// inside that shape's `@length` and the sentence is inside its own without
-/// cutting the quote — and, in the batch read, the id is one its `Errors` key
-/// shape admits.
+/// The id is quoted through [`quoting`], like the sibling sentence a missing
+/// assessment is stated in ([`assessment_not_found`]): the surfaces addressed BY
+/// an entity id hold it to the published entity-id form before the lookup
+/// ([`is_entity_id`], [`is_entity_identifier`]), but the surfaces addressed by a
+/// resource ARN pass the id segment that ARN carried, which nothing has judged
+/// an entity id. So the sentence holds the id to the contract of the members
+/// that carry it — `ExceptionMessageContent` and
+/// `BatchDescribeErrorMessageContent`, both `@length(1, 2048)` with
+/// `@pattern("^(.)+$")` — here, where the sentence is built, rather than resting
+/// on a bound only some of its callers impose. An id inside that form is quoted
+/// whole, so the sentence a caller reads is unchanged.
 pub fn entity_missing_message(entity_id: &str) -> String {
-    format!("Requested entity '{entity_id}' does not exist.")
+    quoting("Requested entity '", entity_id, "' does not exist.")
 }
 
 /// The `BatchDescribeErrorDetail$ErrorCode` for an entity the catalog does not
