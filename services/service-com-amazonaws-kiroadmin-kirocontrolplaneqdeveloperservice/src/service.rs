@@ -48,8 +48,9 @@ use std::sync::Arc;
 /// The `com-amazonaws-kiroadmin-kirocontrolplaneqdeveloperservice` emulated service: the generated [`ServiceDefinition`] plus
 /// the behavioral seams this file owns.
 ///
-/// Generic over the engine type `Eng` so this file names no concrete engine; the
-/// router builds one shared engine and hands it to `new`.
+/// Generic over the engine type `Eng` so the seams below name no concrete engine; the mount
+/// constructor names the one shared engine the router builds, so this service's operation set
+/// is compiled here rather than again in every crate that mounts it.
 pub struct EmulatedService<Eng: Send + Sync + 'static> {
     entry: crate::ServiceDefinition<Eng>,
 }
@@ -63,6 +64,14 @@ impl EmulatedService<::engine::InMemoryEngine> {
             entry: crate::ServiceDefinition::new(engine),
         }
     }
+}
+
+/// This service, built for the one engine every crate that mounts it shares: compiled once
+/// here, so each of those crates links this copy instead of compiling the operation set again.
+pub fn emulated_service(
+    engine: Arc<::engine::InMemoryEngine>,
+) -> EmulatedService<::engine::InMemoryEngine> {
+    EmulatedService::new(engine)
 }
 
 impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
