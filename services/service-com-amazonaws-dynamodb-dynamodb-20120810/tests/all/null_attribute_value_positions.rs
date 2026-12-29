@@ -215,11 +215,11 @@ fn member_positions(value: &Value) -> Vec<(String, &'static str, Value, String)>
             "DeleteItem",
             json!({"TableName": TABLE, "Key": {"pk": {"S": "k1"}},
                    "Expected": {"guard": {"Value": value}}}),
-            // A refusal about the EXPECTATION an entry of the legacy `Expected` map states is
-            // stated BARE, outside that write's validation envelope
+            // An entry that states NO expectation at all \u2014 a `Value` whose datatype carries no
+            // value is no value stated \u2014 is COUNTED in that write's validation envelope
             // ([`crate::legacy_expected_shape_envelope`] owns that rule).
             format!(
-                "{INVALID}: Value must be provided when Exists is null for Attribute: \
+                "{ENVELOPE}{INVALID}: Value must be provided when Exists is null for Attribute: \
                  guard"
             ),
         ),

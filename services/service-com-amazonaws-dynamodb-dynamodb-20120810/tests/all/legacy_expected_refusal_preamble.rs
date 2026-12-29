@@ -161,7 +161,7 @@ async fn every_expected_entry_refusal_opens_with_the_parameter_value_frame() {
             "an entry stating neither member",
             json!({}),
             "Value must be provided when Exists is null for Attribute",
-            false,
+            true,
         ),
         (
             "an existence test beside a comparison",

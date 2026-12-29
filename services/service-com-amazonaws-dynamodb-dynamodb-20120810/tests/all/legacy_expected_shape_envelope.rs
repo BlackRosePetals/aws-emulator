@@ -123,22 +123,25 @@ impl Write {
 
 /// The whole message a write states a clause about an `Expected` entry in, per FAMILY:
 /// `Expected` is the member each of them states its condition through, so a clause about the
-/// COMPARISON an entry names is counted by every one of them, while a clause about what an entry
-/// EXPECTS is the condition code's own sentence and is stated bare ([`Family`]).
+/// COMPARISON an entry names is counted by every one of them — and so is one about an entry
+/// that states NO expectation at all — while a clause about an expectation the entry DOES state
+/// is the condition code's own sentence and is stated bare ([`Family`]).
 fn message_for(clause: &str, family: Family) -> String {
     match family {
         Family::Expectation => clause.to_string(),
-        Family::Comparison => format!("{ENVELOPE}{clause}"),
+        Family::NoExpectation | Family::Comparison => format!("{ENVELOPE}{clause}"),
     }
 }
 
 /// Which part of an `Expected` entry a clause is about, kept as a column of the table below so
-/// each row states which of the two families it exercises — which is what decides whether the
+/// each row states which of the families it exercises — which is what decides whether the
 /// clause is counted in the write's envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Family {
-    /// The members an expectation is stated through: `Value` beside `Exists`.
+    /// The members an expectation is STATED through: `Value` beside `Exists`.
     Expectation,
+    /// An entry stating NEITHER of those members, which states no expectation at all.
+    NoExpectation,
     /// The comparison an entry names, and the operands it names it over.
     Comparison,
 }
@@ -146,8 +149,8 @@ enum Family {
 /// RULE: every clause of the `Expected`-entry shape family is the same sentence on all three
 /// writes — the comparison family and the expectation family alike, with the attribute the
 /// entry was keyed by as the one variable part — and each is stated in the form its own family
-/// takes: the comparison family counted in that write's validation envelope, the expectation
-/// family bare.
+/// takes: the comparison family and the entry that states no expectation counted in that
+/// write's validation envelope, the expectation family bare.
 #[tokio::test]
 async fn an_expected_entrys_shape_clause_is_stated_the_one_way_on_every_write() {
     let router = seeded().await;
@@ -176,7 +179,7 @@ async fn an_expected_entrys_shape_clause_is_stated_the_one_way_on_every_write() 
             "charlie",
             json!({}),
             format!("{INVALID}: Value must be provided when Exists is null for Attribute: charlie"),
-            Family::Expectation,
+            Family::NoExpectation,
         ),
         (
             "an existence test beside a comparison",

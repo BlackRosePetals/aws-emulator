@@ -27,12 +27,14 @@
 //! naming an attribute the item does not carry at all, which is why the pairing — and not a
 //! per-name lookup — is what the walk implements.
 //!
-//! RULE 2 — a refusal about what one `Expected` entry EXPECTS — the two members an entry
-//! states an expectation through, `Value` and `Exists` — is read by the condition code itself
-//! and counts no violation of the request, so it is stated BARE, outside the
+//! RULE 2 — a refusal about an expectation one `Expected` entry STATES through the two
+//! members an expectation is read off (`Value` beside `Exists`) is read by the condition code
+//! itself and counts no violation of the request, so it is stated BARE, outside the
 //! `<N> validation error(s) detected: ` count preamble a refusal about the COMPARISON an entry
-//! names carries: the parameter-value clause and the rule's sentence alone. The rows span the
-//! `Value`/`Exists` combinations and the three single-item writes. A violated model
+//! names carries: the parameter-value clause and the rule's sentence alone. An entry that
+//! states NO expectation at all is the other half: the condition code read nothing, so what is
+//! reported is the `Expected` member the request sent, counted in that preamble. The rows span
+//! the `Value`/`Exists` combinations and the three single-item writes. A violated model
 //! CONSTRAINT on the same requests states the preamble, which is the control the last row
 //! reads back.
 
@@ -216,24 +218,28 @@ async fn an_expectation_refusal_states_the_sentence_alone() {
     create_active_table(&router, "Expectations", &[("pk", "HASH", "S")]).await;
     let key = json!({"pk": {"S": "k"}});
 
-    // Each row: the case, the `Expected` entry, and the sentence behind the parameter-value
-    // clause. The rows span the `Value`/`Exists` combinations an entry can state an
-    // expectation through.
-    let entries: Vec<(&str, Value, &str)> = vec![
+    // Each row: the case, the `Expected` entry, the sentence behind the parameter-value
+    // clause, and the preamble that sentence is stated under. The rows span the
+    // `Value`/`Exists` combinations an entry can state an expectation through, including the
+    // entry that states NONE of them, which is the one counted in the preamble.
+    let entries: Vec<(&str, Value, &str, &str)> = vec![
         (
             "Exists true with no Value",
             json!({"Exists": true}),
             "Value must be provided when Exists is true for Attribute: attr",
+            "",
         ),
         (
             "neither Value nor Exists",
             json!({}),
             "Value must be provided when Exists is null for Attribute: attr",
+            COUNT_PREAMBLE,
         ),
         (
             "Exists false beside a Value",
             json!({"Exists": false, "Value": {"S": "v"}}),
             "Value cannot be used when Exists is false for Attribute: attr",
+            "",
         ),
     ];
 
@@ -256,12 +262,12 @@ async fn an_expectation_refusal_states_the_sentence_alone() {
         ),
     ];
 
-    for (case, entry, sentence) in &entries {
+    for (case, entry, sentence, preamble) in &entries {
         for (operation, request) in &writes {
             let mut body = request.clone();
             body["Expected"] = json!({"attr": entry});
             let stated = refusal(&router, case, operation, body).await;
-            let expected = format!("{INVALID_PARAMETER}: {sentence}");
+            let expected = format!("{preamble}{INVALID_PARAMETER}: {sentence}");
             assert_eq!(
                 stated, expected,
                 "case {case:?} ({operation}): expected {expected:?}, got {stated:?}"

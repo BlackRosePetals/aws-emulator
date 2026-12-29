@@ -6,9 +6,10 @@
 //! The rule under test: a refusal about the COMPARISON an entry of that map names (that it has
 //! operands at all, how many it takes and of which types) is COUNTED in the
 //! `<N> validation error(s) detected: ` envelope, exactly as it is on every other write that
-//! carries the map — `Expected` is the member this write states its CONDITION through — while a
-//! refusal about the EXPECTATION an entry states (`Value` beside `Exists`) is stated BARE, as
-//! the condition code's own sentence about the two members an expectation is read off.
+//! carries the map — `Expected` is the member this write states its CONDITION through — and so
+//! is the refusal of an entry that states NO expectation at all, which the condition code read
+//! nothing of; a refusal about an expectation the entry DOES state (`Value` beside `Exists`) is
+//! stated BARE, as the condition code's own sentence about the two members it read.
 //!
 //! The rows span what the rule generalises over on this one operation:
 //!
@@ -109,7 +110,7 @@ async fn every_clause_a_deletes_expected_map_earns_is_counted_in_the_envelope() 
             "charlie",
             json!({}),
             format!(
-                "{INVALID}: Value must be provided when Exists is null for Attribute: \
+                "{ENVELOPE}{INVALID}: Value must be provided when Exists is null for Attribute: \
                  charlie"
             ),
         ),

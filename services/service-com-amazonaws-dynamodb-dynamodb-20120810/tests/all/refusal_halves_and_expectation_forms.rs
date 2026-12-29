@@ -108,7 +108,8 @@ async fn the_numeric_sentence_carries_its_separator_whatever_text_follows_it() {
 /// each is stated BARE — outside that write's `<N> validation error(s) detected: ` envelope —
 /// because what an entry's `Value`/`Exists` pair expects is read by the condition code itself
 /// rather than counted as a violated parameter of the member the write states its condition
-/// through.
+/// through. An entry that states NEITHER member states no expectation for that code to have
+/// read, so it is the one counted in the envelope.
 #[tokio::test]
 async fn an_expectations_clause_is_stated_in_the_form_the_write_words_it_in() {
     let router = seeded().await;
@@ -142,8 +143,8 @@ async fn an_expectations_clause_is_stated_in_the_form_the_write_words_it_in() {
             "an entry stating neither member",
             json!({}),
             format!(
-                "{INVALID}: Value must be provided when Exists is null for Attribute: \
-                 guard"
+                "1 validation error detected: {INVALID}: Value must be provided when Exists is \
+                 null for Attribute: guard"
             ),
         ),
     ];
