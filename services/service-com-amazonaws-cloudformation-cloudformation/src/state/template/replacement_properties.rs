@@ -1860,6 +1860,28 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         crate::state::provisioning::lambda_layer_version::LAMBDA_LAYER_VERSION => {
             crate::state::provisioning::lambda_layer_version::CREATE_ONLY_PROPERTIES
         }
+        // A FUNCTION URL is addressed by the function it is held on and the qualifier it is
+        // held against: every call about one takes both, so a declaration stating either
+        // differently is about a DIFFERENT URL, which CloudFormation deploys by creating one.
+        // Its other properties are members of `UpdateFunctionUrlConfig`, so restating one is a
+        // change to the URL the stack already has
+        // ([`crate::state::provisioning::lambda_url::update`]).
+        crate::state::provisioning::lambda_url::LAMBDA_URL => {
+            crate::state::provisioning::lambda_url::CREATE_ONLY_PROPERTIES
+        }
+        // One STATEMENT of a layer version's policy cannot be changed at all: every property of
+        // the type is a member of `AddLayerVersionPermission` and of no other call, so a
+        // declaration restating any of them asks for a DIFFERENT statement — while a
+        // RESOURCE-BASED POLICY is addressed by the resource it is held against, whose own
+        // property is therefore the create-only one, the document itself being what the put
+        // rewrites ([`crate::state::provisioning::lambda_resource_grants`]).
+        crate::state::provisioning::lambda_resource_grants::LAMBDA_LAYER_VERSION_PERMISSION
+        | crate::state::provisioning::lambda_resource_grants::LAMBDA_RESOURCE_POLICY => {
+            crate::state::provisioning::lambda_resource_grants::kind_of(resource_type).map_or(
+                &[][..],
+                crate::state::provisioning::lambda_resource_grants::create_only_properties,
+            )
+        }
         // A FUNCTION VERSION is the same case for the members the PUBLISH itself is made of:
         // `PublishVersion` "creates a version from the current code and configuration of a
         // function" and AWS Lambda publishes no call that edits the snapshot it took, so the

@@ -3749,17 +3749,19 @@ fn is_not_an_attribute_of_the_type(
     logical_id: &str,
     attribute: &str,
 ) -> bool {
-    if attribute.contains('.') {
-        return false;
-    }
     let Some(resource) = scope.resources.get(logical_id) else {
         return false;
     };
     // A property the type's schema marks WRITE-ONLY is no attribute of the type whatever the
     // resource's own record happens to carry ([`super::write_only_properties`]): it travels to
-    // the create and is answered by no read, so a read of it can never resolve.
+    // the create and is answered by no read, so a read of it can never resolve — and neither can
+    // a read of a member under a structure that schema marks write-only, which `Fn::GetAtt`
+    // names by the dotted path to it.
     if super::is_write_only_property(&resource.resource_type, attribute) {
         return true;
+    }
+    if attribute.contains('.') {
+        return false;
     }
     if publishes_attribute(&resource.attributes, attribute) {
         return false;

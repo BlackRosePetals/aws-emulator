@@ -89,6 +89,15 @@ impl Owner {
             // A policy statement carries no tags of its own: it is not a resource, so
             // CloudFormation propagates none to it.
             Self::LambdaPermission => lambda_permission::create(ctx, region, resource).await,
+            // A function URL takes no tags either: Lambda's tagging calls address FUNCTIONS,
+            // so there is no call that could carry a tag to one.
+            Self::LambdaUrl => lambda_url::create(ctx, region, resource).await,
+            // Neither a layer version's statement nor a resource-based policy carries tags of
+            // its own: each is a document held about another resource rather than a resource,
+            // so CloudFormation propagates none to it.
+            Self::LambdaResourceGrant(kind) => {
+                lambda_resource_grants::create(ctx, region, kind, resource).await
+            }
             Self::LogsResource(kind) => {
                 logs_resources::create(ctx, region, kind, resource, propagated).await
             }
@@ -509,6 +518,8 @@ impl Owner {
             Self::LambdaLayerVersion => Ok(Readiness::Ready),
             // The statement is in force the moment `AddPermission` answers.
             Self::LambdaPermission => Ok(Readiness::Ready),
+            Self::LambdaUrl => Ok(lambda_url::readiness()),
+            Self::LambdaResourceGrant(_) => Ok(lambda_resource_grants::readiness()),
             // A log group, a stream and a metric filter are each in force the moment the
             // call that made them answers, and an authorizer exists in the status its
             // declaration asked for.
@@ -835,6 +846,8 @@ impl Owner {
             | Self::LambdaFunction
             | Self::LambdaLayerVersion
             | Self::LambdaPermission
+            | Self::LambdaResourceGrant(_)
+            | Self::LambdaUrl
             | Self::LambdaVersion => Ok(BTreeMap::new()),
             // A table's `Arn` and `StreamArn` are the ones its own `CreateTable` answered
             // with, and a global table's `TableId` beside them, so there is nothing left to
@@ -1127,6 +1140,10 @@ impl Owner {
             Self::LambdaLayerVersion => Ok(Removal::Gone),
             // `RemovePermission` takes the statement away, so there is nothing to wait for.
             Self::LambdaPermission => Ok(Removal::Gone),
+            // `DeleteFunctionUrlConfig` takes the URL away as it answers, and
+            // `RemoveLayerVersionPermission` and `DeleteResourcePolicy` take their documents
+            // away the same way, so there is nothing to wait for on any of them.
+            Self::LambdaUrl | Self::LambdaResourceGrant(_) => Ok(Removal::Gone),
             // `DeleteFunctionEventInvokeConfig` takes the configuration away as it answers,
             // so there is nothing to wait for either.
             Self::LambdaEventInvokeConfig => Ok(Removal::Gone),
@@ -1463,6 +1480,18 @@ impl Owner {
             Self::LambdaPermission => lambda_permission::update(ctx, region, resource, declared)
                 .await
                 .map(Some),
+            // `UpdateFunctionUrlConfig` writes the settings of the URL it addresses, so a
+            // changed declaration is applied by making that call
+            // ([`lambda_url::update`]).
+            Self::LambdaUrl => lambda_url::update(ctx, region, resource, declared)
+                .await
+                .map(Some),
+            // A resource-based policy is written WHOLE by its put, so a changed declaration is
+            // applied by putting it; a layer version's statement has no call that edits one
+            // ([`lambda_resource_grants::update`]).
+            Self::LambdaResourceGrant(kind) => {
+                lambda_resource_grants::update(ctx, region, kind, resource, declared).await
+            }
             Self::LogsResource(kind) => {
                 logs_resources::update(ctx, region, kind, resource, declared).await
             }
@@ -1859,6 +1888,8 @@ impl Owner {
             | Self::LambdaEventSourceMapping
             | Self::LambdaLayerVersion
             | Self::LambdaPermission
+            | Self::LambdaResourceGrant(_)
+            | Self::LambdaUrl
             | Self::LambdaVersion => Ok(()),
             // Neither a log stream nor a metric filter is taggable at all — and CloudWatch
             // Logs tags no resource policy — while the tags of a log GROUP that already exists
@@ -2245,6 +2276,14 @@ impl Owner {
                 lambda_layer_version::delete(ctx, region, resource).await
             }
             Self::LambdaPermission => lambda_permission::delete(ctx, region, resource).await,
+            // Lambda takes no snapshot of a function URL, of a layer version's statement or of
+            // a resource-based policy on the way out either: there is no such call, so a
+            // `Snapshot` deletion policy on any of them takes the resource away with no
+            // snapshot invented for it.
+            Self::LambdaUrl => lambda_url::delete(ctx, region, resource).await,
+            Self::LambdaResourceGrant(kind) => {
+                lambda_resource_grants::delete(ctx, region, kind, resource).await
+            }
             // Neither CloudWatch Logs nor AWS IoT takes a snapshot of one of these on the way
             // out: there is no such call for a log group, a stream, a metric filter or an
             // authorizer, so a `Snapshot` deletion policy on one of them deletes the resource
@@ -2583,9 +2622,13 @@ impl Owner {
             // nothing of it can have drifted from its declaration; and the policy a
             // statement belongs to is read by the function's own drift read, so a statement
             // reports no configuration of its own to compare either.
-            Self::LambdaLayerVersion | Self::LambdaPermission => {
-                return Ok(ActualConfiguration::Unchecked)
-            }
+            // ...and the policy a layer version's statement belongs to, and the resource-based
+            // policy a declaration writes, are read by the OWNING resource's own drift read
+            // the same way, so neither reports a configuration of its own to compare.
+            Self::LambdaLayerVersion
+            | Self::LambdaPermission
+            | Self::LambdaResourceGrant(_) => return Ok(ActualConfiguration::Unchecked),
+            Self::LambdaUrl => lambda_url::actual_configuration(ctx, region, resource).await?,
             Self::LogsResource(kind) => {
                 logs_resources::actual_configuration(ctx, region, kind, resource).await?
             }
@@ -2852,6 +2895,8 @@ impl Owner {
             | Self::LambdaFunction
             | Self::LambdaLayerVersion
             | Self::LambdaPermission
+            | Self::LambdaResourceGrant(_)
+            | Self::LambdaUrl
             | Self::LambdaVersion => message.to_string(),
             // Amazon DynamoDB's does the same, for the table and the global table alike.
             Self::DynamodbTable | Self::DynamodbGlobalTable => message.to_string(),
@@ -3225,6 +3270,14 @@ pub(in crate::state) enum Owner {
     LambdaLayerVersion,
     /// `AWS::Lambda::Permission`, whose arms are [`lambda_permission`]'s.
     LambdaPermission,
+    /// `AWS::Lambda::Url`, whose arms are [`lambda_url`]'s: the function URL AWS Lambda
+    /// publishes in front of the qualifier a declaration names.
+    LambdaUrl,
+    /// One of the two `AWS::Lambda::*` types whose resource is a POLICY DOCUMENT AWS Lambda
+    /// holds about another resource ([`lambda_resource_grants`]): one statement of a layer
+    /// version's policy, and the whole resource-based policy of the resource a declaration
+    /// names. Which of them it is travels with the owner, as it does for the types above.
+    LambdaResourceGrant(lambda_resource_grants::Kind),
     /// `AWS::Lambda::Version`, whose arms are [`lambda_version`]'s.
     LambdaVersion,
     /// One of the three Amazon CloudWatch Logs types [`logs_resources`] creates: the log
@@ -3487,6 +3540,12 @@ pub(in crate::state) fn owner_for(resource_type: &str) -> Option<Owner> {
     }
     if resource_type == lambda_permission::LAMBDA_PERMISSION {
         return Some(Owner::LambdaPermission);
+    }
+    if resource_type == lambda_url::LAMBDA_URL {
+        return Some(Owner::LambdaUrl);
+    }
+    if let Some(kind) = lambda_resource_grants::kind_of(resource_type) {
+        return Some(Owner::LambdaResourceGrant(kind));
     }
     if resource_type == lambda_version::LAMBDA_VERSION {
         return Some(Owner::LambdaVersion);

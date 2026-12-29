@@ -1325,6 +1325,7 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     "AWS::Lambda::LayerVersion",
     "AWS::Lambda::LayerVersionPermission",
     "AWS::Lambda::Permission",
+    "AWS::Lambda::ResourcePolicy",
     "AWS::Lambda::Url",
     "AWS::Lambda::Version",
     // Amazon Lex

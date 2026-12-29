@@ -448,7 +448,8 @@ pub const MEDIALIVE_CLUSTER_TYPE_VALUES: &[&str] = &["ON_PREMISES"];
 /// default encryption algorithm and the encryption types that default blocks, the protocol each
 /// website redirect is served over, and the state of each S3 Metadata table — each of them a
 /// member nested inside a structured property, several of them inside a LIST and so judged
-/// element by element.
+/// element by element. The last row is the recursive-loop detection an `AWS::Lambda::Function`
+/// is configured with ([`LAMBDA_RECURSIVE_LOOP_VALUES`]), a property of the resource itself.
 pub const ENUM_PROPERTIES: &[EnumProperty] = &[
     // The Transfer Acceleration state an `AWS::S3::Bucket` is put in, which its schema states
     // as an `enum` on the one member its `AccelerateConfiguration` publishes
@@ -1078,7 +1079,30 @@ pub const ENUM_PROPERTIES: &[EnumProperty] = &[
         ],
         values: S3_METADATA_TABLE_STATE_VALUES,
     },
+    // The recursive-loop detection an `AWS::Lambda::Function` is configured with, a property of
+    // the resource itself whose schema states the set AWS Lambda's own enum does
+    // ([`LAMBDA_RECURSIVE_LOOP_VALUES`]): a value outside it names no configuration any handler
+    // of the type could be given, so the schema validation refuses the operation before the
+    // function is created.
+    EnumProperty {
+        resource_type: "AWS::Lambda::Function",
+        property: &["RecursiveLoop"],
+        values: LAMBDA_RECURSIVE_LOOP_VALUES,
+    },
 ];
+
+/// The `enum` the registry schema of `AWS::Lambda::Function` states for the recursive-loop
+/// detection a function is configured with, in the order that schema states them.
+///
+/// These are the values of AWS Lambda's own `RecursiveLoop`
+/// (`smithy_query(query="shape", shape="RecursiveLoop",
+/// model_path="services/service-com-amazonaws-lambda-awsgirapiservice/smithy-model/\
+/// com-amazonaws-lambda-awsgirapiservice.json")`), the enum
+/// `PutFunctionRecursionConfig$RecursiveLoop` targets — "set your function's recursive loop
+/// detection configuration" — so a value outside it is one that service would refuse and the
+/// validation refuses it first. The set is case-SENSITIVE, so a declaration spelling one of them
+/// in another casing names no value of it.
+pub const LAMBDA_RECURSIVE_LOOP_VALUES: &[&str] = &["Allow", "Terminate"];
 
 /// The member an `AWS::S3::Bucket` declares its canned ACL under, and the `enum` that type's
 /// registry schema states for it, in the order that schema states them.

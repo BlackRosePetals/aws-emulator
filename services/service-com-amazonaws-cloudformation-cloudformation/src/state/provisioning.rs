@@ -483,11 +483,20 @@ pub(in crate::state) mod lambda_function;
 /// ([`lambda_layer_version`]).
 pub(super) mod lambda_layer_version;
 mod lambda_permission;
+/// The two `AWS::Lambda::*` types whose resource is a POLICY DOCUMENT AWS Lambda holds about
+/// another resource — one statement of a layer version's policy, and the whole resource-based
+/// policy of the resource a declaration names. Visible to the rest of this service's state
+/// because the types' own names and the properties neither takes a new value for live here,
+/// beside the arms that provision them ([`lambda_resource_grants`]).
+pub(in crate::state) mod lambda_resource_grants;
 /// The member catalogue every `AWS::Lambda::*` arm reads its declaration through, so a
 /// quoted number or boolean reaches AWS Lambda as the type that service models it as
 /// ([`lambda_scalars`]).
 mod lambda_scalars;
 use lambda_scalars::lambda_declaration;
+/// `AWS::Lambda::Url`: the function URL a stack declares, created in AWS Lambda itself.
+/// Visible for the reason [`lambda_event_source_mapping`] is ([`lambda_url`]).
+pub(in crate::state) mod lambda_url;
 /// `AWS::Lambda::Version`: the function version a stack declares, published in AWS Lambda
 /// itself. Visible for the reason [`lambda_event_source_mapping`] is ([`lambda_version`]).
 pub(super) mod lambda_version;

@@ -181,6 +181,11 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         LAMBDA_VERSION => &["FunctionArn", "Version"],
         // "Fn::GetAtt … AliasArn: the Amazon Resource Name (ARN) of the alias."
         LAMBDA_ALIAS => &["AliasArn"],
+        // "Fn::GetAtt … FunctionArn: the Amazon Resource Name (ARN) of the function. FunctionUrl:
+        // the HTTP URL endpoint for your function." Both are values AWS Lambda answers for the
+        // URL it created ([`crate::state::provisioning::lambda_url`]), and the ARN is also what
+        // that type's `Ref` returns.
+        crate::state::provisioning::lambda_url::LAMBDA_URL => &["FunctionArn", "FunctionUrl"],
         "AWS::Logs::LogGroup" => &["Arn"],
         TRANSFER_SERVER => &["Arn", "ServerId"],
         // The four Transfer Family types beside it, each publishing the ARN that service
