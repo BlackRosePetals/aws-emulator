@@ -11,6 +11,28 @@ Issue-Commit: a9c2f4f95c437fd63e428e52e52e346d7e7660c7
 
 # cognito-idp__elbv2: the ALB authenticate-cognito 302 sends the client to the emulator's bare <ip>:<port> authority, which carries none of the hosted-UI's <prefix>.auth.<region> labels
 
+## Resolution note
+
+The host SHAPE this report is about is fixed: the address this emulator publishes for a user
+pool's hosted authorization server now carries the DOMAIN's own leading labels — the
+`<prefix>.auth.<region>` labels Amazon Cognito's own form writes, or a custom domain's
+fully-qualified name — written in front of the zone this emulator is reached in and on the port
+it is served at, and this emulator ANSWERS that pool's managed-login and OAuth2 paths on it
+(`/oauth2/authorize` -> `/login` -> the sign-in POST). The `authenticate-cognito` redirect
+builder needed no change: it already reads the address from the service that owns the pool.
+The replay check this report names first,
+`alb-authenticate-cognito-redirects-an-unauthenticated-request-to-the-hosted-ui`, passes.
+
+The other two checks get past that assertion and stop at the step behind it: the replay
+harness's own address helper refuses the labelled host — "endpoint_url was given
+https://<prefix>.auth.<region>.<served zone>:<port> ... its host is not one of the emulator's
+own hosts; a customer of the emulator needs http(s)://127.0.0.1:<port>/<resource path>" — which
+admits only the emulator's bare `host:port`, whatever the port. Those two checks therefore ask
+for a host carrying labels AND a host with none of them, and the resolution note of
+20261224T044249Z records the same refusal for both labelled forms that were tried there. What
+would serve both halves is an emulator reached under a name of its own that the harness counts
+among its hosts.
+
 > _Note: this issue was identified against the code base at commit `a9c2f4f95c437fd63e428e52e52e346d7e7660c7`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
