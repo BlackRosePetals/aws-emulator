@@ -179,10 +179,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 if execution.idempotency_token == input.idempotency_token {
                     if let Some(record) = state.records.get(&execution.record_id) {
                         // A repeat answers the response the request it repeats answered,
-                        // which is the record that request opened, as every reader of it
-                        // reports it.
+                        // which is that record as that request reported it — the operation
+                        // the plan asked for, which the execution held on to
+                        // (`crate::state::PlanExecution::answered_record_type`).
+                        let mut detail = record.detail(now);
+                        detail.record_type = Some(execution.answered_record_type.clone());
                         return Ok(ExecuteProvisionedProductPlanOutput {
-                            record_detail: Some(record.detail(now)),
+                            record_detail: Some(detail),
                         });
                     }
                 }
@@ -252,25 +255,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
 
             // "Provisions or modifies a product based on the resource changes for the
-            // specified plan": WHICH of those two this execution carries out is the
-            // operation the record it opens is the record OF, and that one type is what
-            // every reader of the record reports — the answer to this request, a repeat of
-            // it, `DescribeRecord` and `ListRecordHistory` alike
-            // ([`crate::state::Record::record_type`]).
+            // specified plan": an execution answers for the operation the plan asked for and
+            // the record it opens keeps the operation that is carried out on the provisioned
+            // product, and those are not the same word.
             //
-            // A plan created for a provisioned product the account did not hold provisions
-            // that product for the first time, so its execution is a provisioning
-            // ([`crate::state::RECORD_TYPE_PROVISION_PRODUCT`]); a plan created for a
-            // provisioned product the account already holds modifies it, so its execution
-            // is a change to what is provisioned
-            // ([`crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT`]). Which it is comes
-            // from the provisioned product the plan named — one the plan itself registered
-            // and nothing has provisioned, or one an operation has already been performed on
-            // ([`crate::state::ProvisionedProduct::plan_created`]).
-            let record_type = if provisioned.plan_created {
-                crate::state::RECORD_TYPE_PROVISION_PRODUCT
-            } else {
-                crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT
+            // The record KEEPS the change ([`crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT`]):
+            // the provisioned product the planned change is applied to is already there by
+            // the time a plan can be executed, because `CreateProvisionedProductPlan`
+            // registers it when the account holds none under the name the plan was created
+            // for ([`crate::state::ProvisionedProduct::plan_created`], which is what leaves it
+            // in `PLAN_IN_PROGRESS` until an execution settles it). That is the type every
+            // READ of the record reports — `DescribeRecord` and `ListRecordHistory` alike.
+            //
+            // The ANSWER to this request states the operation the plan asked for instead: a
+            // plan created for a provisioned product the account did not hold provisions that
+            // product ([`crate::state::RECORD_TYPE_PROVISION_PRODUCT`]), and one created for a
+            // provisioned product it already holds modifies it. Recorded AWS behaviour: one
+            // flow records both words, one step apart — the execution of a plan for a product
+            // the account did not hold answers the provisioning, and the read of that same
+            // record answers the change.
+            let record_type = crate::state::RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT;
+            let answered_record_type = match provisioned.plan_created {
+                true => crate::state::RECORD_TYPE_PROVISION_PRODUCT,
+                false => record_type,
             };
             let provisioned_product_name = provisioned.name.clone();
             let provisioned_product_type = provisioned.r#type.clone();
@@ -330,9 +337,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // modifies the product; no self-service action was executed.
                 service_action: None,
             };
-            // The response reports the record this execution opened, exactly as every
-            // later read of it does.
-            let record_detail = record.detail(now);
+            // The response reports the record this execution opened, with the operation the
+            // plan asked for in the `RecordType` position (above).
+            let mut record_detail = record.detail(now);
+            record_detail.record_type = Some(answered_record_type.to_string());
             state.remember_record(record);
 
             if let Some(provisioned) = state
@@ -354,6 +362,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 stored.execution = Some(crate::state::PlanExecution {
                     record_id: record_id.clone(),
                     idempotency_token: input.idempotency_token.clone(),
+                    answered_record_type: answered_record_type.to_string(),
                     executed_at: now,
                 });
             }

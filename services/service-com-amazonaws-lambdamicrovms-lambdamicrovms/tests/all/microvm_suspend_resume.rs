@@ -561,9 +561,10 @@ async fn a_transition_on_an_unknown_identifier_answers_resource_not_found() {
 
     // Rows span the identifier FORMS `MicrovmIdentifier` admits ("The ARN or ID of the
     // MicroVm"): an id of this service's own form that nothing holds, an ARN of that form
-    // that was never minted, another account's ARN of the MicroVM that does exist, and a
-    // label that is no MicroVM address at all — which the refusal names by the fixed token
-    // instead of the caller's value (`microvm_not_found_identifier_forms` owns that rule).
+    // that was never minted, another account's ARN of the MicroVM that does exist, a label
+    // inside the width a name of this API takes, and one past it — which the refusal names by
+    // the fixed token instead of the caller's value
+    // (`microvm_not_found_identifier_forms` owns that rule).
     let absent_id = "microvm-00000000-0000-0000-0000-000000000000";
     let rows: Vec<(&str, String, String)> = vec![
         (
@@ -582,9 +583,9 @@ async fn a_transition_on_an_unknown_identifier_answers_resource_not_found() {
             format!("arn:aws:lambda:{REGION}:999999999999:microvm:{id}"),
         ),
         (
-            "a label that addresses no MicroVM of this API",
+            "a label this API holds no MicroVM under",
             "mvm-does-not-exist".to_string(),
-            "<invalid-microvm-id>".to_string(),
+            "mvm-does-not-exist".to_string(),
         ),
         (
             "the longest label the member admits",

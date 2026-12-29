@@ -3,19 +3,18 @@
 //! How this service states a NUMERIC value outside its member's declared range, over the
 //! wire.
 //!
-//! The rule: a boundary refusal of a value outside a member's modelled `@range` QUOTES the
-//! number the request submitted, beside the member it sat at and the bound that member's values
-//! have to respect — `Value '<the number submitted>' at '<member path>' failed to satisfy
-//! constraint: Member must have value {less,greater} than or equal to <bound>`. The quoted
-//! number and the member path come from the request and the bound from the member's declared
-//! range, so the sentence reads the same way at whichever end of the range and on whichever
-//! member, with the refused number in it. The rule holds for the CLASS, not for an operation or
-//! a member: every scalar class of this service's surface quotes what it was handed — a
-//! `@range`-constrained number as much as a `@length` or a `@pattern` on a string — while a
-//! COLLECTION over its `@length` states no value, having no scalar rendering to quote.
-//! Everything else about the refusal is the framework's and unchanged:
-//! HTTP 400, `ValidationException`, the `N validation error(s) detected: ` envelope, and the
-//! member path including a list index.
+//! The rule: a boundary refusal of a value outside a member's modelled `@range` states the
+//! member it sat at and the bound that member's values have to respect, and NO value —
+//! `Value at '<member path>' failed to satisfy constraint: Member must have value
+//! {less,greater} than or equal to <bound>`. The member path comes from the request and the
+//! bound from the member's declared range, so the sentence reads the same way at whichever end
+//! of the range and on whichever member, with no number in it. The rule holds for the CLASS,
+//! not for an operation or a member: every `@range`-constrained member of this service's
+//! surface states that clause, while every OTHER scalar class quotes what it was handed — a
+//! `@length` or a `@pattern` on a string — and a COLLECTION over its `@length` states no value
+//! either, having no scalar rendering to quote. Everything else about the refusal is the
+//! framework's and unchanged: HTTP 400, `ValidationException`, the
+//! `N validation error(s) detected: ` envelope, and the member path including a list index.
 //!
 //! The suite is a TABLE over every `@range`-constrained member of this service's surface —
 //! `maxResults` on both listings (range 1..100) and a widget's `width` (2..6) and `height`
@@ -32,10 +31,10 @@
 //! one envelope, each in the form of its own class.
 //!
 //! Two tests state the rule as an INVARIANT rather than row by row: the sentence is a function
-//! of the number submitted, the member path and the modelled bound ALONE, so every operation
-//! carrying that member answers one number that end of the range refuses with the same one
-//! sentence — over the numbers either side of each bound, and over numbers DRAWN from the whole
-//! domain an `integer` member admits.
+//! of the member path and the modelled bound ALONE, so every operation carrying that member
+//! answers one sentence for that end of the range, whatever number was submitted — over the
+//! numbers either side of each bound, and over numbers DRAWN from the whole domain an
+//! `integer` member admits.
 //!
 //! A last table varies the COUNT: the clause is built per VIOLATION, so a request that breaks
 //! several declared ranges at once is answered with one clause per violated member under the
@@ -43,9 +42,9 @@
 //! ends of both widget members on an update — each naming its own member and its own bound,
 //! whatever the number of clauses stated.
 //!
-//! A closing table states the rule one level up, over the CLASSES: every scalar class — the
-//! range class among them — quotes the value the request submitted, while a collection over its
-//! `@length` states none.
+//! A closing table states the rule one level up, over the CLASSES: the range class states no
+//! value, as a collection over its `@length` states none, while every other scalar class quotes
+//! the value the request submitted.
 //!
 //! Every call goes through the real router, so what these tests assert is what an SDK client
 //! sees.
@@ -74,13 +73,13 @@ pub(crate) fn one_error(clause: &str) -> String {
     format!("1 validation error detected: {clause}")
 }
 
-/// The clause a `@range` violation states: the number the request submitted, quoted, then the
-/// member path it sat at and the bound that member's values have to respect.
+/// The clause a `@range` violation states: the member path the number sat at and the bound
+/// that member's values have to respect, with no value position at all.
 ///
 /// It exists to NAME the class under test at each use site; the form it states is
-/// [`valued_clause`]'s, which is what the closing table below asserts row by row.
-pub(crate) fn range_clause(submitted: i64, path: &str, requirement: &str) -> String {
-    valued_clause(&submitted.to_string(), path, requirement)
+/// [`valueless_clause`]'s, which is what the closing table below asserts row by row.
+pub(crate) fn range_clause(path: &str, requirement: &str) -> String {
+    valueless_clause(path, requirement)
 }
 
 /// The clause a class states for a value it quotes: the value the request submitted, quoted,
@@ -142,7 +141,7 @@ struct RangeCase {
     path: &'static str,
     /// The bound clause, built from the member's modelled `@range`.
     requirement: String,
-    /// The number the request submitted there, which the clause must quote.
+    /// The number the request submitted there, which the clause must NOT quote.
     submitted: i64,
 }
 
@@ -271,7 +270,7 @@ fn range_cases() -> Vec<RangeCase> {
 }
 
 #[tokio::test]
-async fn a_range_refusal_quotes_the_number_beside_the_member_and_the_bound() {
+async fn a_range_refusal_names_the_member_and_the_bound_without_the_number() {
     let router = router();
 
     for case in range_cases() {
@@ -298,19 +297,19 @@ async fn a_range_refusal_quotes_the_number_beside_the_member_and_the_bound() {
         let message = error_message(&body);
         assert_eq!(
             message,
-            one_error(&range_clause(submitted, path, &requirement)),
-            "case {label:?}: expected the clause to quote the number and name the member and \
-             the bound, got {message:?}"
+            one_error(&range_clause(path, &requirement)),
+            "case {label:?}: expected the clause to name the member and the bound and state no \
+             value, got {message:?}"
         );
-        // The clause opens with the value half: the number the request submitted, quoted,
-        // then the member it was refused at.
+        // The clause opens with `Value at '<member>'`: the value position is empty, so the
+        // number the request submitted reaches no part of the body.
         assert!(
-            message.contains(&format!("{VALUE_HALF_OPENING}{submitted}' at '{path}'")),
-            "case {label:?}: the clause must quote {submitted} at {path}, got {body}"
+            message.contains(&format!("{VALUELESS_OPENING}{path}'")),
+            "case {label:?}: the clause must name {path} with no value half, got {body}"
         );
         assert!(
-            !message.contains(VALUELESS_OPENING),
-            "case {label:?}: the clause must not withhold the number, got {body}"
+            !message.contains(VALUE_HALF_OPENING),
+            "case {label:?}: the clause must state no value, got {body} (submitted {submitted})"
         );
     }
 }
@@ -438,7 +437,7 @@ async fn one_sentence_states_a_range_whatever_operation_carried_it() {
         }
 
         for ((number, requirement), sentences) in stated {
-            let expected = BTreeSet::from([one_error(&range_clause(number, path, &requirement))]);
+            let expected = BTreeSet::from([one_error(&range_clause(path, &requirement))]);
             assert_eq!(
                 sentences, expected,
                 "case {label} {number} against {requirement:?}: every operation carrying the \
@@ -622,7 +621,7 @@ async fn a_request_breaking_a_range_and_a_length_states_each_in_its_own_form() {
          clauses, got {message:?}"
     );
     for clause in [
-        range_clause(101, "maxResults", &at_most(100)),
+        range_clause("maxResults", &at_most(100)),
         "Value '' at 'nextToken' failed to satisfy constraint: \
          Member must have length greater than or equal to 1"
             .to_string(),
@@ -663,8 +662,8 @@ fn clause_set_cases() -> Vec<ClauseSetCase> {
                 ]
             }),
             clauses: vec![
-                range_clause(7, "widgets.1.member.width", &at_most(6)),
-                range_clause(11, "widgets.2.member.height", &at_most(10)),
+                range_clause("widgets.1.member.width", &at_most(6)),
+                range_clause("widgets.2.member.height", &at_most(10)),
             ],
         },
         ClauseSetCase {
@@ -675,8 +674,8 @@ fn clause_set_cases() -> Vec<ClauseSetCase> {
                 "widgets": [widget("Spend", json!({"width": 1, "height": 11}))]
             }),
             clauses: vec![
-                range_clause(1, "widgets.1.member.width", &at_least(2)),
-                range_clause(11, "widgets.1.member.height", &at_most(10)),
+                range_clause("widgets.1.member.width", &at_least(2)),
+                range_clause("widgets.1.member.height", &at_most(10)),
             ],
         },
         ClauseSetCase {
@@ -691,9 +690,9 @@ fn clause_set_cases() -> Vec<ClauseSetCase> {
                 ]
             }),
             clauses: vec![
-                range_clause(7, "widgets.1.member.width", &at_most(6)),
-                range_clause(3, "widgets.2.member.height", &at_least(4)),
-                range_clause(1, "widgets.3.member.width", &at_least(2)),
+                range_clause("widgets.1.member.width", &at_most(6)),
+                range_clause("widgets.2.member.height", &at_least(4)),
+                range_clause("widgets.3.member.width", &at_least(2)),
             ],
         },
         ClauseSetCase {
@@ -708,10 +707,10 @@ fn clause_set_cases() -> Vec<ClauseSetCase> {
                 ]
             }),
             clauses: vec![
-                range_clause(7, "widgets.1.member.width", &at_most(6)),
-                range_clause(11, "widgets.1.member.height", &at_most(10)),
-                range_clause(1, "widgets.2.member.width", &at_least(2)),
-                range_clause(3, "widgets.2.member.height", &at_least(4)),
+                range_clause("widgets.1.member.width", &at_most(6)),
+                range_clause("widgets.1.member.height", &at_most(10)),
+                range_clause("widgets.2.member.width", &at_least(2)),
+                range_clause("widgets.2.member.height", &at_least(4)),
             ],
         },
         ClauseSetCase {
@@ -727,7 +726,7 @@ fn clause_set_cases() -> Vec<ClauseSetCase> {
             }),
             clauses: vec![
                 valued_clause("", "description", &length_at_least(1)),
-                range_clause(7, "widgets.1.member.width", &at_most(6)),
+                range_clause("widgets.1.member.width", &at_most(6)),
             ],
         },
     ]
@@ -779,8 +778,8 @@ async fn several_ranges_in_one_request_each_name_their_own_member() {
         let mut stated = stated_clauses(label, &message, clauses.len());
         // Each clause carries the form of its own class, however many of them one envelope
         // holds: a `@length` clause on a string quotes the string it was handed and a
-        // `@range` clause quotes the number it refused, so every scalar clause of the row
-        // carries a value half.
+        // `@range` clause states its member and its bound alone, so only the string clauses
+        // of the row carry a value half.
         let expected_halves = clauses
             .iter()
             .filter(|clause| clause.starts_with(VALUE_HALF_OPENING))
@@ -847,17 +846,17 @@ fn class_cases() -> Vec<ClassCase> {
             label: "a page size one past its range maximum",
             operation: "ListDashboards",
             request: json!({"maxResults": 101}),
-            // The numeric range class quotes the number the request submitted beside the
-            // member it sat at and the bound that member's values have to respect.
-            clause: range_clause(101, "maxResults", &at_most(100)),
-            value_half: Some("101"),
+            // The numeric range class names the member it sat at and the bound that member's
+            // values have to respect, and states no value at all.
+            clause: range_clause("maxResults", &at_most(100)),
+            value_half: None,
         },
         ClassCase {
             label: "a page size one past its range minimum, on the other listing",
             operation: "ListScheduledReports",
             request: json!({"maxResults": 0}),
-            clause: range_clause(0, "maxResults", &at_least(1)),
-            value_half: Some("0"),
+            clause: range_clause("maxResults", &at_least(1)),
+            value_half: None,
         },
         ClassCase {
             label: "a widget member past its range, nested under a list element",
@@ -866,8 +865,8 @@ fn class_cases() -> Vec<ClassCase> {
                 "name": "Class Table Widget",
                 "widgets": [widget("Spend", json!({"width": 7}))]
             }),
-            clause: range_clause(7, "widgets.1.member.width", &at_most(6)),
-            value_half: Some("7"),
+            clause: range_clause("widgets.1.member.width", &at_most(6)),
+            value_half: None,
         },
         ClassCase {
             label: "a cursor under its length minimum",
@@ -918,9 +917,10 @@ fn class_cases() -> Vec<ClassCase> {
     ]
 }
 
-/// The rule one level up from the range class: every SCALAR class states the value the request
-/// submitted in its clause's value half — a number outside its `@range` as much as a string
-/// outside its `@length` or its `@pattern` — while a COLLECTION over its `@length` states none.
+/// The rule one level up from the range class: a number outside its `@range` states no value
+/// half, as a COLLECTION over its `@length` states none, while every other scalar class states
+/// the value the request submitted in its clause's value half — a string outside its `@length`
+/// or its `@pattern`.
 ///
 /// The table spans what that generalisation ranges over — the class (`@range` at either end,
 /// `@length` on a string, `@pattern`, an absent required member, `@length` on a list), the
@@ -1027,15 +1027,15 @@ fn drawn_numbers_outside(min: i64, max: i64) -> Vec<i64> {
 }
 
 /// The same invariant as the sweep above, over numbers DRAWN from the whole domain rather than
-/// listed: whatever number a declared range refuses, the sentence it is refused with quotes
-/// that number beside the member path and the bound it broke.
+/// listed: whatever number a declared range refuses, the sentence it is refused with names the
+/// member path and the bound it broke and carries no number at all.
 ///
 /// The table rows and the sweep either side of each bound are inputs someone chose; these are
-/// not, so a rendering that dropped the submitted number at some magnitude or sign the listed
+/// not, so a rendering that quoted the submitted number at some magnitude or sign the listed
 /// rows miss is drawn into view rather than having to be guessed at. Each drawn number is
-/// compared against the clause built from the number, the member's path and the bound it broke.
+/// compared against the clause built from the member's path and the bound it broke.
 #[tokio::test]
-async fn a_drawn_number_outside_a_range_is_refused_quoting_it() {
+async fn a_drawn_number_outside_a_range_is_refused_without_quoting_it() {
     let router = router();
 
     for member in range_members() {
@@ -1070,14 +1070,12 @@ async fn a_drawn_number_outside_a_range_is_refused_quoting_it() {
                 let message = error_message(&body);
                 assert_eq!(
                     message,
-                    one_error(&range_clause(number, path, &requirement)),
-                    "case {case}: expected the number, the member path and the bound, got \
-                     {message:?}"
+                    one_error(&range_clause(path, &requirement)),
+                    "case {case}: expected the member path and the bound, got {message:?}"
                 );
                 assert!(
-                    !message.contains(VALUELESS_OPENING),
-                    "case {case}: the clause must quote the number it refused, got \
-                     {message:?}"
+                    !message.contains(VALUE_HALF_OPENING),
+                    "case {case}: the clause must state no value, got {message:?}"
                 );
             }
         }

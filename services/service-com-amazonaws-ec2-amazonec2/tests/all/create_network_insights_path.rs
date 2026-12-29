@@ -1144,11 +1144,12 @@ async fn a_dry_run_stores_nothing_and_reports_the_permitted_outcome() {
 
 /// RULE 6: a dry run asks whether the request WOULD have worked, so one the create's own
 /// reading of the request would have refused is refused with THAT reason rather than reported
-/// as permitted. A value held to a rule the MODEL declares is a different matter: the request
-/// is not made, so that value is never read at all and the probe's own verdict is what such a
-/// request is answered (`dry_run_precedes_modelled_value_rules.rs` owns that rule). The rows
-/// are an excluded parameter pairing, which the create reads, and a value outside the modelled
-/// catalog, which it never reaches.
+/// as permitted — the values this service validates itself, the ones it words its own refusal
+/// for, among them. A value held only to a rule the MODEL declares is a different matter: the
+/// request is not made, so that value is never read at all and the probe's own verdict is what
+/// such a request is answered (`dry_run_precedes_modelled_value_rules.rs` owns that rule). The
+/// rows are an excluded parameter pairing and a protocol outside the catalog EC2 words its own
+/// refusal for — both read by the create.
 #[tokio::test]
 async fn a_dry_run_that_would_have_been_refused_gets_that_reason() {
     let cases: Vec<(&str, PathRequest, u16, &str)> = vec![
@@ -1174,8 +1175,8 @@ async fn a_dry_run_that_would_have_been_refused_gets_that_reason() {
                 protocol: Some("icmp"),
                 ..PathRequest::default()
             },
-            DRY_RUN_STATUS,
-            DRY_RUN_OPERATION,
+            400,
+            INVALID_PARAMETER_VALUE,
         ),
     ];
 

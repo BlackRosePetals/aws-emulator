@@ -218,27 +218,18 @@ fn element_clause(member: &str, constraints: &[String]) -> String {
 /// * a TOP-LEVEL alternation cannot lose its anchoring branch by branch without changing
 ///   the language it accepts, so for one anchored at both ends the anchoring is restated
 ///   once around the whole group: `^$|\.[0-9a-z]+$` is reported as `^(|\.[0-9a-z]+)$`;
-/// * a negative look-ahead over a LITERAL, standing behind the start anchor, excludes a
-///   reserved PREFIX rather than describing what the value is written with; the clause
-///   states the characters a member must be written with, so that look-ahead is left out
-///   and the rest of the expression is reported as the model spells it, anchors included:
-///   `^(?!aws:)[\p{L}]*$` is reported as `^[\p{L}]*$`;
-/// * an expression carrying any OTHER look-around keeps the anchoring the model spells —
-///   the look-around is positioned by the anchor it sits behind, so an expression without
-///   it admits values the constraint refuses — except an end anchor standing behind an
+/// * an expression carrying a LOOK-AROUND keeps the anchoring the model spells — the
+///   look-around is positioned by the anchor it sits behind, so an expression without it
+///   admits values the constraint refuses — except an end anchor standing behind an
 ///   unbounded run of ANY character, which that run already reaches on its own:
-///   `^(?!\s*$).+$` is reported as `^(?!\s*$).+`.
+///   `^(?!\s*$).+$` is reported as `^(?!\s*$).+`, and `^(?!aws:)[\p{L}]*$` as the model
+///   spells it, look-ahead included.
 ///
-/// Every form describes exactly the values the constraint admits, and none of them is the
-/// raw model string, which is what a client re-validating with the pattern it read out of
-/// a message would otherwise get.
+/// Every form describes exactly the values the constraint admits. A clause about an
+/// ELEMENT of a list states the element shape's whole constraint SET rather than the one
+/// clause that failed, and there the expression is stated without the reserved-prefix
+/// look-ahead ([`element_set_pattern`]).
 fn reported_pattern(pattern: &str) -> String {
-    if let Some(reported) = without_prefix_exclusion(pattern) {
-        // What is left is the expression the model spells around that look-ahead, and it is
-        // reported as spelled: the anchors the look-ahead stood behind still position it, so
-        // none of the normalisations below applies to it.
-        return reported;
-    }
     let anchored_start = pattern.starts_with('^');
     let anchored_end = without_end_anchor(pattern).is_some();
     if carries_look_around(pattern) {
@@ -281,14 +272,37 @@ const EXPRESSION_METACHARACTERS: &[char] = &[
     '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}',
 ];
 
+/// The requirement one violated constraint states inside the constraint SET of a list's
+/// ELEMENT, which quotes a `@pattern` one step short of the expression the model spells.
+///
+/// A set states what the element shape admits rather than what one value got wrong, and the
+/// reserved-PREFIX look-ahead ([`without_prefix_exclusion`]) is left out of it: that clause
+/// of the expression holds a namespace back from a caller instead of saying what the value
+/// is written with. Every other class is the clause [`constraint_requirement`] states.
+fn element_set_requirement(kind: &ViolationKind) -> Option<String> {
+    let ViolationKind::Pattern(pattern) = kind else {
+        return constraint_requirement(kind);
+    };
+    Some(format!(
+        "Member must satisfy regular expression pattern: {}",
+        element_set_pattern(pattern)
+    ))
+}
+
+/// A `@pattern` as the constraint SET of a list's element quotes it: without the
+/// reserved-prefix look-ahead the model may spell in front of it, and otherwise exactly as
+/// [`reported_pattern`] quotes it.
+fn element_set_pattern(pattern: &str) -> String {
+    without_prefix_exclusion(pattern).unwrap_or_else(|| reported_pattern(pattern))
+}
+
 /// `expression` without the PREFIX EXCLUSION it opens with — a negative look-ahead over a
 /// literal standing behind the start anchor — or `None` when it opens with none.
 ///
 /// Such a look-ahead states a prefix the member may not open with, a namespace held back
-/// from a caller, rather than what the value is written with; a constraint clause reports
-/// the expression without it, and the rest as the model spells it, since the anchors the
-/// look-ahead stood behind still position what is left. A look-ahead over anything else is
-/// a clause about the value itself and is reported as spelled.
+/// from a caller, rather than what the value is written with; the rest is kept as the model
+/// spells it, since the anchors the look-ahead stood behind still position what is left. A
+/// look-ahead over anything else is a clause about the value itself.
 fn without_prefix_exclusion(expression: &str) -> Option<String> {
     let (excluded, rest) = expression
         .strip_prefix('^')?
@@ -752,7 +766,7 @@ fn tag_key_constraints() -> Vec<String> {
         ViolationKind::Pattern(TAG_KEY_PATTERN.to_string()),
     ]
     .iter()
-    .filter_map(constraint_requirement)
+    .filter_map(element_set_requirement)
     .collect()
 }
 

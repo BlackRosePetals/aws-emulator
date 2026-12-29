@@ -2699,14 +2699,36 @@ pub const JOB_RUN_ATTEMPT_NOT_FOUND_MESSAGE: &str = "Job Run with given attempt 
 /// is not in a state a cancel can act on), not the state the run happens to be in.
 pub const JOB_RUN_NOT_CANCELLABLE_MESSAGE: &str = "Job run is not in a cancellable state";
 
+/// The shortest wait a cancel may ask for, and the longest.
+///
+/// `CancelJobRunRequest$shutdownGracePeriodInSeconds` targets a plain `integer` with no
+/// `@range` (`smithy_query(query="operation",operation="CancelJobRun")`), so the window is
+/// not the model's: it is the one the service states in the refusal it answers a value
+/// outside it with ([`SHUTDOWN_GRACE_PERIOD_OUT_OF_RANGE_MESSAGE`]), which is where these two
+/// bounds are read from.
+pub const MIN_SHUTDOWN_GRACE_PERIOD_SECONDS: i32 = 15;
+pub const MAX_SHUTDOWN_GRACE_PERIOD_SECONDS: i32 = 1800;
+
+/// What a `ValidationException` says for a `shutdownGracePeriodInSeconds` outside the window
+/// the service admits: the condition and the two bounds, and nothing of the value that was
+/// sent.
+pub const SHUTDOWN_GRACE_PERIOD_OUT_OF_RANGE_MESSAGE: &str =
+    "Shutdown grace period must be between 15 seconds and 1800 seconds.";
+
+/// Whether a cancel may ask to wait `seconds` before the job is terminated: the window
+/// [`MIN_SHUTDOWN_GRACE_PERIOD_SECONDS`]..=[`MAX_SHUTDOWN_GRACE_PERIOD_SECONDS`], either
+/// bound included.
+pub fn admits_shutdown_grace_period(seconds: i32) -> bool {
+    (MIN_SHUTDOWN_GRACE_PERIOD_SECONDS..=MAX_SHUTDOWN_GRACE_PERIOD_SECONDS).contains(&seconds)
+}
+
 /// The wait a cancel asks for, as a span, for the value a request carried.
 ///
 /// `CancelJobRunRequest$shutdownGracePeriodInSeconds` is "the duration in seconds to wait
 /// before forcefully terminating the job after cancellation is requested": a wait the CALLER
-/// asked for, so it keeps its value. Its target shape carries no `@range`, so no value of the
-/// modelled type is out of range, and a request asking for no wait at all gets none — the run
-/// is terminated the instant the cancellation is requested. A span the platform clock could
-/// not represent is held by [`due_at`] rather than overflowing it.
+/// asked for, so it keeps its value. A value outside the window the service admits never
+/// reaches here — the call is refused for it ([`admits_shutdown_grace_period`]) — and a span
+/// the platform clock could not represent is held by [`due_at`] rather than overflowing it.
 pub fn shutdown_grace_period(seconds: i32) -> Duration {
     Duration::from_secs(u64::try_from(seconds).unwrap_or_default())
 }

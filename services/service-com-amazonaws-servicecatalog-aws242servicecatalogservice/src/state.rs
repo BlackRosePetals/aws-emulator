@@ -1287,6 +1287,14 @@ pub struct PlanExecution {
     /// The `IdempotencyToken` that request carried, so a repeat of it answers the same
     /// record rather than executing the plan a second time.
     pub idempotency_token: String,
+    /// The `RecordType` the request that executed the plan ANSWERED for that record, which
+    /// is the operation the plan asked for rather than the one the record keeps: a plan that
+    /// provisions the product it was created for is answered
+    /// [`RECORD_TYPE_PROVISION_PRODUCT`], while every READ of the record reports the change
+    /// it applies to the provisioned product (recorded AWS behaviour — see
+    /// `crate::ops::execute_provisioned_product_plan`). Held here so a REPEAT of that request
+    /// answers it again, once the provisioned product no longer says which of the two it was.
+    pub answered_record_type: String,
     /// The instant the plan was executed, which is the instant the plan record was last
     /// written.
     pub executed_at: SystemTime,

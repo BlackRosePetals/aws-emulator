@@ -139,6 +139,23 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
+        // The VALUES the request states for its own members are judged before anything it
+        // names is resolved: a `shutdownGracePeriodInSeconds` outside the window this
+        // service admits is a fault in the request, so it is refused whether or not the
+        // route's labels name a job run that exists
+        // (`crate::state::admits_shutdown_grace_period`).
+        if let Some(seconds) = input.shutdown_grace_period_in_seconds {
+            if !crate::state::admits_shutdown_grace_period(seconds) {
+                return Err(CancelJobRunErrorModeled::ValidationException(
+                    ValidationException {
+                        message: crate::state::SHUTDOWN_GRACE_PERIOD_OUT_OF_RANGE_MESSAGE
+                            .to_string(),
+                    },
+                )
+                .into());
+            }
+        }
+
         // The log artifacts the clock owes a job run that has just finished, published
         // before this call reads the store it settles (`crate::state::job_run_logs`).
         crate::state::job_run_logs::publish_due(&*self.engine, ctx).await;
@@ -179,10 +196,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `shutdownGracePeriodInSeconds` is "the duration in seconds to wait before
         // forcefully terminating the job after cancellation is requested" — a wait the
-        // CALLER asked for, so it keeps its value, and a request asking for no wait gets
-        // none. Its target shape carries no `@range`, so no value of the modelled type is
-        // refused here (`crate::state::shutdown_grace_period`). With the member absent,
-        // the emulator's own transition span applies.
+        // CALLER asked for, so it keeps its value, inside the window this service admits
+        // for it (judged at the top of this handler). With the member absent, the
+        // emulator's own transition span applies.
         let grace = input
             .shutdown_grace_period_in_seconds
             .map(crate::state::shutdown_grace_period)

@@ -302,7 +302,10 @@ async fn an_admitted_identifier_reaches_the_lookup_rather_than_a_length_refusal(
         }),
     ];
 
-    // Lengths span the member's whole admitted range, the maximum included.
+    // Lengths span the member's whole admitted range, the maximum included. A filler inside
+    // the width a name of this API takes is a label it could hold a MicroVM under, so the
+    // sentence names it as sent; one past that width is no identifier of this API at all and
+    // the sentence names the fixed token instead.
     for length in [1, 32, 150, 255, 256] {
         let value = value_of(length);
         for (operation, method, uri) in &rows {
@@ -317,12 +320,13 @@ async fn an_admitted_identifier_reaches_the_lookup_rather_than_a_length_refusal(
                 Some("ResourceNotFoundException"),
                 "case {case:?}: expected ResourceNotFoundException, got {body}"
             );
-            // The filler is no MicroVM address at whatever length it is written, so the
-            // sentence names the fixed token and quotes none of the submitted label.
-            let expected = "MicroVM not found: <invalid-microvm-id>";
+            let expected = match length <= 64 {
+                true => format!("MicroVM not found: {value}"),
+                false => "MicroVM not found: <invalid-microvm-id>".to_string(),
+            };
             assert_eq!(
                 body["message"].as_str(),
-                Some(expected),
+                Some(expected.as_str()),
                 "case {case:?}: expected {expected:?}, got {:?}",
                 body["message"]
             );

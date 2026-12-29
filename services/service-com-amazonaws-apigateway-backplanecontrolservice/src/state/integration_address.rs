@@ -24,6 +24,13 @@
 //! Shared by every call addressed at a method, at an integration or at one of its integration
 //! responses, so each one resolves the chain the same way and states the same sentence for the
 //! same unresolvable record.
+//!
+//! TWO RECORDINGS DISAGREE about the rows where the method is ABSENT, and this module follows
+//! the behavioral one: see
+//! `issues/things-that-do-not-work/20261226T000000Z-apigateway-getintegration-404-wording-on-an-imported-api-conflicts.md`
+//! for both citations, the open question and what would settle it. Until a recording pins the
+//! CONDITION the two differ on rather than the operation, this wording is not to be flipped:
+//! the reverse choice re-files three behavioral checks and closes nothing.
 
 use super::*;
 

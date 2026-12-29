@@ -61,10 +61,10 @@
 //!   answered for what cannot be read in it ([`super::integer_parameters`],
 //!   [`super::blob_parameters`], screened before [`reading_an_input_that_declares_the_flag`]
 //!   records the input as one whose probe can be answered);
-//! * a value of the request's OWN member that this service holds to a catalog it publishes,
+//! * a value of the request's OWN members that this service words the refusal of ITSELF,
 //!   which is the service's own request validation rather than a rule of the model: the
 //!   service reads that value to decide whether the request could have succeeded at all, so it
-//!   is refused ahead of the verdict ([`MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE`]).
+//!   is refused ahead of the verdict ([`refused_by_this_services_own_validation`]).
 //!
 //! And so does every value of an operation that answers the probe only once it has READ the
 //! request's own values ([`OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES`]): where
@@ -133,14 +133,13 @@ pub const OPERATIONS_WHOSE_HANDLER_ANSWERS_NOT_IMPLEMENTED: &[&str] = &[
 /// flag is set.
 ///
 /// Where the probe stands among an operation's checks is a fact of that operation, recorded per
-/// operation: most answer it in front of those rules, which is what the gate below is for, while
-/// a LAUNCH resolves what it was asked for first — "if you have the required permissions, the
-/// error response is DryRunOperation", whose sentence SAYS the request would have succeeded, so
-/// a launch carrying a value its member does not publish is refused for that value and only a
-/// launch that got past every check is answered the verdict. Its handler answers the flag at
-/// that point itself (`crate::ops::run_instances`), and this gate leaves the refusals the
-/// framework found in front of it exactly as they were.
-pub const OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES: &[&str] = &["RunInstances"];
+/// operation — and no operation of this service is recorded answering the flag behind a rule the
+/// MODEL alone imposes. What stands in front of the verdict is keyed on the VALUE rather than on
+/// the operation: a value this service validates ITSELF
+/// ([`refused_by_this_services_own_validation`]) and the service checks a handler makes, which
+/// a framework refusal never reaches. So the list is empty and stays that way until an operation
+/// is recorded refusing a probe for a value held only to the model's own rules.
+pub const OPERATIONS_WHOSE_PROBE_FOLLOWS_THE_REQUESTS_OWN_VALUES: &[&str] = &[];
 
 /// Whether `request` sets the `DryRun` flag.
 ///
@@ -270,20 +269,26 @@ pub fn reading_an_input_that_declares_the_flag(input_schema: &Schema) {
 /// VALUES the request stated.
 ///
 /// Called from the one seam the framework asks this service to word such a refusal at
-/// ([`super::EmulatedService::override_refusal`]), whether or not this service has EC2's own
-/// wording for it: what the verdict stands in front of is the refusal, not the wording.
+/// ([`super::EmulatedService::override_refusal`]), with `worded_by_this_service` saying whether
+/// this service has EC2's own code and sentence for that refusal
+/// ([`super::parameter_refusals::ec2_refusal`]): what the verdict stands in front of is a rule
+/// the MODEL alone imposes, so a value this service validates ITSELF is not one of them.
 ///
 /// A member the request states NO value for is not one of them ([`is_a_stated_value`]), and a
 /// refusal that names one at all is that member's: a request the model's own rules find
 /// INCOMPLETE is refused for what it left out, whether or not it carries the flag.
-pub(super) fn refused_against_a_modelled_value(violations: &[Violation]) {
+pub(super) fn refused_against_a_modelled_value(
+    violations: &[Violation],
+    worded_by_this_service: bool,
+) {
     if violations.is_empty() || !violations.iter().all(is_a_stated_value) {
         return;
     }
-    // A value this SERVICE holds to a catalog of its own is not one of them: the verdict stands
-    // in front of a refusal the MODEL alone imposes, and a member the service validates itself
-    // is refused by the service's own request validation, which is answered before the flag.
-    if violations.iter().any(names_a_value_the_service_validates) {
+    // A value this SERVICE validates is not one of them: the verdict stands in front of a
+    // refusal the MODEL alone imposes, and a member the service reads against a catalog or a
+    // rule of its own is refused by the service's own request validation, which is answered
+    // before the flag.
+    if refused_by_this_services_own_validation(violations, worded_by_this_service) {
         return;
     }
     PROBED.with(|slot| {
@@ -293,31 +298,38 @@ pub(super) fn refused_against_a_modelled_value(violations: &[Violation]) {
     });
 }
 
-/// The members whose value this service holds to a CATALOG OF ITS OWN, beside the value set the
-/// model declares for them, named as the REQUEST'S OWN member — a path with no step in it.
+/// Whether `violations` describe a refusal this SERVICE makes rather than one the model alone
+/// imposes: it has EC2's own code and sentence for it (`worded_by_this_service`) AND the value
+/// at fault is one of the REQUEST'S OWN ([`names_one_of_the_requests_own_values`]).
 ///
-/// The instance type a request states for itself is the one such member: it is the type the
-/// resource is PLACED as, which this service reads against the catalog it publishes
-/// (`DescribeInstanceTypes`) before it could answer the flag — the zone's offerings, the AMI's
-/// architecture and the interfaces the type can hold are all read off it — and every placement
-/// of this crate refuses a type that catalog does not hold itself, with EC2's own sentence for
-/// it ([`crate::state::unplaceable_instance_type`]), whether the type was named by the request
-/// or reached the placement through a launch template, where no model rule is in play at all.
-///
-/// A type named INSIDE a specification the request carries (a Fleet's instance-type
-/// specifications, a Spot Fleet's launch specifications) is not that: it is a value of a
-/// specification the call would have STORED, which the flag's answer stands in front of exactly
-/// as it stands in front of every other value the request states. That is why the match is on
-/// the whole path rather than on its last step.
-const MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE: &[&str] = &["instanceType"];
+/// Both halves are needed. A value held only to the model's rules answers the framework's own
+/// clause, and the service reads nothing of it before the flag — so a probe carrying one is
+/// answered the verdict. And a value the service DOES word a refusal for is still only read
+/// where the request itself states it: a value of a SPECIFICATION the call would have stored
+/// (a Fleet's launch-template overrides, a Spot Fleet's launch specifications) is a value of
+/// the record the call would write, which the flag's answer stands in front of exactly as it
+/// stands in front of every other value the request carries.
+fn refused_by_this_services_own_validation(
+    violations: &[Violation],
+    worded_by_this_service: bool,
+) -> bool {
+    worded_by_this_service && violations.iter().any(names_one_of_the_requests_own_values)
+}
 
-/// Whether `violation` is about one of [`MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE`].
+/// Whether `violation` names a value of the REQUEST'S OWN — a member of the request, or of one
+/// of the option structures it carries for itself — as against a value of a specification the
+/// call would have STORED.
 ///
 /// A violation names the offending member as a dotted path in lowerCamel
-/// (`aws_smithy_schema_server::constraints::path`), so the request's own member is the whole
-/// path and a member of anything nested inside the request carries the steps that reach it.
-fn names_a_value_the_service_validates(violation: &Violation) -> bool {
-    MEMBERS_HELD_TO_A_CATALOG_OF_THIS_SERVICE.contains(&violation.path.as_str())
+/// (`aws_smithy_schema_server::constraints::path`), and a specification a request carries
+/// several of is a LIST entry, so the element position in the path is what tells the two apart:
+/// the launch's own `metadataOptions.httpTokens` against a Fleet's
+/// `launchTemplateConfigs.1.overrides.1.metadataOptions.httpTokens`.
+fn names_one_of_the_requests_own_values(violation: &Violation) -> bool {
+    !violation
+        .path
+        .split('.')
+        .any(|step| !step.is_empty() && step.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Whether `violation` is about a VALUE the request stated, rather than about a member it left

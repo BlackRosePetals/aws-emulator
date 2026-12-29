@@ -4,18 +4,22 @@
 //! over the wire the service speaks (`ec2Query`, through the crate's shared
 //! [`super::ec2_query`] harness).
 //!
-//! The rule under test: a launch answers the probe only once it has READ the request — "if you
-//! have the required permissions, the error response is DryRunOperation"
+//! The rule under test: a launch answers the probe only once it has read the values the
+//! request states for ITS OWN members that this service validates itself — "if you have the
+//! required permissions, the error response is DryRunOperation"
 //! (`RunInstancesRequest$DryRun`), whose sentence says the request WOULD HAVE SUCCEEDED. So a
-//! launch carrying a value the member it was stated on does not publish is refused for THAT
-//! value, with the code and the sentence EC2 words for that parameter, whether or not the flag
-//! is set; and only a launch whose every value is one its member publishes is answered the
-//! probe's own verdict (HTTP 412, `DryRunOperation`), having created nothing.
+//! launch carrying a value the member it was stated on does not publish, where EC2 words the
+//! refusal of that parameter ITSELF, is refused for THAT value, with the code and the sentence
+//! EC2 words for it, whether or not the flag is set; and only a launch whose every such value
+//! is one its member publishes is answered the probe's own verdict (HTTP 412,
+//! `DryRunOperation`), having created nothing.
 //!
-//! Where the probe stands among an operation's checks is a fact of that operation: the
-//! operations that answer it in FRONT of the model's own value rules are tabled in
-//! [`super::dry_run_precedes_modelled_value_rules`]; what this suite owns is the launch, whose
-//! recorded contract puts the verdict last.
+//! What stands in front of the verdict is keyed on the VALUE and not on the operation: a value
+//! held only to the rules the MODEL declares — one whose refusal keeps the framework's own
+//! clause — is answered the verdict instead, which
+//! [`super::dry_run_precedes_modelled_value_rules`] tables, the launch among its rows. What
+//! this suite owns is the other half: the launch's own members whose catalog EC2 words a
+//! refusal for.
 //!
 //! No row is the specification: each is one input along what the rule generalises over — which
 //! member carries the value (the four metadata options, the maintenance option, the placement's
