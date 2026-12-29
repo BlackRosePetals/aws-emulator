@@ -425,6 +425,7 @@ impl CachedToken {
     }
 }
 
+
 /// Per-service state for com-amazonaws-credentialbroker-awstesseradataplane. A handler reaches it through [`service_state`].
 ///
 /// No credential provider is held here: a provider belongs to the control plane, and an ARN
@@ -557,6 +558,62 @@ impl ComAmazonawsCredentialbrokerAwstesseradataplaneState {
             self.token_cache.remove(&evicted);
         }
         self.token_cache.insert(key, token);
+    }
+
+    /// The broker obtained a token for `grant` from `provider`: mint it, hold it until it
+    /// expires, and — where a consent session is what granted it — hold it on that session.
+    ///
+    /// The ONE place everything that makes up "the broker obtained a token" is decided, so
+    /// every operation that obtains one stamps the same expiry, mints the same claims and holds
+    /// it under the same entry: the token is unique by this store's own sequence, it expires
+    /// [`CredentialProvider::cached_token_lifetime`] after `now`, its claims are `grant`'s, and
+    /// it is held under what it was obtained for ([`TokenCacheKey`]) together with the identity
+    /// it represents.
+    ///
+    /// `held_on` names the consent session the token belongs to, for the grant an end user's
+    /// consent grants: that session holds the token and is [`SessionState::Completed`], since a
+    /// session whose consent produced a token has completed its flow. `None` is a token no
+    /// consent session granted. A `held_on` naming a session this store does not hold writes
+    /// NOTHING and answers `None` — a token the next call naming that session could not be
+    /// answered with is no token obtained for it.
+    ///
+    /// Answers the entry the token is held under, which is what a caller reads it back by
+    /// ([`Self::cached_token`]), so what the caller reports is what this store holds rather than
+    /// a local copy of it.
+    pub fn obtain_token(
+        &mut self,
+        provider: &CredentialProvider,
+        grant: &TokenGrant<'_>,
+        now: SystemTime,
+        held_on: Option<&str>,
+    ) -> Option<TokenCacheKey> {
+        if held_on.is_some_and(|session_uri| !self.sessions.contains_key(session_uri)) {
+            return None;
+        }
+        let sequence = self.next_sequence();
+        let expires_at = instant_after(now, provider.cached_token_lifetime());
+        let access_token = mint_access_token(provider, grant, now, expires_at, sequence);
+        let cache_key = TokenCacheKey::new(
+            &provider.arn,
+            grant.grant_type,
+            grant.scopes,
+            grant.audiences,
+            grant.resources,
+        );
+        if let Some(session) = held_on.and_then(|session_uri| self.sessions.get_mut(session_uri)) {
+            session.state = SessionState::Completed;
+            session.access_token = Some(access_token.clone());
+            session.expires_at = Some(expires_at);
+        }
+        self.cache_token(
+            cache_key.clone(),
+            CachedToken {
+                access_token,
+                expires_at,
+                subject: grant.subject.to_string(),
+            },
+        );
+        Some(cache_key)
     }
 
     /// How many tokens the broker holds — what a test reads to show a read cached nothing.
