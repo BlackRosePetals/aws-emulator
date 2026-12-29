@@ -9,6 +9,23 @@ Issue-Commit: 9a71e4a163131caf2f8d7b79f081dbc68998bdb9
 
 # s3__sagemaker: the missing-s3:ListBucket processing-job scenario reaches no verdict — CreateProcessingJob's input-prefix enumeration refusal and the positive control's completion are never graded
 
+> _Resolution note (added when this report was moved): the emulator serves both arms of this
+> scenario. `CreateProcessingJob` enumerates the SageMaker-managed `S3Prefix` input as the
+> execution role before it stores anything and refuses the under-permissioned role 400
+> `ValidationException` with the sentence quoted below, slot for slot, leaving no job and nothing
+> under the output prefix; the otherwise-identical role that may list its input is accepted, its
+> container program runs, its declared output object is written with the input bytes and the clock
+> settles the job to `Completed`. Both arms are pinned end to end, over a table of Regions, by
+> `services/service-com-amazonaws-sagemaker-sagemaker/tests/all/processing_input_enumeration_regions.rs`
+> beside the sibling suites `processing_input_listing_grant.rs` and
+> `processing_input_enumeration_session.rs`._
+>
+> _What remains is outside the emulator, so it is recorded here rather than left as a defect: the
+> recorded check wraps the call in a helper that reads any refusal naming an authorization it was
+> not granted as a grant still propagating and retries it for 90 s, while the replay budget is
+> 60 s — so the check is killed before it grades the refusal it asked for. Answering that call
+> with any other wording would mean answering a sentence the recording does not carry._
+
 > _Note: this issue was identified against the code base at commit `9a71e4a163131caf2f8d7b79f081dbc68998bdb9`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
