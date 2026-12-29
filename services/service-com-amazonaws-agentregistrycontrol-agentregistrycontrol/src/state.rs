@@ -248,6 +248,36 @@ pub const REGISTRY_UPDATING: &str = "UPDATING";
 /// `RegistryStatus` while `DeleteRegistry`'s asynchronous deletion is in flight.
 pub const REGISTRY_DELETING: &str = "DELETING";
 
+/// Whether a registry in this status takes a write — of its own configuration, or of one of
+/// the records it holds.
+///
+/// A registry becomes usable once it reaches [`REGISTRY_READY`], so EVERY operation of this
+/// service that writes a registry or one of its records is held to that one precondition: a
+/// registry still being created has no settled configuration and no records to write to, one
+/// being deleted is on its way out, and one whose previous update is still being processed is
+/// already carrying out a change. The ONE place the rule is stated, so the operations that
+/// apply it cannot drift apart.
+///
+/// `DeleteRegistry` is the exception the model states for itself: it is `@idempotent` and is
+/// what PUTS a registry into `DELETING`, so it answers a registry in any status.
+pub fn registry_accepts_writes(status: &str) -> bool {
+    status == REGISTRY_READY
+}
+
+/// How this service refuses a write to a registry, or to one of its records, whose registry
+/// has not reached [`REGISTRY_READY`] — the modelled `ConflictException` that goes with
+/// [`registry_accepts_writes`]. The ONE place this sentence is written, so no two of those
+/// operations word the same error class differently.
+///
+/// Its variable parts are the registry's id, the status it IS in — which is what tells the
+/// caller whether to wait or to give up — and `what_waits`: what the calling operation would
+/// do, in its own words, once the registry is usable.
+pub fn registry_not_ready_message(registry_id: &str, status: &str, what_waits: &str) -> String {
+    format!(
+        "registry {registry_id} is in status {status}; {what_waits} once it is {REGISTRY_READY}"
+    )
+}
+
 /// `RegistryRecordStatus` while `CreateRegistryRecord` is in flight.
 pub const RECORD_CREATING: &str = "CREATING";
 /// `RegistryRecordStatus` of a created record before it is submitted for approval.

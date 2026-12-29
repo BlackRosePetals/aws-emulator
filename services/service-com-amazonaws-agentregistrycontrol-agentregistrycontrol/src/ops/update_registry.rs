@@ -314,12 +314,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // is being deleted has no settled configuration for a patch to apply to, and one
         // whose previous update is still being processed is already carrying out a change —
         // the same rule every other write of this service holds itself to.
-        if registry.status != crate::state::REGISTRY_READY {
+        if !crate::state::registry_accepts_writes(&registry.status) {
             return Err(UpdateRegistryErrorModeled::ConflictException(ConflictException {
-                message: Some(format!(
-                    "registry {registry_id} is in status {}; it can be updated once it is {}",
-                    registry.status,
-                    crate::state::REGISTRY_READY
+                message: Some(crate::state::registry_not_ready_message(
+                    &registry_id,
+                    &registry.status,
+                    "it can be updated",
                 )),
             })
             .into());
