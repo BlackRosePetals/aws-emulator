@@ -18,10 +18,9 @@
 //! an `ExpressionAttributeValues` entry, a legacy `Expected` value, an item attribute) and
 //! both forms.
 //!
-//! RULE 2 — a COLLECTION member PAST the `@length` maximum the model declares for it is
-//! reported by the member path the request validator builds with the submitted list QUOTED
-//! back in the object form this service renders a refused structure value in, while the
-//! EMPTY list at the other end of that bound is reported by the member and the bound alone.
+//! RULE 2 — a transactional action list outside the `@length` bound the model declares for
+//! it is reported by the member as the API spells it and the bound it broke, with nothing of
+//! the rejected list beside it, at either end of that bound.
 //! The bound comes from the model
 //! (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#TransactGetItemList")` and
 //! `TransactWriteItemList` are `@length{min:1,max:100}`). The rows span both transactional
@@ -221,7 +220,7 @@ async fn a_number_the_domain_holds_is_stored_and_read_back() {
 }
 
 // ===========================================================================
-// RULE 2. A capped collection of request objects quotes the rejected list
+// RULE 2. A capped collection of request objects states its member and bound
 // ===========================================================================
 
 /// One `Get` of element `index`.
@@ -230,8 +229,8 @@ fn get(index: usize) -> Value {
                                                "sk": {"N": index.to_string()}}}})
 }
 
-/// One `Put` of element `index`, carrying attributes of several datatypes so every one of
-/// them is rendered in the clause the way the service renders it.
+/// One `Put` of element `index`, carrying attributes of several datatypes so the refusal is
+/// driven over every shape a value comes in rather than over one string.
 fn put(index: usize) -> Value {
     json!({"Put": {"TableName": TABLE,
                    "Item": {"pk": {"S": format!("k{index}")},
@@ -256,7 +255,7 @@ struct CappedList {
 }
 
 #[tokio::test]
-async fn a_capped_action_list_quotes_the_rejected_list_at_its_member_and_bound() {
+async fn a_capped_action_list_states_its_member_and_bound_and_nothing_of_the_request() {
     let router = seeded().await;
 
     // The rows: both surfaces, the action their elements state, and how far past the cap the
@@ -296,21 +295,21 @@ async fn a_capped_action_list_quotes_the_rejected_list_at_its_member_and_bound()
     } in rows
     {
         let actions: Vec<Value> = (0..count).map(element).collect();
-        let expected = crate::transact_items_cap_refusal::expected_cap_message(&actions);
+        let expected = crate::transact_items_cap_refusal::expected_cap_message();
         let stated = refusal(
             &router,
             case,
             operation,
-            json!({"TransactItems": Value::Array(actions.clone())}),
+            json!({"TransactItems": Value::Array(actions)}),
         )
         .await;
         assert_eq!(
             stated, expected,
             "case {case:?} ({operation}): expected the message {expected:?}, got {stated:?}"
         );
-        // What this emulator COUNTED about the request does not reach the caller: the walk's
-        // own summary of the collection above all.
-        for leaked in ["101 items", "150 items", " bytes", "emulator"] {
+        // Neither what the request CARRIED nor what this emulator COUNTED about it reaches
+        // the caller: no element of the rejected list, and no summary of the collection.
+        for leaked in ["leaked", "101 items", "150 items", " bytes", "emulator"] {
             assert!(
                 !stated.contains(leaked),
                 "case {case:?} ({operation}): the clause must not state {leaked:?}, got {stated:?}"

@@ -341,12 +341,11 @@ async fn two_operations_state_the_same_members_in_their_own_orders() {
     }
 }
 
-/// RULE 3: a transactional action list outside its declared bound is refused with the bound
-/// it broke stated — the list PAST its maximum quoting the actions it carried at the member
-/// path the request validator builds, and the EMPTY list at the other end of the same bound
-/// naming the member as the API spells it with nothing of the request quoted.
+/// RULE 3: a transactional action list outside its declared bound is refused with the member
+/// named as the API spells it and the bound it broke stated, with nothing of the request
+/// quoted — at BOTH ends of that bound.
 #[tokio::test]
-async fn a_transactional_action_list_outside_its_cap_quotes_the_list_at_its_member() {
+async fn a_transactional_action_list_outside_its_cap_states_its_member_and_bound() {
     let router = seeded().await;
 
     // (case, operation, how many actions, the element the row builds). One row of the table
@@ -397,13 +396,13 @@ async fn a_transactional_action_list_outside_its_cap_quotes_the_list_at_its_memb
             &router,
             case,
             operation,
-            json!({"TransactItems": Value::Array(actions.clone())}),
+            json!({"TransactItems": Value::Array(actions)}),
         )
         .await;
-        let expected = crate::transact_items_cap_refusal::expected_cap_message(&actions);
+        let expected = crate::transact_items_cap_refusal::expected_cap_message();
         assert_eq!(
             stated, expected,
-            "case {case:?} ({operation}): expected the quoted list at its member and bound, got \
+            "case {case:?} ({operation}): expected the member and the bound alone, got \
              {stated:?}"
         );
         // What the emulator COUNTED about the request does not reach the clause: the walk's
