@@ -1080,6 +1080,26 @@ pub fn is_terminal_status(status: &str) -> bool {
 /// with the type left to the service's own default where the declaration states none.
 pub type EnvironmentOverrides = Vec<(String, String, Option<String>)>;
 
+/// WHERE the input of the state machine execution a Step Functions invoke action starts
+/// comes from, as that action's `InputType` configuration states it.
+#[derive(Debug, Clone)]
+pub enum ExecutionInput {
+    /// `InputType` `Literal`: the action's `Input` configuration IS the execution's
+    /// input, passed through as it stands. `None` for an action that declares none,
+    /// which starts an execution with no input of its own.
+    Literal(Option<String>),
+    /// `InputType` `FilePath`: the execution's input is the content of the file the
+    /// action's `Input` configuration names INSIDE its input artifact, so each run of
+    /// the action reads the file as the revision it is running carries it.
+    FilePath {
+        /// The path the file is read at, relative to the root of the artifact.
+        path: String,
+        /// The input artifact the file is read from, at the location the earlier action
+        /// produced it.
+        artifact: ArtifactRef,
+    },
+}
+
 /// One unit of real work the engine has claimed and must now perform.
 #[derive(Debug, Clone)]
 pub enum Job {
@@ -1214,6 +1234,40 @@ pub enum Job {
         /// action that declares none, which is a build that uploads nothing.
         outputs: Vec<ArtifactRef>,
     },
+    /// A Step Functions invoke action: start an execution of the state machine the
+    /// configuration names.
+    StepFunctionsStart {
+        /// The execution the action belongs to.
+        execution_id: String,
+        /// The stage's index in the execution's plan.
+        stage: usize,
+        /// The action's index in that stage.
+        action: usize,
+        /// The state machine an execution is started of, as the action's
+        /// `StateMachineArn` configuration names it.
+        state_machine_arn: String,
+        /// The name the started execution carries.
+        execution_name: String,
+        /// Where that execution's input comes from ([`ExecutionInput`]).
+        input: ExecutionInput,
+    },
+    /// The same action's next step: read the state machine execution it started, and
+    /// settle the action once that execution has reached a terminal status.
+    StepFunctionsPoll {
+        /// The execution the action belongs to.
+        execution_id: String,
+        /// The stage's index in the execution's plan.
+        stage: usize,
+        /// The action's index in that stage.
+        action: usize,
+        /// The state machine execution the action is waiting for.
+        execution_arn: String,
+        /// The locations this execution assigned the action's declared output
+        /// artifacts, as the start recorded them ([`ActionRun::output_locations`]) — so
+        /// the artifact the settled action publishes is the object the run that
+        /// performed the work was accounted for at.
+        outputs: Vec<ArtifactRef>,
+    },
     /// The same action's next step: read the build it started, and settle the action
     /// once that build has reached a terminal status.
     CodeBuildPoll {
@@ -1253,10 +1307,18 @@ impl Job {
                 .iter()
                 .find_map(|(_, output)| output.encryption.as_deref()),
             Self::S3Deploy { encryption_key, .. } => encryption_key.as_deref(),
+            // The artifact a Step Functions invoke action publishes is written by the
+            // step that SETTLED it, from the output of the execution it followed.
+            Self::StepFunctionsPoll { outputs, .. } => outputs
+                .iter()
+                .find_map(|output| output.encryption.as_deref()),
             // A build's output artifact is written by the build service itself, under
             // the destination the start hands it, so no object is written from here and
-            // no data key is taken for one.
-            Self::CodeBuildStart { .. } | Self::CodeBuildPoll { .. } => None,
+            // no data key is taken for one. Neither does the start of a state machine
+            // execution write one.
+            Self::CodeBuildStart { .. }
+            | Self::CodeBuildPoll { .. }
+            | Self::StepFunctionsStart { .. } => None,
         }
     }
 
@@ -1300,6 +1362,18 @@ impl Job {
                 ..
             }
             | Self::CodeBuildPoll {
+                execution_id,
+                stage,
+                action,
+                ..
+            }
+            | Self::StepFunctionsStart {
+                execution_id,
+                stage,
+                action,
+                ..
+            }
+            | Self::StepFunctionsPoll {
                 execution_id,
                 stage,
                 action,
