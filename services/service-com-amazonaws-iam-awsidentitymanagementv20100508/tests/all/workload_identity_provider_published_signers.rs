@@ -392,6 +392,214 @@ async fn the_published_addresses_serve_the_keys_the_reported_signers_name() {
 }
 
 // ---------------------------------------------------------------------------
+// What the discovery root publishes about itself
+// ---------------------------------------------------------------------------
+
+/// RULE: the address a provider reports as its `OidcIssuerUri` is an OpenID Connect DISCOVERY
+/// ROOT — it publishes the discovery document RFC 8414 §3 puts under a root, stating that same
+/// root back as its own `issuer` and naming the key set that lists exactly the signers the
+/// provider reports — and a root no provider of this account publishes answers 404.
+#[tokio::test]
+async fn the_discovery_root_publishes_the_metadata_of_the_key_set_it_roots() {
+    let (router, _engine) = router_at(ENDPOINT);
+    for case in SIGNER_CASES {
+        let (created, _read) = created_and_read(&router, case).await;
+        let provider_id = element(&created, "ProviderId");
+        let issuer = format!("{ENDPOINT}/workload-identity-provider/{provider_id}");
+        let discovery = format!("{issuer}/.well-known/openid-configuration");
+
+        if case.domain.is_none() {
+            // A provider that holds no signing material is the root of nothing.
+            let (status, body) = fetch(&router, &discovery).await;
+            assert_eq!(
+                status, 404,
+                "case {:?}: expected the discovery document of a provider with no trust domain \
+                 to be answered 404, got {status}: {body}",
+                case.case
+            );
+            continue;
+        }
+
+        let (status, document) = fetch(&router, &discovery).await;
+        assert_eq!(
+            status, 200,
+            "case {:?}: expected the discovery document to be served, got {status}: {document}",
+            case.case
+        );
+        // "The `issuer` value returned MUST be identical to the issuer URL that was used as
+        // the prefix to `/.well-known/openid-configuration`" (RFC 8414 §3.3).
+        let stated = document.get("issuer").and_then(Value::as_str);
+        assert_eq!(
+            stated,
+            Some(issuer.as_str()),
+            "case {:?}: expected the document to state the root it was retrieved under, got \
+             {document}",
+            case.case
+        );
+        assert_eq!(
+            stated.map(str::to_string),
+            Some(element(&created, "OidcIssuerUri")),
+            "case {:?}: expected the stated issuer to be the one the create reported, got \
+             {document}",
+            case.case
+        );
+        let announced = document.get("jwks_uri").and_then(Value::as_str);
+        assert_eq!(
+            announced,
+            Some(format!("{issuer}/.well-known/jwks.json").as_str()),
+            "case {:?}: expected the document to announce the key set under the root, got \
+             {document}",
+            case.case
+        );
+        let reported = elements(&created, "SigningAlgorithm");
+        let supported: Vec<String> = document
+            .get("id_token_signing_alg_values_supported")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            supported, reported,
+            "case {:?}: expected the document to announce the algorithms the reported signers \
+             name {reported:?}, got {document}",
+            case.case
+        );
+
+        // The key set the document announces is reachable at the locator it announced, and it
+        // publishes a key for every signer the provider reports.
+        let (status, key_set) = fetch(&router, announced.unwrap_or_default()).await;
+        assert_eq!(
+            status, 200,
+            "case {:?}: expected the announced key set to be served, got {status}: {key_set}",
+            case.case
+        );
+        let published: Vec<String> = key_set
+            .get("keys")
+            .and_then(Value::as_array)
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|key| key.get("alg").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            published, reported,
+            "case {:?}: expected the announced key set to publish a key for every reported \
+             signer {reported:?}, got {key_set}",
+            case.case
+        );
+    }
+
+    // A root this account holds no provider under publishes no metadata either.
+    let (status, body) = fetch(
+        &router,
+        &format!(
+            "{ENDPOINT}/workload-identity-provider/AWPANOTHINGHOLDSTHIS/.well-known/openid-configuration"
+        ),
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "case \"a discovery document of an id nothing holds\": expected 404, got {status}: {body}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The form the trust bundle is published in
+// ---------------------------------------------------------------------------
+
+/// RULE: the trust bundle a provider publishes is a SPIFFE trust bundle — a JWK Set carrying
+/// `spiffe_refresh_hint` and authorities whose `use` says which kind of SVID each verifies, so
+/// every key in it is a `jwt-svid` authority of the trust domain — while the key set under the
+/// provider's discovery root stays an ordinary signature key set.
+#[tokio::test]
+async fn the_trust_bundle_states_the_authorities_of_the_trust_domain() {
+    let (router, _engine) = router_at(ENDPOINT);
+    for case in SIGNER_CASES.iter().filter(|case| case.domain.is_some()) {
+        let (created, _read) = created_and_read(&router, case).await;
+        let provider_id = element(&created, "ProviderId");
+        let issuer = format!("{ENDPOINT}/workload-identity-provider/{provider_id}");
+
+        let (status, bundle) = fetch(&router, &format!("{issuer}/bundle")).await;
+        assert_eq!(
+            status, 200,
+            "case {:?}: expected the trust bundle to be served, got {status}: {bundle}",
+            case.case
+        );
+        // "spiffe_refresh_hint – How often, in seconds, to get the trust bundle again"
+        // (`TrustBundleEntry$Bundle`, the security-token service's model).
+        let hint = bundle.get("spiffe_refresh_hint").and_then(Value::as_u64);
+        assert!(
+            hint.is_some_and(|seconds| seconds > 0),
+            "case {:?}: expected the bundle to tell a workload how often to fetch it again, got \
+             {bundle}",
+            case.case
+        );
+        let authorities = bundle
+            .get("keys")
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| {
+                panic!("case {:?}: expected the bundle to carry keys, got {bundle}", case.case)
+            });
+        assert_eq!(
+            authorities.len(),
+            state::WORKLOAD_IDENTITY_JWT_SIGNERS.len(),
+            "case {:?}: expected one authority per supported signing algorithm, got {bundle}",
+            case.case
+        );
+        for authority in authorities {
+            // "A key with a `use` value of `jwt-svid` verifies JWT-SVIDs, and its `kid` member
+            // matches the `kid` header of the JWT-SVIDs that it signs."
+            assert_eq!(
+                authority.get("use").and_then(Value::as_str),
+                Some("jwt-svid"),
+                "case {:?}: expected every authority to verify JWT SVIDs, got {authority}",
+                case.case
+            );
+            assert!(
+                authority
+                    .get("kid")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kid| !kid.is_empty()),
+                "case {:?}: expected every authority to name itself, got {authority}",
+                case.case
+            );
+        }
+
+        // The key set under the discovery root is the same keys, published as an ordinary
+        // signature key set rather than as bundle authorities.
+        let (status, key_set) = fetch(&router, &format!("{issuer}/.well-known/jwks.json")).await;
+        assert_eq!(
+            status, 200,
+            "case {:?}: expected the key set to be served, got {status}: {key_set}",
+            case.case
+        );
+        let uses: Vec<String> = key_set
+            .get("keys")
+            .and_then(Value::as_array)
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|key| key.get("use").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            uses,
+            vec!["sig".to_string(); state::WORKLOAD_IDENTITY_JWT_SIGNERS.len()],
+            "case {:?}: expected the key set to publish signature keys, got {key_set}",
+            case.case
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The two members a provider holding nothing in them is reported with
 // ---------------------------------------------------------------------------
 

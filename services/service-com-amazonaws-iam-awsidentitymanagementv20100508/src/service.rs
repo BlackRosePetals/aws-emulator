@@ -698,22 +698,52 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
             return None;
         }
 
-        // A workload identity provider publishes two documents of its own, at the two
+        // A workload identity provider publishes the documents of its own issuer root, at the
         // addresses a create and a read of it REPORT: the SPIFFE trust bundle of its trust
-        // domain, which a workload fetches to build that domain's root set, and the key set
-        // under its OIDC discovery root, which a relying party fetches to verify the JWT SVID
-        // credentials the provider issues. Both carry only the PUBLIC half of the provider's
-        // signing keys and are served unauthenticated, exactly as the issuer documents below
-        // are. An address no provider of this account publishes — an id nothing holds, or a
-        // provider with no trust domain and so no signing material — resolves to no document.
+        // domain, which a workload fetches to build that domain's root set, and — under the
+        // OIDC discovery root — the discovery document and the key set a relying party reads
+        // to verify the JWT SVID credentials the provider issues. All carry only the PUBLIC
+        // half of the provider's signing keys and are served unauthenticated, exactly as the
+        // issuer documents below are. An address no provider of this account publishes — an id
+        // nothing holds, or a provider with no trust domain and so no signing material —
+        // resolves to no document.
         if let Some((provider_id, document)) =
             crate::state::workload_identity_provider_document_route(req.uri())
         {
             let state = crate::state::service_state(&*self.engine)?;
+            // The discovery root the fetch was made under, which the discovery document of that
+            // root has to state back as its own `issuer` — "the `issuer` value returned MUST be
+            // identical to the issuer URL that was used as the prefix to
+            // `/.well-known/openid-configuration` to retrieve the configuration information"
+            // (RFC 8414 §3.3, OpenID Connect Discovery 1.0 §4.3). It is built on the address
+            // THIS request addressed ([`::service_common::data_plane_addressing::addressed_authority`]):
+            // an address this emulator answers on, because the request just arrived there, and
+            // the one address its sender is known to resolve. Only a value shaped like a host
+            // is taken, as everywhere else an address reaches a URL this service publishes; a
+            // fetch that named no host at all addressed no root, and the key set and the trust
+            // bundle — which state none — are served to it all the same.
+            let issuer = ::service_common::data_plane_addressing::addressed_authority(
+                req.uri(),
+                req.headers().get("host"),
+            )
+            .filter(|authority| {
+                ::service_common::data_plane_addressing::is_host_shaped(authority)
+            })
+            .map(|authority| {
+                crate::state::workload_identity_oidc_issuer_uri(
+                    &format!(
+                        "{}://{authority}",
+                        ::service_common::data_plane_addressing::ANNOUNCED_SCHEME
+                    ),
+                    provider_id,
+                )
+            });
             // A pure READ: no key is generated here and nothing is written.
-            let published = state
-                .lock()
-                .workload_identity_provider_document(provider_id, document);
+            let published = state.lock().workload_identity_provider_document(
+                provider_id,
+                document,
+                issuer.as_deref(),
+            );
             let Some(published) = published else {
                 let refusal = ::serde_json::json!({
                     "message": crate::state::WORKLOAD_IDENTITY_PROVIDER_DOCUMENT_NOT_PUBLISHED,

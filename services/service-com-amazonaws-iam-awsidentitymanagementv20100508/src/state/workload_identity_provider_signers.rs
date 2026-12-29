@@ -10,9 +10,17 @@
 //! (`WorkloadIdentityJwtOutboundSignerDetail`). The keys behind those reports are REAL key
 //! pairs, taken from the workspace's one JOSE signing seam
 //! ([`::service_common::jws_signing`]), because both addresses the provider publishes are
-//! SERVED out of exactly them: a relying party that fetches either one is handed the public
-//! half of the keys the reported signers name, rather than an address that resolves to
-//! nothing.
+//! SERVED out of exactly them: a relying party that dereferences either one is led to the
+//! public half of the keys the reported signers name, rather than to an address that resolves
+//! to nothing.
+//!
+//! Each address is what its member says it is, so what it serves is what a holder of that
+//! member goes there for. `BundleEndpointUrl` is a trust bundle endpoint, so it serves the
+//! SPIFFE trust bundle of the trust domain — the JWK Set of that domain's authorities, each
+//! naming the kind of SVID it verifies. `OidcIssuerUri` is "the OpenID Connect (OIDC)
+//! discovery root for the provider's JSON Web Key Set (JWKS)", so the root publishes the two
+//! documents a discovery root publishes: the discovery document that names the root and the
+//! location of its key set, and that key set.
 //!
 //! Signing material belongs to a provider that HAS a trust domain. `BundleEndpointUrl` is
 //! "the SPIFFE trust bundle endpoint for the provider's trust domain" and `OidcIssuerUri`
@@ -145,17 +153,77 @@ impl WorkloadIdentityOutboundSigningKeys {
     /// The PUBLIC half of every key these signers sign under, as the JSON Web Key Set (RFC
     /// 7517 §5) rendered by the workspace's one key-set writer.
     ///
-    /// This is the document served at BOTH addresses the provider publishes: the key set at
-    /// its OIDC discovery root, which is what makes the root "the OpenID Connect (OIDC)
-    /// discovery root for the provider's JSON Web Key Set (JWKS)" (`$OidcIssuerUri`), and the
-    /// trust bundle of its trust domain, which is a key set of the keys that verify the
-    /// credentials the domain issues — for a provider no certificate authority is attached to,
-    /// exactly these keys.
+    /// This is the key set published under the provider's OIDC discovery root, which is what
+    /// makes that root "the OpenID Connect (OIDC) discovery root for the provider's JSON Web
+    /// Key Set (JWKS)" (`$OidcIssuerUri`), and it is the set that root's discovery document
+    /// names as its `jwks_uri` ([`openid_configuration`]).
     #[must_use]
     pub fn published_key_set(&self) -> ::serde_json::Value {
         ::service_common::jws_signing::key_set(self.keys.iter().map(|(_, key)| key))
     }
+
+    /// The trust bundle of the provider's trust domain, served at the address it reports as
+    /// its `BundleEndpointUrl`.
+    ///
+    /// A SPIFFE trust bundle is "a JSON Web Key (JWK) Set, as defined in RFC 7517" carrying
+    /// `spiffe_refresh_hint`, "how often, in seconds, to get the trust bundle again", and
+    /// `keys`, "the public keys for the trust domain", where "a key with a `use` value of
+    /// `jwt-svid` verifies JWT-SVIDs, and its `kid` member matches the `kid` header of the
+    /// JWT-SVIDs that it signs" (`TrustBundleEntry$Bundle`, the security-token service's
+    /// model, citing the SPIFFE Trust Domain and Bundle standard). So the authorities of this
+    /// provider's trust domain are exactly the keys its reported JWT signers name, each stating
+    /// the kind of SVID it verifies ([`SPIFFE_JWT_AUTHORITY_KEY_USE`]), and a provider no
+    /// certificate authority is attached to contributes no `x509-svid` authority to it.
+    #[must_use]
+    pub fn published_trust_bundle(&self) -> ::serde_json::Value {
+        let mut bundle = self.published_key_set();
+        if let Some(members) = bundle.as_object_mut() {
+            members.insert(
+                "spiffe_refresh_hint".to_string(),
+                ::serde_json::Value::from(SPIFFE_BUNDLE_REFRESH_HINT_SECONDS),
+            );
+        }
+        let entries = bundle
+            .get_mut("keys")
+            .and_then(::serde_json::Value::as_array_mut);
+        for entry in entries.into_iter().flatten() {
+            if let Some(members) = entry.as_object_mut() {
+                members.insert(
+                    "use".to_string(),
+                    ::serde_json::Value::String(SPIFFE_JWT_AUTHORITY_KEY_USE.to_string()),
+                );
+            }
+        }
+        bundle
+    }
+
+    /// The JWS algorithms these signers sign under, in the order they are reported in — what
+    /// the provider's discovery document announces as the algorithms a credential of its own
+    /// is signed with ([`openid_configuration`]).
+    #[must_use]
+    pub fn published_signing_algorithms(&self) -> Vec<&'static str> {
+        self.keys
+            .iter()
+            .map(|(signer, _)| signer.signing_algorithm)
+            .collect()
+    }
 }
+
+/// The `use` a SPIFFE trust bundle's JWT authorities carry: an entry of a bundle states the
+/// kind of SVID it verifies rather than the bare `sig` of an ordinary key set, which is what
+/// lets a workload tell a JWT authority of the trust domain from an X.509 one.
+const SPIFFE_JWT_AUTHORITY_KEY_USE: &str = "jwt-svid";
+
+/// How often a workload is told to fetch the trust bundle again, in seconds: the
+/// `spiffe_refresh_hint` of the bundle document.
+///
+/// The keys IAM mints with a provider are the ones it "rotates on its own schedule"
+/// (`WorkloadIdentityJwtOutboundSignerDetail`), so a holder of the bundle has to come back for
+/// the authorities of the domain rather than cache them forever. Five minutes is this
+/// emulator's own figure — the standard fixes no value and IAM publishes none — short enough
+/// that a workload picks up a changed set promptly and long enough not to make a fetch per
+/// credential.
+const SPIFFE_BUNDLE_REFRESH_HINT_SECONDS: u32 = 300;
 
 /// A document a workload identity provider publishes under its own issuer root, which this
 /// service serves on an anonymous `GET` (`crate::service`).
@@ -167,6 +235,12 @@ pub enum WorkloadIdentityProviderDocument {
     /// The provider's JSON Web Key Set, published under the discovery root the provider
     /// reports as its `OidcIssuerUri`.
     KeySet,
+    /// The OpenID Connect discovery document of that root, which is what makes the root a
+    /// discovery root: a relying party reads the issuer and the location of the key set out
+    /// of it before it verifies a credential the provider issued. It is the one discovery
+    /// document this service renders ([`openid_configuration`]), with the algorithms the
+    /// provider's own signers name.
+    Discovery,
 }
 
 /// The provider id and the document `uri` addresses, and `None` for every other path.
@@ -174,7 +248,8 @@ pub enum WorkloadIdentityProviderDocument {
 /// A provider publishes its documents under its own issuer root, which is this emulator's
 /// endpoint followed by the provider's resource type and its id
 /// ([`workload_identity_oidc_issuer_uri`]) — so the paths read here are
-/// `/workload-identity-provider/<ProviderId>/bundle` and
+/// `/workload-identity-provider/<ProviderId>/bundle`,
+/// `/workload-identity-provider/<ProviderId>/.well-known/openid-configuration` and
 /// `/workload-identity-provider/<ProviderId>/.well-known/jwks.json`. Only the FORM is read:
 /// WHICH provider holds that id is decided by the store when the document is served.
 ///
@@ -197,6 +272,9 @@ pub fn workload_identity_provider_document_route(
         WORKLOAD_IDENTITY_BUNDLE_PATH_SEGMENT => WorkloadIdentityProviderDocument::TrustBundle,
         ::service_common::openid_discovery::JWKS_DOCUMENT_PATH => {
             WorkloadIdentityProviderDocument::KeySet
+        }
+        ::service_common::openid_discovery::OPENID_CONFIGURATION_DOCUMENT_PATH => {
+            WorkloadIdentityProviderDocument::Discovery
         }
         _ => return None,
     };
@@ -249,7 +327,12 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
     /// with no trust domain, since those are minted no signing material.
     ///
     /// The provider is resolved by its ID rather than its name, because the id is what the
-    /// published addresses carry ([`workload_identity_oidc_issuer_uri`]).
+    /// published addresses carry ([`workload_identity_oidc_issuer_uri`]). `issuer` is the
+    /// discovery root the fetch was made under, which the discovery document states back as
+    /// its own `issuer` (see [`openid_configuration`]) — `None`
+    /// for a fetch that addressed no host at all, which named no root and so is published no
+    /// discovery document, while the key set and the trust bundle, which state no root, are
+    /// published to it all the same.
     ///
     /// A READ: nothing is written whichever way it answers, and only the PUBLIC half of a key
     /// is in what it answers with.
@@ -258,6 +341,7 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
         &self,
         provider_id: &str,
         document: WorkloadIdentityProviderDocument,
+        issuer: Option<&str>,
     ) -> Option<::serde_json::Value> {
         let keys = self
             .workload_identity_providers
@@ -265,12 +349,16 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
             .find(|provider| provider.provider_id == provider_id)?
             .outbound_signing_keys
             .as_ref()?;
-        // Both documents are the key set of the keys the provider signs under: the trust
-        // bundle of its trust domain is the set of keys that verify the credentials the domain
-        // issues, and the discovery root publishes the same keys as the provider's JWKS.
-        match document {
-            WorkloadIdentityProviderDocument::TrustBundle
-            | WorkloadIdentityProviderDocument::KeySet => Some(keys.published_key_set()),
-        }
+        // Every document is about the keys the provider signs under: the key set under its
+        // discovery root publishes them, the trust bundle of its trust domain states the same
+        // keys as the authorities that verify the credentials the domain issues, and the
+        // discovery document names where that key set is and which algorithms it covers.
+        Some(match document {
+            WorkloadIdentityProviderDocument::TrustBundle => keys.published_trust_bundle(),
+            WorkloadIdentityProviderDocument::KeySet => keys.published_key_set(),
+            WorkloadIdentityProviderDocument::Discovery => {
+                openid_configuration(issuer?, &keys.published_signing_algorithms())
+            }
+        })
     }
 }
