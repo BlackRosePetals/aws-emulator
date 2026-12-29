@@ -7,6 +7,10 @@ Issue-Finder-Service: com.amazonaws.elasticache#AmazonElastiCacheV9
 Issue-Trace-Services: com.amazonaws.cloudwatchlogs#Logs_20140328 com.amazonaws.elasticache#AmazonElastiCacheV9
 Issue-Commit: 5e9fbd9bf02a0e23ecb0d8137157438b8628ecd8
 
+> _Fixed on the mechanism this report names in step 4 (see `## Resolution` at the end); the
+> check id in `Issue-Trace-Ids` still does NOT reach a verdict inside the suite's 60 s per-check
+> ceiling, so do not read this file's location as that check passing._
+
 # elasticache__logs: vended slow-log delivery to CloudWatch Logs still reaches no verdict — the check is cut at the 60 s ceiling before the first delivered record is graded
 
 > _Note: this issue was identified against the code base at commit `5e9fbd9bf02a0e23ecb0d8137157438b8628ecd8`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
@@ -58,3 +62,27 @@ The generated log-group, parameter-group and cluster names, the randomized VPC C
 6. ModifyCacheCluster(CacheClusterId, ApplyImmediately=True, LogDeliveryConfigurations=[{LogType:'slow-log', Enabled:False}]) (log type ONLY — a disable that also names the destination is refused) and poll until the configuration leaves 'active' and the cluster is 'available' again; run another read command and EXPECT no record for it, and no growth in the cluster's delivered-record count, for three times the latency measured in step 5.
 7. Re-enable with the full request, poll until Status='active' again, run a third read command and EXPECT it delivered into the group with that verb in Command.
 8. Re-replay elasticache__logs.slow-log-delivery-lands-the-engine-command-in-cloudwatch-logs to confirm it reaches a verdict.
+
+## Resolution
+
+The defect this report names in step 4 is fixed: a log-delivery configuration's settled status
+is now owed from the call that asked for the change, so the client's FIRST report answers it
+(`services/service-com-amazonaws-elasticache-amazonelasticachev9/src/state/log_delivery.rs`,
+`LOG_DELIVERY_TRANSITION`), while a cache's own `CacheClusterStatus` keeps the span its lifecycle
+state gates need. Pinned by
+`services/service-com-amazonaws-elasticache-amazonelasticachev9/tests/all/log_delivery_settles_on_the_first_report.rs`.
+
+Step 8 is NOT satisfied, and a later reader should not take it as satisfied: the replayed check
+is still cut at the harness's 60 s per-check ceiling. Measured from inside the running emulator
+while this was traced, every leg of the flow IS served — the configuration reaches `active`
+against the group the request named; the in-VPC function's RESP connection is established at the
+published node endpoint from the private address EC2 holds for its interface, inside the run's
+randomized VPC CIDR; the cache's parameter group is in force so every command is recorded; the
+marker command's record is delivered into the group and read back through `FilterLogEvents`; and
+after the log-type-only disable the next command produces no record. What does not fit the
+ceiling is the rest of the run: about 14 s of cross-service staging before the cluster is created
+(VPC, subnet, security group, log group, cache subnet group, cache parameter group, the in-VPC
+function) and about 30 s inside the check's own wait for the delivery stream to go quiet, which
+together leave under 15 s for the three graded arms and the teardown. The same caveat the sibling
+report for `elasticache.e2e-*` records therefore applies to this check id as well.
+
