@@ -105,8 +105,8 @@ use std::time::{Duration, SystemTime};
 use ::serde_json::{Map, Value};
 
 use crate::ops::types::{
-    AlarmConfiguration, AutomationExecution, FailureDetails, ParentStepDetails, ResolvedTargets,
-    StepExecution, Target, TargetLocation, TargetsSummary,
+    AlarmConfiguration, AlarmStateInformation, AutomationExecution, FailureDetails,
+    ParentStepDetails, ResolvedTargets, StepExecution, Target, TargetLocation, TargetsSummary,
 };
 
 use super::ComAmazonawsSsmAmazonssmState;
@@ -135,6 +135,10 @@ pub mod system_variables;
 /// The inputs each Automation ACTION defines, and the refusal of a runbook whose step
 /// declares one its action does not.
 pub mod action_inputs;
+
+/// The CloudWatch alarms a RUNNING execution's `AlarmConfiguration` names: the poll of their
+/// state between steps, and the cancellation an alarming or unreadable one earns.
+pub mod alarm_watch;
 
 pub use system_variables::system_variables;
 
@@ -945,6 +949,11 @@ pub struct StepExecutionRecord {
     /// number of tries the step was GIVEN (`StepExecution$MaxAttempts`), as the runbook
     /// declared it.
     pub failed_attempts: u32,
+    /// "The CloudWatch alarms that were invoked by the automation"
+    /// (`StepExecution$TriggeredAlarms`): the alarms of the execution's own
+    /// `AlarmConfiguration` that stopped the automation AT this step ([`alarm_watch`]).
+    /// Empty for every step no alarm ended, which is no alarm invoked.
+    pub triggered_alarms: Vec<AlarmStateInformation>,
 }
 
 /// The host run one step is parked for: what to run it with, and whether a call is running
@@ -993,6 +1002,7 @@ impl StepExecutionRecord {
             returns_to: None,
             approvals: Vec::new(),
             failed_attempts: 0,
+            triggered_alarms: Vec::new(),
         }
     }
 
@@ -1249,7 +1259,11 @@ impl StepExecutionRecord {
             valid_next_steps: (!valid_next_steps.is_empty()).then_some(valid_next_steps),
             targets: None,
             target_location: None,
-            triggered_alarms: None,
+            // "The CloudWatch alarms that were invoked by the automation": the alarms that
+            // stopped the automation at this step, and nothing for a step none stopped — the
+            // modelled list carries between one and one entry, so an empty one is no list.
+            triggered_alarms: (!self.triggered_alarms.is_empty())
+                .then(|| self.triggered_alarms.clone()),
             parent_step_details: self.parent.as_ref().map(ParentStep::to_parent_step_details),
         }
     }
@@ -1414,6 +1428,12 @@ pub struct AutomationExecutionRecord {
     /// The tags the start carried, reachable through the tag plane by this execution's id.
     pub tags: BTreeMap<String, String>,
     pub alarm_configuration: Option<AlarmConfiguration>,
+    /// "The CloudWatch alarm that was invoked by the automation"
+    /// (`AutomationExecution$TriggeredAlarms`): the alarms of [`Self::alarm_configuration`]
+    /// that STOPPED this execution ([`alarm_watch`]), each at the `ExternalAlarmState` the
+    /// poll read for it. Empty for every execution no alarm stopped, which is no alarm
+    /// invoked.
+    pub triggered_alarms: Vec<AlarmStateInformation>,
     /// "User-provided idempotency token" — what makes a retried start the SAME execution.
     pub client_token: Option<String>,
     /// What the idempotency token was used WITH, so a retry carrying the same token and
@@ -1519,6 +1539,9 @@ impl AutomationExecutionRecord {
             target_maps: Vec::new(),
             parent_execution_id: Some(self.execution_id.clone()),
             children: Vec::new(),
+            // A child is watched by the parent's alarms as the parent is, and nothing has
+            // stopped it yet: the alarms a run was stopped by are that run's own.
+            triggered_alarms: Vec::new(),
             client_token: None,
             runnable_at,
             current: (!steps.is_empty()).then_some(0),
@@ -3339,8 +3362,10 @@ impl AutomationExecutionRecord {
             // multi-account Automation execution", which this execution is not.
             progress_counters: None,
             alarm_configuration: self.alarm_configuration.clone(),
-            // No alarm has been evaluated for this execution, so none was invoked.
-            triggered_alarms: None,
+            // "The CloudWatch alarm that was invoked by the automation": the alarms of that
+            // configuration that STOPPED this execution ([`alarm_watch`]), and nothing for an
+            // execution none stopped.
+            triggered_alarms: self.reported_triggered_alarms(),
             target_locations_url: self.target_locations_url.clone(),
             // The Change Manager members: an automation started through this operation is
             // not a change request, so it carries no subtype, schedule, runbook list,

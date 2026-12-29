@@ -328,6 +328,9 @@ pub async fn publish_due_automation_events<Eng: Send + Sync + 'static>(
     let Some(state) = super::service_state(&**engine) else {
         return;
     };
+    // The alarms a running execution is watched by are polled before the walk is carried on,
+    // for the reason [`drive_automation_event_clock`] states.
+    super::automation::alarm_watch::settle_automation_alarms(&**engine);
     let changes = {
         let mut store = state.lock();
         store.materialize_due(SystemTime::now());
@@ -449,6 +452,12 @@ pub fn drive_automation_event_clock<Eng: Send + Sync + 'static>(
     engine: &Arc<Eng>,
     ctx: &::smithy_server_runtime::OperationContext<'_>,
 ) {
+    // The alarms a running execution's `AlarmConfiguration` names are polled BEFORE anything
+    // walks this store's executions, so an execution an alarm has already stopped is stopped
+    // rather than carried a step further ([`super::automation::alarm_watch`]). Every Automation
+    // operation that reports or signals an execution reaches this function first, and so does
+    // the clock's own tick below, so the poll happens wherever the walk does.
+    super::automation::alarm_watch::settle_automation_alarms(&**engine);
     let Some(state) = super::service_state(&**engine) else {
         return;
     };
@@ -478,6 +487,9 @@ pub fn drive_automation_event_clock<Eng: Send + Sync + 'static>(
             let Some(state) = super::service_state(&*engine) else {
                 return;
             };
+            // What the watched executions' alarms have made due since the last tick, polled
+            // before the walk below carries any of them on.
+            super::automation::alarm_watch::settle_automation_alarms(&*engine);
             let owed = {
                 let mut store = state.lock();
                 if !store.automation_event_clock.ticked(generation, SystemTime::now()) {

@@ -601,6 +601,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             max_errors,
             tags: crate::state::to_btree_map(Some(tags)),
             alarm_configuration: input.alarm_configuration.clone(),
+            // No alarm has STOPPED this execution: the alarms of that configuration are polled
+            // while it runs, and what one of them stops the run with is what this reports
+            // (`crate::state::automation::alarm_watch`).
+            triggered_alarms: Vec::new(),
             client_token: non_empty(input.client_token.as_deref()).map(str::to_string),
             fingerprint,
             // "The Amazon Resource Name (ARN) of the user who ran the automation": the
