@@ -70,12 +70,14 @@ async fn refusal(
 const NOT_NUMERIC: &str = "The parameter cannot be converted to a numeric value";
 
 /// That sentence over `literal`: the sentence, its separator and the literal the request sent
-/// behind it — the separator INTRODUCING that literal, and the item API's positions, the batch
-/// write among them, naming a literal with nothing to name behind it as the nothing it is.
+/// behind it — the separator INTRODUCING that literal, so the single-item write names a literal
+/// with nothing to name behind it as the nothing it is.
 fn conversion_clause(literal: &str) -> String {
     format!("{NOT_NUMERIC}: {literal}")
 }
 
+/// That same sentence as the BATCHED write states it is written out per row below rather than
+/// derived from the rule under test.
 #[tokio::test]
 async fn a_numeric_literal_is_named_behind_the_separator_that_introduces_it() {
     let router = emulator();
@@ -83,12 +85,19 @@ async fn a_numeric_literal_is_named_behind_the_separator_that_introduces_it() {
 
     // The literals span the forms a text that is no number takes, the text of NO characters
     // among them — the one that shows which half of the template the separator belongs to on each
-    // surface.
-    for literal in ["", "abc", "-", "1.2.3", "1e", "0x10"] {
-        let clause = conversion_clause(literal);
+    // surface. Each row states the whole message the BATCHED write answers it with, so no row
+    // reads its expectation off the rule under test.
+    for (literal, batched) in [
+        ("", NOT_NUMERIC.to_string()),
+        ("abc", format!("{NOT_NUMERIC}: abc")),
+        ("-", format!("{NOT_NUMERIC}: -")),
+        ("1.2.3", format!("{NOT_NUMERIC}: 1.2.3")),
+        ("1e", format!("{NOT_NUMERIC}: 1e")),
+        ("0x10", format!("{NOT_NUMERIC}: 0x10")),
+    ] {
         // Each surface states a clause about a value it was handed in its own form: a
-        // batched write states it bare, a
-        // single-item write counts it in the envelope — and both name the nothing behind the
+        // batched write states it bare and names a text only where the request carried one, a
+        // single-item write counts it in the envelope and names that nothing behind the
         // separator.
         let surfaces: Vec<(&str, &str, Value, String)> = vec![
             (
@@ -97,14 +106,14 @@ async fn a_numeric_literal_is_named_behind_the_separator_that_introduces_it() {
                 json!({"RequestItems": {TABLE: [
                     {"DeleteRequest": {"Key": {"pk": {"S": "a"}, "sk": {"N": literal}}}},
                 ]}}),
-                clause.clone(),
+                batched.clone(),
             ),
             (
                 "an item attribute a single-item write stores",
                 "PutItem",
                 json!({"TableName": TABLE,
                        "Item": {"pk": {"S": "a"}, "sk": {"N": "1"}, "v": {"N": literal}}}),
-                format!("{ENVELOPE}{NOT_NUMERIC}: {literal}"),
+                format!("{ENVELOPE}{}", conversion_clause(literal)),
             ),
         ];
         for (position, operation, request, expected) in surfaces {

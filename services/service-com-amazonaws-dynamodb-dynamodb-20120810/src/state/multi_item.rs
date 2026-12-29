@@ -1392,6 +1392,54 @@ pub fn refused_in_element(error: RequestError) -> RequestError {
     stated_outside_the_envelope(error)
 }
 
+/// The documented value rules one element of a BATCH WRITE carries is held to, stated in the
+/// FORM that surface states a clause in.
+///
+/// Every RULE is the one any value a write carries is held to, stated by the one owner of it
+/// ([`check_written_value_as`]) — the nesting depth, the collection ceiling, the numeric
+/// domain and the set rules, over the item a put stores and the key a delete addresses alike.
+/// What is this surface's own is the FORM, in the two ways this service already lets a surface
+/// differ:
+///
+/// * the clause is stated ON ITS OWN, outside the `<N> validation error(s) detected: `
+///   envelope, because the value is a member of the `RequestItems` entry that carried it
+///   rather than of the request the validator was handed — the rule every refusal about an
+///   element of a multi-item request follows ([`refused_in_element`]);
+/// * the clause that INTRODUCES a rejected text names a text only where the request carried
+///   one ([`naming_only_a_text_the_request_carried`]): the separator introduces the text
+///   behind it, so an `N` whose text has no characters at all ends the sentence at its fixed
+///   half here, while the item API's own reads and writes name the nothing behind the
+///   separator. A text that spells something is named behind the separator on every surface.
+///
+/// THE one owner of that form for this surface, so the item a put stores and the key a delete
+/// addresses cannot state one value rule two ways.
+pub fn check_batch_written_value(name: &str, value: &AttributeValue) -> Result<(), RequestError> {
+    stated_as_a_batch_write_states_it(check_written_value_as(
+        name,
+        value,
+        DuplicateCollectionForm::Bare,
+    ))
+}
+
+/// The canonicalizing walk a BATCH WRITE's item goes through before it lands, with whatever it
+/// refuses stated in the FORM that surface states a clause in.
+///
+/// The walk states the same value rules [`check_batch_written_value`] holds a value to, so what
+/// it refuses is worded through the same owner: the item is canonicalized a second time when the
+/// write is applied, and neither pass may word one value rule differently from the admission
+/// that preceded it.
+pub fn canonicalize_batch_written_item(item: &mut Item) -> Result<(), RequestError> {
+    stated_as_a_batch_write_states_it(canonicalize_item_as(item, DuplicateCollectionForm::Bare))
+}
+
+/// What a batch write refused, in the two ways this surface's form is its own: the clause on its
+/// own, and a rejected text named only where the request carried one.
+fn stated_as_a_batch_write_states_it(outcome: Result<(), RequestError>) -> Result<(), RequestError> {
+    outcome
+        .map_err(refused_in_element)
+        .map_err(naming_only_a_text_the_request_carried)
+}
+
 /// One refusal, stated outside the `<N> validation error(s) detected: ` envelope.
 ///
 /// The envelope over an EMPTY clause is exactly the text it puts in front of a clause, so
