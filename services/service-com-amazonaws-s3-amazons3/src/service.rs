@@ -1879,13 +1879,31 @@ const DIRECTORY_BUCKET_LISTING_PARAMETERS: &[&str] = &[
 /// without a value. A subresource arrives as a bare flag (`?select`), so a reader that
 /// insisted on `=` would miss it.
 ///
-/// `pub(crate)`: the store asks the same question of a request's query string when it reads
-/// whether the request presented a credential there
-/// ([`crate::state::request_is_anonymous`]), so both read a parameter list the one way.
+/// This is the reading for a parameter whose PRESENCE is what it states — a subresource, a
+/// discriminator. A parameter that states a VALUE is read by [`query_states_a_value`] instead,
+/// which is what the credential a presigned request carries is read with
+/// ([`crate::state::presents_no_credential`]): a credential is material to resolve, so naming
+/// the field without filling it states no credential at all.
 pub(crate) fn query_carries(query: &str, name: &str) -> bool {
     query
         .split('&')
         .any(|parameter| parameter.split('=').next().unwrap_or(parameter) == name)
+}
+
+/// Whether `query` gives the parameter `name` a value with something IN it.
+///
+/// The reading for a parameter whose value is what it states rather than its presence: a
+/// credential travelling in a presigned request's query is material a signature is resolved
+/// and verified against, so a field spelled as a bare flag (`?X-Amz-Credential`) or given an
+/// empty value states nothing to resolve and is no presentation of one. Which is why the
+/// credential reading does not share [`query_carries`], whose subresource flags carry no value
+/// by design.
+///
+/// `pub(crate)`: the store asks exactly this of a request's query string when it reads whether
+/// the request presented a credential there ([`crate::state::presents_no_credential`]), so both
+/// read a parameter list the one way.
+pub(crate) fn query_states_a_value(query: &str, name: &str) -> bool {
+    query_value(query, name).is_some_and(|value| !value.trim().is_empty())
 }
 
 /// The VALUE a request URI's query string gives the parameter `name`, or `None` when it
@@ -2944,11 +2962,14 @@ impl EmulatedService<::engine::InMemoryEngine> {
     ///   REDIRECTED to that Region ([`bucket_region_redirect`]), with nothing wrong about its
     ///   authorization header at all.
     ///
-    /// WHICH Region's endpoint the request reached is its host's where that host names one
-    /// ([`bucket_region_redirect::endpoint_region`]), and otherwise the one its own credential
-    /// scope names, which is this service's reading of the endpoint a client addressed
-    /// ([`crate::state::request_region`]) — so a client reaching this emulator under a local
-    /// name is judged on the endpoint its scope says it built the call for.
+    /// WHICH Region's endpoint the request reached is its host's, where that host names one
+    /// ([`bucket_region_redirect::endpoint_region`]). A host that names NO endpoint of this
+    /// service — the local name this emulator is reached under — states no endpoint Region at
+    /// all: the only Region such a request states is its credential scope, and the Region the
+    /// call had to be signed for is the Region of the BUCKET it addressed, which is the one
+    /// Amazon S3 serves that bucket at. So such a request's scope is held against the bucket's
+    /// own Region and earns the header refusal when the two differ, and nothing is redirected,
+    /// because no endpoint was named to redirect away from.
     ///
     /// The bucket is read in the PATH-STYLE form every route of this service is bound in
     /// ([`Self::path_style_path`]), so a virtual-hosted-style request and an access point's
@@ -2999,17 +3020,25 @@ impl EmulatedService<::engine::InMemoryEngine> {
         let path = self.path_style_path(req);
         let bucket = first_path_segment(&path)?;
         let held = self.addressed_bucket_region(bucket)?;
-        // WHICH Region's endpoint this request reached: the one its host names where it names
-        // one, and otherwise the one its own scope names — the reading this service takes of
-        // the endpoint a client addressed.
-        let reached = bucket_region_redirect::endpoint_region(host).unwrap_or(&signed_for);
-        if reached != signed_for {
-            credential_scope_region::remember(&signed_for, reached);
+        // WHICH Region's endpoint this request reached, for the one address form that states
+        // it: a host naming one of this service's own Regional endpoints.
+        let reached = bucket_region_redirect::endpoint_region(host);
+        // The Region this request had to be SIGNED for. The endpoint it reached, where its
+        // address names one; otherwise the Region of the bucket it addressed, because a host
+        // naming no endpoint of this service states no endpoint Region and the only Region
+        // whose endpoint serves that bucket is the bucket's own.
+        let expected = reached.unwrap_or(held.as_str());
+        if signed_for != expected {
+            credential_scope_region::remember(&signed_for, expected);
             return self
                 .door
                 .get(credential_scope_region::REFUSE_CREDENTIAL_SCOPE_REGION);
         }
-        if reached == held {
+        // And the bucket is served at its OWN Region's endpoint alone, so a request whose
+        // address names another Region's is redirected there. Only an address that names a
+        // Region can be wrong about one: a request that named no endpoint has none to be
+        // redirected away from.
+        if reached.is_none_or(|reached| reached == held) {
             return None;
         }
         bucket_region_redirect::remember(&held);
