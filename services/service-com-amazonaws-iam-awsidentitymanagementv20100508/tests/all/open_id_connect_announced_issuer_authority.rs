@@ -27,7 +27,7 @@
 
 use crate::open_id_connect_providers::{expected_arn, issuer_of};
 use crate::open_id_connect_published_url::served_router;
-use crate::user_lifecycle::{call, element, router};
+use crate::user_lifecycle::{account_id, call, element, router};
 
 /// The addresses this emulator is served at across the suite: a loopback address with the
 /// default data port, the same host on another port, and a name an operator serves it under —
@@ -212,6 +212,53 @@ async fn a_read_reports_the_issuer_the_registration_named() {
                 repeated, url,
                 "case {:?} served at {base:?}: expected the second read to report {url:?}, got \
                  {repeated:?}",
+                row.case
+            );
+        }
+    }
+}
+
+/// RULE, as a client depends on it: the issuer a read reports IS the provider's identity, so
+/// the `oidc-provider` ARN a client composes out of that reported value
+/// (`arn:aws:iam::<account>:oidc-provider/<Url>`) names the very provider it read — at every
+/// address this emulator is served at, and for a host AWS publishes its own endpoints at as
+/// much as for a third-party one. A read that reported any other authority would hand the
+/// client an ARN the account holds no provider under.
+#[tokio::test]
+async fn an_arn_composed_from_the_reported_issuer_names_the_provider() {
+    for row in ANNOUNCED {
+        for base in SERVED_BASES {
+            // One account per pair, as above, so the provider the composed ARN resolves to is
+            // this row's.
+            let router = served_router(base);
+            let (arn, url) = registered_and_read(&router, row.case, row.registered).await;
+
+            let composed = format!("arn:aws:iam::{}:oidc-provider/{url}", account_id());
+            assert_eq!(
+                composed, arn,
+                "case {:?} served at {base:?}: expected the ARN composed from the reported \
+                 issuer to be the one the create minted {arn:?}, got {composed:?}",
+                row.case
+            );
+
+            let (status, resolved) = call(
+                &router,
+                "GetOpenIDConnectProvider",
+                &[("OpenIDConnectProviderArn", composed.as_str())],
+            )
+            .await;
+            assert_eq!(
+                status, 200,
+                "case {:?} served at {base:?}: the ARN composed from the reported issuer \
+                 {composed:?} must name a provider of this account, got {status}: {resolved}",
+                row.case
+            );
+            let resolved_url = element(&resolved, "Url");
+            assert_eq!(
+                resolved_url,
+                reported_issuer(row.registered),
+                "case {:?} served at {base:?}: expected the composed ARN to resolve to the \
+                 registered issuer, got {resolved_url:?}",
                 row.case
             );
         }
