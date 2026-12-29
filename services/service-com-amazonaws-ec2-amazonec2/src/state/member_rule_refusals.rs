@@ -89,6 +89,47 @@ pub fn is_network_insights_port_member(input_shape: Option<&str>, path: &str) ->
         && NETWORK_INSIGHTS_PORT_MEMBER_PATHS.contains(&path)
 }
 
+/// Every port RANGE of that request, as the walk paths one: the range either filter scopes the
+/// source end by and the range it scopes the destination end by.
+///
+/// A range is a STRUCTURE — `PathRequestFilter$SourcePortRange` and `$DestinationPortRange`
+/// target `RequestFilterPortRange`, whose `FromPort` and `ToPort` are its two members
+/// (`smithy_query(query="shape",shape="PathRequestFilter")`) — so a port of one is not a
+/// parameter of the request on its own: it is an endpoint of the range the request stated, and
+/// the range is the member whose value the service could not use
+/// ([`super::network_insights_filter_port_range_message`]).
+pub const NETWORK_INSIGHTS_FILTER_PORT_RANGE_PATHS: &[&str] = &[
+    "filterAtSource.sourcePortRange",
+    "filterAtSource.destinationPortRange",
+    "filterAtDestination.sourcePortRange",
+    "filterAtDestination.destinationPortRange",
+];
+
+/// The two members one port range carries, as the walk paths each of them inside the range.
+const NETWORK_INSIGHTS_PORT_RANGE_ENDPOINTS: [&str; 2] = ["fromPort", "toPort"];
+
+/// The port RANGE the member at `path` of `input_shape` is an endpoint of, as the walk paths the
+/// range — `None` for every other member, the path's own `DestinationPort` included, which is a
+/// port of the REQUEST rather than an endpoint of a range.
+pub fn network_insights_filter_port_range(
+    input_shape: Option<&str>,
+    path: &str,
+) -> Option<&'static str> {
+    if input_shape != Some(NETWORK_INSIGHTS_PATH_INPUT_SHAPE) {
+        return None;
+    }
+    NETWORK_INSIGHTS_FILTER_PORT_RANGE_PATHS
+        .iter()
+        .copied()
+        .find(|range| {
+            path.strip_prefix(range).is_some_and(|endpoint| {
+                endpoint
+                    .strip_prefix('.')
+                    .is_some_and(|member| NETWORK_INSIGHTS_PORT_RANGE_ENDPOINTS.contains(&member))
+            })
+        })
+}
+
 /// The request members a flex cost allocation policy DOCUMENT arrives under, paired with the
 /// path the constraint walk reports each of them at.
 ///
@@ -273,6 +314,64 @@ mod tests {
             !is_network_insights_port_member(None, "destinationPort"),
             "a refusal given before any input shape was read keeps the framework's own answer"
         );
+    }
+
+    /// Every port of a FILTER's range is read as an endpoint of that range, while the path's own
+    /// destination port is a port of the request and belongs to no range.
+    #[test]
+    fn a_filters_port_is_read_as_an_endpoint_of_the_range_it_sits_in() {
+        // (the path the walk reports, the range it is an endpoint of)
+        let rows: [(&str, Option<&str>); 11] = [
+            (
+                "filterAtSource.sourcePortRange.fromPort",
+                Some("filterAtSource.sourcePortRange"),
+            ),
+            (
+                "filterAtSource.sourcePortRange.toPort",
+                Some("filterAtSource.sourcePortRange"),
+            ),
+            (
+                "filterAtSource.destinationPortRange.fromPort",
+                Some("filterAtSource.destinationPortRange"),
+            ),
+            (
+                "filterAtSource.destinationPortRange.toPort",
+                Some("filterAtSource.destinationPortRange"),
+            ),
+            (
+                "filterAtDestination.sourcePortRange.fromPort",
+                Some("filterAtDestination.sourcePortRange"),
+            ),
+            (
+                "filterAtDestination.sourcePortRange.toPort",
+                Some("filterAtDestination.sourcePortRange"),
+            ),
+            (
+                "filterAtDestination.destinationPortRange.fromPort",
+                Some("filterAtDestination.destinationPortRange"),
+            ),
+            (
+                "filterAtDestination.destinationPortRange.toPort",
+                Some("filterAtDestination.destinationPortRange"),
+            ),
+            ("destinationPort", None),
+            ("filterAtSource.sourcePortRange", None),
+            ("filterAtSource.sourceAddress", None),
+        ];
+
+        for (path, expected) in rows {
+            let answered =
+                network_insights_filter_port_range(Some(NETWORK_INSIGHTS_PATH_INPUT_SHAPE), path);
+            assert_eq!(
+                answered, expected,
+                "case {path:?}: expected {expected:?}, got {answered:?}"
+            );
+            assert_eq!(
+                network_insights_filter_port_range(Some("CreateNetworkAclEntryRequest"), path),
+                None,
+                "case {path:?}: another request's member of the same name is another parameter"
+            );
+        }
     }
 
     /// Every member of a document whose reason the handler states is worded as that document,

@@ -1436,6 +1436,114 @@ pub fn network_insights_invalid_member_message(member: &str, value: &str) -> Str
     format!("{member} ({}) is not valid", echoed_resource_id(value))
 }
 
+/// The sentence this surface words a path FILTER's port range being wrong with: the range
+/// member as the model declares it, and the WHOLE range as its value —
+/// `FilterAtDestination.SourcePortRange (FilterPortRange(fromPort=1024, toPort=65536)) is not
+/// valid`.
+///
+/// A port range is a structure (`PathRequestFilter$SourcePortRange` targets
+/// `RequestFilterPortRange`, whose two members are the ends of the range), so a port it carries
+/// that the service cannot use makes the RANGE the member whose value is wrong: the refusal
+/// names the range the request stated and echoes it whole, including the endpoint that is
+/// inside the published bound, rather than naming an endpoint as a parameter of its own — a
+/// member path no request carries. The sentence itself is the one this surface words every
+/// member's value being wrong in ([`network_insights_invalid_member_message`]).
+pub fn network_insights_filter_port_range_message(
+    member: &str,
+    from_port: Option<&str>,
+    to_port: Option<&str>,
+) -> String {
+    network_insights_invalid_member_message(member, &rendered_filter_port_range(from_port, to_port))
+}
+
+/// One port range as the shape this service holds a filter's range as renders it: the modelled
+/// `FilterPortRange` and its two members, each named as the model spells it on the wire
+/// (`FilterPortRange$FromPort` carries `@xmlName fromPort` and `$ToPort` `toPort`), carrying
+/// what the request stated under each end.
+fn rendered_filter_port_range(from_port: Option<&str>, to_port: Option<&str>) -> String {
+    format!(
+        "FilterPortRange(fromPort={from}, toPort={to})",
+        from = rendered_filter_port(from_port),
+        to = rendered_filter_port(to_port),
+    )
+}
+
+/// One END of such a range, as the range carries it: the port the request stated, as the number
+/// it is — and the absence of a member for an end the request left out, which the range still
+/// carries as a member.
+///
+/// A value that is no number at all never reaches here, the request boundary reading every
+/// integer parameter as the integer its member is declared to be before any rule is applied to
+/// it (`crate::service::integer_parameters`); one that somehow does is echoed through
+/// [`echoed_resource_id`] the way every refusal of this crate quotes a caller-chosen value.
+fn rendered_filter_port(stated: Option<&str>) -> String {
+    match stated {
+        None => ABSENT_FILTER_PORT.to_string(),
+        Some(stated) => match stated.trim().parse::<i64>() {
+            Ok(port) => port.to_string(),
+            Err(_) => echoed_resource_id(stated),
+        },
+    }
+}
+
+/// How a rendered range states an end the request left out.
+const ABSENT_FILTER_PORT: &str = "null";
+
+/// Refuse a create of a path that states a member describing one END of it beside the FILTER
+/// scoping that same end: HTTP 400 `InvalidParameterCombination`, in the sentence this surface
+/// words a pair it cannot take together with — `The request can't include both the <first> and
+/// <second> parameters.`
+///
+/// Beside [`parameters_cannot_be_combined`] rather than replacing it: WHICH of the sentences EC2
+/// words this rule with is a fact of the surface, recorded per operation, and the recorded
+/// refusals of this one name the member describing the end FIRST and the filter second — so a
+/// client reading the offending parameter out of the sentence takes the member it has to drop to
+/// keep the filter, rather than the filter.
+pub fn network_insights_path_parameters_cannot_both_be_included<E>(
+    member: &str,
+    filter: &str,
+) -> Scaffolded<E> {
+    invalid_parameter_combination(format!(
+        "The request can't include both the {member} and {filter} parameters."
+    ))
+}
+
+/// The sentence EC2 answers a create of a path that names NO destination with: entirely fixed
+/// text, naming the two parameters either of which names one and what to do about it.
+///
+/// `CreateNetworkInsightsPath$Destination` is not `@required`
+/// (`smithy_query(query="operation",operation="CreateNetworkInsightsPath")`), because a path may
+/// name its destination by the ADDRESS the source reaches it at instead — the destination
+/// address of the filter scoping the path at its source — so the requirement is that one of the
+/// two names a destination, which is a rule over the request as a whole rather than over either
+/// member, and is therefore stated here.
+pub const NETWORK_INSIGHTS_PATH_DESTINATION_REQUIRED_MESSAGE: &str =
+    "The request must include either the Destination parameter or the \
+     FilterAtSource.DestinationAddress parameter. Add the required parameter and retry the \
+     request.";
+
+/// Refuse a create of a path that names no destination at all: HTTP 400 [`MISSING_PARAMETER`] —
+/// the code EC2 answers for a parameter the request did not carry — over that sentence.
+pub fn network_insights_path_destination_required<E>() -> Scaffolded<E> {
+    missing_parameter(NETWORK_INSIGHTS_PATH_DESTINATION_REQUIRED_MESSAGE)
+}
+
+/// Whether a request naming `destination` and `filter_at_source_destination_address` names a
+/// destination for the path at all.
+///
+/// The one reading of that requirement, so the handler that stores a path and the request
+/// boundary that answers it ahead of the ADDRESS rules the model declares cannot disagree about
+/// which requests name a destination. The requirement is that the request INCLUDE one of the two
+/// parameters, so a member the request carried is one it named a destination with, whatever its
+/// value: a value that names no resource a path can end at, or no address, is that member's own
+/// refusal rather than a destination the request never named.
+pub fn names_a_network_insights_path_destination(
+    destination: Option<&str>,
+    filter_at_source_destination_address: Option<&str>,
+) -> bool {
+    destination.is_some() || filter_at_source_destination_address.is_some()
+}
+
 /// Whether the member at `path` of `input_shape` is one of the ADDRESS members of a
 /// Reachability Analyzer path — the ones whose value has to be an address
 /// ([`is_network_insights_address`]).
