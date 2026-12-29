@@ -6,11 +6,10 @@
 //! RULE: an endpoint of a cache that AWS addresses PER NODE — a replication group's members and
 //! its two role endpoints, a Memcached cluster's nodes and its `.cfg` configuration endpoint — is
 //! published at a value a client dials exactly as it was handed it (`Endpoint$Address`, "the DNS
-//! hostname of the cache node"): the NAME its own VPC resolves, where a resolver of this emulator
-//! answers one and this emulator serves the cache AT it — a standalone cluster placed in that VPC,
-//! whose nodes and configuration endpoint each have a socket of their own — and an ADDRESS this
-//! emulator answers at otherwise. For a cache placed in a VPC of the account, that VPC's own
-//! resolver answers a NAME for each of those endpoints: a
+//! hostname of the cache node"): an ADDRESS this emulator answers at, because no resolver a client
+//! of this emulator has answers a name this service composed. For a cache placed in a VPC of the
+//! account, that VPC's own
+//! resolver answers a NAME for each of those endpoints beside it: a
 //! node's name answers exactly ONE `A` record, the private address the node's own interface holds in
 //! the subnet of the node's Availability Zone and distinct per node; and this emulator ACCEPTS the
 //! cache's connections at that address and port, so a client that resolves the name and
@@ -430,37 +429,26 @@ async fn a_published_address_is_dialable_and_the_in_vpc_name_resolves_to_an_in_z
                 continue;
             }
 
-            // What a client is handed for a node of a STANDALONE cluster placed in the VPC is the
-            // NAME that VPC answers for it — `Endpoint$Address` is "the DNS hostname of the cache
-            // node", and this emulator serves that name as an address the node's own plane answers
-            // at, so the value handed over is dialable as it stands (the suite that dials it,
-            // `published_cache_endpoints_are_served_pairs`, holds that half). A MEMBER of a
-            // replication group is published at an ADDRESS of this emulator's own, with the name
-            // its group's zone carries standing beside it. Either way that name resolves to exactly
-            // one address: the one this node's own interface holds, inside the subnet of its zone.
+            // What a client is handed for a node of a cluster placed in the VPC is an ADDRESS of
+            // this emulator's own — `Endpoint$Address` is a value a connection is opened to as
+            // it stands (the suite that dials it,
+            // `published_cache_endpoints_are_served_pairs`, holds that half) — with the NAME
+            // that VPC answers for the node standing beside it. Either way that name resolves to
+            // exactly one address: the one this node's own interface holds, inside the subnet of
+            // its zone.
             let name = in_vpc_name_of(&emulator, row, node);
-            match row.group {
-                false => assert_eq!(
-                    node.published, name,
-                    "case {:?}: {what} must publish the name its VPC resolves for it, got {:?}",
+            let published: Ipv4Addr = node.published.parse().unwrap_or_else(|_| {
+                panic!(
+                    "case {:?}: {what} publishes an address a client dials, got the name {:?}",
                     row.case, node.published
-                ),
-                true => {
-                    let published: Ipv4Addr = node.published.parse().unwrap_or_else(|_| {
-                        panic!(
-                            "case {:?}: {what} publishes an address a client dials, got the name \
-                             {:?}",
-                            row.case, node.published
-                        )
-                    });
-                    assert!(
-                        published.is_loopback(),
-                        "case {:?}: {what} must publish an address of the interface this \
-                         emulator's listeners are bound on, got {published}",
-                        row.case
-                    );
-                }
-            }
+                )
+            });
+            assert!(
+                published.is_loopback(),
+                "case {:?}: {what} must publish an address of the interface this \
+                 emulator's listeners are bound on, got {published}",
+                row.case
+            );
             let address = resolved_address(&emulator, row.case, &vpc, &name);
             let cidr = cidrs.get(&node.zone).copied().unwrap_or_else(|| {
                 panic!(
@@ -559,8 +547,8 @@ async fn a_published_address_is_dialable_and_the_in_vpc_name_resolves_to_an_in_z
         }
 
         // The endpoints of the CACHE rather than of a node are published and resolved the same
-        // way: a STANDALONE cluster's configuration endpoint carries the name its VPC resolves for
-        // it, a group's role endpoints are published at an address of this emulator's own, and the
+        // way: every one of them — a standalone cluster's configuration endpoint, a group's role
+        // endpoints — is published at an address of this emulator's own, and the
         // name the VPC answers for either — a group's two roles, a Memcached cluster's
         // configuration endpoint — answers addresses of the cache's own nodes and of no others.
         let addresses: Vec<Ipv4Addr> = nodes
@@ -572,15 +560,6 @@ async fn a_published_address_is_dialable_and_the_in_vpc_name_resolves_to_an_in_z
             .collect();
         let named = in_vpc_cache_endpoint_names(&emulator, row);
         for (what, published) in cache_endpoints(row, &described) {
-            if !row.group {
-                assert!(
-                    named.iter().any(|(_, name)| *name == published),
-                    "case {:?}: {what} must be published at the name its VPC resolves for it, got \
-                     {published:?} beside {named:?}",
-                    row.case
-                );
-                continue;
-            }
             let parsed: Ipv4Addr = published.parse().unwrap_or_else(|_| {
                 panic!(
                     "case {:?}: {what} must be published at an address a client dials, got the \

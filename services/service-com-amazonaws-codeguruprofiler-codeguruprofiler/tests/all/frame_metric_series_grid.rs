@@ -6,18 +6,18 @@
 //!
 //! The two rules every case here asserts:
 //!
-//! * A series holds one time step per aggregation window the requested period REACHES INTO
-//!   — a step is a whole window, and a window the period stops part-way through is a step
-//!   all the same, so the
-//!   series runs from the window the period STARTS in through the window its end bound falls
-//!   in, both included,
-//!   consecutive steps are one resolution apart, and a period whose bounds sit on the aligned
-//!   grid holds its length over the resolution PLUS ONE, the first instant the requested
-//!   start and the last the requested end. The steps are the
+//! * A series holds as many time steps as the requested period's LENGTH is made of
+//!   aggregation windows of the reported resolution — a step is a whole window, counting
+//!   from the window the period STARTS in, so the
+//!   series runs over exactly the period it was asked about,
+//!   consecutive steps are one resolution apart, and the count is the period over the
+//!   resolution whether or not the period's bounds sit on the aligned
+//!   grid, the first instant the window the requested
+//!   start sits in. The steps are the
 //!   aggregation windows
 //!   of the reported resolution aligned to UTC, each reported as the instant it begins, so a
 //!   period whose bounds are not themselves window-aligned still reports on whole windows,
-//!   and a period shorter than one window reports the one window it lies inside.
+//!   and a period shorter than one window reports the one window it begins in.
 //! * A BATCH is answered entry by entry: one datum per requested frame metric, in the
 //!   order the request asked about them, each echoing the metric it answers for and each
 //!   carrying one value position per reported step.
@@ -519,11 +519,11 @@ fn covered_cases() -> Vec<CoveredCase> {
     ]
 }
 
-/// A series reports exactly the aligned windows of its resolution the
-/// requested period TOUCHES: the first is the window the period's start sits in, the last is
-/// the window its end sits in, each is one window past the one before it, and
-/// the window after the last — which the period does not reach into at all — is no step,
-/// whether or not the period's bounds are themselves aligned to the resolution.
+/// A series reports exactly as many aligned windows of its resolution as the
+/// requested period's LENGTH is made of: the first is the window the period's start sits in,
+/// each is one window past the one before it, every one of them opens before the period's
+/// end, and the count is the period over the resolution whether or not the period's bounds
+/// are themselves aligned to it.
 #[tokio::test]
 async fn a_series_reports_every_aligned_window_the_period_touches() {
     let harness = Harness::new();
@@ -588,24 +588,30 @@ async fn a_series_reports_every_aligned_window_the_period_touches() {
             .copied()
             .unwrap_or_else(|| panic!("case {label:?}: a series holds at least one step"));
         assert!(
-            last <= end,
-            "case {label:?}: every step must OPEN at or before the period's end {end}, \
+            last < end,
+            "case {label:?}: every step must OPEN before the period's end {end}, \
              got {reported:?}"
         );
-        assert!(
-            last + case.step > end,
-            "case {label:?}: the period reaches into the window after the last step, so it \
-             is a step too, got {reported:?} for a period ending at {end}"
+        let expected_count = usize::try_from((case.length / case.step).max(1))
+            .expect("a small step count");
+        assert_eq!(
+            reported.len(),
+            expected_count,
+            "case {label:?}: a {}s period at {}s steps holds {expected_count} steps, got {}: \
+             {reported:?}",
+            case.length,
+            case.step,
+            reported.len()
         );
     }
 }
 
 /// RULE, written out as literal instants rather than through the predictor above: a period of
-/// twenty minutes whose bounds are aligned to the five-minute resolution reports FIVE steps,
-/// each 300 seconds past the one before it — the window its start opens, the three after
-/// it and the one its end opens — so the series
-/// holds the period over the resolution plus one, its first instant the requested start and
-/// its last the requested end.
+/// twenty minutes whose bounds are aligned to the five-minute resolution reports FOUR steps,
+/// each 300 seconds past the one before it — the four windows the period is made of — so the
+/// series
+/// holds exactly the period over the resolution, its first instant the requested start and
+/// its last five minutes before the requested end.
 #[tokio::test]
 async fn an_aligned_twenty_minute_period_reports_five_five_minute_steps() {
     const WORK_GROUP: &str = "covered-windows-literal";
@@ -640,26 +646,25 @@ async fn an_aligned_twenty_minute_period_reports_five_five_minute_steps() {
             DAY_START + 300,
             DAY_START + 600,
             DAY_START + 900,
-            DAY_START + 1_200,
         ],
-        "expected the four five-minute windows the twenty-minute period is made of and the \
-         one opening at its end, got {reported:?}"
+        "expected the four five-minute windows the twenty-minute period is made of, got \
+         {reported:?}"
     );
     let gaps: Vec<i64> = reported.windows(2).map(|pair| pair[1] - pair[0]).collect();
     assert_eq!(
         gaps,
-        vec![300, 300, 300, 300],
-        "expected five steps 300 seconds apart, got the gaps {gaps:?} over {reported:?}"
+        vec![300, 300, 300],
+        "expected four steps 300 seconds apart, got the gaps {gaps:?} over {reported:?}"
     );
     assert_eq!(
         reported.last().copied(),
-        Some(end),
-        "the last step must be the window opening at the period's end, got \
+        Some(end - 300),
+        "the last step must open the window the period's end closes, got \
          {reported:?}"
     );
     assert!(
-        reported.contains(&end),
-        "the window opening at the period's end keeps a step of the series, got \
+        !reported.contains(&end),
+        "the window opening at the period's end keeps no step of the series, got \
          {reported:?}"
     );
     let (_, values) = datum(&answer, 0);
@@ -852,12 +857,10 @@ struct BatchPeriodCase {
 /// steps, whether its bounds are themselves aligned to the resolution, and whether its
 /// length is a whole number of steps.
 ///
-/// Each row's step count is the whole windows the period TOUCHES — so an
-/// aligned twenty-minute period at the five-minute resolution holds FIVE steps, the four
-/// five-minute stretches its length is made of and the one its end opens, an hour whose
-/// bounds sit mid-window holds the twelve windows it closes from the window its start
-/// sits in plus the one its end sits in, and a period reaching part-way into a second window
-/// holds both.
+/// Each row's step count is the whole windows the period's LENGTH is made of — so an
+/// aligned twenty-minute period at the five-minute resolution holds FOUR steps, an hour at
+/// that resolution twelve wherever its bounds sit, and a period of one window and a fifth
+/// holds the one window it begins in.
 fn batch_period_cases() -> Vec<BatchPeriodCase> {
     vec![
         BatchPeriodCase {
@@ -866,7 +869,7 @@ fn batch_period_cases() -> Vec<BatchPeriodCase> {
             step: FIVE_MINUTES,
             start: DAY_START,
             end: DAY_START + 20 * 60,
-            steps: 5,
+            steps: 4,
         },
         BatchPeriodCase {
             label: "an aligned hour of five-minute steps",
@@ -874,7 +877,7 @@ fn batch_period_cases() -> Vec<BatchPeriodCase> {
             step: FIVE_MINUTES,
             start: DAY_START,
             end: DAY_START + HOUR,
-            steps: 13,
+            steps: 12,
         },
         BatchPeriodCase {
             label: "an hour of five-minute steps whose bounds sit mid-window",
@@ -882,7 +885,7 @@ fn batch_period_cases() -> Vec<BatchPeriodCase> {
             step: FIVE_MINUTES,
             start: DAY_START + 100,
             end: DAY_START + 100 + HOUR,
-            steps: 13,
+            steps: 12,
         },
         BatchPeriodCase {
             label: "a period opening in one five-minute window and ending inside the next",
@@ -890,7 +893,7 @@ fn batch_period_cases() -> Vec<BatchPeriodCase> {
             step: FIVE_MINUTES,
             start: DAY_START + 30,
             end: DAY_START + FIVE_MINUTES + 90,
-            steps: 2,
+            steps: 1,
         },
         BatchPeriodCase {
             label: "two aligned hours at hourly steps",
@@ -898,15 +901,15 @@ fn batch_period_cases() -> Vec<BatchPeriodCase> {
             step: HOUR,
             start: DAY_START,
             end: DAY_START + 2 * HOUR,
-            steps: 3,
+            steps: 2,
         },
     ]
 }
 
 /// Every entry of a batch is answered, in request order and index-aligned with a series
-/// that holds one step per aggregation window the requested period TOUCHES — so a
-/// period whose start sits on the aligned grid reports its length over the
-/// resolution plus one.
+/// that holds as many aggregation windows as the requested period's LENGTH is made of — so a
+/// period of `n` whole resolutions reports exactly `n` instants, beginning at the window its
+/// start sits in.
 #[tokio::test]
 async fn every_entry_of_a_batch_is_answered_against_the_series_steps() {
     let harness = Harness::new();
@@ -968,9 +971,10 @@ async fn every_entry_of_a_batch_is_answered_against_the_series_steps() {
                 period.steps,
                 reported.len()
             );
-            // The last step is the window the period's END BOUND falls in: the window a
-            // period stops part-way through is a step, and so is the window opening exactly
-            // on an aligned end, because the period reaches its first instant.
+            // The last step is the last whole window the period's length is made of,
+            // counting from the window its start sits in: the window the period's end
+            // reaches part-way into is past the series, and so is the window opening exactly
+            // on an aligned end.
             assert_eq!(
                 reported.last().copied(),
                 Some(
@@ -978,8 +982,8 @@ async fn every_entry_of_a_batch_is_answered_against_the_series_steps() {
                         + (i64::try_from(period.steps).expect("a small step count") - 1)
                             * period.step
                 ),
-                "case {label:?}: the last step must be the window the period's end bound \
-                 falls in, got {reported:?}"
+                "case {label:?}: the last step must be the last whole window of the series, \
+                 got {reported:?}"
             );
             assert!(
                 unprocessed_end_times(&answer).is_empty(),
@@ -1132,12 +1136,12 @@ fn cardinality_cases() -> Vec<CardinalityCase> {
     ]
 }
 
-/// RULE: the series holds the aggregation windows of the reported resolution the requested
-/// period TOUCHES — one step per window from the one the period starts in
-/// through the one its END sits in — so a period whose start sits on the
-/// aligned grid holds its length over the resolution PLUS ONE, and NO
-/// step of any series OPENS past the instant the period ends, aligned bounds or not. The
-/// values are read index
+/// RULE: the series holds as many aggregation windows of the reported resolution as the
+/// requested period's LENGTH is made of — counting from the window the period starts in,
+/// consecutive steps one resolution apart — so its count is the period over the resolution
+/// whether or not its bounds are aligned, and NO
+/// step of any series OPENS at or past the instant the period ends.
+/// The values are read index
 /// by index against the steps, so they carry exactly as many positions.
 #[tokio::test]
 async fn the_series_holds_the_period_over_the_resolution() {
@@ -1172,11 +1176,9 @@ async fn the_series_holds_the_period_over_the_resolution() {
 
         let reported = end_times(&answer);
         let first = start.div_euclid(case.step) * case.step;
-        let last = end.div_euclid(case.step) * case.step;
-        // The windows of the resolution the period REACHES INTO, counted from the window the
-        // period starts in through the one its end sits in — one of them for a period shorter
-        // than a step.
-        let covered = (last - first).div_euclid(case.step) + 1;
+        // The whole windows the period's LENGTH is made of — one of them for a period
+        // shorter than a window.
+        let covered = (case.length / case.step).max(1);
         let expected = usize::try_from(covered).expect("a small step count");
         assert_eq!(
             reported.len(),
@@ -1188,21 +1190,19 @@ async fn the_series_holds_the_period_over_the_resolution() {
             reported.len()
         );
         if case.offset == 0 && case.length % case.step == 0 {
-            // An aligned period of whole steps: its length over the resolution plus the step
-            // its end bound opens.
-            let documented =
-                usize::try_from(case.length / case.step + 1).expect("a small count");
+            // An aligned period of whole steps: exactly its length over the resolution.
+            let documented = usize::try_from(case.length / case.step).expect("a small count");
             assert_eq!(
                 reported.len(),
                 documented,
                 "case {label:?}: an aligned period holds its length over the \
-                 resolution plus one, expected {documented}, got {}: {reported:?}",
+                 resolution, expected {documented}, got {}: {reported:?}",
                 reported.len()
             );
         }
         assert!(
-            reported.iter().all(|at| *at <= end),
-            "case {label:?}: no step may open past the period's end \
+            reported.iter().all(|at| *at < end),
+            "case {label:?}: no step may open at or past the period's end \
              {end}, got {reported:?}"
         );
         assert_eq!(
@@ -1245,12 +1245,8 @@ struct BoundaryCase {
     /// Always shorter than one step, so the window holding the start is that one.
     offset: i64,
     /// How many whole windows of the resolution the period's length holds: the series holds
-    /// one step per window the period TOUCHES, which is that many plus the one its end bound
-    /// opens for a period
-    /// whose length is a whole number of windows — the window its start sits in, every
-    /// one after it the period still holds whole, and the window its end sits in — whether or
-    /// not its bounds sit on the
-    /// aligned grid.
+    /// exactly that many steps, counting from the window the period's start sits in, whether
+    /// or not its bounds are themselves aligned to the resolution.
     windows: i64,
 }
 
@@ -1371,8 +1367,8 @@ async fn group_across_the_boundary(
     place_receipts(harness, name, &[inside_at, boundary]);
 }
 
-/// RULE: the series holds the windows the requested period TOUCHES and stops there —
-/// its last step is the aggregation window the period's end sits in,
+/// RULE: the series holds the windows the requested period COVERS part of and stops there —
+/// its last step is the aggregation window the period's end CLOSES,
 /// and the window beginning where THAT one ends is no step, however a request names the period
 /// and whatever its resolution. So nothing past the series' last window is
 /// reported,
@@ -1421,11 +1417,9 @@ async fn the_window_past_the_series_last_step_opens_no_step() {
             reported, covered,
             "case {label:?}: expected the steps {covered:?}, got {reported:?}"
         );
-        // A period reports the windows it REACHES INTO: the window its start sits in,
-        // every window after it the period still holds whole, and the one its end sits in —
-        // which, for a period whose length is a whole number of windows, is that many plus
-        // one however its bounds sit.
-        let steps = usize::try_from(case.windows).expect("a small step count") + 1;
+        // A period of `n` whole windows holds exactly `n` steps, counting from the window
+        // its start sits in, wherever its bounds sit relative to the aligned grid.
+        let steps = usize::try_from(case.windows).expect("a small step count");
         assert_eq!(
             reported.len(),
             steps,
@@ -1436,13 +1430,13 @@ async fn the_window_past_the_series_last_step_opens_no_step() {
             reported.len()
         );
         assert!(
-            reported.iter().all(|at| *at <= end),
-            "case {label:?}: no step may open past the period's end \
+            reported.iter().all(|at| *at < end),
+            "case {label:?}: no step may open at or past the period's end \
              {end}, got {reported:?}"
         );
         assert!(
             !reported.contains(&boundary),
-            "case {label:?}: the period reaches into no part of the window beginning at \
+            "case {label:?}: the period covers no part of the window beginning at \
              {boundary}, so it is no step, got {reported:?}"
         );
 
@@ -1653,17 +1647,16 @@ fn exclusive_end_query(case: &ExclusiveEndCase, start: i64, end: i64) -> String 
 }
 
 /// RULE, asserted as a COUNT over the class rather than through the predictor: a series
-/// holds one step per aggregation window the period TOUCHES — from the window the
-/// period starts in through the window its END sits in: so its
-/// length is the period over the resolution plus one for a period whose start sits on the
-/// aligned grid, its last instant the window the period's end sits in, and every requested
-/// metric carries exactly that many value positions.
+/// holds as many aggregation windows as the period's LENGTH is made of — counting from the
+/// window the period starts in — so its
+/// length is exactly the period over the resolution, aligned bounds or not, and every
+/// requested metric carries exactly that many value positions.
 ///
-/// A series one step shorter would drop the bucket the caller's own end bound names: a
+/// A series one step longer would add a bucket the period does not hold: a
 /// consumer
 /// zipping `endTimes` with the values positionally, or sizing its series from the period and
-/// the resolution it asked for, reads a series that stops one resolution short of the window
-/// it asked about — which is a missing bucket at the right edge of a
+/// the resolution it asked for (288 five-minute instants over a day, as `endTimes`
+/// documents), reads one bucket too many at the right edge of a
 /// chart.
 #[tokio::test]
 async fn a_series_stops_at_the_last_window_the_period_closes() {
@@ -1696,14 +1689,11 @@ async fn a_series_stops_at_the_last_window_the_period_closes() {
         );
 
         let reported = end_times(&answer);
-        // The count the rule fixes: the windows of the resolution the period REACHES INTO,
-        // counted from the window the period starts in through the one its end sits in — one
-        // of them for a period shorter than a window.
+        // The count the rule fixes: the whole windows of the resolution the period's LENGTH
+        // is made of — one of them for a period shorter than a window.
         let first = window_start(start, case.step);
-        let last_window = window_start(end, case.step);
         let expected_count =
-            usize::try_from((last_window - first).div_euclid(case.step) + 1)
-                .expect("a small step count");
+            usize::try_from((case.length / case.step).max(1)).expect("a small step count");
         assert_eq!(
             reported.len(),
             expected_count,
@@ -1724,14 +1714,14 @@ async fn a_series_stops_at_the_last_window_the_period_closes() {
             .copied()
             .unwrap_or_else(|| panic!("case {label:?}: a series holds at least one step"));
         assert_eq!(
-            last, last_window,
-            "case {label:?}: the last step must be the window the period's end sits in, got \
+            last,
+            first + (i64::try_from(expected_count).expect("a small count") - 1) * case.step,
+            "case {label:?}: the last step must be the last whole window of the series, got \
              {reported:?}"
         );
         assert!(
-            last <= end && last + case.step > end,
-            "case {label:?}: the last step must open at or before the period's end {end} \
-             with the window after it opening past that end, got {last}"
+            last < end,
+            "case {label:?}: the last step must open before the period's end {end}, got {last}"
         );
         let gaps: Vec<i64> = reported.windows(2).map(|pair| pair[1] - pair[0]).collect();
         assert!(
@@ -1969,20 +1959,19 @@ struct AlignedCountCase {
 /// `windows` counts the whole windows of the resolution the period's length is made of — the
 /// 288 five-minute stretches of a day among them, and the same
 /// arithmetic at the periods and resolutions nothing spells out. The series reports
-/// an instant per window it reaches into, which is every window it is made of AND the one its
-/// end bound opens, so its length is that count plus one.
+/// an instant per window it covers part of, which is exactly every window it is made of, so
+/// its length is that count.
 ///
-/// THE MODEL'S OWN EXAMPLE illustrates the SPACING with that count:
+/// THE MODEL'S OWN EXAMPLE fixes that count:
 /// `BatchGetFrameMetricDataResponse`'s
 /// `endTimes` doc says "if the `period` is one day (`PT24H`), and the `resolution` is five
 /// minutes (`PT5M`), then there are 288 `endTimes` in the list that are each five minutes
 /// appart" (`smithy_query(query="doc", shape="BatchGetFrameMetricDataResponse",
 /// member="endTimes")`), and a day over five minutes is 288 — the whole windows the period is
-/// made of. The series carries one instant more than that, because both bounds the caller
-/// named keep a position: the served answer for an aligned twenty-minute period at
-/// `PT5M` is five
-/// instants five minutes apart whose first is the requested `startTime` and whose last is
-/// the requested `endTime`. The first instant being `startTime` is also
+/// made of, and not one instant more: the served answer for an aligned twenty-minute period
+/// at `PT5M` is four
+/// instants five minutes apart whose first is the requested `startTime` and whose last opens
+/// the window its `endTime` closes. The first instant being `startTime` is also
 /// what rules out reading the instants as the ends of each window: that reading would open
 /// the series one resolution past `startTime`.
 fn aligned_count_cases() -> Vec<AlignedCountCase> {
@@ -2038,12 +2027,12 @@ fn aligned_count_cases() -> Vec<AlignedCountCase> {
     ]
 }
 
-/// RULE: the series holds one step per aggregation window the requested period reaches into,
-/// so for a period whose bounds are aligned to its resolution its length is exactly
-/// `(endTime - startTime) / resolution + 1`
-/// — the window OPENING at the period's end keeps a step, the last one is stamped at the
-/// requested end, and every step carries a value position of its own.
-/// The count the `endTimes` doc illustrates is the one before that last step; see
+/// RULE: the series holds one step per aggregation window the requested period covers part
+/// of, so for a period whose bounds are aligned to its resolution its length is exactly
+/// `(endTime - startTime) / resolution`
+/// — the window OPENING at the period's end keeps no step, the last one opens the window
+/// that end closes, and every step carries a value position of its own.
+/// That is the count the `endTimes` doc states; see
 /// [`aligned_count_cases`] for the arithmetic.
 #[tokio::test]
 async fn an_aligned_period_holds_its_length_over_the_resolution() {
@@ -2077,38 +2066,37 @@ async fn an_aligned_period_holds_its_length_over_the_resolution() {
         );
 
         let reported = end_times(&answer);
-        let expected_count =
-            usize::try_from((end - start) / case.step + 1).expect("a small count");
+        let expected_count = usize::try_from((end - start) / case.step).expect("a small count");
         assert_eq!(
             reported.len(),
             expected_count,
-            "case {label:?}: expected the period over the resolution plus one, \
+            "case {label:?}: expected the period over the resolution, \
              {expected_count} steps, got {}: {reported:?}",
             reported.len()
         );
-        let expected: Vec<i64> = (0..=case.windows).map(|k| start + k * case.step).collect();
+        let expected: Vec<i64> = (0..case.windows).map(|k| start + k * case.step).collect();
         assert_eq!(
             reported, expected,
             "case {label:?}: expected the windows {expected:?}, got {reported:?}"
         );
         assert!(
-            reported.contains(&end),
-            "case {label:?}: the window OPENING at the period's end {end} keeps a step of the \
-             series, got {reported:?}"
+            !reported.contains(&end),
+            "case {label:?}: the window OPENING at the period's end {end} keeps no step of \
+             the series, got {reported:?}"
         );
         assert_eq!(
             reported.last().copied(),
-            Some(end),
-            "case {label:?}: the last step must be the window opening at the \
-             period's end, got {reported:?}"
+            Some(end - case.step),
+            "case {label:?}: the last step must open the window the \
+             period's end closes, got {reported:?}"
         );
         assert!(
             unprocessed_end_times(&answer)
                 .values()
                 .flatten()
-                .all(|at| *at <= end),
-            "case {label:?}: no instance whose window opens past the period's end may be \
-             reported, got {:?}",
+                .all(|at| *at < end),
+            "case {label:?}: no instance whose window opens at or past the period's end may \
+             be reported, got {:?}",
             unprocessed_end_times(&answer)
         );
         let (_, values) = datum(&answer, 0);
@@ -2204,12 +2192,12 @@ fn boundary_instant_cases() -> Vec<BoundaryInstantCase> {
     ]
 }
 
-/// RULE: the series reports on the windows the period REACHES INTO — the window its
-/// start sits in, every one after it the period still holds whole, and the window its end
-/// sits in — so a
+/// RULE: the series reports as many windows as the period's LENGTH is made of — beginning at
+/// the window its start sits in, each one resolution past the one before — so a
 /// period whose bounds are aligned to the reported resolution holds
-/// `(endTime - startTime) / resolution + 1` instants, the last of them AT the
-/// instant the period ends on, which carries its own data at the series' last position.
+/// `(endTime - startTime) / resolution` instants, the last of them opening one resolution
+/// BEFORE the instant the period ends on, which carries its own data at the series' last
+/// position.
 #[tokio::test]
 async fn a_series_stops_at_the_last_window_it_closes() {
     let harness = Harness::new();
@@ -2220,14 +2208,14 @@ async fn a_series_stops_at_the_last_window_it_closes() {
         let start = DAY_START + case.offset;
         let end = start + case.length;
         let first = window_start(start, case.step);
-        // The series' last step: the window the period's END sits in. The
+        // The series' last step: the last whole window the period's length is made of. The
         // group's one profile is received at the instant that window opens, which
-        // for a period aligned to the resolution is the period's own
+        // for a period aligned to the resolution is one resolution before the period's own
         // end instant.
         let last = series_steps(start, end, case.step)
             .last()
             .copied()
-            .unwrap_or_else(|| panic!("case {label:?}: this period touches a window"));
+            .unwrap_or_else(|| panic!("case {label:?}: this period covers a window"));
         group_with_a_profile(&harness, &name, last).await;
 
         let requested = frame_metric("A", &["RUNNABLE"]);
@@ -2251,12 +2239,11 @@ async fn a_series_stops_at_the_last_window_it_closes() {
             String::from_utf8_lossy(&answer.body)
         );
 
-        // One instant per window of the resolution the period reaches into, counted from the
-        // window the period starts in through the one its end sits in.
+        // One instant per whole window of the resolution the period's LENGTH is made of,
+        // beginning at the window the period starts in.
         let reported = end_times(&answer);
         let expected_count =
-            usize::try_from((window_start(end, case.step) - first).div_euclid(case.step) + 1)
-                .expect("a small step count");
+            usize::try_from((case.length / case.step).max(1)).expect("a small step count");
         assert_eq!(
             reported.len(),
             expected_count,
@@ -2269,7 +2256,8 @@ async fn a_series_stops_at_the_last_window_it_closes() {
         assert_eq!(
             reported,
             series_steps(start, end, case.step),
-            "case {label:?}: expected the windows the period touches, got {reported:?}"
+            "case {label:?}: expected the windows the period's length is made of, got \
+             {reported:?}"
         );
         assert_eq!(
             reported.first().copied(),
@@ -2280,26 +2268,25 @@ async fn a_series_stops_at_the_last_window_it_closes() {
         assert_eq!(
             reported.last().copied(),
             Some(last),
-            "case {label:?}: the last instant must be the window the period's end sits in, \
+            "case {label:?}: the last instant must be the last whole window of the series, \
              got {reported:?}"
         );
         if case.offset == 0 {
-            // Both bounds on the aligned grid: the period over the resolution plus the window
-            // its end bound opens.
+            // Both bounds on the aligned grid: exactly the period over the resolution.
             let aligned_count =
-                usize::try_from(case.length / case.step + 1).expect("a small step count");
+                usize::try_from(case.length / case.step).expect("a small step count");
             assert_eq!(
                 reported.len(),
                 aligned_count,
                 "case {label:?}: an aligned period holds its length over the \
-                 resolution plus one, expected {aligned_count}, got {}: {reported:?}",
+                 resolution, expected {aligned_count}, got {}: {reported:?}",
                 reported.len()
             );
             assert_eq!(
                 reported.last().copied(),
-                Some(end),
-                "case {label:?}: an aligned period's last instant is its \
-                 end instant, got {reported:?}"
+                Some(end - case.step),
+                "case {label:?}: an aligned period's last instant opens one resolution before \
+                 its end instant, got {reported:?}"
             );
         }
         let gaps: Vec<i64> = reported.windows(2).map(|pair| pair[1] - pair[0]).collect();
@@ -2309,9 +2296,9 @@ async fn a_series_stops_at_the_last_window_it_closes() {
             case.step
         );
         assert!(
-            reported.iter().all(|at| *at <= end),
-            "case {label:?}: no instant's window may open past the period's end {end}, got \
-             {reported:?}"
+            reported.iter().all(|at| *at < end),
+            "case {label:?}: no instant's window may open at or past the period's end {end}, \
+             got {reported:?}"
         );
         assert!(
             unprocessed_end_times(&answer).is_empty(),
@@ -2320,7 +2307,7 @@ async fn a_series_stops_at_the_last_window_it_closes() {
             unprocessed_end_times(&answer)
         );
 
-        // The window the period's end sits in is reported, not dropped: the data
+        // The window the period's end closes is reported, not dropped: the data
         // stored in it is the value at the last position, which is the position a client
         // reading `endTimes[len - 1]` plots.
         let (metric, values) = datum(&answer, 0);
@@ -2376,11 +2363,12 @@ struct WholeStepCase {
 /// it, one second past it, part-way through a window and one second short of the next one.
 ///
 /// `windows` is the length in whole steps; the series the operation answers with holds
-/// those windows and the one its end bound sits in, counting from the one its start sits in.
+/// exactly those windows, counting from the one its start
+/// sits in, wherever its bounds sit relative to the grid.
 /// The day at the
-/// five-minute resolution is the period the `endTimes` doc illustrates its "288 `endTimes`"
-/// with: the series the service serves over such a day holds those 288
-/// windows and one more, wherever its bounds sit — see [`aligned_count_cases`] in this suite
+/// five-minute resolution is the period the `endTimes` doc states its "288 `endTimes`"
+/// for: the series the service serves over such a day holds exactly those 288
+/// windows — see [`aligned_count_cases`] in this suite
 /// for the
 /// arithmetic.
 fn whole_step_cases() -> Vec<WholeStepCase> {
@@ -2452,13 +2440,15 @@ fn whole_step_cases() -> Vec<WholeStepCase> {
 }
 
 /// RULE, over the class the recorded answers belong to: a period whose LENGTH is a whole
-/// number of resolution steps holds `(endTime - startTime) / resolution + 1` steps,
-/// wherever its bounds sit relative to the aligned grid — because a step is a whole
-/// aggregation window the period REACHES INTO, and a period of that length reaches into that
-/// many plus the one its end instant sits in, counting from the window its start sits in. So
-/// the window the period's own
-/// end OPENS is a step, the window it ends part-way through is a step, and a
-/// client plotting the bound it asked about is handed the point for it.
+/// number of resolution steps holds `(endTime - startTime) / resolution` steps, wherever its
+/// bounds sit relative to the aligned grid —
+/// because the series holds as many whole
+/// aggregation windows as the period's length is made of, counting from the window its start
+/// sits in. So
+/// neither the window the period's own
+/// end OPENS nor the one it ends part-way through is a step, and a
+/// client sizing its series from the period and the resolution gets exactly the buckets it
+/// asked about.
 #[tokio::test]
 async fn a_period_of_whole_steps_holds_its_length_over_the_resolution() {
     let harness = Harness::new();
@@ -2492,9 +2482,9 @@ async fn a_period_of_whole_steps_holds_its_length_over_the_resolution() {
         );
 
         let reported = end_times(&answer);
-        // A whole number of steps: that many windows close inside the period and one more
-        // holds its end instant, wherever its bounds sit relative to the aligned grid.
-        let expected_count = usize::try_from(case.windows).expect("a small step count") + 1;
+        // A whole number of steps: that many windows, counting from the window the period's
+        // start sits in, wherever its bounds sit relative to the aligned grid.
+        let expected_count = usize::try_from(case.windows).expect("a small step count");
         assert_eq!(
             reported.len(),
             expected_count,
@@ -2504,7 +2494,7 @@ async fn a_period_of_whole_steps_holds_its_length_over_the_resolution() {
             reported.len()
         );
         let first = window_start(start, case.step);
-        let expected: Vec<i64> = (0..=case.windows)
+        let expected: Vec<i64> = (0..case.windows)
             .map(|k| first + k * case.step)
             .collect();
         assert_eq!(
@@ -2512,22 +2502,23 @@ async fn a_period_of_whole_steps_holds_its_length_over_the_resolution() {
             "case {label:?}: expected the windows {expected:?}, got {reported:?}"
         );
         assert!(
-            reported.iter().all(|at| *at <= end),
-            "case {label:?}: every step must OPEN at or before the period's end {end}, got \
+            reported.iter().all(|at| *at < end),
+            "case {label:?}: every step must OPEN before the period's end {end}, got \
              {reported:?}"
         );
-        // The window the period's end sits in, and the one after it opening past that end.
-        let last = first + case.windows * case.step;
+        // The last whole window of the series, and the window after it, which the period's
+        // length does not reach.
+        let last = first + (case.windows - 1) * case.step;
         assert_eq!(
             reported.last().copied(),
             Some(last),
-            "case {label:?}: the last step is the window the period's end sits in, \
+            "case {label:?}: the last step is the last whole window of the series, \
              got {reported:?} for a period ending at {end}"
         );
         assert!(
-            last + case.step > end,
-            "case {label:?}: the period reaches into the window at {}, so it would be a step \
-             too, got {reported:?} for a period ending at {end}",
+            !reported.contains(&(last + case.step)),
+            "case {label:?}: the window at {} is past the series, so it is no step, \
+             got {reported:?} for a period ending at {end}",
             last + case.step
         );
         let (_, values) = datum(&answer, 0);

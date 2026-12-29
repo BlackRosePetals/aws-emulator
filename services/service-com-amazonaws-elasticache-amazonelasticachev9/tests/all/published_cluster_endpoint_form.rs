@@ -4,14 +4,12 @@
 //! resolves for that endpoint, or an address of this emulator's own.
 //!
 //! RULE: `Endpoint$Address` is "the DNS hostname of the cache node", and what a cluster publishes
-//! for each endpoint its nodes and its configuration endpoint have SOCKETS of their own is that
-//! hostname wherever the cluster's VPC resolves it and this emulator answers the cache there — a
-//! standalone cluster placed in a cache subnet group, which is the class
-//! `state::CacheClusterRecord::names_endpoints_in_the_vpc` reads and the class
-//! `state::vpc_cache_node_names::cluster_authorities` records those names for. Every other cluster
-//! publishes an ADDRESS of the interface this emulator's listeners are bound on: a cluster in no VPC
-//! of the account is answered by no resolver a client of it has, and a cluster served at ONE socket
-//! is handed that socket's own pair for the cache and for every node of it.
+//! for every endpoint its nodes and its configuration endpoint have is an ADDRESS of the interface
+//! this emulator's listeners are bound on — a value a client DIALS as it stands, because no
+//! resolver a client of this emulator has answers a name this service composed. The names the VPC a
+//! cluster sits in resolves for those endpoints
+//! (`state::vpc_cache_node_names::cluster_authorities` records them) stand beside the published
+//! address and answer the same plane, for a client inside that VPC that resolves one first.
 //!
 //! This suite is about the form of the CONFIGURATION endpoint beside each node's, which is the half
 //! no sibling states: [`crate::published_node_endpoint_is_an_own_address`] states the same rule over
@@ -49,7 +47,8 @@ use crate::harness::{
 /// account's VPC.
 const SUBNET_GROUP: &str = "endpoint-form-subnets";
 
-/// One row: the cluster to stand up and the form its endpoints are published in.
+/// One row: the cluster to stand up, whose endpoints are published at an address of this
+/// emulator's own whatever its engine and placement.
 struct Row {
     case: &'static str,
     id: &'static str,
@@ -59,9 +58,6 @@ struct Row {
     nodes: usize,
     /// Whether the cluster is placed in [`SUBNET_GROUP`].
     placed: bool,
-    /// Whether its endpoints are published under the NAMES its VPC resolves for them rather than at
-    /// an address of this emulator's own.
-    names: bool,
 }
 
 const ROWS: &[Row] = &[
@@ -71,7 +67,6 @@ const ROWS: &[Row] = &[
         engine: "memcached",
         nodes: 2,
         placed: true,
-        names: true,
     },
     Row {
         case: "a single memcached node in the account's VPC",
@@ -79,7 +74,6 @@ const ROWS: &[Row] = &[
         engine: "memcached",
         nodes: 1,
         placed: true,
-        names: true,
     },
     Row {
         case: "two memcached nodes in no VPC of the account",
@@ -87,7 +81,6 @@ const ROWS: &[Row] = &[
         engine: "memcached",
         nodes: 2,
         placed: false,
-        names: false,
     },
     Row {
         case: "a valkey cluster in the account's VPC",
@@ -95,7 +88,6 @@ const ROWS: &[Row] = &[
         engine: "valkey",
         nodes: 1,
         placed: true,
-        names: false,
     },
     Row {
         case: "a redis cluster in no VPC of the account",
@@ -103,7 +95,6 @@ const ROWS: &[Row] = &[
         engine: "redis",
         nodes: 1,
         placed: false,
-        names: false,
     },
 ];
 
@@ -237,23 +228,22 @@ fn in_vpc_name(emulator: &Emulator, id: &str, cache_node_id: Option<&str>) -> St
     })
 }
 
-/// Assert that `endpoint` is published in the form `names` asks for: the name its VPC resolves for
-/// it, or an address of the interface this emulator's listeners are bound on.
+/// Assert that `endpoint` is published at an address of the interface this emulator's listeners
+/// are bound on, rather than at the name its VPC resolves for it.
 ///
 /// The NECESSARY condition every suite that reads an endpoint asserts is the crate's own
-/// ([`assert_published_cache_host`]); which of the two forms this cluster's endpoints take is what
-/// this suite is about, so it is asserted here beside it.
+/// ([`assert_published_cache_host`]); that the published value is an ADDRESS — never the
+/// composed name, which no resolver a client of this emulator has answers — is what this suite
+/// is about, so it is asserted here beside it.
 fn assert_published_form(emulator: &Emulator, row: &Row, endpoint: &Published) {
     assert_published_cache_host(row.case, &endpoint.what, &endpoint.address);
     let name = in_vpc_name(emulator, row.id, endpoint.cache_node_id.as_deref());
-    if row.names {
-        assert_eq!(
-            endpoint.address, name,
-            "case {:?}: {} must be published under the name its VPC resolves for it",
-            row.case, endpoint.what
-        );
-        return;
-    }
+    assert_ne!(
+        endpoint.address, name,
+        "case {:?}: {} must be published at an address of this emulator's own rather than at the \
+         name its VPC would resolve",
+        row.case, endpoint.what
+    );
     assert_ne!(
         endpoint.address, name,
         "case {:?}: {} must be published at an address of this emulator's own rather than at the \
@@ -344,15 +334,13 @@ async fn which_form_a_clusters_endpoints_are_published_in_follows_its_placement_
 async fn a_node_minted_by_a_modify_is_published_in_the_same_form() {
     let emulator = Emulator::new();
     subnet_group(&emulator).await;
-    // The row whose nodes each have a socket of their own and whose endpoints are therefore the
-    // names its VPC resolves, grown after the create.
+    // The row whose nodes each have a socket of their own, grown after the create.
     let row = &Row {
         case: "a memcached cluster grown from one node to three",
         id: "endpoint-form-grown",
         engine: "memcached",
         nodes: 3,
         placed: true,
-        names: true,
     };
     let described = available_cluster(&emulator, row.case, row.id, row.engine, 1, row.placed).await;
     let before: BTreeMap<Option<String>, String> = published_endpoints(row.case, &described)
