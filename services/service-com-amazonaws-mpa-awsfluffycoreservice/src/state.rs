@@ -23,11 +23,20 @@
 //!
 //! # The clock, and who materialises it
 //!
-//! Two changes are owed by the passage of time alone, so they are recorded as DUE
-//! INSTANTS on the stored record and materialised by [`ComAmazonawsMpaAwsfluffycoreserviceState::materialize_due`],
-//! which every handler calls before it reads or writes. Nothing sleeps.
+//! A change owed by the passage of time alone is recorded as a DUE INSTANT on the stored
+//! record and materialised by [`ComAmazonawsMpaAwsfluffycoreserviceState::materialize_due`],
+//! one pass per class of change — the bullets below ARE that enumeration, rather than a
+//! number restated here for them. Nothing sleeps.
 //!
-//! Each one is stamped with the instant it was DUE rather than with the instant it was
+//! WHO runs that pass is stated here and nowhere else: a handler that reads or writes a
+//! stored RECORD runs it before it answers. The published policy catalog is the one
+//! exception — nothing in this model creates, updates or deletes a policy and no catalog
+//! entry changes with time — so `ListPolicies`, `ListPolicyVersions` and
+//! `GetPolicyVersion` take the store immutably and materialise nothing. A handler header
+//! points here rather than restating either half, and the suite
+//! `clock_materialisation_rule.rs` holds this statement to the handlers themselves.
+//!
+//! Each change is stamped with the instant it was DUE rather than with the instant it was
 //! materialised, and two of them that bear on the same record are applied in the order
 //! those instants fall, so the store a handler reads is the store a caller who polled at
 //! every instant would have seen — and never a function of when the next request arrived.
@@ -3489,8 +3498,10 @@ impl ComAmazonawsMpaAwsfluffycoreserviceState {
         OwedSessionAnswer::Approved { at, answered }
     }
 
-    /// Apply every change the clock already owes at `now`, so each handler reads a
-    /// store that is current. Idempotent, and a no-op when nothing is due.
+    /// Apply every change the clock already owes at `now`, so a caller that runs this pass
+    /// works on a store that is current. Idempotent, and a no-op when nothing is due. WHICH
+    /// callers run it is the module header's rule ("The clock, and who materialises it"),
+    /// stated there and not restated here.
     ///
     /// Only clock-owed changes happen here: an invitation response that has come due, the
     /// approval and activation of a change a team was asked for, the approval of a
