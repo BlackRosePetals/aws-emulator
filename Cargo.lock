@@ -12379,6 +12379,7 @@ dependencies = [
  "hex",
  "http",
  "serde_json",
+ "service-com-amazonaws-resourcegroups-ardi",
  "service-common",
  "sha2 0.10.9",
  "tokio",
