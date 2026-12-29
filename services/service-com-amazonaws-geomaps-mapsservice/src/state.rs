@@ -1602,14 +1602,23 @@ fn is_width_variant_of(name: &str, plate: &str) -> bool {
 /// with sprites" in the Amazon Location Service Developer Guide). The index
 /// reports the symbol iconography and the route shields through the Korean
 /// expressway shields on the first row, and the rest of the shields from the
-/// Korean national shield on, so the sheet is as wide as that first row and not
+/// Korean national shield on, so the sheet is as wide as its WIDEST row and not
 /// as wide as its whole iconography.
 ///
-/// The NUMBER therefore follows from that row break and from the footprints
-/// this section carries, which is why the two are one piece of catalog data: it
-/// is the first row's own width, so a footprint corrected in this section moves
-/// it, and the index's row break is what says where it has to land.
-pub const SPRITE_SHEET_WIDTH: u32 = 1977;
+/// The NUMBER therefore follows from the published row breaks and from the
+/// footprints this section carries, which is why the two are one piece of
+/// catalog data: it is the widest published row's own reach, so a footprint
+/// corrected in this section moves it, and the index's row breaks are what say
+/// where it has to land. Two breaks state it together:
+///
+/// * the restriction-sign run that closes the SECOND row reaches 1992 on a
+///   light sheet (the weight-per-axle sign is reported at 1962 and is 30 wide)
+///   and 1996 on a dark one, whose United States highway plates are two pixels
+///   wider, and on both sheets the sign listed after it opens the row below —
+///   so the rows wrap no earlier than 1996;
+/// * the first row closes on the Korean expressway shield at 1977 and the plate
+///   listed next is 25 wide, so they wrap before 2002.
+pub const SPRITE_SHEET_WIDTH: u32 = 1996;
 
 /// The box most place (point-of-interest) icons occupy at `pixelRatio` 1: the
 /// published index reports this square for every place icon that does not
@@ -1705,14 +1714,12 @@ pub const RESTRICTION_SHIELD_BOX: u32 = 24;
 /// in order: two whose rectangle the index reports, then the signs of the runs
 /// whose WIDTH the published offsets of those runs state, each at the square the
 /// index reports for the signs it draws at that width (30 and 34, read from the
-/// signs of this family whose rectangle the index reports directly). Where
-/// the index reports neither, the sign is left to the fallback rather than given
-/// an invented figure: a footprint is the published artwork's own size, and a
-/// wrong rectangle is served to every client that crops by it. Three signs are
-/// left to the fallback for exactly that reason — `length_restriction`,
-/// `length_restriction_kpra_usa` and `trailer_restriction_usa`, whose published
-/// figures the index states neither as a rectangle nor through an offset of a
-/// neighbour.
+/// signs of this family whose rectangle the index reports directly), and last
+/// the signs the index reports at a rectangle of their own that is neither of
+/// those squares. Where the index reports neither a rectangle nor an offset
+/// that states one, the sign is left to the fallback rather than given an
+/// invented figure: a footprint is the published artwork's own size, and a wrong
+/// rectangle is served to every client that crops by it.
 const RESTRICTION_SHIELD_BOXES: &[(&str, u32, u32)] = &[
     // The rectangle the published index reports for these two.
     ("shield-hgv-axle_number_restriction", 30, 38),
@@ -1751,10 +1758,20 @@ const RESTRICTION_SHIELD_BOXES: &[(&str, u32, u32)] = &[
     // 34, which is what the offsets across this run state.
     ("shield-hgv-height_restriction", 30, 30),
     ("shield-hgv-height_restriction_usa", 34, 34),
+    // The signs the published index reports at a rectangle of their own rather
+    // than at either square of the family: the European length sign is taller
+    // than it is wide, the Korean-expressway United States length placard taller
+    // and wider still, the United States trailer sign is drawn at the 30 square
+    // its European sign uses rather than at the 34 the other United States
+    // placards use, and the weight-per-axle sign is the one 30-wide sign of the
+    // family the index reports taller than that square.
+    ("shield-hgv-length_restriction", 30, 34),
+    ("shield-hgv-length_restriction_kpra_usa", 34, 35),
     ("shield-hgv-length_restriction_usa", 34, 34),
     ("shield-hgv-speed_limit", 30, 30),
     ("shield-hgv-trailer_restriction", 30, 30),
-    ("shield-hgv-weight_per_axle_restriction", 30, 30),
+    ("shield-hgv-trailer_restriction_usa", 30, 30),
+    ("shield-hgv-weight_per_axle_restriction", 30, 36),
     ("shield-hgv-weight_per_axle_restriction_usa", 34, 34),
     ("shield-hgv-weight_restriction", 30, 30),
     ("shield-hgv-weight_restriction_usa", 34, 34),
@@ -1813,9 +1830,13 @@ fn city_dot_box(name: &str) -> u32 {
 /// the family but narrower — so such a shield is listed here with
 /// [`SHIELD_BASE_WIDTH`] or [`SHIELD_HEIGHT`] in the dimension it shares with
 /// the family rather than being left to the fallback, which would report the
-/// family's box in both. A row carries that constant only where the published
-/// index reports the plate at the family's figure in that dimension: a
-/// dimension the published index gives a figure of its own is read like any
+/// family's box in both. A row carries that constant where the published index
+/// reports the plate at the family's figure in that dimension, and where the
+/// index states the plate's OTHER dimension alone — a width the offset of the
+/// plate listed next states, with no height of its own anywhere in the index —
+/// in which case the plate keeps the family's figure in the unread dimension
+/// until the published one is read, rather than being given an invented one.
+/// A dimension the published index gives a figure of its own is read like any
 /// other, never left at the family's.
 ///
 /// The two colour schemes of this catalog do not draw every plate at one size:
@@ -1888,7 +1909,18 @@ const ROUTE_SHIELD_BOXES: &[RouteShieldBox] = &[
     (None, "shield-green-red-kite", 23, 26),
     (None, "shield-green-red-kite-long", 32, 27),
     (None, "shield-green-square-kite", 23, 23),
+    (None, "shield-kite-white", 18, 23),
+    // The published index states this plate's WIDTH through the offset of the
+    // plate listed after it — the narrow kite it widens opens 22 pixels after it
+    // on the same row — and states no height of its own for it, so it keeps the
+    // family's [`SHIELD_HEIGHT`] in that dimension. The plate it widens is
+    // published 23 tall, which is the likelier figure for this one too, but a
+    // footprint is read, not guessed: it belongs here as a figure once the
+    // index reports one for it.
+    (None, "shield-kite-white-long", 22, SHIELD_HEIGHT),
+    (None, "shield-mashreq", 23, 24),
     (None, "shield-md:national", 23, 26),
+    (None, "shield-na", 22, 28),
 ];
 
 /// One row of [`ROUTE_SHIELD_BOXES`]: the colour scheme whose index the figure
