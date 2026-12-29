@@ -482,7 +482,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // "After you create a DB cluster group, use AddDBClusterToDBClusterGroup to add
             // DB clusters to it", so a group this create has just made holds no member —
             // reported as an EMPTY member list rather than an invented member.
-            member_cluster_arns: Vec::new(),
+            members: Vec::new(),
             tags,
             associated_resource_tags,
             pending_status: Some(provisioning),
