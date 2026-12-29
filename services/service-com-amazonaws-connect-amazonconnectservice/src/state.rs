@@ -241,7 +241,7 @@ pub use phone_number_syntax::{
 mod refusals;
 pub use refusals::{
     addressed_instance_not_found, analytics_name_already_exists, analytics_name_already_taken,
-    at_least_rule, at_most_rule, attached_file_not_found, constraint_violation,
+    at_least_rule, at_most_rule, attached_file_not_resolved, constraint_violation,
     constraint_violation_clause,
     contact_flow_not_found, duplicate_contact_flow_name, duplicate_prompt_name,
     duplicate_routing_profile_name, duplicate_username,
