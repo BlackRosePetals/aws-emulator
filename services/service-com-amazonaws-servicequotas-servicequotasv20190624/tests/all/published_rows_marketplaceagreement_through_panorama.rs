@@ -14,7 +14,7 @@
 //! undiscoverable, which is the fault this suite exists to catch.
 //!
 //! The rows below span what the rule generalises over rather than one recorded response: ten
-//! service codes, from a catalog of one row to one of five; limits from 1 to 1 000 000 000;
+//! service codes, from a catalog of one row to one of ten; limits from 1 to 1 000 000 000;
 //! rows published both ways round on `Adjustable`; a row measured in `Gigabytes` beside the
 //! unitless counts; a per-API rate class carrying a one-second window and an `AWS/Usage` call
 //! count, a metered count carrying the five-minute resource-count window, and rows publishing
@@ -195,20 +195,25 @@ const ROWS: &[Row] = &[
         "L-A67D6489",
         "Agreement value for targeted proposal",
         1_000_000_000.0,
+    )
+    .describe(
+        "The maximum agreement value (in USD) that you can specify for targeted proposal.",
     ),
     row(
         "marketplaceagreement",
         "L-C00A36D2",
         "Agreement value for general proposal",
         1_000_000.0,
-    ),
+    )
+    .describe("The maximum agreement value (in USD) that you can specify for general proposal."),
     row(
         "marketplaceagreement",
         "L-1D52CF88",
         "Free trials per resource",
         1.0,
     )
-    .fixed(),
+    .fixed()
+    .describe("The maximum number of free trials allowed per resource per account."),
     // neptune — the DB-instance, DB-cluster, reserved-instance and snapshot planes of the
     // account beside the endpoint plane of ONE DB cluster.
     row("neptune", "L-368A3E00", "DB instances", 40.0)
@@ -226,6 +231,22 @@ const ROWS: &[Row] = &[
         "L-D6543DBD",
         "DB cluster manuals snapshots",
         100.0,
+    )
+    .describe("The maximum number of DB cluster manual snapshots."),
+    row("neptune", "L-463F8A01", "Event subscriptions", 20.0),
+    row("neptune", "L-483F7912", "DB subnet groups", 50.0),
+    row(
+        "neptune",
+        "L-584DADE7",
+        "DB instance parameter groups",
+        50.0,
+    ),
+    row("neptune", "L-A6A065D7", "Read replicas per cluster", 15.0).fixed(),
+    row(
+        "neptune",
+        "L-BF10548E",
+        "Cross-region snapshot copy requests",
+        5.0,
     ),
     // networkmonitor — the two metered probe planes, counted over the resource-count window,
     // beside the monitor plane of the account, which publishes neither window nor series.
@@ -251,21 +272,50 @@ const ROWS: &[Row] = &[
         "networkmonitor",
         "L-A4298AB9",
         "Number of monitors per account per AWS region",
-        24.0,
-    ),
-    // oam — the per-API rate class, published as not adjustable and metered by each
-    // operation's call count.
-    row("oam", "L-1DA9A53C", "Rate of DeleteLink requests", 10.0)
-        .fixed()
-        .rate(OAM_USAGE, "DeleteLink"),
+        100.0,
+    )
+    .counted(NETWORK_MONITOR_USAGE, "ActiveNetworkMonitors")
+    .describe("The maximum number of monitors in an account in one AWS Region."),
+    // oam — the per-API rate class, published as not adjustable, metered by each operation's
+    // call count and described by the sentence this service words the class with.
     row("oam", "L-022081A8", "Rate of ListSinks requests", 10.0)
         .fixed()
-        .rate(OAM_USAGE, "ListSinks"),
+        .rate(OAM_USAGE, "ListSinks")
+        .describe(
+            "Maximum number of ListSinks requests you can make per second, in this account in \
+             the current region",
+        ),
+    row("oam", "L-0C9B84F1", "Rate of GetLink requests", 10.0)
+        .fixed()
+        .rate(OAM_USAGE, "GetLink")
+        .describe(
+            "Maximum number of GetLink requests you can make per second, in this account in the \
+             current region",
+        ),
     row("oam", "L-143B6A4E", "Rate of DeleteSink requests", 10.0)
         .fixed()
-        .rate(OAM_USAGE, "DeleteSink"),
+        .rate(OAM_USAGE, "DeleteSink")
+        .describe(
+            "Maximum number of DeleteSink requests you can make per second, in this account in \
+             the current region",
+        ),
+    row("oam", "L-1DA9A53C", "Rate of DeleteLink requests", 10.0)
+        .fixed()
+        .rate(OAM_USAGE, "DeleteLink")
+        .describe(
+            "Maximum number of DeleteLink requests you can make per second, in this account in \
+             the current region",
+        ),
+    row("oam", "L-AB9CB007", "Rate of UntagResource requests", 10.0)
+        .fixed()
+        .rate(OAM_USAGE, "UntagResource")
+        .describe(
+            "Maximum number of UntagResource requests you can make per second, in this account \
+             in the current region",
+        ),
     // observabilityadmin — the throttle class, named in transactions per second and measured
-    // on CloudWatch's own series, including the one row published with no series at all.
+    // on CloudWatch's own series, including the one row published with no series at all,
+    // beside the account's pipeline plane, which is a count rather than a rate.
     row(
         "observabilityadmin",
         "L-EAAAE20E",
@@ -273,7 +323,11 @@ const ROWS: &[Row] = &[
         5.0,
     )
     .fixed()
-    .rate(CLOUDWATCH_USAGE, "GetThirdPartyTelemetryEnrichment"),
+    .rate(CLOUDWATCH_USAGE, "GetThirdPartyTelemetryEnrichment")
+    .describe(
+        "The maximum number of GetThirdPartyTelemetryEnrichment calls per second per account \
+         and per region",
+    ),
     row(
         "observabilityadmin",
         "L-4E76C898",
@@ -281,15 +335,38 @@ const ROWS: &[Row] = &[
         5.0,
     )
     .fixed()
-    .unmetered_rate(),
+    .unmetered_rate()
+    .describe("The maximum number of ListConnectors calls per second per account and per region"),
     row(
         "observabilityadmin",
         "L-A819B6E7",
         "StopThirdPartyTelemetryEnrichment throttle limit in transactions per second",
+        1.0,
+    )
+    .fixed()
+    .rate(CLOUDWATCH_USAGE, "StopThirdPartyTelemetryEnrichment")
+    .describe(
+        "The maximum number of StopThirdPartyTelemetryEnrichment calls per second per account \
+         and per region",
+    ),
+    row(
+        "observabilityadmin",
+        "L-FF88077F",
+        "ListThirdPartyTelemetryEnrichments throttle limit in transactions per second",
         5.0,
     )
     .fixed()
-    .rate(CLOUDWATCH_USAGE, "StopThirdPartyTelemetryEnrichment"),
+    .rate(CLOUDWATCH_USAGE, "ListThirdPartyTelemetryEnrichments")
+    .describe(
+        "The maximum number of ListThirdPartyTelemetryEnrichments calls per second per account \
+         and per region",
+    ),
+    row(
+        "observabilityadmin",
+        "L-928E7B34",
+        "Pipelines with a CloudWatch Logs source",
+        300.0,
+    ),
     // omics — the workflow, storage and analytics planes, every row named for the plane of the
     // service it belongs to.
     row(
@@ -311,6 +388,12 @@ const ROWS: &[Row] = &[
         100_000.0,
     ),
     row("omics", "L-899DA104", "Analytics - Maximum variant stores", 10.0),
+    row(
+        "omics",
+        "L-01A419C5",
+        "Analytics - Maximum annotation stores",
+        10.0,
+    ),
     // opensearch — the APPLICATION plane of the region, the single row this code publishes.
     row(
         "opensearch",
@@ -323,10 +406,18 @@ const ROWS: &[Row] = &[
     // different allowances.
     row("osm", "L-5D738FD4", "Rate of ListEvents requests", 50.0).rate(OSM_USAGE, "ListEvents"),
     row("osm", "L-7DEFFDDB", "Rate of GetEvent requests", 100.0).rate(OSM_USAGE, "GetEvent"),
-    row("osm", "L-EED20E3E", "Rate of CreateSpace requests", 50.0).rate(OSM_USAGE, "CreateSpace"),
+    row("osm", "L-EED20E3E", "Rate of CreateSpace requests", 5.0).rate(OSM_USAGE, "CreateSpace"),
+    row("osm", "L-A492174B", "Rate of BatchGetEvents requests", 50.0)
+        .rate(OSM_USAGE, "BatchGetEvents"),
+    row("osm", "L-5F3F994F", "Rate of ListMemories requests", 50.0)
+        .rate(OSM_USAGE, "ListMemories"),
     // outposts — the site plane of the account and the Outpost plane of ONE site.
-    row("outposts", "L-3D389D34", "Outpost sites", 100.0),
-    row("outposts", "L-0B277C74", "Outposts per site", 10.0),
+    row("outposts", "L-3D389D34", "Outpost sites", 100.0).describe(
+        "The maximum number of Outpost sites that you can create in this account in the current \
+         region.",
+    ),
+    row("outposts", "L-0B277C74", "Outposts per site", 10.0)
+        .describe("The maximum number of Outposts that you can create per site."),
     // panorama — the package, application and deployment planes, all published as fixed, with
     // the artifact SIZE measured in gigabytes.
     row("panorama", "L-060C17BA", "Node packages", 50.0).fixed(),

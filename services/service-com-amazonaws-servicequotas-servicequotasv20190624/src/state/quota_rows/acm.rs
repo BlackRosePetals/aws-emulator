@@ -331,7 +331,13 @@ const ACME_ENDPOINT_RESOURCE_ID: &str = "acme-endpoint/{endpointId}";
 /// of one endpoint (`L-69D109B1`), member for member, and the endpoints of the account
 /// (`L-8E212782`), whose plane, five-minute window, sentence and own limit it states — so each
 /// is published under
-/// its own code ([`acme_endpoint_plane_count`], [`acme_account_plane_count`]). The rest of the
+/// its own code ([`acme_endpoint_plane_count`], [`acme_account_plane_count`]). Three further
+/// rows of the ACME surface are cited from that recording too: the ACCOUNT-creating request an
+/// endpoint serves for a public CA (`L-8976373F`, whose name, CA kind, window, call count,
+/// adjustability and own rate it states member for member), the DIRECTORY read of that same
+/// sub-class (`L-25850AC5`, whose operation, CA kind and own rate it states) and the ACCOUNT
+/// listing (`L-84FDD27E`, whose operation it states, so the row carries the figure the reads of
+/// this endpoint are published at). The rest of the
 /// service's rate codes name no operation this catalog can cite — ACM publishes one rate
 /// quota per API operation and the code is the only thing that says which operation a row
 /// is for — so they stay in the default-quota-set gap rather than being bound to an
@@ -363,6 +369,11 @@ pub(in crate::state) fn acm_quotas() -> Vec<QuotaRow> {
         // the evidence behind this catalog states the operation, the CA kind, the one-second
         // window and its own rate of.
         acm_ca_request_rate("NewNonce", "Public CA", 25.0).code("L-24E5E876"),
+        // The DIRECTORY read an ACME endpoint serves for a public CA, published under the
+        // code the evidence behind this catalog states the operation, the CA kind and its own
+        // rate of — a figure of this row's own rather than the one the endpoint's other
+        // certificate-authority operations carry.
+        acm_ca_request_rate("GetDirectory", "Public CA", 25.0).code("L-25850AC5"),
         // The TIMESTAMP create, the one rate row of this service the evidence behind this
         // catalog states under a name of the `Throttle rate limit for <api>` form rather
         // than of the class's — published under that name, at the rate, over the window,
@@ -424,9 +435,16 @@ pub(in crate::state) fn acm_quotas() -> Vec<QuotaRow> {
             ACME_DOMAIN_VALIDATION_WRITE_REQUEST_RATE,
         )
         .code("L-74BB4A99"),
+        // The ACME ACCOUNT listing, published under the code the evidence behind this catalog
+        // states the operation of, at the rate the reads of that endpoint are published at.
+        acm_api_request_rate("ListAcmeAccounts", ACME_READ_REQUEST_RATE).code("L-84FDD27E"),
         // The endpoint UPDATE, the row of the write sub-class whose own rate that evidence
         // states.
         acm_api_request_rate("UpdateAcmeEndpoint", ACME_WRITE_REQUEST_RATE).code("L-8849A1A8"),
+        // The ACME ACCOUNT's create, served on behalf of a public CA: published under the code
+        // the evidence behind this catalog states the operation, the CA kind the row's own
+        // name qualifies it with and its own rate of.
+        acm_ca_request_rate("NewAccount", "Public CA", 20.0).code("L-8976373F"),
         // The ACME ENDPOINTS of the account, published under the code the evidence behind
         // this catalog states the plane, the five-minute window, the sentence that names the
         // account and the Region, and its own limit of. It is counted for the account rather

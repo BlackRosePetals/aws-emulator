@@ -13,15 +13,24 @@ use super::*;
 /// per Region rather than account-wide and that both are adjustable.
 ///
 /// Both rows are published under the `L-` code AWS mints for them, in the order the recorded
-/// listing publishes them. They publish NO sentence: the text AWS publishes under either code is
-/// not among the data available here and the two planes word nothing in common, so each row
-/// carries the members that are sourced rather than a sentence worded in this file, and is
-/// replaced the moment its own sentence can be sourced.
+/// listing publishes them, each with the sentence published under its own code as the evidence
+/// behind this catalog states it: that evidence states the OPENING of each of the two sentences
+/// — the plane the row counts and where it is counted — and nothing past it, so each row
+/// publishes that opening rather than nothing at all (a row that publishes no sentence makes a
+/// quota AWS describes look undescribed) and is replaced the moment the whole sentence published
+/// under its code can be sourced.
 pub(in crate::state) fn outposts_quotas() -> Vec<QuotaRow> {
     vec![
-        // The SITE plane of the account: the sites an account may register for its Outposts.
-        quota("Outpost sites", 100.0).code("L-3D389D34"),
-        // The Outpost plane of ONE site, counted on the site rather than on the account.
-        quota("Outposts per site", 10.0).code("L-0B277C74"),
+        // The SITE plane of the account: the sites an account may register for its Outposts,
+        // counted in this account in the current region.
+        quota("Outpost sites", 100.0).code("L-3D389D34").describe(
+            "The maximum number of Outpost sites that you can create in this account in the \
+             current region.",
+        ),
+        // The Outpost plane of ONE site, counted on the site rather than on the account, which
+        // is what that row's own sentence words.
+        quota("Outposts per site", 10.0)
+            .code("L-0B277C74")
+            .describe("The maximum number of Outposts that you can create per site."),
     ]
 }

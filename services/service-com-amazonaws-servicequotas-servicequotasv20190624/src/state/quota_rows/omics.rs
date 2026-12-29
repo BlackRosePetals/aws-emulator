@@ -20,9 +20,9 @@ use super::*;
 /// and is replaced the moment its own sentence can be sourced.
 ///
 /// This service's catalog runs past these rows, and the rest of it names no code this catalog
-/// can cite for the quota it names — the code is the only thing that says which plane a row is
-/// for — so those rows are left to the default-quota-set gap rather than published under a code
-/// guessed at here.
+/// can cite for the quota it names — the name of a row of this catalog is the PLANE it belongs to
+/// and what that plane counts, neither of which follows from the code — so those rows are left to
+/// the default-quota-set gap rather than published under a name worded here.
 pub(in crate::state) fn omics_quotas() -> Vec<QuotaRow> {
     vec![
         // The WORKFLOW plane's concurrency on static run storage: the runs that may be active
@@ -38,7 +38,8 @@ pub(in crate::state) fn omics_quotas() -> Vec<QuotaRow> {
         // The WORKFLOW plane's own holding capacity, counted over runs in any state rather
         // than the active ones: the largest limit this catalog publishes for the service.
         quota("Workflows - Maximum runs (active or inactive)", 100_000.0).code("L-C9679DBC"),
-        // The ANALYTICS plane's variant stores.
+        // The ANALYTICS plane's variant and annotation stores, counted at the same limit.
         quota("Analytics - Maximum variant stores", 10.0).code("L-899DA104"),
+        quota("Analytics - Maximum annotation stores", 10.0).code("L-01A419C5"),
     ]
 }

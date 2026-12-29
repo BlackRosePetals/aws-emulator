@@ -55,8 +55,8 @@ fn probe_plane(
 /// `aws service-quotas list-aws-default-service-quotas --service-code networkmonitor` reports),
 /// and the recorded default-quota listing of that code for which `QuotaCode` each quota is
 /// published under, the name AWS words it with, its limit, its `None` unit, that the planes are
-/// adjustable, the `AWS/Usage` series each probe plane is metered by and the sentence published
-/// under the per-subnet probe code.
+/// adjustable, the `AWS/Usage` series each plane is metered by and the sentences published under
+/// the per-subnet probe code and the monitor code.
 ///
 /// Every row is published under the `L-` code AWS mints for it, in the order the recorded
 /// listing publishes them.
@@ -80,14 +80,21 @@ pub(in crate::state) fn networkmonitor_quotas() -> Vec<QuotaRow> {
             "ActiveNetworkMonitorProbes",
             24.0,
         ),
-        // The MONITOR plane of the account in one Region. Neither the series CloudWatch
-        // publishes its count under nor the sentence published under its code is among the
-        // data available here, and the probe-plane class above words its sentence on the
-        // probes a plane holds rather than on monitors, so this row publishes neither rather
-        // than a series or a sentence worded in this file. Its LIMIT is not stated either, so
-        // it carries the figure this service publishes for the outer of its two stated planes
-        // (the 24 probes of a monitor) rather than a number chosen here, and the row is
-        // replaced the moment its own figure, series or sentence can be sourced.
-        quota("Number of monitors per account per AWS region", 24.0).code("L-A4298AB9"),
+        // The MONITOR plane of the account in one Region, published at the limit, over the
+        // window, with the series and with the sentence the recorded listing states for its own
+        // code. Its sentence words the account and the Region the monitors are counted in
+        // rather than the probes a plane holds, which is how it differs from the probe class
+        // above, so this row publishes its own.
+        quota("Number of monitors per account per AWS region", 100.0)
+            .code("L-A4298AB9")
+            .metric(usage_metric(
+                NETWORK_MONITOR_USAGE_SERVICE,
+                &[
+                    ("Class", "None"),
+                    ("Resource", "ActiveNetworkMonitors"),
+                    ("Type", "Resource"),
+                ],
+            ))
+            .describe("The maximum number of monitors in an account in one AWS Region."),
     ]
 }

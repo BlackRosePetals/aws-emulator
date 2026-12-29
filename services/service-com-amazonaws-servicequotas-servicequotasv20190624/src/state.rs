@@ -3976,6 +3976,11 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
             "Migration Hub Orchestrator",
             migrationhuborchestrator_quotas(),
         ),
+        service(
+            "migrationhubstrategy",
+            "Migration Hub Strategy Recommendations",
+            migrationhubstrategy_quotas(),
+        ),
         service("monitoring", "Amazon CloudWatch", monitoring_quotas()),
         service("mq", "Amazon MQ", mq_quotas()),
         service("neptune", "Amazon Neptune", neptune_quotas()),

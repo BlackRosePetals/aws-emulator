@@ -23,28 +23,45 @@ const OBSERVABILITY_ADMIN_USAGE_SERVICE: &str = "CloudWatch";
 /// them and two rows of the class cannot drift apart, the way [`super::events_request_rate`]
 /// does for the service whose rate rows carry the same name form.
 ///
-/// The row publishes NO sentence: the text AWS publishes under these codes is not among the
-/// data available here and this service states none of its own, so a row of the class carries
-/// the members that are sourced rather than a sentence another service's class is worded with.
+/// The row's `Description` is the sentence this service publishes for the whole class: the
+/// operation the throttle limits and the per-second plane its calls are counted on, worded per
+/// account and per region.
+///
+/// SOURCE: the recorded default-quota listing of `observabilityadmin`, which states that
+/// sentence for its throttle rows with that row's own operation in it, beside the name form, the
+/// window and the adjustability of the class.
 fn throttle_limit(code: &str, api_name: &str, transactions_per_second: f64) -> QuotaRow {
+    throttle_limit_without_metric(code, api_name, transactions_per_second).metric(
+        call_count_metric(OBSERVABILITY_ADMIN_USAGE_SERVICE, api_name),
+    )
+}
+
+/// One per-API THROTTLE quota this service publishes NO usage series for: the class above
+/// without its measurement block, so the row still carries the name, the window, the
+/// adjustability and the sentence of the class.
+fn throttle_limit_without_metric(
+    code: &str,
+    api_name: &str,
+    transactions_per_second: f64,
+) -> QuotaRow {
     quota(
         format!("{api_name} throttle limit in transactions per second"),
         transactions_per_second,
     )
     .code(code)
     .period(1, "SECOND")
-    .metric(call_count_metric(
-        OBSERVABILITY_ADMIN_USAGE_SERVICE,
-        api_name,
-    ))
     .fixed()
+    .describe(&format!(
+        "The maximum number of {api_name} calls per second per account and per region"
+    ))
 }
 
 /// The transactions per second this service publishes its per-API throttles at.
 ///
-/// SOURCE: the recorded default-quota listing of `observabilityadmin`, whose stated rate rows
-/// are every one of them published at this figure. It is held once here so a row of the class
-/// whose own figure is not stated carries the class's rate rather than a number chosen per row.
+/// SOURCE: the recorded default-quota listing of `observabilityadmin`, whose stated rate rows are
+/// published at this figure but for the enrichment STOP, which carries a figure of its own. It is
+/// held once here so a row of the class whose own figure is not stated carries the class's rate
+/// rather than a number chosen per row.
 const OBSERVABILITY_ADMIN_THROTTLE: f64 = 5.0;
 
 /// Amazon CloudWatch Observability Admin's published default-quota catalog.
@@ -53,40 +70,42 @@ const OBSERVABILITY_ADMIN_THROTTLE: f64 = 5.0;
 /// `aws service-quotas list-aws-default-service-quotas --service-code observabilityadmin`
 /// reports), and the recorded default-quota listing of that code for which `QuotaCode` throttles
 /// which operation, the transactions per second published under it, its one-second window, its
-/// `None` unit, that the class is published as not adjustable, and which of the rows is metered
-/// by an `AWS/Usage` call count and which publishes no usage series at all.
+/// `None` unit, that the class is published as not adjustable, which of the rows is metered
+/// by an `AWS/Usage` call count and which publishes no usage series at all, and the sentence the
+/// class is published with.
 ///
-/// Every row is published under the `L-` code AWS mints for it, in the order the recorded
-/// listing publishes them. This service's catalog runs past these rows, and the rest of it names
+/// Every row is published under the `L-` code AWS mints for it, in code order. This service's
+/// catalog runs past these rows, and the rest of it names
 /// no code this catalog can cite for the operation it throttles — the throttled operation is what
 /// every member of a row of this class is built from — so those rows are left to the
 /// default-quota-set gap rather than published under a guessed operation.
 pub(in crate::state) fn observabilityadmin_quotas() -> Vec<QuotaRow> {
     vec![
-        // The READ of the third-party telemetry enrichment of an account.
+        // The CONNECTOR listing, which the recorded listing publishes with NO usage series:
+        // the row names the rate and the window it is served over and no metric at all.
+        throttle_limit_without_metric("L-4E76C898", "ListConnectors", OBSERVABILITY_ADMIN_THROTTLE),
+        // The PIPELINE plane of the account: the pipelines that may read from a CloudWatch Logs
+        // source. It is a counted plane rather than a throttle rate, so it carries neither the
+        // class's one-second window nor its per-call sentence — the sentence published under its
+        // own code is not among the data available here and no sourced row of its shape states a
+        // wording for it — and the row is replaced the moment that sentence can be sourced.
+        quota("Pipelines with a CloudWatch Logs source", 300.0).code("L-928E7B34"),
+        // The STOP of the third-party telemetry enrichment, published at the rate, over the
+        // window and with the sentence the recorded listing states for its own code — the one
+        // row of this class it states a rate of its own for, below the figure the rest of the
+        // class is published at.
+        throttle_limit("L-A819B6E7", "StopThirdPartyTelemetryEnrichment", 1.0),
+        // The READ of the third-party telemetry enrichment of an account, and the LISTING of
+        // the enrichments it holds, both published at the rate this service's throttle class
+        // carries.
         throttle_limit(
             "L-EAAAE20E",
             "GetThirdPartyTelemetryEnrichment",
             OBSERVABILITY_ADMIN_THROTTLE,
         ),
-        // The CONNECTOR listing, which the recorded listing publishes with NO usage series:
-        // the row names the rate and the window it is served over and no metric at all, so it
-        // is built off the class constructor rather than through it.
-        quota(
-            "ListConnectors throttle limit in transactions per second",
-            OBSERVABILITY_ADMIN_THROTTLE,
-        )
-        .code("L-4E76C898")
-        .period(1, "SECOND")
-        .fixed(),
-        // The STOP of the third-party telemetry enrichment, the sibling of the read above.
-        // Its own figure is not among the data available here, so it carries the rate this
-        // service publishes for its whole throttle class
-        // ([`OBSERVABILITY_ADMIN_THROTTLE`]) rather than a number chosen here, and the row is
-        // replaced the moment its own figure can be sourced.
         throttle_limit(
-            "L-A819B6E7",
-            "StopThirdPartyTelemetryEnrichment",
+            "L-FF88077F",
+            "ListThirdPartyTelemetryEnrichments",
             OBSERVABILITY_ADMIN_THROTTLE,
         ),
     ]

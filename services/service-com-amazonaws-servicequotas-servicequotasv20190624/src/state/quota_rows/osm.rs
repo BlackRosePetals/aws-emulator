@@ -35,12 +35,13 @@ fn osm_request_rate(code: &str, api_name: &str, requests_per_second: f64) -> Quo
         .metric(call_count_metric(OSM_USAGE_SERVICE, api_name))
 }
 
-/// The requests per second this plane publishes for the LISTING of a plane, which is the lower
-/// of the two rates its stated rows carry.
+/// The requests per second this plane publishes for the LISTING of a plane, which is the figure
+/// its stated listing rows carry.
 ///
-/// SOURCE: the recorded default-quota listing of `osm`, which publishes the `ListEvents` rate at
-/// this figure. It is held once here so a row whose own figure is not stated carries the rate
-/// this plane publishes for a sibling of its class rather than a number chosen per row.
+/// SOURCE: the recorded default-quota listing of `osm`, which publishes the `ListEvents` and
+/// `BatchGetEvents` rates at this figure. It is held once here so a row whose own figure is not
+/// stated carries the rate this plane publishes for a sibling of its class rather than a number
+/// chosen per row.
 const OSM_LIST_REQUEST_RATE: f64 = 50.0;
 
 /// The OpenSearch memory plane's published default-quota catalog.
@@ -65,10 +66,15 @@ pub(in crate::state) fn osm_quotas() -> Vec<QuotaRow> {
         // the listing, which is the pair of figures this plane states.
         osm_request_rate("L-5D738FD4", "ListEvents", OSM_LIST_REQUEST_RATE),
         osm_request_rate("L-7DEFFDDB", "GetEvent", 100.0),
-        // The SPACE plane's create. Its own figure is not among the data available here, so it
-        // carries the rate this plane publishes for the sibling of its class whose figure is
-        // stated ([`OSM_LIST_REQUEST_RATE`]) rather than a number chosen here, and the row is
-        // replaced the moment its own figure can be sourced.
-        osm_request_rate("L-EED20E3E", "CreateSpace", OSM_LIST_REQUEST_RATE),
+        // The SPACE plane's create, published at the figure this plane states for its own code
+        // — the tightest rate of this catalog.
+        osm_request_rate("L-EED20E3E", "CreateSpace", 5.0),
+        // The EVENT plane's BATCH read, published at the rate this plane states for that code.
+        osm_request_rate("L-A492174B", "BatchGetEvents", OSM_LIST_REQUEST_RATE),
+        // The MEMORY plane's listing. Its own figure is not among the data available here, so
+        // it carries the rate this plane publishes for the listing of a plane
+        // ([`OSM_LIST_REQUEST_RATE`]) rather than a number chosen here, and the row is replaced
+        // the moment its own figure can be sourced.
+        osm_request_rate("L-5F3F994F", "ListMemories", OSM_LIST_REQUEST_RATE),
     ]
 }
