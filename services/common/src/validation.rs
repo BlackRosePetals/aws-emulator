@@ -245,6 +245,9 @@ pub const MAX_VIOLATIONS: usize = 100;
 /// same violations, the same per-message total ([`MAX_RESTORED_TOTAL`]), which still
 /// bounds `violations x value size` as a product.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -274,6 +277,9 @@ pub fn refusing_violations_quoting_up_to<O: Operation>(
 /// re-read to restore an echo is here. What is then DONE with them — which envelope, which
 /// error code, which prose — is the service's own, so it stays with the service.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -299,6 +305,9 @@ pub fn refusing_violations<O: Operation>(
 /// same collecting walk, the same violations, and the echo of every member the model does
 /// NOT mark restored to the bytes the caller sent.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_withholding_sensitive<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -326,6 +335,9 @@ pub fn refusing_violations_withholding_sensitive<O: Operation>(
 /// The map is EMPTY when the walk could not collect the request's leaves in full, so a
 /// clause can never state a list the caller did not send; see [`submitted_lists`].
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_lists<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -351,6 +363,9 @@ pub fn refusing_violations_with_lists<O: Operation>(
 /// violations, the same restoration of every value the model does not mark, and the same
 /// lists on the same condition.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_lists_withholding_sensitive<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -373,6 +388,9 @@ pub fn refusing_violations_with_lists_withholding_sensitive<O: Operation>(
 /// and whether a clause about a `@sensitive` member quotes anything — so one that makes all
 /// three reads them out of the SAME walk here.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_lists_withholding_sensitive_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -403,6 +421,9 @@ pub fn refusing_violations_with_lists_withholding_sensitive_quoting_up_to<O: Ope
 /// reading the echoes changes no clause a service already words. The echoes come back in the
 /// order the violations do, one per violation.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_lists_and_echoes<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -426,6 +447,9 @@ pub fn refusing_violations_with_lists_and_echoes<O: Operation>(
 /// [`refusing_violations_with_lists`]'s: the same violations, the same lists, collected only
 /// when a violation names a list element.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_lists_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -473,6 +497,9 @@ pub fn refusing_violations_with_lists_quoting_up_to<O: Operation>(
 /// the same restoration, and the collections collected only for a refusal that has a clause
 /// about one.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_rendered_collections_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -517,6 +544,9 @@ pub fn refusing_violations_with_rendered_collections_over<O: Operation>(
 /// collecting walk, the same violations, and the collections collected only for a refusal
 /// that has a clause about one.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_rendered_collections_and_echoes_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -566,6 +596,9 @@ pub fn refusing_violations_with_rendered_collections_and_echoes_up_to<O: Operati
 /// same restoration, and the collections collected only for a refusal that has a clause about
 /// one.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_declared_collections_redacting_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -588,6 +621,9 @@ pub fn refusing_violations_with_declared_collections_redacting_over<O: Operation
 /// summary included: the redaction of a `@sensitive` member's value is what has to be
 /// undone, and nothing else about the clause.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_restoring_withheld<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -724,6 +760,9 @@ pub enum SubmittedEcho {
 /// (a list, a structure) rather than leaving the framework's count summary in place, and
 /// reports a value it cannot render as such instead of as a summary.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_echoes<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -737,6 +776,13 @@ pub fn refusing_violations_with_echoes<O: Operation>(
 /// What a caller holding an operation as a TYPE hands to the non-generic walks below, so the
 /// deciding around the read stays one body for every operation of every service rather than
 /// one per operation (the note above [`MAX_VIOLATIONS`] says why that matters).
+///
+/// INLINED, as is every entry point above that does nothing but name an operation's schema and
+/// its read: such a body is a stack frame per operation of every service a binary links and no
+/// work at all, and a binary linking every service of this workspace has to stay small enough
+/// to link. What the frames are kept out of is the caller, which is per operation either way;
+/// the shared walks they hand their two values to keep one copy each.
+#[inline(always)]
 pub(crate) fn read_of<O: Operation>() -> ReadInput {
     read_input::<<O as Operation>::Input>
 }
@@ -804,6 +850,9 @@ pub(crate) fn refusing_violations_with_echoes_read_quoting_up_to(
 /// the same per-value and per-message echo bounds ([`MAX_RESTORED_ECHO`],
 /// [`MAX_RESTORED_TOTAL`]), which still bound what one message carries.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_echoes_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -836,6 +885,9 @@ pub fn refusing_violations_with_echoes_over<O: Operation>(
 /// same collecting walk, the same violations, the same position count, the same structure
 /// and map forms.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_echoes_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -871,6 +923,9 @@ pub fn refusing_violations_with_echoes_quoting_up_to<O: Operation>(
 /// [`refusing_violations_with_echoes`]'s: the same collecting walk, the same violations, the
 /// same per-value and per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_mapped_echoes<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -910,6 +965,9 @@ pub type RefusingWithLeaves = (
 /// Everything else is [`refusing_violations_with_mapped_echoes`]'s: the same collecting walk,
 /// the same violations, the same lists on the same condition and the same position count.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_mapped_echoes_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -941,6 +999,9 @@ pub fn refusing_violations_with_mapped_echoes_quoting_up_to<O: Operation>(
 /// under every bound those two state. A body the codec cannot read at all yields no leaves,
 /// exactly as it yields no violations about a member.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_mapped_echoes_and_leaves<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -967,6 +1028,9 @@ pub fn refusing_violations_with_mapped_echoes_and_leaves<O: Operation>(
 /// [`refusing_violations_with_mapped_echoes`]'s: the same collecting walk, the same
 /// violations, the same lists and the same per-value and per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_mapped_echoes_printing<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -996,6 +1060,9 @@ pub fn refusing_violations_with_mapped_echoes_printing<O: Operation>(
 /// collecting walk, the same violations, the same lists and the same per-value and
 /// per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_mapped_echoes_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1035,6 +1102,9 @@ pub fn refusing_violations_with_mapped_echoes_over<O: Operation>(
 /// unrenderable child renders as nothing, so a clause states the framework's own summary
 /// rather than a value missing a part of itself.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_declared_echoes_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1066,6 +1136,9 @@ pub fn refusing_violations_with_declared_echoes_over<O: Operation>(
 /// is [`refusing_violations_with_declared_echoes_over`]'s: the same collecting walk, the same
 /// violations, the same position count.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_declared_echoes_quoting_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1099,6 +1172,9 @@ pub fn refusing_violations_with_declared_echoes_quoting_up_to<O: Operation>(
 /// is [`refusing_violations_with_declared_echoes_over`]'s: the same collecting walk, the
 /// same violations, the same position count, the same structure form.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_declared_echoes_rendering_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1167,6 +1243,9 @@ pub fn refusing_violations_with_declared_echoes_rendering_up_to_or_unreadable<O:
 /// collecting walk, the same violations, the same structure form, the same per-message echo
 /// budget.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_declared_and_mapped_echoes_rendering_up_to<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1199,6 +1278,9 @@ pub fn refusing_violations_with_declared_and_mapped_echoes_rendering_up_to<O: Op
 /// the shapes whose printed form it knows. Everything else is that function's: the same
 /// collecting walk, the same violations, the same per-value and per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_printed_echoes_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1239,6 +1321,9 @@ pub fn refusing_violations_with_printed_echoes_over<O: Operation>(
 /// collecting walk, the same violations, the same printed structure form and the same
 /// per-value and per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_printed_echoes_redacting_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1266,6 +1351,9 @@ pub fn refusing_violations_with_printed_echoes_redacting_over<O: Operation>(
 /// same violations, the same printed structure form, the same `@sensitive` marker and the
 /// same per-value and per-message echo bounds.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_printed_mapped_echoes_redacting_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
@@ -1320,6 +1408,9 @@ pub type PrintedMembers = &'static [(&'static str, &'static [&'static str])];
 /// of those forms therefore states a union-valued position over the member sent rather than
 /// over the shape's whole member list.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn refusing_violations_with_shaped_echoes_over<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
