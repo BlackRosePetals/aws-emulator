@@ -2,12 +2,27 @@
 
 //! Engine state for the com-amazonaws-chimesdkmeetings-chimemeetingssdkservice service.
 //!
-//! The meeting is this service's primary resource and its attendees live INSIDE it, so
-//! `CreateMeeting`, `GetMeeting`, `DeleteMeeting`, `CreateAttendee`, `GetAttendee`,
-//! `ListAttendees` and `DeleteAttendee` all read and write the one [`StoredMeeting`] map
-//! held here. Nesting the attendees under their meeting is what makes
-//! `DeleteMeeting` remove them transitively and makes it impossible for
-//! `ListAttendees`/`GetAttendee` to reach another meeting's attendees.
+//! The meeting is this service's primary resource and its attendees live INSIDE it, so one
+//! [`StoredMeeting`] map holds both, and every one of this service's sixteen operations
+//! reaches it. Which of them WRITE it and which only READ it is what a caller after them
+//! sees, so both sets are named here — a reader changing this map's shape, its locking or
+//! its bounds needs the whole set, and only the writers can leave a later caller seeing
+//! something different:
+//!
+//! | what it changes in the map | operations |
+//! |---|---|
+//! | the meeting record itself | `CreateMeeting` and `CreateMeetingWithAttendees` insert one ([`create_meeting`]); `DeleteMeeting` removes one, with everything nested in it ([`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::forget_meeting`]) |
+//! | the attendees nested under a meeting | `CreateAttendee`, `BatchCreateAttendee` and `CreateMeetingWithAttendees` insert them ([`admit_attendees`]); `DeleteAttendee` removes one; `UpdateAttendeeCapabilities` and `BatchUpdateAttendeeCapabilitiesExcept` assign `Attendee.Capabilities` |
+//! | the transcription in force for a meeting | `StartMeetingTranscription` and `StopMeetingTranscription` write [`StoredMeeting::transcription`] |
+//! | nothing — these only READ it | `GetMeeting`, `GetAttendee` and `ListAttendees` project what is stored (the single-attendee routes resolve their pair through [`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::addressed_attendee`], which writes nothing); `TagResource`, `UntagResource` and `ListTagsForResource` read whether the `ResourceARN` addresses a meeting at all ([`tagging_address_refusal`]), of which the first two then write the tag directory below and the third writes nothing at all; and the media plane (`crate::service::media_plane`) resolves a dialled address against it |
+//!
+//! `tests/all/stored_meeting_map_access.rs` pins that split: it drives each of the sixteen
+//! operations, and a dialled media address, over the wire and compares the map before and
+//! after.
+//!
+//! Nesting the attendees under their meeting is what makes `DeleteMeeting` remove them
+//! transitively and makes it impossible for `ListAttendees`/`GetAttendee` to reach another
+//! meeting's attendees.
 //!
 //! The derivations beside the map — the GUID minting, the `MediaPlacement` endpoints (in
 //! [`media_endpoints`]), the ARN, the documented capability defaults (in
@@ -23,7 +38,7 @@
 //! | store | ceiling | release |
 //! |---|---|---|
 //! | [`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::meetings`] | [`MAX_MEETINGS`] | `DeleteMeeting`, or either create — `CreateMeeting` and `CreateMeetingWithAttendees` — is refused ([`meeting_capacity_refusal`]) |
-//! | [`StoredMeeting::attendees`] | [`attendee_ceiling`] per meeting | `DeleteAttendee`/`DeleteMeeting`, or `CreateAttendee` is refused |
+//! | [`StoredMeeting::attendees`] | [`attendee_ceiling`] per meeting | `DeleteAttendee`/`DeleteMeeting`, or any of the three routes that admit attendees — `CreateAttendee`, `BatchCreateAttendee` and `CreateMeetingWithAttendees` — is refused ([`attendee_capacity_refusal`]) |
 //! | [`ComAmazonawsChimesdkmeetingsChimemeetingssdkserviceState::meeting_by_client_request_token`] | one entry per live meeting | the entry is dropped with its meeting |
 //! | the record of ended meetings | [`MAX_ENDED_MEETINGS`] | the oldest id is forgotten when the next meeting ends |
 //!
