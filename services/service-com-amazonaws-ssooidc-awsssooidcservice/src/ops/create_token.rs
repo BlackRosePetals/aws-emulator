@@ -183,15 +183,27 @@ fn invalid_client(failure: st::ClientAuthFailure) -> CreateTokenError {
     .into()
 }
 
-/// `InvalidRequestException` (400): a member this grant needs is missing, or the
-/// `grantType` names no grant flow this operation has at all. The text is the
-/// FIXED one of the class, so the parameter is a `&'static str`: a refusal cannot
+/// `InvalidRequestException` (400): a member this grant needs is missing. The text is
+/// the FIXED one of the class, so the parameter is a `&'static str`: a refusal cannot
 /// be handed prose formatted out of the request.
 fn invalid_request(description: &'static str) -> CreateTokenError {
     CreateTokenErrorModeled::InvalidRequestException(InvalidRequestException {
         error: Some("invalid_request".to_string()),
         reason: None,
         error_description: Some(description.to_string()),
+    })
+    .into()
+}
+
+/// `UnsupportedGrantTypeException` (400): the `grantType` names a grant flow this
+/// operation does not serve — "the grant type in the request is not supported by the
+/// service", whose `error` "will be `unsupported_grant_type`"
+/// (`smithy_query(query="shape",shape="com.amazonaws.ssooidc#UnsupportedGrantTypeException")`).
+/// The text is the FIXED one of the class, so the rejected value is not echoed back.
+fn unsupported_grant_type() -> CreateTokenError {
+    CreateTokenErrorModeled::UnsupportedGrantTypeException(UnsupportedGrantTypeException {
+        error: Some("unsupported_grant_type".to_string()),
+        error_description: Some(st::DESCRIPTION_UNSUPPORTED_GRANT_TYPE.to_string()),
     })
     .into()
 }
@@ -310,12 +322,13 @@ fn presented_grant(
         // that you want" — the three grants above and no other
         // (`smithy_query(query="doc",shape="com.amazonaws.ssooidc#CreateTokenRequest",member="grantType")`).
         // Any other value, an empty one included, names no grant flow of this
-        // endpoint at all, so the request itself is malformed rather than a
-        // well-formed request for a grant that was refused — and it is settled on
-        // the request alone, whatever grants the presenting client registered. The
-        // text is the fixed sentence of the class, so the rejected value is not
-        // echoed back.
-        _ => Err(invalid_request(st::DESCRIPTION_INVALID_REQUEST)),
+        // endpoint at all, and the model declares the refusal for exactly that
+        // condition: `UnsupportedGrantTypeException` (HTTP 400) "indicates that the
+        // grant type in the request is not supported by the service". It is settled
+        // on the grant type alone, whatever grants the presenting client registered
+        // and whatever credential it presented. The text is the fixed sentence of
+        // the class, so the rejected value is not echoed back.
+        _ => Err(unsupported_grant_type()),
     }
 }
 

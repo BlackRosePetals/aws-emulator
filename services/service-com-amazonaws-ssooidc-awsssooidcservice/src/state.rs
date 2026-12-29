@@ -162,6 +162,12 @@ pub fn granted_identity_scopes(application_scopes: &[String]) -> Vec<String> {
 /// failure (`invalid_request`).
 pub const DESCRIPTION_INVALID_REQUEST: &str = "Invalid request";
 
+/// A `grantType` naming a grant flow the operation it was sent to does not serve
+/// (`unsupported_grant_type`). The sentence names the member in the API's own words,
+/// in the same "Invalid … provided" form as every other member-specific refusal of
+/// this service, and quotes nothing of the rejected value.
+pub const DESCRIPTION_UNSUPPORTED_GRANT_TYPE: &str = "Invalid grant type provided";
+
 /// The device-code grant presented without a `deviceCode` (`invalid_request`).
 pub const DESCRIPTION_DEVICE_CODE_REQUIRED: &str = "Device code is required";
 
