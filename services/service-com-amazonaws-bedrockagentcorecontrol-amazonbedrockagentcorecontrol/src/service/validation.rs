@@ -814,8 +814,10 @@ fn render_bound(bound: f64) -> String {
 ///   as it records the violation and nothing puts it back, so the subject is the bare
 ///   `Value` whatever family the operation belongs to — the member and the requirement are
 ///   the whole of what a clause about such a member states;
-/// * an ABSENT member has no value at all — there is nothing of the caller's to echo or to
-///   suppress — and is reported as the null it was, in either policy;
+/// * an ABSENT member has no value at all — there is nothing of the caller's to echo —
+///   so a backend that echoes a value reports it as the null it was, while one of
+///   [`VALUE_LESS_FAMILIES`] states no value token at all, the way it states none for a
+///   value it does hold;
 /// * under [`Echo::Suppressed`] the subject is the bare `Value`: the member and the
 ///   requirement are the whole of what the backends of [`VALUE_LESS_FAMILIES`] state;
 /// * a clause stated at a COLLECTION member — because one of its ELEMENTS failed, or because
@@ -827,7 +829,7 @@ fn subject(echo: Echo, violation: &Violation, rendered_list: Option<&String>) ->
     if violation.sensitive {
         return "Value".to_string();
     }
-    if violation.value.is_none() {
+    if violation.value.is_none() && echo == Echo::Submitted {
         return "Value null".to_string();
     }
     match (echo, rendered_list) {
@@ -929,14 +931,17 @@ mod tests {
                              satisfy enum value set: [summary, full]",
             },
             Row {
-                // No value either way: an absent member has nothing of the caller's in it.
+                // No value of the caller's either way: an absent member has nothing in it.
+                // The echoing backends report it as the null it was; the suppressing ones
+                // state no value token at all, the way they state none for a value the
+                // request did carry.
                 case: "an absent @required member",
                 path: "name",
                 kind: ViolationKind::MissingRequiredMember,
                 value: None,
                 echoed: "Value null at 'name' failed to satisfy constraint: Member must not \
                          be null",
-                suppressed: "Value null at 'name' failed to satisfy constraint: Member must \
+                suppressed: "Value at 'name' failed to satisfy constraint: Member must \
                              not be null",
             },
         ];

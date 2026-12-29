@@ -1010,7 +1010,8 @@ async fn a_removal_is_reclaimed_on_its_own_deadline_under_later_updates() {
 }
 
 /// A repeated `clientToken` replays the update instead of applying it a second
-/// time, and a fresh token applies the next one.
+/// time, the same token with a changed body is the modelled conflict, and a fresh token
+/// applies the next one.
 #[tokio::test]
 async fn a_repeated_client_token_replays_the_update() {
     let router = router();
@@ -1043,13 +1044,20 @@ async fn a_repeated_client_token_replays_the_update() {
         text(&first["memory"], "description")
     );
 
-    body["description"] = json!("the replayed update");
     let (status, replayed) = update_memory(&router, &id, &body).await;
     assert_eq!(
         (status, text(&replayed["memory"], "description")),
         (202, "the first update".to_string()),
         "case \"a replayed update\": expected HTTP 202 and the first update's description, got \
          {status} ({replayed})"
+    );
+
+    body["description"] = json!("the replayed update");
+    let (status, refused) = update_memory(&router, &id, &body).await;
+    assert_eq!(
+        status, 409,
+        "case \"the same token with a changed description\": expected HTTP 409, got {status} \
+         ({refused})"
     );
 
     body["clientToken"] = json!("idempotent-update-memory-token-0002");
