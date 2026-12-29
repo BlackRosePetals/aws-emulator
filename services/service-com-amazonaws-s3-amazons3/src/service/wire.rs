@@ -3734,22 +3734,36 @@ fn with_date_time_timestamp_headers(
     response
 }
 
-/// `instant` rendered the way the model's `date-time` format writes one into a HEADER: the
-/// RFC 3339 spelling the `date-time` trait names, at the ONE-SECOND resolution S3 reports such
-/// an instant at — `YYYY-MM-DDTHH:MM:SSZ`, with no fractional-seconds component at all.
+/// `instant` rendered the way the model's `date-time` format writes one into a HEADER: the RFC
+/// 3339 spelling the `date-time` trait names, carrying the instant's OWN sub-second component
+/// — `YYYY-MM-DDTHH:MM:SS.mmmZ` for an instant that falls inside a second, and
+/// `YYYY-MM-DDTHH:MM:SSZ` for one that falls on a whole second.
 ///
-/// A header bound to a `date-time` timestamp states the instant in that format and nothing
-/// else, and the instants these headers report are whole seconds: a retention period runs to a
-/// date a caller stated or to one a default retention measured in days or years lands on, and
-/// neither is a sub-second quantity, so anything finer than a second is resolution no answer
-/// carries and is dropped rather than rendered. A DOCUMENT is another matter: S3 writes the
-/// instants its XML carries at a fixed width with a three-digit fraction
-/// ([`as_second_resolution_date_time`]), which is why the two renderings are separate.
+/// The header REPORTS the instant the record holds, so the resolution it is written at is the
+/// record's own rather than a resolution chosen here: an instant a caller stated with a
+/// fractional-seconds component names a moment inside a second, and a value re-rendered without
+/// that component names an EARLIER moment than the one the version is locked to — which is the
+/// one thing a client reading this header to learn when an object becomes deletable must not be
+/// told. An instant that falls on a whole second carries no fraction to state, and a
+/// fractional-seconds component of zero is not part of the value, so none is written for it.
+///
+/// The fraction is stated in MILLISECONDS, the resolution S3 writes an instant at
+/// ([`as_fixed_width_date_time`] writes those three digits, and is what the instants in a
+/// DOCUMENT are written through as well — see [`as_second_resolution_date_time`] for why the
+/// two renderings stay separate): anything finer in the stored instant is resolution no answer
+/// of this service states.
 fn as_date_time_header(instant: DateTime) -> Option<String> {
-    DateTime::from_secs(instant.secs())
-        .fmt(aws_smithy_types::date_time::Format::DateTime)
-        .ok()
+    match instant.subsec_nanos() / NANOSECONDS_PER_MILLISECOND {
+        0 => DateTime::from_secs(instant.secs())
+            .fmt(aws_smithy_types::date_time::Format::DateTime)
+            .ok(),
+        milliseconds => as_fixed_width_date_time(instant, milliseconds),
+    }
 }
+
+/// How many nanoseconds one millisecond is, for reading the millisecond fraction off an
+/// instant's own sub-second component.
+const NANOSECONDS_PER_MILLISECOND: u32 = 1_000_000;
 
 /// The instant `instant` names with `milliseconds` as its fraction, in the fixed width S3
 /// writes an instant in: the whole seconds the library renders (the calendar is its own) and a
