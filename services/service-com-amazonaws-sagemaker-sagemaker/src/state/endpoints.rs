@@ -678,6 +678,28 @@ pub fn unsupported_instance_type_refusal<'variants>(
     })
 }
 
+/// The production variant HOSTING something deployed onto `endpoint`: the one it named, and
+/// otherwise the fleet's own production variant.
+///
+/// "The name of an existing production variant where you host the inference component"
+/// (`CreateInferenceComponent$VariantName`) is the variant a component is placed on; a
+/// component that names none is placed by SageMaker onto the fleet it was deployed to, and
+/// the modelled `ProductionVariantList` is `@length 1..10`, so a stored fleet always carries
+/// one to resolve. `None` only where the fleet carries no production variant at all — a
+/// record this store no longer holds. Stated once here so every reader that resolves the
+/// hosting variant, or a property OF it ([`variant_instance_type`]), resolves it the same
+/// way.
+#[must_use]
+pub fn hosting_variant_name(endpoint: &Endpoint, variant_name: Option<&str>) -> Option<String> {
+    match variant_name {
+        Some(named) => Some(named.to_string()),
+        None => endpoint
+            .production_variants
+            .first()
+            .map(|variant| variant.variant_name.clone()),
+    }
+}
+
 /// The ML instance type the fleet `endpoint_name` runs its variant `variant_name` on, and
 /// `None` when this store holds no endpoint of that name, no configuration behind it, or
 /// no such variant naming an instance type.
@@ -686,8 +708,7 @@ pub fn unsupported_instance_type_refusal<'variants>(
 /// inference component is placed on": a component's copies run on the instances of the
 /// endpoint variant HOSTING them, so the type is the one that variant's production
 /// configuration names, read from the fleet rather than snapshotted on the component.
-/// `variant_name` of `None` selects a single-variant fleet's only variant — a component
-/// that names none is placed by SageMaker, and such a fleet leaves one choice.
+/// WHICH variant hosts them is [`hosting_variant_name`]'s one answer.
 #[must_use]
 pub fn variant_instance_type(
     endpoints: &BTreeMap<String, Endpoint>,
@@ -696,15 +717,14 @@ pub fn variant_instance_type(
     variant_name: Option<&str>,
 ) -> Option<String> {
     let endpoint = endpoints.get(endpoint_name)?;
-    let variants = &endpoint_configs.get(&endpoint.config_name)?.production_variants;
-    let variant = match variant_name {
-        Some(name) => variants.iter().find(|variant| variant.variant_name == name)?,
-        None => match variants.as_slice() {
-            [only] => only,
-            _ => return None,
-        },
-    };
-    variant.instance_type.clone()
+    let hosting = hosting_variant_name(endpoint, variant_name)?;
+    endpoint_configs
+        .get(&endpoint.config_name)?
+        .production_variants
+        .iter()
+        .find(|variant| variant.variant_name == hosting)?
+        .instance_type
+        .clone()
 }
 
 /// Materialise the `Creating` -> `InService` transition the clock already owes a
