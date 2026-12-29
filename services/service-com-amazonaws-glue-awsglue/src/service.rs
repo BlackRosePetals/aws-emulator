@@ -135,9 +135,9 @@ pub mod quoted_values;
 
 /// The DETAIL MEMBER the front end serving this service's business-metadata surface
 /// carries beside the body it answered with: a refusal of an asset, an asset type, a business
-/// glossary, a glossary term, a metadata form type or an attachment states its sentence in the
-/// modelled `Message` and under the lowercase `message` that front end adds — the member an SDK
-/// reads an error's text out of first, so it holds the sentence itself and nothing wrapping it.
+/// glossary, a glossary term, a metadata form type or an attachment is carried out to a client
+/// as the whole DOCUMENT the catalog behind that front end answered with, under the lowercase
+/// `message` that front end adds — the member an SDK reads an error's text out of first.
 ///
 /// It sits in front of the operations that surface serves
 /// ([`metadata_front_door::FRONT_DOOR_OPERATIONS`], read in [`Service::override_operation`]
@@ -281,8 +281,8 @@ pub struct EmulatedService<Eng: Send + Sync + 'static> {
     /// Serves the operations of the BUSINESS-METADATA surface
     /// ([`metadata_front_door::FRONT_DOOR_OPERATIONS`]) exactly as the generated routing table
     /// would, and reports the request id on the answer the same way [`Self::request_id`] does —
-    /// with the refusal's sentence additionally reported in the member that surface's front end
-    /// carries it in ([`with_stated_front_door_sentence`]), which no handler can state because
+    /// with the answered document additionally carried in the member that surface's front end
+    /// carries it in ([`with_stated_front_door_answer`]), which no handler can state because
     /// it is handed no response. Held for the same reason.
     metadata_front_door: ServedTableOperation,
 }
@@ -303,7 +303,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
             quoted_values: ServedOperation::header(quoted_values::QuotedValues::new()),
             request_id: ServedTableOperation::header(),
             rest_json_media_type: ServedTableOperation::new(with_stated_rest_json_media_type),
-            metadata_front_door: ServedTableOperation::new(with_stated_front_door_sentence),
+            metadata_front_door: ServedTableOperation::new(with_stated_front_door_answer),
             session_system_logs: session_system_logs::SessionSystemLogsRoute::new(Arc::clone(
                 &engine,
             )),
@@ -423,12 +423,12 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         if quoted_values::refuses::<Eng>(key, self.entry.protocol(), req) {
             return Some(&self.quoted_values as &dyn ErasedOperation);
         }
-        // The operations served by the front end that reports the refusal's SENTENCE in its
-        // own member ([`metadata_front_door`]): the same service, through the same generated
-        // routing table, with the one member of the body that front end adds stated here
-        // rather than in the handler, which is handed no response to state it on. Read AFTER
-        // the layers above, so a refusal one of THEM answers — the front end's own, rendered
-        // before the request was passed on — keeps its own words.
+        // The operations served by the front end that carries the catalog's answered DOCUMENT
+        // in its own member ([`metadata_front_door`]): the same service, through the same
+        // generated routing table, with the one member of the body that front end adds stated
+        // here rather than in the handler, which is handed no response to state it on. Read
+        // AFTER the layers above, so a refusal one of THEM answers — the front end's own,
+        // rendered before the request was passed on — keeps its own words.
         if metadata_front_door::serves(key) {
             return self
                 .entry
@@ -560,13 +560,13 @@ fn with_stated_rest_json_media_type(
 
 /// A response of one of [`metadata_front_door::FRONT_DOOR_OPERATIONS`] as this service sends
 /// it: the request id reported exactly as on every other response of this service
-/// (`service_common::query_error_envelope::with_stated_request_id_header`), and the refusal's
-/// sentence reported in the member the front end serving that surface carries it in
+/// (`service_common::query_error_envelope::with_stated_request_id_header`), and the document
+/// the catalog answered carried in the member the front end serving that surface carries it in
 /// ([`metadata_front_door::as_the_front_door_carries_it`]).
 ///
 /// Nothing else about the response changes: the status, the headers and every other byte of
 /// the body stay as the renderer wrote them, and a success is answered untouched.
-fn with_stated_front_door_sentence(
+fn with_stated_front_door_answer(
     resp: aws_smithy_runtime_api::http::Response,
     request_id: &str,
 ) -> aws_smithy_runtime_api::http::Response {
