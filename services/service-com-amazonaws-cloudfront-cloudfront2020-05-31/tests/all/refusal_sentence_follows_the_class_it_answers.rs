@@ -22,16 +22,17 @@
 //!    of either.
 //!
 //! 2. **A route addressed by a public key `Id` reports the identifier it cannot READ for a value
-//!    written in a form this service issues ANOTHER kind's identifier in, and the key that is
+//!    that CLAIMS a namespace of the letter mint a public key does not own, and the key that is
 //!    ABSENT for every other value the store holds no key under.** `GetPublicKey`,
 //!    `GetPublicKeyConfig`, `UpdatePublicKey` and `DeletePublicKey` take an `Id` that is a plain
 //!    `string` `@httpLabel` with no `@pattern` and no `@length` and model `AccessDenied` (403) and
 //!    `NoSuchPublicKey` (404) and no argument error at all, so ONE code and ONE status cover two
 //!    conditions and the MESSAGE is the whole of what tells them apart. A public key is issued its
 //!    identifier under a namespace letter of its own over a body of the issued width; the UUID this
-//!    service's other mint keys its key groups and its policy kinds by is a fully specified form of
-//!    its own, so a value written in it was written as an identifier issued for one of THOSE kinds
-//!    and never as a key's — whichever record of that mint, if any, this account holds under it.
+//!    service's other mint keys its key groups and its policy kinds by claims no namespace of that
+//!    letter mint, so such a value is carried through to the key store and names the record of the
+//!    kind it WAS issued for and no key — a lookup that misses — whichever record of that mint, if
+//!    any, this account holds under it.
 //!
 //! The rows span what each rule generalises over: for the first, the PATH the name arrives by (the
 //! association's parameter, the create's document, the update's document) and the FORM of the name
@@ -39,16 +40,17 @@
 //! serves no name stated explicitly and left out; for the second, the KIND the submitted identifier was really
 //! issued for (a key group this account minted here, a cache policy AWS publishes to every
 //! account, and a UUID nobody was ever issued), each driven through all four operations addressed
-//! by a public key `Id`, with the boundary either side of the form — a value written as a public
+//! by a public key `Id`, with the boundary either side — a value written as a public
 //! key's own identifier that was never minted, and a value of no mint of this service at all,
-//! which are the key store's to answer for.
+//! which are the key store's to answer for in the same sentence, beside a value written under
+//! another kind's namespace letter of the letter mint, which these routes report they cannot read.
 //!
 //! Every refusal is followed by a read-back, since a refusal writes nothing and a reporting call
 //! changes nothing a later caller sees. The wire harness and the create helpers are the crate's
 //! own, reused rather than copied.
 
 use service_com_amazonaws_cloudfront_cloudfront2020_05_31::state::{
-    ISSUED_ENTITY_ID_LEN, MANAGED_CACHE_POLICIES, PUBLIC_KEY_ID_PREFIX,
+    ENTITY_ID_PREFIX, ISSUED_ENTITY_ID_LEN, MANAGED_CACHE_POLICIES, PUBLIC_KEY_ID_PREFIX,
 };
 use smithy_server_runtime::MultiServiceRouter;
 
@@ -295,12 +297,13 @@ async fn update_key(router: &MultiServiceRouter, id: &str, body: &str, if_match:
     .await
 }
 
-/// RULE 2: a value written as the UUID this service's other mint keys its records by is the
-/// identifier every route addressed by a public key `Id` reports it cannot READ, whether or not a
-/// record of that mint stands under it, while a value written as a public key's own identifier —
-/// and one of no mint of this service at all — is the KEY STORE's to answer for.
+/// RULE 2: a value written as the UUID this service's other mint keys its records by claims no
+/// namespace of the mint a public key's own identifier is issued from, so every route addressed by
+/// a public key `Id` resolves it against the KEY STORE and reports the key that is ABSENT, whether
+/// or not a record of that mint stands under it — as it does for a value written as a public key's
+/// own identifier and for one of no mint of this service at all.
 #[tokio::test]
-async fn a_public_key_route_reads_the_other_mints_form_as_another_kinds_identifier() {
+async fn a_public_key_route_resolves_the_other_mints_form_against_the_key_store() {
     let router = emulator();
 
     // The one key the account holds: the positive control, and the record every refusal below
@@ -374,17 +377,17 @@ async fn a_public_key_route_reads_the_other_mints_form_as_another_kinds_identifi
         (
             "a key group id this account really holds".to_string(),
             group_id.clone(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "the id AWS publishes for a managed cache policy".to_string(),
             published.to_string(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "a UUID of that same form nobody was ever issued".to_string(),
             "7c9e6679-7425-40de-944b-e07fc1f90ae7".to_string(),
-            UNREADABLE_IDENTIFIER,
+            NO_SUCH_PUBLIC_KEY,
         ),
         (
             "a public key's own issued form, never minted".to_string(),
@@ -399,6 +402,11 @@ async fn a_public_key_route_reads_the_other_mints_form_as_another_kinds_identifi
             format!("{REFERENCE}-absent"),
             NO_SUCH_PUBLIC_KEY,
         ),
+        (
+            "a value written under another kind's namespace letter of the letter mint".to_string(),
+            format!("{ENTITY_ID_PREFIX}{}", "8".repeat(ISSUED_ENTITY_ID_LEN - 1)),
+            UNREADABLE_IDENTIFIER,
+        ),
     ];
 
     for (case, id, expected) in &rows {
@@ -406,7 +414,7 @@ async fn a_public_key_route_reads_the_other_mints_form_as_another_kinds_identifi
             *id, stored,
             "case {case:?}: the value submitted must not be the id the account holds"
         );
-        if *expected == UNREADABLE_IDENTIFIER {
+        if id.contains('-') && !id.starts_with(REFERENCE) {
             assert!(
                 is_minted_uuid(id),
                 "case {case:?}: expected a value of the other mint's form, got {id:?}"
