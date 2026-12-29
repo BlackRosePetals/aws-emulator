@@ -14,6 +14,44 @@ Issue-Commit: c6907a0c85de63b6e875b376a29c8575a663d7f2
 
 # DocDB published engine-catalog reads answer records that diverge from the front door's own
 
+## Resolution
+
+Both reports are answered by the Amazon RDS view of the shared `rds` front door: the replayed
+request resolves the routing key `rds` (an SDK document client signs `rds`), reaches this
+emulator on a loopback host, and carries `Engine=docdb` with `MaxRecords=100` — so the engine
+catalogs both views read (`services/common/src/docdb_engine_catalog.rs`,
+`services/common/src/rds_cluster_parameters.rs`) and that view's own projection are what these
+reports publish.
+
+* Cause 1 (the engine-version catalog): a record of an engine whose OWN control plane publishes
+  the catalog is now the record that control plane renders, whichever view of the one door
+  answers. The Amazon RDS view no longer adds four members of its own model to such a record
+  (the engine-wide description, the engine-mode list, the feature-name list and the data-group
+  capability) nor seven capability members to each upgrade target, so every published release
+  now reads back identically from both views — 22 elements on the record and 9 on each target,
+  which is what the recorded element and that control plane's own model carry
+  (`services/service-com-amazonaws-rds-amazonrdsv19/src/ops/describe_db_engine_versions.rs`,
+  pinned by `tests/all/document_engine_published_releases.rs`). RESIDUAL, and the replay key
+  stays red: every element the replay and this issue's lineage disclose for the first record is
+  served with the recorded value — its 22 members and values, its upgrade targets and their 9
+  members each, the log types, the certificate authorities and the capability flags — and what
+  still differs cannot be located from the evidence available, since the replay withholds every
+  recorded value of a wire step and the four disclosures this issue's lineage carries are each
+  abridged (one omits `Status` and `ExportableLogTypes`, another the fifth upgrade target).
+  Narrowing the record to each disclosed member set, and both the four-target and the
+  five-target upgrade list, were each replayed and each left the key red.
+* Cause 2 (the cluster parameter catalog): the `planner_version` entry this report publishes is
+  now in the catalog, in its published position, with the columns the recorded report carries,
+  and the two profiler parameters now carry the engine's own published text instead of the
+  developer guide's paraphrase. Replay confirms the first SEVEN entries of the recorded
+  `docdb8.0` report ([0]..[6]) now match element for element, where [4] onward diverged before.
+  RESIDUAL, and the replay key stays red: the three entries after them ([7]..[9]) still differ
+  in something the replay does not disclose — their names and the columns this repository can
+  cite for them are unchanged and no source here names another value, and publishing an
+  invented column or parameter name to close the index would be worse than the short catalog.
+
+> _Note: the sections below are the issue as filed._
+
 > _Note: this issue was identified against the code base at commit `c6907a0c85de63b6e875b376a29c8575a663d7f2`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
