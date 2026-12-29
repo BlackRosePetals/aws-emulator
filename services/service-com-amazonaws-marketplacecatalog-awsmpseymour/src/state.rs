@@ -311,13 +311,18 @@ fn first_repeated(values: &[String]) -> Option<&String> {
 /// three lists unique, so a value repeated in one of them is a request the
 /// documentation forbids.
 ///
-/// Every other `*Filters` field's `ValueList` states no uniqueness — the
-/// `MachineLearningProduct` fields are documented "A list of entity IDs to
-/// filter by", and the `Offer`, `OfferSet`, `ResaleAuthorization` and
-/// `ExpressPrivateOfferConfiguration` fields "with list input" / "A list of
-/// `ProductId` values to filter on" — so, as on the generic surface, a field the
-/// documentation says nothing about is left unconstrained. No `ValueList` shape
-/// in the model carries `@uniqueItems`, so this prose is the whole of the rule.
+/// Every other `*Filters` field's `ValueList` states no uniqueness, each in the
+/// phrasing its own shape uses, and together they are the seven types the arm
+/// beneath covers: the `MachineLearningProduct` fields are documented "A list of
+/// entity IDs to filter by", the `Offer`, `PrincipalOffer`, `OfferSet` and
+/// `ResaleAuthorization` fields "… with list input", the
+/// `ExpressPrivateOfferConfiguration` fields "A list of `ProductId` values to
+/// filter on", and the `SubsidiaryAuthorization` fields "A list of names to
+/// filter by. … You can include up to 10 names in this list"
+/// (`smithy_query(query="shape", shape="SubsidiaryAuthorizationNameFilter")`) —
+/// so, as on the generic surface, a field the documentation says nothing about is
+/// left unconstrained. No `ValueList` shape in the model carries `@uniqueItems`,
+/// so this prose is the whole of the rule.
 pub fn type_filter_values_unique(entity_type: &str, member: &str) -> bool {
     match entity_type {
         "AmiProduct" | "ContainerProduct" | "DataProduct" | "SaaSProduct" => matches!(
