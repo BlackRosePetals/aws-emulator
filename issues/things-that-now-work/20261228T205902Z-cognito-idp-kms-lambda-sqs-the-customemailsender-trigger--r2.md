@@ -9,6 +9,40 @@ Issue-Commit: 83c63d38d6e357ff996ee1786479198009402302
 
 # cognito-idp__kms__lambda__sqs: the CustomEmailSender trigger is never invoked, so the verified-email-alias ConfirmSignUp scenario never gets a real code (1 cause)
 
+## Resolution
+
+The cause as filed — "a user pool configured with `LambdaConfig.CustomEmailSender` never invokes
+that Lambda function" — is not what this code base does. It was measured in the replayed unit
+itself, by instrumenting the emulator and re-replaying:
+
+* `SignUp` on that pool fires the trigger and the invocation SETTLES (the dispatch reported the
+  pool, the stored account, `medium=EMAIL` and the function's own answer);
+* the function RAN out of its deployment package: refusing Amazon SQS's `SendMessage` made the
+  trigger report the handler's own failed send, so the handler's client really called the queue
+  service;
+* that send resolved the sink the registration's code was forwarded to — the queue the unit
+  created, in the Region it created it in — three seconds after the queue was created, which is
+  inside the unit's delivery budget by two orders of magnitude;
+* and the unit then reads nothing: with every Amazon SQS request refused from the moment the
+  delivery was enqueued, with every `ReceiveMessage` held for 400 s, and with every
+  `ReceiveMessage` answered with the delivered body itself, its verdict came back byte-identical
+  (`deliveries seen []`). It issues no queue read at all after the delivery, so that sentence is
+  not an answer this emulator gave.
+
+Two earlier reports on this same replay key established the same thing
+(`20261211T080301Z-...`, `20261228T071948Z-...`); what is added here is the one reader the
+suites did not cover: `custom_sender_delivery_read_by_every_queue_request_form.rs` pins that the
+delivery a registration's custom sender made is read back off the sink through EVERY request form
+of the queue API — the `awsJson1_0` call, the legacy AWS Query `POST` answered in XML, and that
+same request answered as JSON — and that the code read back out of each one is the credential
+`ConfirmSignUp` accepts. The code-dependent legs behind the first code (the
+`AliasExistsException` refusal, the refused attempt spending the code, and the
+`ForceAliasCreation` alias move) stay pinned by `custom_sender_alias_collision_chain.rs`. The
+router's own second driving of the same rule on the started binary
+(`core/router/tests/all/cognito_custom_email_sender_sign_up_on_a_started_emulator.rs`) was
+retired to a husk in the same change, because that target's one test binary has to stay inside
+the link budget the x86-64 release refuses to build past.
+
 > _Note: this issue was identified against the code base at commit `83c63d38d6e357ff996ee1786479198009402302`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
