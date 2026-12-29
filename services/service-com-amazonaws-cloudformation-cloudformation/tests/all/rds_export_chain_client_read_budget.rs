@@ -78,12 +78,17 @@ const MASTER_PASSWORD: &str = "budget-Secret-99";
 /// what observing one transition costs: the read taken straight after the call that starts it,
 /// which may still find the transient value, and the next one, which has to find the terminal
 /// value whatever happened in between.
-const CLIENT_INTERVAL: Duration = Duration::from_secs(5);
-const READS_ALLOWED: usize = 2;
+pub(crate) const CLIENT_INTERVAL: Duration = Duration::from_secs(5);
+/// See [`CLIENT_INTERVAL`].
+pub(crate) const READS_ALLOWED: usize = 2;
 
 /// Which service's wire one polled status is read over.
+///
+/// `pub(crate)` for the reason [`Door`] is: the sibling budget suite
+/// ([`crate::rds_cluster_role_chain_client_read_budget`]) measures another chain of this same
+/// estate over the same two wires, so there is ONE calling convention for both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wire {
+pub(crate) enum Wire {
     CloudFormation,
     Rds,
 }
@@ -91,20 +96,20 @@ enum Wire {
 /// One status this chain puts a polling client through: how it is read, what the answer reports it
 /// in, and the values it carries while it is still on its way.
 #[derive(Debug, Clone, Copy)]
-struct PolledStatus {
+pub(crate) struct PolledStatus {
     /// What the status is about, for the message a failing case carries.
-    stage: &'static str,
-    wire: Wire,
-    action: &'static str,
+    pub(crate) stage: &'static str,
+    pub(crate) wire: Wire,
+    pub(crate) action: &'static str,
     /// The element of the answer that reports the status.
-    tag: &'static str,
+    pub(crate) tag: &'static str,
     /// The values the status carries while the work behind it is still owed.
-    transient: &'static [&'static str],
+    pub(crate) transient: &'static [&'static str],
 }
 
 /// `StackStatus` — the value a create carries while it is running, from the modelled
 /// `StackStatus` enum.
-const STACK: PolledStatus = PolledStatus {
+pub(crate) const STACK: PolledStatus = PolledStatus {
     stage: "the stack's own status",
     wire: Wire::CloudFormation,
     action: "DescribeStacks",
@@ -134,7 +139,7 @@ const EXPORT: PolledStatus = PolledStatus {
 };
 
 /// The terminal `StackStatus` a create that deployed everything reaches.
-const CREATE_COMPLETE: &str = "CREATE_COMPLETE";
+pub(crate) const CREATE_COMPLETE: &str = "CREATE_COMPLETE";
 /// `DBInstance$DBInstanceStatus` / `DBSnapshot$Status` — what each reports once it is up.
 const AVAILABLE: &str = "available";
 /// `ExportTask$Status` — the terminal status an export that did not finish its work carries.
@@ -194,7 +199,7 @@ const ROWS: &[Row] = &[
 /// The front door one row's client reaches the emulator through, and the ONE call shape every
 /// read below is taken over — so a row that drives a verifying door asserts the same statuses as
 /// one that does not.
-enum Door {
+pub(crate) enum Door {
     /// The router this crate's suites drive, which waves signatures through.
     Open(MultiServiceRouter),
     /// The same services behind a front door that verifies every request's signature, each call
@@ -205,8 +210,8 @@ enum Door {
 impl Door {
     /// The door the row asks for, over services of its own: every row is an estate of its own, so
     /// no row can be decided by what another left behind.
-    fn of(row: &Row) -> Self {
-        if row.verifying {
+    pub(crate) fn of(verifying: bool) -> Self {
+        if verifying {
             Self::Verifying(Verifying::new())
         } else {
             Self::Open(router())
@@ -214,7 +219,7 @@ impl Door {
     }
 
     /// One call to `wire` in `region`, answered with the HTTP status and the XML body.
-    async fn call(
+    pub(crate) async fn call(
         &self,
         wire: Wire,
         region: &str,
@@ -406,7 +411,7 @@ fn template(row: &Row, names: &Names) -> String {
 
 /// The stack's outputs, keyed by `OutputKey`: the answer carries one `OutputValue` per key, so the
 /// two parallel lists zip.
-fn outputs_of(case: &str, described: &str) -> BTreeMap<String, String> {
+pub(crate) fn outputs_of(case: &str, described: &str) -> BTreeMap<String, String> {
     let keys = xml_texts(described, "OutputKey");
     let values = xml_texts(described, "OutputValue");
     assert_eq!(
@@ -420,7 +425,11 @@ fn outputs_of(case: &str, described: &str) -> BTreeMap<String, String> {
 
 /// The `(LogicalResourceId, ResourceStatus)` pairs the stack reports, for a failure message that
 /// names the resource that did not come up.
-async fn resource_statuses(door: &Door, region: &str, stack: &str) -> Vec<(String, String)> {
+pub(crate) async fn resource_statuses(
+    door: &Door,
+    region: &str,
+    stack: &str,
+) -> Vec<(String, String)> {
     let (_, body) = door
         .call(
             Wire::CloudFormation,
@@ -446,7 +455,7 @@ async fn resource_statuses(door: &Door, region: &str, stack: &str) -> Vec<(Strin
 /// The budget is the thing under test, so it is the one bound stated tightly: a status still
 /// transient on the last read this allows is one that costs its reader another whole interval,
 /// which is the failure this suite exists to report.
-async fn settled_within_the_read_budget(
+pub(crate) async fn settled_within_the_read_budget(
     door: &Door,
     region: &str,
     case: &str,
@@ -486,7 +495,7 @@ async fn the_export_chain_reaches_its_verdict_within_a_polling_clients_read_budg
         let case = row.case;
         let region = row.region;
         let names = Names::of(index);
-        let door = Door::of(row);
+        let door = Door::of(row.verifying);
 
         // ---- the deploy: settled within the reads a client on its own interval takes ----
         let (code, created) = door

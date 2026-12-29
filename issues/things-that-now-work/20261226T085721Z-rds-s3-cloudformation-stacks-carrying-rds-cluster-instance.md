@@ -7,6 +7,34 @@ Issue-Finder-Service: com.amazonaws.s3#AmazonS3
 Issue-Trace-Services: com.amazonaws.rds#AmazonRDSv19 com.amazonaws.s3#AmazonS3
 Issue-Commit: d04184312a1180e3fd0bef8acc497e331c88c61c
 
+## Fix record
+
+- Cause 1 of 1 — DECLINED: the reported behaviour is not this emulator's. Measured over a router
+  carrying CloudFormation, Amazon RDS, IAM, Amazon S3, Amazon EC2 and AWS KMS on one engine, a
+  `CreateStack` whose template declares the bucket, the two mixed-trust IAM roles and an Aurora
+  PostgreSQL `AWS::RDS::DBCluster` settles at the terminal `CREATE_COMPLETE` within ONE further read
+  of a client polling 5 s apart, publishes every declared output, and Amazon RDS reports the declared
+  cluster `available` on the FIRST read taken once the stack reports it created. The association is
+  then decided ON the call: the role whose trust policy grants `rds.amazonaws.com`
+  `sts:AssumeRole` is accepted at the first attempt and reports the terminal `ACTIVE`, and the role
+  trusting another service principal is refused HTTP 400 `InvalidParameterValue` with the one fixed
+  sentence at that attempt and at every attempt after it, recording nothing. The same holds four
+  dependency levels down (the cluster in a DB subnet group of the stack's own VPC), outside the
+  default Region, and behind a front door that verifies every request's signature.
+- What exhausts the check's 60 s process budget is its own waits, as the fix records of
+  `20261128T162723Z-rds-s3-the-rollback-reason-for-an-inline.md`,
+  `20261223T094533Z-rds-s3-rds-a-cloudformation-stack-whose-rds-snapshot-export.md` and
+  `20261225T105916Z-rds-s3-cloudformation-stacks-carrying-rds-resources-never.md` already measured:
+  the cluster check holds the refusal for at least max(120 s, 3× the propagation lag it measured)
+  before its first assertion, and the export check polls three statuses AWS itself reports
+  non-terminal on a caller's first read at 5–30 s intervals. Reporting any of them terminal on that
+  first read would announce an outcome before the work it stands for was due.
+- What this change adds is the one axis none of the existing suites covered for the CLUSTER chain:
+  what it costs a client that reads it at a CLIENT's pace. See
+  `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_cluster_role_chain_client_read_budget.rs`,
+  beside the export chain's own budget suite `rds_export_chain_client_read_budget.rs`, whose door and
+  read-budget reader it shares.
+
 # rds__s3: CloudFormation stacks carrying RDS cluster/instance resources never reach a terminal status, so two negative RDS+S3 deployments reach no verdict
 
 > _Note: this issue was identified against the code base at commit `d04184312a1180e3fd0bef8acc497e331c88c61c`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
