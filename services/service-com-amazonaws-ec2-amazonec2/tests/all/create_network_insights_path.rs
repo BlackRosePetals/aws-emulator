@@ -465,19 +465,65 @@ fn expected_filter(filter: &RequestFilter) -> ReportedFilter {
 
 /// The path a request must be answered with, bar the three members the SERVICE owns (the id,
 /// the ARN and the creation date), which are asserted on their own form.
+///
+/// The model describes each END of a path twice — through the members that name it and through
+/// the filter at that end — and a request may not give both for one value, so the path reports
+/// each end BOTH ways whichever way it was asked for: the source address a member names is the
+/// source filter's own address and the destination address a member names is the destination
+/// filter's, each the other way round too, and the one port `DestinationPort` names is the
+/// source filter's destination port range of exactly that port (a range of several ports is no
+/// single port, so it fills no member).
 fn expected(request: &PathRequest) -> ReportedPath {
+    let mut filter_at_source = request.filter_at_source.as_ref().map(expected_filter);
+    let mut filter_at_destination = request.filter_at_destination.as_ref().map(expected_filter);
+    let source_address = request.source_ip.map(str::to_string).or_else(|| {
+        filter_at_source
+            .as_ref()
+            .and_then(|filter| filter.source_address.clone())
+    });
+    let destination_port_range = request
+        .destination_port
+        .map(|port| (Some(port.to_string()), Some(port.to_string())));
+    if source_address.is_some() || destination_port_range.is_some() {
+        let filter = filter_at_source.get_or_insert_with(ReportedFilter::default);
+        if filter.source_address.is_none() {
+            filter.source_address = source_address.clone();
+        }
+        if filter.destination_port_range.is_none() {
+            filter.destination_port_range = destination_port_range;
+        }
+    }
+    let destination_address = request
+        .destination_ip
+        .map(str::to_string)
+        .or_else(|| {
+            filter_at_source
+                .as_ref()
+                .and_then(|filter| filter.destination_address.clone())
+        })
+        .or_else(|| {
+            filter_at_destination
+                .as_ref()
+                .and_then(|filter| filter.destination_address.clone())
+        });
+    if destination_address.is_some() {
+        let filter = filter_at_destination.get_or_insert_with(ReportedFilter::default);
+        if filter.destination_address.is_none() {
+            filter.destination_address = destination_address.clone();
+        }
+    }
     ReportedPath {
         path_id: String::new(),
         path_arn: String::new(),
         created_date: String::new(),
         source: request.source.map(str::to_string),
         destination: request.destination.map(str::to_string),
-        source_ip: request.source_ip.map(str::to_string),
-        destination_ip: request.destination_ip.map(str::to_string),
+        source_ip: source_address,
+        destination_ip: destination_address,
         protocol: request.protocol.map(str::to_string),
         destination_port: request.destination_port.map(|port| port.to_string()),
-        filter_at_source: request.filter_at_source.as_ref().map(expected_filter),
-        filter_at_destination: request.filter_at_destination.as_ref().map(expected_filter),
+        filter_at_source,
+        filter_at_destination,
         tags: request
             .tags
             .iter()
