@@ -93,6 +93,11 @@ fn censuses() -> Vec<CountedCensus> {
             source: include_str!("dial_gate_per_operation_census_has_one_home.rs"),
             phrase: "readings, each over a table",
         },
+        CountedCensus {
+            document: "tests/all/date_time_members_take_the_declared_form.rs",
+            source: include_str!("date_time_members_take_the_declared_form.rs"),
+            phrase: "request-borne shapes that hold a timestamp",
+        },
     ]
 }
 
@@ -106,7 +111,11 @@ fn stated_count(word: &str) -> Option<usize> {
 
 /// The module header of a source file: its contiguous run of `//!` lines, each with the
 /// marker and the single space behind it taken off.
-fn header_lines(source: &str) -> Vec<String> {
+///
+/// Reachable from the sibling suites: a case elsewhere that holds a module header to what
+/// it states reads that header through this one reader rather than a second copy of it
+/// (`date_time_members_take_the_declared_form.rs` is one).
+pub(crate) fn header_lines(source: &str) -> Vec<String> {
     source
         .lines()
         .skip_while(|line| !line.starts_with("//!"))
