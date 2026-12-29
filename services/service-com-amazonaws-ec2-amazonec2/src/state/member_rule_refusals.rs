@@ -58,6 +58,41 @@ pub fn is_flex_cost_allocation_policy_id_member(path: &str) -> bool {
         .any(|member| path == *member || path.starts_with(&format!("{member}.")))
 }
 
+/// The paths the constraint walk reports a `FlexCostAllocationPolicyAssociationId` under: the
+/// member one association is named by, and an ELEMENT of the list several are named by (the
+/// describe's `$FcaPolicyAssociationIds` and the disassociate's member of the same name, whose
+/// elements the walk paths through their 1-based position).
+///
+/// Both spellings of the member as the walk paths them, so every operation of this model that
+/// names a policy association by id is refused an unreadable one in the same words. The LIST's own
+/// path is NOT one of them: a violation reported there is the rule about HOW MANY ids the request
+/// named, which is no statement about any id's form.
+const FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_MEMBER: &str = "fcaPolicyAssociationId";
+const FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_LIST_MEMBER: &str = "fcaPolicyAssociationIds";
+
+/// Whether the member at `path` carries a flex cost allocation policy ASSOCIATION id.
+///
+/// The id publishes an `@length` of 27..27 and a `@pattern` of `^fcapassoc-[a-f0-9]{17}$`
+/// (`smithy_query(query="shape",shape="FlexCostAllocationPolicyAssociationId")`), which are two
+/// readings of ONE rule — the value is an id EC2 could have issued — so a value outside either is
+/// refused with this resource's own id-malformed code and sentence
+/// ([`super::flex_cost_allocation_policy_association_id_malformed_message`]) rather than as a
+/// model-constraint clause, which is what lets a caller tell "not an association id" from "no such
+/// association".
+///
+/// The LIST's own path is NOT one of these: a violation reported there is the rule about HOW MANY
+/// ids one request may name, which says nothing about any id's form and is stated in the sentence
+/// recorded for that member ([`super::RECORDED_LIST_COUNT_REFUSALS`]).
+pub fn is_flex_cost_allocation_policy_association_id_member(path: &str) -> bool {
+    path == FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_MEMBER
+        || path.starts_with(&format!(
+            "{FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_MEMBER}."
+        ))
+        || path.starts_with(&format!(
+            "{FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_LIST_MEMBER}."
+        ))
+}
+
 /// The input shape of the operation that creates a Reachability Analyzer path, whose members
 /// this surface's own sentence is keyed to.
 const NETWORK_INSIGHTS_PATH_INPUT_SHAPE: &str = "CreateNetworkInsightsPathRequest";
@@ -285,6 +320,32 @@ mod tests {
 
         for (path, carries) in rows {
             let answered = is_flex_cost_allocation_policy_id_member(path);
+            assert_eq!(
+                answered, carries,
+                "case {path:?}: expected {carries}, got {answered}"
+            );
+        }
+    }
+
+    /// Both spellings of the ASSOCIATION-id member are recognised — the single id and an element
+    /// of a list of them — and the POLICY id's own member, whose refusal is another resource's,
+    /// is not.
+    #[test]
+    fn the_association_id_member_is_recognised_by_the_path_the_walk_reports() {
+        // (the path the walk reports, whether it carries a policy association id)
+        let rows: [(&str, bool); 7] = [
+            ("fcaPolicyAssociationId", true),
+            ("fcaPolicyAssociationIds.1.member", true),
+            ("fcaPolicyAssociationIds.1000.member", true),
+            // The list's OWN path carries the rule about how many ids were named, not an id.
+            ("fcaPolicyAssociationIds", false),
+            ("fcaPolicyId", false),
+            ("fcaPolicyIds.1.member", false),
+            ("networkResourceIds.1.member", false),
+        ];
+
+        for (path, carries) in rows {
+            let answered = is_flex_cost_allocation_policy_association_id_member(path);
             assert_eq!(
                 answered, carries,
                 "case {path:?}: expected {carries}, got {answered}"

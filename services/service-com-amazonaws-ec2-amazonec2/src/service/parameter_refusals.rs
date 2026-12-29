@@ -1019,6 +1019,32 @@ pub(super) fn ec2_value_refusal(violation: &aws_smithy_schema_server::Violation)
         ViolationKind::MinLength(_)
         | ViolationKind::MaxLength(_)
         | ViolationKind::Pattern(_)
+            if crate::state::is_flex_cost_allocation_policy_association_id_member(
+                &violation.path,
+            ) =>
+        {
+            // BOTH halves of the rule a flex cost allocation policy ASSOCIATION ID is held to,
+            // on the terms of the policy id above: the modelled
+            // `FlexCostAllocationPolicyAssociationId` publishes an `@length` of 27..27 and a
+            // `@pattern`, which are two readings of one rule — the value is an id EC2 could have
+            // issued — so a value outside either is refused with this resource's own
+            // id-malformed code over the sentence AWS words for it
+            // ([`crate::state::flex_cost_allocation_policy_association_id_malformed_message`]),
+            // which is what lets a caller tell "not an association id" from "no such
+            // association" and is the code its clients key retry and skip logic on. Keyed on the
+            // MEMBER the walk paths, so the single id and an element of a list of them are
+            // refused identically whichever operation named it.
+            Some(Refused {
+                code: crate::state::INVALID_FLEX_COST_ALLOCATION_POLICY_ASSOCIATION_ID_MALFORMED
+                    .to_string(),
+                message: crate::state::flex_cost_allocation_policy_association_id_malformed_message(
+                    violation.value.as_deref().unwrap_or_default(),
+                ),
+            })
+        }
+        ViolationKind::MinLength(_)
+        | ViolationKind::MaxLength(_)
+        | ViolationKind::Pattern(_)
         | ViolationKind::EnumValue(_)
             if crate::state::flex_cost_allocation_document_rule_message(
                 &violation.path,
