@@ -2270,6 +2270,12 @@ pub const HOST_PROPERTY: &str = "HOST";
 /// The key a create states the database of that engine under; see [`HOST_PROPERTY`].
 pub const DATABASE_PROPERTY: &str = "DATABASE";
 
+/// The key a create states the schema of that database under; see [`HOST_PROPERTY`].
+pub const SCHEMA_PROPERTY: &str = "SCHEMA";
+
+/// The key a create states the warehouse a statement runs on under; see [`HOST_PROPERTY`].
+pub const WAREHOUSE_PROPERTY: &str = "WAREHOUSE";
+
 /// The key a create states the user name of a basic credential under: the value of the
 /// modelled `ConnectionPropertyKey` enum for it, which is the key the credential descriptor
 /// is reported under too, so the key a create sends the value under and the key the
@@ -2545,6 +2551,13 @@ fn property(name: &str, description: &str, required: bool, property_type: &str) 
         order: None,
         documentation_url: None,
         validations: Some(Vec::new()),
+        // The create property a descriptor's value is read from where the caller states none
+        // under its own key, and whether a later update may rewrite the value, are published
+        // per property by the connector's own catalog ([`PropertySpec::referencing`],
+        // [`PropertySpec::fixed_once_created`]), so a property no catalog records either for
+        // carries neither.
+        reference: None,
+        updatable: None,
         // Requiredness is stated once for a property that is simply required or not;
         // a condition is reported only where one decides it ([`required_for_grants`]).
         conditionally_required: None,

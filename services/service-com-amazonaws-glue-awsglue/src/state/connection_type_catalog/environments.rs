@@ -702,29 +702,56 @@ const VENDOR_DRIVER_EXCLUSIONS: &[&str] = &[ENFORCE_SSL_PROPERTY];
 /// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
 pub const EXPORTING_WAREHOUSE_SF_ENVIRONMENTS: &[EnvironmentProfile] = &[
     environment(COMPUTE_ENVIRONMENT_SPARK)
-        .options(&[
-            PropertySpec::new(
-                "sfDatabase",
-                "The database of the warehouse a job reads or writes.",
-            ),
-            PropertySpec::new(
-                "sfSchema",
-                "The schema of that database a job reads or writes.",
-            ),
-            // The connector evaluates as much of a job's query as it can IN the warehouse
-            // unless a job turns that off, and it names the two states the way its own driver
-            // writes them rather than as the boolean literals.
-            PropertySpec::new(
-                "autopushdown",
-                "Whether the parts of a job's query the warehouse can evaluate are pushed down \
-                 to it.",
-            )
-            .admitting(&[value("on"), value("off")])
-            .defaulting_to("on"),
-        ])
+        .options(SF_CONNECTOR_OPTIONS)
         .addressing(SF_DRIVER_KEYS)
         .addressing_options(SF_DRIVER_OPTION_KEYS),
     environment(COMPUTE_ENVIRONMENT_ATHENA).properties(EXPORTED_QUERY_SPILL_PROPERTIES),
+];
+
+/// The options that connector's own driver takes, over the ones every engine reached that way
+/// publishes and after them, which is the order they are presented in
+/// ([`ConnectionFamily::compute_environment_configurations`] states the positions from that
+/// order): the database and the schema a statement runs in — each due of every job, read from
+/// the create property that names it, which is what its reference and its template publish — and
+/// whether the parts of a job's query the warehouse can evaluate are pushed down to it. The
+/// table a job reads or writes and the query it reads a result set through are the ones every
+/// engine reached by a driver publishes, so this row restates neither.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the label each is
+/// published under, the create property it is read from and the operations it applies to are the
+/// connector's own and follow from neither the key nor the family.
+const SF_CONNECTOR_OPTIONS: &[PropertySpec] = &[
+    PropertySpec::new(
+        "sfDatabase",
+        "Enter the database of the warehouse a job reads or writes.",
+    )
+    .required()
+    .labelled("Database")
+    .referencing(DATABASE_PROPERTY)
+    .formatted_as("{DATABASE}")
+    .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
+    PropertySpec::new(
+        "sfSchema",
+        "Enter the schema of that database a job reads or writes.",
+    )
+    .required()
+    .labelled("Schema")
+    .referencing(SCHEMA_PROPERTY)
+    .formatted_as("{SCHEMA}")
+    .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
+    // The connector evaluates as much of a job's query as it can IN the warehouse unless a job
+    // turns that off, and it names the two states the way its own driver writes them rather
+    // than as the boolean literals.
+    PropertySpec::new(
+        "autopushdown",
+        "Select whether the parts of a job's query the warehouse can evaluate are pushed down \
+         to it.",
+    )
+    .required()
+    .labelled("Auto Pushdown")
+    .admitting(&[value("on"), value("off")])
+    .defaulting_to("on")
+    .scoped_to(&[DATA_OPERATION_READ]),
 ];
 
 /// The keys that connector's driver is handed the connection's own properties under; see
@@ -732,8 +759,8 @@ pub const EXPORTING_WAREHOUSE_SF_ENVIRONMENTS: &[EnvironmentProfile] = &[
 const SF_DRIVER_KEYS: &[(&str, &str)] = &[
     (HOST_PROPERTY, "sfUrl"),
     (DATABASE_PROPERTY, "sfDatabase"),
-    ("SCHEMA", "sfSchema"),
-    ("WAREHOUSE", "sfWarehouse"),
+    (SCHEMA_PROPERTY, "sfSchema"),
+    (WAREHOUSE_PROPERTY, "sfWarehouse"),
 ];
 
 /// The key it addresses the type's own option under; see

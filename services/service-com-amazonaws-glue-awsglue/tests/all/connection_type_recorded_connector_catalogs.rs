@@ -574,9 +574,15 @@ struct EndpointAccountRow {
     /// records one, and the account every connector authorized through an OAuth2 authorization
     /// server carries where it records none.
     description: &'static str,
-    /// Whether the endpoint is published as an address the SERVICE supplies and the caller
-    /// reads, which is what an endpoint the connector's catalog publishes the address of is.
+    /// Whether the catalog publishes an ADDRESS for the endpoint at all, which is what makes
+    /// that address the value the endpoint takes when a create states none.
     published_by_the_service: bool,
+    /// The type the endpoint is published with: the SERVICE's own where the connector's row
+    /// publishes an address of the PROVIDER that every account reaches, and the CALLER's where
+    /// the row publishes an address on the account's own tenant host — that one is the tenant's
+    /// to write, so the published address is the value a create that writes none takes rather
+    /// than a value the service supplies whole.
+    property_type: &'static str,
 }
 
 /// The account every connector whose own entry records none carries for the endpoint the user
@@ -597,6 +603,10 @@ const ENDPOINT_ACCOUNT_ROWS: &[EndpointAccountRow] = &[
         description: "Select an authentication code URL to access Zendesk Production (default \
                       option).",
         published_by_the_service: true,
+        // This connector's row records the endpoint as one the CALLER picks: the address is
+        // the tenant's own, written over that tenant's key, so the published address is the
+        // value a create that picks none takes rather than one the service supplies whole.
+        property_type: "USER_INPUT",
     },
     EndpointAccountRow {
         case: "an analytics suite whose entry names the product",
@@ -604,6 +614,7 @@ const ENDPOINT_ACCOUNT_ROWS: &[EndpointAccountRow] = &[
         key: "AuthorizationCodeUrl",
         description: "Adobe Analytics auth code URL.",
         published_by_the_service: true,
+        property_type: "READ_ONLY",
     },
     EndpointAccountRow {
         case: "a collaboration platform whose entry names the product",
@@ -611,6 +622,7 @@ const ENDPOINT_ACCOUNT_ROWS: &[EndpointAccountRow] = &[
         key: "AuthorizationCodeUrl",
         description: "HubSpot auth code URL.",
         published_by_the_service: true,
+        property_type: "READ_ONLY",
     },
     EndpointAccountRow {
         case: "a connector whose entry records no address of the endpoint",
@@ -618,6 +630,7 @@ const ENDPOINT_ACCOUNT_ROWS: &[EndpointAccountRow] = &[
         key: "AuthorizationCodeUrl",
         description: SHARED_AUTHORIZATION_ENDPOINT_ACCOUNT,
         published_by_the_service: false,
+        property_type: "USER_INPUT",
     },
 ];
 
@@ -642,13 +655,9 @@ async fn a_connectors_own_account_of_its_providers_endpoint_is_published_for_it(
         );
         assert_eq!(
             descriptor.get("PropertyType").and_then(Value::as_str),
-            Some(if row.published_by_the_service {
-                "READ_ONLY"
-            } else {
-                "USER_INPUT"
-            }),
-            "case {case:?}: an address the catalog publishes is read rather than stated, got \
-             {descriptor}"
+            Some(row.property_type),
+            "case {case:?}: expected the endpoint to be published as {}, got {descriptor}",
+            row.property_type
         );
         assert_eq!(
             descriptor
