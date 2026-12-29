@@ -315,12 +315,10 @@ pub fn error_message(body: &Value) -> String {
 }
 
 /// The refusal BODY the business-metadata catalog behind this API's front end writes for
-/// `sentence`: the JSON document `{"Message":"<sentence>"}`, which is what the front end
-/// carries out to a client in the lowercase `message` member ([`constraint_message`] reads
-/// that member) for every refusal of a glossary, a glossary term, a metadata form type, an
-/// asset or an asset type — and what the modelled `Message` of most of those operations carries
-/// as well ([`catalog_refusal_message`] holds that per-operation reading, [`error_message`]
-/// reads that member).
+/// `sentence`: the JSON document `{"Message":"<sentence>"}`, which is what the modelled
+/// `Message` of most of that surface's operations carries ([`catalog_refusal_message`] holds
+/// that per-operation reading, [`error_message`] reads that member) for every refusal of a
+/// glossary, a glossary term, a metadata form type, an asset or an asset type.
 ///
 /// One copy, shared: every suite that reads one of those refusals expects the same form.
 pub fn catalog_refusal_document(sentence: &str) -> String {
@@ -328,15 +326,15 @@ pub fn catalog_refusal_document(sentence: &str) -> String {
 }
 
 /// What the front end carries out in the lowercase `message` member for a refusal of that
-/// catalog: the whole document it answered — [`catalog_refusal_document`] around the sentence
-/// it states, and the document stating nothing, `{}`, for a refusal whose class is the whole
-/// statement.
+/// catalog ([`constraint_message`] reads that member): the SENTENCE that refusal states, and
+/// the catalog's document stating nothing, `{}`, for a refusal whose class is the whole
+/// statement and which states no sentence at all.
 ///
 /// One copy, shared: every suite that reads what a client is told about one of those refusals
 /// expects the same form.
 pub fn carried_catalog_answer(sentence: Option<&str>) -> String {
     match sentence {
-        Some(sentence) => catalog_refusal_document(sentence),
+        Some(sentence) => sentence.to_string(),
         None => serde_json::json!({}).to_string(),
     }
 }

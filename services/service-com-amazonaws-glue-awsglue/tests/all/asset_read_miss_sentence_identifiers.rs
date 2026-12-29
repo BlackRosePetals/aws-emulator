@@ -8,13 +8,13 @@
 //!
 //! RULE: a read of an asset or of an asset type whose `Identifier` names no such record is
 //! refused with the modelled `EntityNotFoundException` at HTTP 400, and the message every SDK
-//! reports for it is the DOCUMENT that catalog answered — `{"Message":"<sentence>"}` around the
-//! sentence of that resource kind, `Asset not found: <identifier>` for the asset read and
+//! reports for it is the SENTENCE of that resource kind — `Asset not found: <identifier>` for
+//! the asset read and
 //! `Asset type <identifier> not found.` for the asset type read — whose one variable part is
 //! the identifier the REQUEST carried, copied verbatim. That message is the lowercase `message`
 //! member of the answered body, the one an SDK reads an error's text out of first (botocore
-//! fills `Error.Message` from `body.get("message", body.get("Message", ""))`), so a client
-//! decoding it reads the sentence back out. The modelled `Message` beside it
+//! fills `Error.Message` from `body.get("message", body.get("Message", ""))`), so a client is
+//! told the sentence itself. The modelled `Message` beside it
 //! carries the catalog's own answer for that operation
 //! ([`crate::wire::catalog_refusal_message`]), which states the same one sentence, so the two
 //! members cannot tell a client two different things.
@@ -135,25 +135,25 @@ async fn assert_miss_states_its_sentence(
         "case {case:?}: expected {NOT_FOUND_CODE}, got {:?} in {body}",
         error_code(&body)
     );
-    // What every client is told: the whole document the catalog answered, stating the sentence
-    // with the identifier the request carried, in the member an SDK reads the text out of first
+    // What every client is told: the SENTENCE the catalog stated, with the identifier the
+    // request carried, in the member an SDK reads the text out of first
     // ([`crate::wire::constraint_message`] answers a stand-in for a body that does not carry
     // it).
     let reported = constraint_message(&body);
     let carried = carried_catalog_answer(Some(sentence));
     assert_eq!(
         reported, carried,
-        "case {case:?}: expected the answered document {carried:?}, got {reported:?} in {body}"
+        "case {case:?}: expected the stated sentence {carried:?}, got {reported:?} in {body}"
     );
-    // It is that document, so the sentence parses back out of it.
+    // It is that sentence and not a document around it, so nothing parses out of it.
     assert_eq!(
         serde_json::from_str::<Value>(&reported)
             .ok()
             .as_ref()
             .and_then(|parsed| parsed.get("Message"))
             .and_then(Value::as_str),
-        Some(sentence),
-        "case {case:?}: the reported message must be the document stating {sentence:?}, \
+        None,
+        "case {case:?}: the reported message must be the sentence {sentence:?} itself, \
          got {reported:?}"
     );
     // The modelled member states the same one sentence, in the form this operation's own

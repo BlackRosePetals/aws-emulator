@@ -39,12 +39,12 @@ const CATALOG_REFUSAL_SENTENCE_MEMBER: &str = "Message";
 /// the JSON document `{"Message":"<sentence>"}`.
 ///
 /// The business glossaries, glossary terms, metadata form types, assets, asset types and
-/// attachments of this API are served by a catalog behind its front end, and what that front
-/// end carries out to a client is the catalog's WHOLE answer rather than the sentence inside it
-/// — RECORDED: a refusal of one of those resources reaches an SDK as `{"Message":"<sentence>"}`
-/// (and as [`empty_catalog_refusal_document`] where it states no sentence), whichever of the
-/// two forms below the operation's own answer carries. That carrying is the front end's
-/// ([`crate::service::metadata_front_door`]).
+/// attachments of this API are served by a catalog behind its front end, and the MODELLED
+/// `Message` of such a refusal carries that catalog's own document rather than the sentence
+/// inside it — RECORDED: the 400 a refusal of one of those resources is answered with carries
+/// `$.Message` = `{"Message":"<sentence>"}`. What the front end then carries out to a client is
+/// the sentence that document states ([`crate::service::metadata_front_door`]), in the member
+/// an SDK reads an error's text from.
 ///
 /// WHICH form the MODELLED `Message` of one of those answers carries is RECORDED per operation
 /// and is a property of the operation rather than of the resource or of the wording: the

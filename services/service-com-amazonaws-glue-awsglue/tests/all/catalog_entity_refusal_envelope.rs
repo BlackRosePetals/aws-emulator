@@ -19,8 +19,8 @@
 //! whose recordings show that body it is the catalog's own error DOCUMENT,
 //! `{"Message":"<sentence>"}`, so a client decoding the member reads the sentence back out of
 //! it; for the ones whose recordings show the text, the member is the sentence alone
-//! ([`crate::wire::catalog_refusal_message`] holds that per-operation reading). The whole
-//! document that catalog answered is always carried out beside it, under the lowercase
+//! ([`crate::wire::catalog_refusal_message`] holds that per-operation reading). The SENTENCE
+//! that catalog stated is always carried out beside it, under the lowercase
 //! `message` an SDK reads a JSON error's text from.
 //!
 //! Each sentence is fixed text over the one identifier or name the REQUEST carried, so the
@@ -277,13 +277,13 @@ async fn a_catalog_entity_refusal_carries_the_catalogs_own_answer() {
             );
         }
 
-        // Whichever form the modelled member takes, what every client is told is the whole
-        // document that catalog answered.
+        // Whichever form the modelled member takes, what every client is told is the SENTENCE
+        // that catalog stated.
         let carried = carried_catalog_answer(Some(sentence));
         assert_eq!(
             constraint_message(&body),
             carried,
-            "case {case:?}: expected the answered document {carried:?}, got {body}"
+            "case {case:?}: expected the stated sentence {carried:?}, got {body}"
         );
     }
 }

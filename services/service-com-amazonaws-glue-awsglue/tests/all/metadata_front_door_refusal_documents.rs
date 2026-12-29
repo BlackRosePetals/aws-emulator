@@ -7,17 +7,17 @@
 //! Every call goes over the wire through the shared [`crate::wire`] harness, so what is
 //! asserted is HTTP behaviour and not a direct call into a handler.
 //!
-//! RULE 1 — a refusal the CATALOG behind that front end answered reaches a client as the whole
-//! DOCUMENT that catalog wrote: the lowercase `message` the front end adds carries
-//! `{"Message":"<sentence>"}` around the sentence the refusal states, and `{}` — the document
-//! stating nothing — for a refusal whose class is the whole statement and which states no
+//! RULE 1 — a refusal the CATALOG behind that front end answered reaches a client as the
+//! SENTENCE that catalog stated: the lowercase `message` the front end adds carries that
+//! sentence, and `{}` — the catalog's document stating nothing — for a refusal whose class is
+//! the whole statement and which states no
 //! sentence at all (the attachment delete that resolves to nothing)
 //! ([`crate::wire::carried_catalog_answer`] holds both forms). An SDK reads a JSON error's text
 //! out of the lowercase member first (botocore fills `Error.Message` from `body.get("message",
 //! body.get("Message", ""))`), so whatever that member holds is the message every client is
-//! told this refusal states — which is why it holds the catalog's answer and not the sentence
-//! inside it. The modelled `Message` keeps what the renderer behind the front end wrote there:
-//! that same document on the operations whose recordings show it and the sentence alone on the
+//! told this refusal states — which is why it holds the sentence and not the catalog's document
+//! around it. The modelled `Message` keeps what the renderer behind the front end wrote there:
+//! that document on the operations whose recordings show it and the sentence alone on the
 //! ones whose recordings show the text ([`crate::wire::catalog_refusal_message`] holds that
 //! per-operation reading). A refusal the front end words ITSELF (a value outside a
 //! modelled bound) carries its sentence in the member that renderer wrote it in.
@@ -44,7 +44,7 @@ use crate::wire::{
     error_code, error_message, ok,
 };
 
-/// The member the front end carries the catalog's answered document in.
+/// The member the front end carries the sentence the catalog stated in.
 const CARRIED_DETAIL_MEMBER: &str = "message";
 
 /// The `Id` of a created record, which every row addresses the record by afterwards.
@@ -244,8 +244,9 @@ async fn every_business_metadata_refusal_is_carried_out_as_the_answered_document
         );
         let expected_answer = match &row.sentence {
             Some(sentence) => {
-                // A class about an entity is the catalog's own answer, carried out as the
-                // document it wrote; every other class is the front end's own wording.
+                // A class about an entity is the catalog's own answer, whose modelled member
+                // carries the document it wrote; every other class is the front end's own
+                // wording.
                 let expected = if ENTITY_ERRORS.contains(&row.error) {
                     catalog_refusal_message(row.operation, sentence)
                 } else {
@@ -274,7 +275,7 @@ async fn every_business_metadata_refusal_is_carried_out_as_the_answered_document
         assert_eq!(
             constraint_message(&body),
             expected_answer,
-            "case {}: expected the answered document {expected_answer:?}, got {body}",
+            "case {}: expected the carried text {expected_answer:?}, got {body}",
             row.case
         );
     }

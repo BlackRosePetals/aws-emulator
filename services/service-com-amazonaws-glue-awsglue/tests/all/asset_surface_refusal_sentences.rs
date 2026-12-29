@@ -11,9 +11,10 @@
 //! is carried out the one way: the modelled `Message` holds the body the catalog wrote — for
 //! a refusal about an ENTITY the document `{"Message":"<sentence>"}`
 //! ([`crate::wire::catalog_refusal_document`]) — and the lowercase `message` the front end
-//! adds beside it holds that WHOLE document. That lowercase member is the one an SDK reports
-//! as the error's message (botocore fills `Error.Message` from `body.get("message",
-//! body.get("Message", ""))`), so what a client is told is the document the catalog answered.
+//! adds beside it holds the SENTENCE that document states. That lowercase member is the one an
+//! SDK reports as the error's message (botocore fills `Error.Message` from
+//! `body.get("message", body.get("Message", ""))`), so what a client is told is the sentence
+//! the refusal states and not the catalog's framing of it.
 //! The sibling suite `metadata_front_door_refusal_documents` asserts the same rule over
 //! the glossary and form-type half of that catalog; this one covers the asset half, which is
 //! served by the same front end.
@@ -30,7 +31,7 @@ use crate::wire::{
     call, catalog_refusal_document, constraint_message, emulator, error_code, error_message, ok,
 };
 
-/// The member the front end carries the catalog's answered document in.
+/// The member the front end carries the sentence the catalog stated in.
 const CARRIED_DETAIL_MEMBER: &str = "message";
 
 /// The modelled member the catalog's own answer is carried out in.
@@ -160,25 +161,22 @@ async fn every_asset_surface_refusal_states_its_sentence_itself() {
             row.case,
             row.sentence
         );
-        // What every client is told: the whole document that catalog answered.
+        // What every client is told: the sentence that catalog stated.
         assert_eq!(
             constraint_message(&body),
-            catalog_refusal_document(&row.sentence),
-            "case {}: expected {CARRIED_DETAIL_MEMBER} to carry the catalog's document around \
+            row.sentence,
+            "case {}: expected {CARRIED_DETAIL_MEMBER} to carry the sentence \
              {:?}, got {body}",
             row.case,
             row.sentence
         );
-        // It is that document and not the sentence alone, so the sentence parses back out of
-        // it.
-        assert_eq!(
-            serde_json::from_str::<Value>(&constraint_message(&body))
-                .ok()
-                .as_ref()
-                .and_then(|parsed| parsed.get(MODELLED_DETAIL_MEMBER))
-                .and_then(Value::as_str),
-            Some(row.sentence.as_str()),
-            "case {}: the reported message is the document stating the sentence, got {body}",
+        // It is that sentence and not the catalog's document around it, so the text a client
+        // reads is not a document stating the sentence.
+        assert_ne!(
+            constraint_message(&body),
+            catalog_refusal_document(&row.sentence),
+            "case {}: the reported message is the sentence, not the document around it, \
+             got {body}",
             row.case
         );
     }
