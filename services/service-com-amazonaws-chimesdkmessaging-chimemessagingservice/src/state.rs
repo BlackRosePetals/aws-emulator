@@ -2606,7 +2606,19 @@ impl ChannelMessageRecord {
     /// Redact this message: its content, metadata and attributes are dropped from the
     /// store and the message itself stays in the channel, so every later reader reports
     /// the message with `Redacted` true and none of what it carried.
+    ///
+    /// Redaction DESTROYS what it clears and nothing puts it back
+    /// ([`Self::restores_redacted_payload`]), so a message already redacted has nothing left
+    /// for a later redaction to remove: such a call writes no member of either message
+    /// projection and is therefore not an update of the message at all. Its
+    /// `LastUpdatedTimestamp` only ever reports an accepted write to a reported member — the
+    /// rule the records of this service keep ([`ChannelRecord::set_channel_flow`]) — so a
+    /// repeated redaction leaves every member a reader sees, that stamp included, exactly
+    /// where the FIRST one left it.
     pub fn redact(&mut self, now: i64) {
+        if self.redacted {
+            return;
+        }
         self.content.clear();
         self.metadata = None;
         self.message_attributes = None;
