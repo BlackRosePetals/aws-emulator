@@ -8,8 +8,9 @@
 //! builds for these operations.
 //!
 //! The rule the rows assert, one level above the recorded case (one write and
-//! one read of a pool-level customization whose `CSSUrl` carried the address of
-//! the process answering the call):
+//! one read of a pool-level customization whose `CSSUrl` named a
+//! content-delivery host this process answers nothing on, with a template token
+//! where the version belongs):
 //!
 //! > The style sheet of a level is a document THIS process serves, so the
 //! > locator published for it — on the write's own answer and on every later read
@@ -17,9 +18,11 @@
 //! > the content-delivery distribution that fronts that pool's
 //! > hosted UI assets — the host a read of the pool's own domain reports as
 //! > `DomainDescriptionType.CloudFrontDistribution` — only for a caller that
-//! > reached no endpoint of this emulator at all. The uploaded LOGO beside it is a
-//! > blob this process alone holds and carries the same authority, so one answer
-//! > publishes one host for both.
+//! > reached no endpoint of this emulator at all. Every segment of its path is a
+//! > value resolved from state, the stored `CSSVersion` included, so the client
+//! > handed it fetches the document as the URL stands. The uploaded LOGO beside it
+//! > is a blob this process alone holds and carries the same authority, so one
+//! > answer publishes one host for both.
 //!
 //! `UICustomizationType` models no `CSSUrl`
 //! (`smithy_query(query="shape",shape="UICustomizationType")`), so what that
@@ -37,8 +40,8 @@
 use serde_json::{json, Value};
 
 use crate::hosted_ui_asset_domain::{
-    authority, call_on, client, custom_domain, fetch, hosted_domain_distribution, path, pool, router,
-    set_request, ALL_CLIENTS, VERSION_PLACEHOLDER,
+    authority, call_on, client, custom_domain, fetch, hosted_domain_distribution, path, pool,
+    router, set_request, ALL_CLIENTS, VERSION_PLACEHOLDER,
 };
 
 /// A host AWS itself publishes this service at, which is no endpoint of this
@@ -56,7 +59,7 @@ struct Row {
     case: &'static str,
     endpoint: &'static str,
     /// Whether the endpoint is one of this emulator's own addresses, which is
-    /// what decides the authority of the LOGO locator beside the style sheet's.
+    /// what decides the authority the published locator carries.
     own_endpoint: bool,
     client_level: bool,
 }
@@ -93,7 +96,13 @@ fn rows() -> Vec<Row> {
 }
 
 /// Call `operation` on `endpoint`, requiring success.
-async fn ok_on(case: &str, router: &smithy_server_runtime::MultiServiceRouter, endpoint: &str, operation: &str, body: &Value) -> Value {
+async fn ok_on(
+    case: &str,
+    router: &smithy_server_runtime::MultiServiceRouter,
+    endpoint: &str,
+    operation: &str,
+    body: &Value,
+) -> Value {
     let (status, payload) = call_on(router, endpoint, operation, body).await;
     assert_eq!(
         status, 200,
@@ -111,7 +120,8 @@ async fn a_style_sheet_is_published_at_the_endpoint_that_serves_it() {
         let user_pool_id = pool(&router, &format!("css-distribution-{index}")).await;
         let app_client = client(&router, &user_pool_id, &format!("css-client-{index}")).await;
         // The distribution the pool's own domain announces, read over the wire,
-        // so this suite names no host of its own.
+        // so this suite names no host of its own. It is what a caller that
+        // reached no endpoint of this emulator is published.
         let distribution =
             hosted_domain_distribution(&router, &user_pool_id, &format!("css-distribution-{index}"))
                 .await;
@@ -192,25 +202,23 @@ async fn a_style_sheet_is_published_at_the_endpoint_that_serves_it() {
                  {expected_authority:?}, got {image_url}"
             );
 
-            // The path names this level's document: the write states where it is
-            // published and leaves the version for a client to substitute, and
-            // the read names the revision it answered.
-            let version_segment = if answered_by == "SetUICustomization" {
-                VERSION_PLACEHOLDER.to_string()
-            } else {
-                version.clone()
-            };
+            // The path names this level's document at the version the answer
+            // reports beside it, with no segment left for a client to
+            // substitute.
             assert_eq!(
                 path(case, css_url),
-                format!("/{user_pool_id}/{level}/{version_segment}/{CSS_FILE}"),
+                format!("/{user_pool_id}/{level}/{version}/{CSS_FILE}"),
                 "case {case:?}: {answered_by} must address this level's style sheet, got {css_url}"
             );
+            assert!(
+                !css_url.contains(VERSION_PLACEHOLDER),
+                "case {case:?}: {answered_by} must publish no {VERSION_PLACEHOLDER} token, got \
+                 {css_url}"
+            );
 
-            // The published locator leads to the stored document: a client
-            // substitutes the version in force into the template it was handed,
-            // and this emulator answers the published path.
-            let followed = css_url.replace(VERSION_PLACEHOLDER, &version);
-            let (status, served) = fetch(&router, case, &followed).await;
+            // The published locator leads to the stored document, fetched as it
+            // stands.
+            let (status, served) = fetch(&router, case, css_url).await;
             assert_eq!(
                 (status, served == css.clone().into_bytes()),
                 (200, true),
@@ -265,7 +273,10 @@ async fn two_callers_of_one_level_are_published_the_endpoint_each_reached() {
     // serves it: each caller is published the endpoint it reached, and the caller
     // that reached none is published the pool's asset distribution.
     let mut published: Vec<(String, String)> = Vec::new();
-    for endpoint in [AWS_ENDPOINT, own_endpoint] {
+    for (endpoint, expected_authority) in [
+        (AWS_ENDPOINT, distribution.as_str()),
+        (own_endpoint, own_endpoint),
+    ] {
         let read = ok_on(
             case,
             &router,
@@ -278,24 +289,18 @@ async fn two_callers_of_one_level_are_published_the_endpoint_each_reached() {
             .as_str()
             .unwrap_or_else(|| panic!("case {case:?}: the read at {endpoint} publishes CSSUrl"))
             .to_string();
-        let expected = if endpoint == own_endpoint {
-            endpoint.to_string()
-        } else {
-            distribution.clone()
-        };
         assert_eq!(
             authority(case, &url),
-            expected,
+            expected_authority,
             "case {case:?}: the read at {endpoint} must publish the style sheet at \
-             {expected:?}, got {url}"
+             {expected_authority:?}, got {url}"
         );
-        published.push((endpoint.to_string(), url));
+        published.push((path(case, &url), url));
     }
     // One level's style sheet has one PATH, whichever caller is published it: the
     // authority alone follows the caller.
     assert_eq!(
-        path(case, &published[0].1),
-        path(case, &published[1].1),
+        published[0].0, published[1].0,
         "case {case:?}: one level's style sheet has one path, got {published:?}"
     );
 }
@@ -346,7 +351,13 @@ async fn a_custom_domains_own_distribution_is_not_where_the_style_sheet_is_publi
     assert_ne!(
         authority(case, &url),
         own_distribution,
-        "case {case:?}: a custom domain's own distribution is not where the pool's style sheet \
-         is published, got {url}"
+        "case {case:?}: a custom domain's own distribution is not an address this process \
+         answers on, got {url}"
+    );
+    let (status, served) = fetch(&router, case, &url).await;
+    assert_eq!(
+        (status, String::from_utf8_lossy(&served).to_string()),
+        (200, ".custom-domain { color: #336699; }".to_string()),
+        "case {case:?}: the published locator must serve the stored document, got {status}"
     );
 }

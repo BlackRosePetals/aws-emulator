@@ -51,9 +51,9 @@ const OTHER_ENDPOINT: &str = "127.0.0.1:9297";
 /// (`smithy_query(query="doc",shape="SetUICustomization")`).
 pub(crate) const ALL_CLIENTS: &str = "ALL";
 
-/// The literal token the `CSSUrl` a WRITE publishes carries where the version
-/// of the document to fetch goes, which a client substitutes the `CSSVersion` it
-/// holds into.
+/// A template token no published locator may carry: every segment of a locator
+/// this service hands out is a value resolved from state, so a client
+/// dereferences the URL as it stands rather than substituting anything into it.
 pub(crate) const VERSION_PLACEHOLDER: &str = "{{css_version}}";
 
 /// The suffix every CloudFront distribution domain carries, which is the form
@@ -379,8 +379,9 @@ async fn every_published_asset_is_rooted_at_the_pools_own_asset_domain() {
         );
 
         // Every locator either answer carries is rooted at THAT asset domain,
-        // these requests having reached a host AWS publishes this service at
-        // rather than an endpoint of this emulator.
+        // these requests having reached a host AWS publishes this service at on
+        // an emulator served on no port, so they reached no endpoint of this
+        // emulator at all.
         for (member, rendered) in [
             ("ImageUrl", written),
             ("CSSUrl", written),
@@ -399,9 +400,9 @@ async fn every_published_asset_is_rooted_at_the_pools_own_asset_domain() {
 
         // The write's answer and the read's answer are rooted at ONE authority
         // and address ONE level's assets, so a client that compares them, or
-        // stores one and reads the other, sees the same asset. The logo locator
-        // is one URL; the style sheet's is the write's TEMPLATE and the read's
-        // substituted revision of it.
+        // stores one and reads the other, sees the same asset: one locator per
+        // asset, the style sheet's included, since both answers render the
+        // revision stored for that level.
         assert_eq!(
             written["ImageUrl"], read["ImageUrl"],
             "case {case:?}: the read must publish the write's ImageUrl, got {read}"
@@ -409,27 +410,31 @@ async fn every_published_asset_is_rooted_at_the_pools_own_asset_domain() {
         let version = written["CSSVersion"]
             .as_str()
             .unwrap_or_else(|| panic!("case {case:?}: a stored style sheet reports its version"));
-        let template = written["CSSUrl"]
+        let published_css = written["CSSUrl"]
             .as_str()
-            .unwrap_or_else(|| panic!("case {case:?}: the write publishes a CSS locator"));
-        let substituted = template.replace(VERSION_PLACEHOLDER, version);
+            .unwrap_or_else(|| panic!("case {case:?}: the write publishes a CSS locator"))
+            .to_string();
         assert_eq!(
             read["CSSUrl"],
-            json!(substituted),
-            "case {case:?}: the read must publish the write's template at the version in \
-             force, got {read}"
+            json!(published_css),
+            "case {case:?}: the read must publish the write's locator, got {read}"
+        );
+        assert!(
+            !published_css.contains(VERSION_PLACEHOLDER),
+            "case {case:?}: a published locator carries no {VERSION_PLACEHOLDER} token, got \
+             {published_css}"
         );
 
         // The published paths are the pool's, the level's and — for the style
-        // sheet — the version segment each answer carries.
+        // sheet — the version the answer reports beside it.
         assert_eq!(
             (
                 path(case, written["ImageUrl"].as_str().expect("a logo locator")),
-                path(case, template),
+                path(case, &published_css),
             ),
             (
                 format!("/{user_pool_id}/{level}/assets/login_logo.png"),
-                format!("/{user_pool_id}/{level}/{VERSION_PLACEHOLDER}/assets/CSS/custom-css.css"),
+                format!("/{user_pool_id}/{level}/{version}/assets/CSS/custom-css.css"),
             ),
             "case {case:?}: the published paths name the level's stored assets, got {written}"
         );
@@ -444,16 +449,15 @@ async fn every_published_asset_is_rooted_at_the_pools_own_asset_domain() {
             );
         }
 
-        // The locators really serve the stored bytes: the logo at the URL the
-        // write published, the style sheet at the version-substituted one a
-        // client follows.
+        // The locators really serve the stored bytes, each at the URL the answer
+        // published and with nothing for the client to substitute.
         for (member, url, expected) in [
             (
                 "ImageUrl",
                 written["ImageUrl"].as_str().expect("a logo locator").to_string(),
                 logo.clone(),
             ),
-            ("CSSUrl", substituted.clone(), css.clone().into_bytes()),
+            ("CSSUrl", published_css.clone(), css.clone().into_bytes()),
         ] {
             let (status, served) = fetch(&router, case, &url).await;
             assert_eq!(
@@ -493,7 +497,7 @@ async fn a_locator_names_the_emulator_endpoint_the_request_reached_or_the_pools_
     // that address for both, since this emulator is the process holding the
     // uploaded blob and the stored style sheet and a browser that follows either
     // locator has to reach it.
-    for (case, endpoint, expected_own) in [
+    for (case, endpoint, expected_authority) in [
         ("the service endpoint", ENDPOINT, asset_domain.as_str()),
         ("an address and port", OTHER_ENDPOINT, OTHER_ENDPOINT),
     ] {
@@ -509,26 +513,20 @@ async fn a_locator_names_the_emulator_endpoint_the_request_reached_or_the_pools_
                 "case {case:?}: {operation} must succeed, got {status} with {payload}"
             );
             let rendered = &payload["UICustomization"];
-            let version = rendered["CSSVersion"]
-                .as_str()
-                .unwrap_or_else(|| panic!("case {case:?}: {operation} reports the CSS version"))
-                .to_string();
             for member in ["ImageUrl", "CSSUrl"] {
                 let url = rendered[member].as_str().unwrap_or_else(|| {
                     panic!("case {case:?}: {operation} publishes {member}, got {rendered}")
                 });
-                let expected = expected_own;
                 assert_eq!(
                     authority(case, url),
-                    expected,
-                    "case {case:?}: {operation} must publish {member} at {expected}, got {url}"
+                    expected_authority,
+                    "case {case:?}: {operation} must publish {member} at {expected_authority}, \
+                     got {url}"
                 );
                 // The locator leads back to something that serves the asset,
-                // whichever of the two authorities it names. A templated style
-                // sheet locator is followed with the version in force
-                // substituted, as a client follows it.
-                let followed = url.replace(VERSION_PLACEHOLDER, &version);
-                let (status, served) = fetch(&router, case, &followed).await;
+                // whichever of the two authorities it names, with nothing for
+                // the client to substitute into it.
+                let (status, served) = fetch(&router, case, url).await;
                 assert_eq!(
                     (status, served.is_empty()),
                     (200, false),

@@ -14,7 +14,9 @@
 //! endpoint the request itself reached when the request reached one of this
 //! emulator's own addresses, and the CloudFront distribution that fronts the
 //! pool's hosted UI assets for a caller that addressed a host AWS publishes this
-//! service at and so reached no endpoint of this emulator.
+//! service at and so reached no endpoint of this emulator. Every segment of the
+//! published path is a value resolved from state, the stored `CSSVersion`
+//! included, so the browser fetches the URL as it stands.
 //!
 //! The rows differ along what the rule generalises over: the FORM of the
 //! endpoint the request reached (loopback by address and by name, with and
@@ -368,14 +370,18 @@ async fn a_published_asset_locator_leads_back_to_an_endpoint_that_serves_it() {
                      {expected:?}, got {url}"
                 );
                 let expected_bytes = if member == "CSSUrl" {
+                    assert!(
+                        path(case, url).contains(&format!("/{version}/")),
+                        "case {case:?}: {answered_by}'s style sheet locator must name the \
+                         version it reports ({version}), got {url}"
+                    );
                     css.clone().into_bytes()
                 } else {
                     logo.clone()
                 };
-                // A style sheet locator a WRITE publishes is a template: a
-                // client follows it with the version in force substituted in.
-                let followed = url.replace("{{css_version}}", &version);
-                let (status, served) = fetch(&router, case, &followed).await;
+                // The published URL is followed as it stands: every segment of
+                // it is a value resolved from state.
+                let (status, served) = fetch(&router, case, url).await;
                 assert_eq!(
                     (status, served == expected_bytes),
                     (200, true),

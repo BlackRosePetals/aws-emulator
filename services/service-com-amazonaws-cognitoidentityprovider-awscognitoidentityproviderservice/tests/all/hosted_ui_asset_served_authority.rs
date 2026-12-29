@@ -71,11 +71,11 @@ struct Row {
     /// Whether the customization is stored at an app client rather than at the
     /// pool-level default.
     client_level: bool,
-    /// The authority the LOGO locator of the answer must carry, written out in full
-    /// so the row states the whole value rather than re-deriving it the way the code
-    /// under test does.
-    /// `None` means "the pool's own hosted UI asset distribution", which is read off
-    /// the wire because its label is minted per pool.
+    /// The authority BOTH locators of the answer must carry, written out in full
+    /// so the row states the whole value rather than re-deriving it the way the
+    /// code under test does.
+    /// `None` means "the pool's own hosted UI asset distribution", which is read
+    /// off the wire because its label is minted per pool.
     expected_authority: Option<&'static str>,
 }
 
@@ -192,9 +192,8 @@ fn locators(rendered: &Value) -> Vec<(&'static str, String)> {
 }
 
 /// Both halves of the hosted UI customization round trip announce the uploaded
-/// logo on an address this emulator answers on and the style sheet on the pool's
-/// own asset distribution, and each announced address serves the stored bytes
-/// back.
+/// logo and the stored style sheet on an address this emulator answers on, and
+/// each announced address serves the stored bytes back.
 #[tokio::test]
 async fn a_served_emulator_announces_its_hosted_ui_assets_on_its_own_address() {
     for (index, row) in ROWS.iter().enumerate() {
@@ -304,23 +303,26 @@ async fn a_served_emulator_announces_its_hosted_ui_assets_on_its_own_address() {
                 );
                 if member == "CSSUrl" {
                     assert!(
-                        published_path.ends_with(CSS_FILE),
+                        published_path.ends_with(CSS_FILE)
+                            && published_path.contains(&format!("/{version}/")),
                         "case {case:?}: {answered_by}'s {member} must address the level's style \
-                         sheet, got {url}"
+                         sheet at version {version}, got {url}"
                     );
                 }
 
                 // ...and the announced address really serves the stored bytes, which is
-                // what makes it an address and not a label. A style sheet locator a
-                // WRITE publishes is a template, so it is followed with the version in
-                // force substituted, exactly as its holder does.
+                // what makes it an address and not a label, fetched as the URL stands.
                 let expected_bytes = if member == "ImageUrl" {
                     logo.clone()
                 } else {
                     css.as_bytes().to_vec()
                 };
-                let (status, served) =
-                    fetch(&router, case, &url.replace(VERSION_PLACEHOLDER, version)).await;
+                assert!(
+                    !url.contains(VERSION_PLACEHOLDER),
+                    "case {case:?}: {answered_by}'s {member} must carry no \
+                     {VERSION_PLACEHOLDER} token, got {url}"
+                );
+                let (status, served) = fetch(&router, case, &url).await;
                 assert_eq!(
                     (status, served == expected_bytes),
                     (200, true),

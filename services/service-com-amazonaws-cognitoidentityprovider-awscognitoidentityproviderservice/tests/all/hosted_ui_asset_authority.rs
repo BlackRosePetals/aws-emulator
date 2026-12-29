@@ -223,11 +223,10 @@ async fn one_answer_publishes_one_asset_authority_and_the_read_back_agrees() {
                 panic!("case {case:?}: {answered_by} reports the CSS version, got {rendered}")
             });
             for (member, carried_authority, url) in carried {
-                // Every locator names an address that serves the asset: for the
-                // logo, the endpoint the call reached, and the pool's own asset
+                // Every locator names an address that serves the asset: the
+                // endpoint the call reached, and the pool's own asset
                 // distribution for a caller that reached none of this emulator's
-                // addresses; for the style sheet, that asset distribution
-                // throughout — never the hostname such a caller addressed.
+                // addresses — never the hostname such a caller addressed.
                 let expected = expected_authority(member);
                 assert_eq!(
                     carried_authority, expected,
@@ -240,10 +239,20 @@ async fn one_answer_publishes_one_asset_authority_and_the_read_back_agrees() {
                          request addressed, got {url}"
                     );
                 }
+                // Every segment of the published path is a resolved value: a
+                // style sheet locator names the version the answer reports
+                // beside it and carries no template token.
+                if member == "CSSUrl" {
+                    assert!(
+                        !url.contains(VERSION_PLACEHOLDER)
+                            && path(case, &url).contains(&format!("/{version}/")),
+                        "case {case:?}: {answered_by} must publish the style sheet at version \
+                         {version}, got {url}"
+                    );
+                }
 
-                // The authority really serves the asset: a style sheet locator a
-                // WRITE publishes is a template, which a client follows with the
-                // version in force substituted.
+                // The authority really serves the asset, at the very URL the
+                // answer published.
                 let expected_bytes = if member == "ImageUrl" {
                     row.logo.expect("a logo locator names a stored image").to_vec()
                 } else {
@@ -252,7 +261,7 @@ async fn one_answer_publishes_one_asset_authority_and_the_read_back_agrees() {
                         .as_bytes()
                         .to_vec()
                 };
-                let (status, served) = fetch(&router, case, &url.replace(VERSION_PLACEHOLDER, version)).await;
+                let (status, served) = fetch(&router, case, &url).await;
                 assert_eq!(
                     (status, served == expected_bytes),
                     (200, true),
