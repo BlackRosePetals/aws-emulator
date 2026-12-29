@@ -19429,6 +19429,7 @@ dependencies = [
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-kinesisvideo-kinesisvideo-20170930",
  "service-com-amazonaws-kinesisvideoarchivedmedia-awsacuityreader",
+ "service-com-amazonaws-sns-amazonsimplenotificationservice",
  "service-com-amazonaws-sts-awssecuritytokenservicev20110615",
  "service-common",
  "sha2 0.10.9",
