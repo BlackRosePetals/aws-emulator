@@ -3218,6 +3218,12 @@ pub use guest_agents::*;
 pub mod guest_http_client;
 pub use guest_http_client::*;
 
+/// What a PROGRAM inside an instance's guest finds listening on a port OF THAT SAME MACHINE, for
+/// the service that runs such a program and opens the connection itself. A SUBMODULE for the
+/// same reason [`image_usage_reports`] is one, and re-exported the way [`guest_http_client`] is.
+pub mod guest_own_listeners;
+pub use guest_own_listeners::*;
+
 /// Whether the security groups on an interface ADMIT one arriving packet — the one decision
 /// every service whose resource is reached through an interface of this account asks of this
 /// crate. A SUBMODULE for the same reason [`image_usage_reports`] is one.

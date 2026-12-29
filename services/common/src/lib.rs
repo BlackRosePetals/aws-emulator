@@ -610,6 +610,11 @@ pub mod cgi_scripts;
 /// client of this emulator that was handed one of those addresses, so the connection it opens
 /// is a pipe to that plane's own handler rather than a socket.
 pub mod dialable_data_planes;
+/// The servers the MACHINE a program runs inside is listening with, as a connection that program
+/// opens itself reaches them — answered by the service that owns the machine and carried by the
+/// one that runs the program, so a port its own machine is listening on is accepted whatever the
+/// program opened the connection with.
+pub mod guest_machine_listeners;
 /// What DNS FIREWALL decides about a query asked inside a VPC — recorded by the service that
 /// owns the rule groups, and read by whatever ANSWERS such a query, so the decision is made
 /// over that service's own live records rather than over a copy of them.
