@@ -244,7 +244,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // bounded before anything is resolved or stored, the same way this service bounds
         // every other stored request list.
         let tags = input.tags.unwrap_or_default();
-        crate::state::check_tags(&tags)
+        crate::state::check_created_tags(&tags, crate::state::tag_key_origin(ctx))
             .map_err(CreateDBClusterGroupError::invalid_parameter_value)?;
         // `TagSpecifications` tags "resources associated with the DB cluster group", and
         // `TagSpecification$ResourceType` is "the type of resource to tag on creation" —
@@ -276,7 +276,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             crate::state::check_free_form("TagSpecifications.ResourceType", &resource_type)
                 .map_err(CreateDBClusterGroupError::invalid_parameter_value)?;
             let specified = specification.tags.unwrap_or_default();
-            crate::state::check_tags(&specified)
+            crate::state::check_created_tags(&specified, crate::state::tag_key_origin(ctx))
                 .map_err(CreateDBClusterGroupError::invalid_parameter_value)?;
             // A second specification for one resource type tags the one resource, so its tags
             // join the ones already named for it rather than replacing them.

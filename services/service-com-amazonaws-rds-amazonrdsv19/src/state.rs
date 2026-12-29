@@ -367,8 +367,8 @@ pub use integrations::{
     INTEGRATION_STATUS_MODIFYING, INVALID_TARGET_TYPE_MESSAGE,
 };
 pub use tags::{
-    added_key_count, check_restored_tags, check_tag_capacity, check_tags_to_write, merge_tags,
-    TagTarget,
+    added_key_count, check_created_tags, check_reserved_tag_namespace, check_restored_tags,
+    check_tag_capacity, check_tags_to_write, merge_tags, tag_key_origin, TagKeyOrigin, TagTarget,
     TagTargetMiss, TaggedKind, RESERVED_TAG_PREFIXES, TAGGABLE_ARN_RESOURCE_TYPES,
 };
 pub use tenant_databases::{
