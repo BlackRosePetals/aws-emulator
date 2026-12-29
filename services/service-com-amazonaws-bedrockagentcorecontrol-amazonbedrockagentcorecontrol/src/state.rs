@@ -686,11 +686,13 @@ pub const MEMORY_STRATEGY_STATUS_CREATING: &str = "CREATING";
 pub const MEMORY_STRATEGY_STATUS_ACTIVE: &str = "ACTIVE";
 pub const MEMORY_STRATEGY_STATUS_DELETING: &str = "DELETING";
 
-/// How long a freshly created memory stays in its transient status (`CREATING`)
-/// before the clock owes it `ACTIVE`.
+/// How long a memory stays in the transient status a MUTATION of it leaves it in
+/// (`UPDATING`) before the clock owes it `ACTIVE`.
 ///
-/// The same span an updated memory stays `UPDATING`, and a strategy an update
-/// removed stays `DELETING` before it is gone.
+/// The same span a strategy an update removed stays `DELETING` before it is gone.
+/// A CREATE owes no such span: the provisioning it starts is complete when the
+/// call answers, which is what the recorded service's first read of a new memory
+/// reports (`crate::ops::create_memory`).
 ///
 /// AWS documents no duration for this transition, so the span is chosen: short
 /// enough to keep a client script quick, long enough that a caller acting
