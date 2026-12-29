@@ -107,6 +107,13 @@ const RUNAWAY_PAGING: usize = 10_000;
 /// read of the `/aws` hierarchy reports are the ids of the images that service holds, and
 /// the suites below check both sides of that through each service's own front door.
 pub(super) fn emulator() -> MultiServiceRouter {
+    emulator_with_engine().0
+}
+
+/// The same pair, beside the engine they share — for a suite that mounts a THIRD service of
+/// the published catalog's story on that very engine, the way the assembled router mounts
+/// them, rather than building a second router of its own.
+pub(super) fn emulator_with_engine() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
     // Signatures are not what these tests are about; the router still reads the SigV4
@@ -116,9 +123,9 @@ pub(super) fn emulator() -> MultiServiceRouter {
         Arc::clone(&engine),
     ));
     router.register_service(
-        service_com_amazonaws_ec2_amazonec2::EmulatedService::new(engine),
+        service_com_amazonaws_ec2_amazonec2::EmulatedService::new(Arc::clone(&engine)),
     );
-    router
+    (router, engine)
 }
 
 /// One page of a hierarchy read: `(status, body)`.
