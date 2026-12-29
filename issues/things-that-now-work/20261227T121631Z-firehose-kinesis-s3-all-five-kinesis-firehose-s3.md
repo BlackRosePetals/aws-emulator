@@ -52,3 +52,28 @@ Failing resource reason for the bucket, as this replay records it: ('Bucket', 'C
 4. Observe StackStatus ROLLBACK_COMPLETE instead of CREATE_COMPLETE, with no Outputs available.
 5. DescribeStackEvents, filtering ResourceStatus == CREATE_FAILED: the AWS::S3::Bucket resource carries the AuthorizationHeaderMalformed reason above, and its rollback DeleteBucket is refused by the same gate.
 6. Repeat with an S3Prefix parameter to reach the update scenario: the create already rolls back, so the in-place Prefix UPDATE is never attempted.
+
+## Resolution
+
+The refusal this issue is keyed on is gone. A deployment reaches the service that OWNS each
+declared resource at the endpoint of the Region the stack is deployed in and signs for that same
+Region — the in-process Amazon S3 hop builds its endpoint from the Region it signs for
+(`services/common/src/s3_client.rs`), and the CloudFormation resource providers reach it with the
+stack's own Region (`state/provisioner/application_services.rs`) — so a Kinesis -> Firehose -> S3
+estate declared from any Region's endpoint is created there, the stack reaches `CREATE_COMPLETE`,
+and the rollback's own `DeleteBucket` leaves no bucket behind.
+
+Four of this issue's five recorded units replay green. The fifth,
+`cfn-deploy-firehose-missing-kinesis-permission-negative`, no longer reaches the `_deploy_cfn`
+assertion this issue carries at all: it gets past the deploy and is cut by the replay harness's
+60 s wall-clock cap inside the check's own late poll loop, which sleeps 10 s before each look —
+the failure mode filed separately as
+`20261228T232414Z-firehose-kinesis-s3-the-missing-kinesis-permission-cfn.md`. The emulator serves
+that whole scenario end to end in seconds.
+
+Pinned by `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/firehose_prefix_update_in_the_stacks_region.rs`
+(the estate deployed, and its `S3DestinationConfiguration.Prefix` revised IN PLACE, in three
+Regions and under both destination members), beside the suites that already held the other halves:
+`firehose_kinesis_sourced_estate_delivers.rs`, `firehose_delivery_stream_deployed_by_a_stack.rs`,
+`stack_deploys_in_the_callers_region.rs` and
+`core/router/tests/all/cloudformation_rollback_deletes_the_buckets_it_created.rs`.
