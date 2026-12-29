@@ -64,3 +64,61 @@ Replay of trace set simparity-wire-aws-v1 against the emulator built from this c
 3. Replay fixture `opensearch-domain-version-capacity-and-software-update-management`, step `task#5`: the same GET performed inside the domain version/capacity flow, and diff InstanceTypeDetails the same way — the same substitutions appear at that page's indices ([19], [31], [37], [50], ... out to [194]), so the divergence is in the catalog table rather than in one entry path.
 4. Replay fixture `es-engine-version-and-instance-catalog`, step `task#5`: GET /2021-01-01/opensearch/instanceTypeLimits/<EngineVersion>/t9.nonexistent.search. The response is 400 with the recorded fixed sentence; compare `$.message` to the recorded one — the bracketed value set after "Member must satisfy enum value set: " is not the OpenSearchPartitionInstanceType enum's membership/order.
 5. Confirm the fix by re-replaying all three bindings: es-engine-version-and-instance-catalog#task#3, opensearch-domain-version-capacity-and-software-update-management#task#5 and es-engine-version-and-instance-catalog#task#5.
+
+## Resolution
+
+Both replay keys still read `still_failing` after this change: what it closes is the part of
+the fault that is derivable, and the residual is named at the end of this section.
+
+Fixed in the `es`/`opensearch` instance-type catalog
+(`services/service-com-amazonaws-opensearch-amazonopensearchservice/src/state/instance_types.rs`),
+the one table both catalog reads project. Three defects of its MEMBERSHIP and per-row
+attribution were derivable from the rows this report quotes and are closed:
+
+1. MEMBERSHIP — a generation is published WHOLE, so the compute-optimized Graviton half of
+   the Graviton3 generation (`c7g`, `large` .. `16xlarge`) is published beside the
+   general-purpose (`m7g`) and memory-optimized (`r7g`, `r7gd`) halves the catalog already
+   carried. The recorded pages of both fixtures name `c7g.2xlarge.search`; the catalog
+   published no size of that family at all, which is what made the recorded rows after it
+   land at other indices.
+2. ROLE ATTRIBUTION — the NVMe-backed memory-optimized family of that same generation
+   (`r7gd`) is published for the DATA TIER alone, as the NVMe-backed half of the newer
+   generation beside it already was. Both recorded pages carry `r7gd.xlarge.search` with
+   `InstanceRole ['data']`.
+3. THE COORDINATOR CEILING IS THE FAMILY'S — the size a family publishes the
+   dedicated-coordinator role up to is published per family, exactly as the role set itself
+   is, and is read off the service's own listings: the recorded pages carry the role on
+   `r7g.16xlarge.search`, the largest size that family is offered in, while carrying the two
+   other hot-tier roles alone on `c7i.16xlarge.search` (recorded in
+   20261224T013056Z), so no ceiling expressed as a size alone fits both rows.
+
+Replayed against the recorded pages, the `opensearch-domain-version-capacity-and-software-update-management#task#5`
+page goes from 31 flagged rows to 8, with no row that matched before diverging.
+
+Held by `tests/all/published_generation_half_and_role_ceiling.rs` (the generation's
+publication, the per-family ceiling, and both reads projecting one table), and by the
+sibling catalog suites.
+
+NOT closed by this change, so a later fixer can decide deliberately rather than
+re-discover:
+
+* MEMBERSHIP, the remaining part. Eight recorded rows of that page are still not produced.
+  Which ones is not derivable from anything the emulator can read: the model fixes the row
+  SHAPE only, every value it declares is already published, and the replay withholds the
+  recorded values. What IS now established about the page's shape, from the recorded
+  indices this report and 20261221T153553Z quote: the comparison is NOT positional (the
+  recorded page carries `r7gd.xlarge.search` at [50] and the answer now carries it at [56],
+  and neither index is flagged), so the flagged indices are the recorded rows the answer
+  does not carry, and the ORDER rule the prior fix confirmed is not what is left. The
+  answer still carries about six rows ahead of the recorded anchors that the recorded page
+  does not: index arithmetic over the anchors puts two of them in the bucket holding
+  `ultrawarm1.xlarge.search`, `r4.2xlarge.search` and `r5.24xlarge.search` — all three of
+  which the modelled `OpenSearchPartitionInstanceType` set declares, so nothing here
+  establishes that the service has stopped publishing them, and removing one would withhold
+  a value the service accepts. A recording of one full page would settle both halves.
+* The refusal's value set (cause 3) is the same table and is NOT rendered from
+  `OpenSearchPartitionInstanceType`, contrary to this report's `Fix` line: the recorded
+  message names `im4gn.8xlarge.search`, `r7gd.4xlarge.search` and `m8g.12xlarge.search`,
+  none of which that enum declares, and its first eight values are exactly the eight this
+  front door's own table walk states, in that order. So the set's membership follows the
+  catalog's, and what remains open in it is what remains open above.
