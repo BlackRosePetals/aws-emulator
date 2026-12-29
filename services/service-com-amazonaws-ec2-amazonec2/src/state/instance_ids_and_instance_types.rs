@@ -440,7 +440,7 @@ pub fn instance_id_is_abbreviated(id: &str) -> bool {
 /// the resource it names before it looks anything up, which is why a value it cannot decode
 /// is answered `Invalid<Kind>.Malformed` and not as a resource that does not exist. The
 /// digits are the identifier itself: the one this service's mint for every other kind
-/// counts up ([`ComAmazonawsEc2Amazonec2State::next_id`]) and the one its instance mint
+/// allots ([`ComAmazonawsEc2Amazonec2State::next_id`]) and the one its instance mint
 /// draws ([`ComAmazonawsEc2Amazonec2State::mint_instance_id`]), so reading them back is how
 /// this emulator decodes one.
 ///
@@ -449,10 +449,10 @@ pub fn instance_id_is_abbreviated(id: &str) -> bool {
 /// The highest identifier any mint of this store allots to a resource.
 ///
 /// Every identifier this service hands out is drawn from the BOTTOM of the 64-bit space the
-/// long id form carries: [`ComAmazonawsEc2Amazonec2State::next_id`] counts every kind but two
-/// up from one, and the mints that draw rather than count start their runs far below this
-/// figure and climb in bounded steps
-/// ([`ComAmazonawsEc2Amazonec2State::mint_image_id`],
+/// long id form carries: the mints that allot one rather than counting it start their runs far
+/// below this figure and climb in bounded steps
+/// ([`ComAmazonawsEc2Amazonec2State::next_id`],
+/// [`ComAmazonawsEc2Amazonec2State::mint_image_id`],
 /// [`ComAmazonawsEc2Amazonec2State::mint_instance_id`]). So an identifier ABOVE this ceiling is
 /// one no mint of this service composed and none can reach, which is what
 /// [`long_form_identifier_is_allottable`] asks on behalf of the id kinds whose own recorded
@@ -513,8 +513,9 @@ impl ComAmazonawsEc2Amazonec2State {
     /// The identifiers this service has issued are the ones it has ALLOCATED:
     /// [`Self::mint_instance_id`] draws an INSTANCE's own and records it
     /// ([`Self::instance_identifier_was_issued`]), whatever became of the instance;
-    /// [`Self::next_id`] counts every other kind, so an identifier at or below THAT one that
-    /// no instance was allocated was spent on another resource. An identifier neither has
+    /// [`Self::next_id`] allots every other kind one out of its own run, so an identifier that
+    /// run SPENT ([`Self::allotted_long_identifier_was_spent`]) on no
+    /// instance was spent on another resource. An identifier neither has
     /// issued is one this service has issued to nothing at all, which is left to the lookup —
     /// the same conservative direction [`Self::id_was_issued`] takes: a value the service may
     /// yet issue is reported as a resource that does not exist rather than as an id it cannot
@@ -526,7 +527,7 @@ impl ComAmazonawsEc2Amazonec2State {
     pub fn instance_id_identifies_another_resource(&self, instance_id: &str) -> bool {
         long_form_identifier(instance_id).is_some_and(|identifier| {
             !self.instance_identifier_was_issued(identifier)
-                && identifier <= u128::from(self.id_counter)
+                && self.allotted_long_identifier_was_spent(identifier)
         })
     }
 
