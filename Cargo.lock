@@ -26272,6 +26272,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "csv",
+ "data-encoding",
  "hex",
  "http",
  "parquet",
