@@ -1099,6 +1099,7 @@ dependencies = [
  "service-com-amazonaws-kinesisvideomedia-awsacuityinletservice",
  "service-com-amazonaws-kinesisvideosignaling-awsacuitysignalingservice",
  "service-com-amazonaws-kinesisvideowebrtcstorage-awsacuityroutingservicelambda",
+ "service-com-amazonaws-kiroadmin-kirocontrolplaneqdeveloperservice",
  "service-com-amazonaws-kms-trentservice",
  "service-com-amazonaws-lakeformation-awslakeformation",
  "service-com-amazonaws-lambda-awsgirapiservice",
@@ -19671,6 +19672,30 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
+]
+
+[[package]]
+name = "service-com-amazonaws-kiroadmin-kirocontrolplaneqdeveloperservice"
+version = "0.1.0"
+dependencies = [
+ "automod",
+ "aws-emulator-build-support",
+ "aws-emulator-emulator-telemetry",
+ "aws-emulator-engine",
+ "aws-emulator-server",
+ "aws-emulator-smithy-macros",
+ "aws-emulator-smithy-schema-server",
+ "aws-emulator-smithy-server-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema 0.2.1",
+ "aws-smithy-types",
+ "bytes",
+ "hex",
+ "http",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
  "tracing",
 ]
 
