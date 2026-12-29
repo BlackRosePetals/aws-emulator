@@ -1376,26 +1376,32 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
     /// Unique and stable for the same reason [`next_user_id`](Self::next_user_id) is: the
     /// counter is bijectively mixed into the value, and the id is minted once and then
     /// stored with the provider, so nothing of the request the provider was created from
-    /// enters it. The member names the value a uuid, so it is one: the 32 hex digits of 128
-    /// bits, upper-cased and with the separators its type's `^[A-Z0-9]+$` admits none of
-    /// dropped ([`uuid_hex_from_counter`]). It carries no entity-type prefix —
-    /// `privateKeyIdType` publishes none.
+    /// enters it. "The unique identifier assigned to the SAML provider" is all the member
+    /// publishes of the value, and its type publishes only a length and an alphabet, so the
+    /// id is an [`alphanumeric_id`] over that whole alphabet at the type's own width
+    /// ([`PRIVATE_KEY_ID_CHARACTERS`]) — the same form as the other member of the type
+    /// ([`next_saml_private_key_id`](Self::next_saml_private_key_id)), drawn from its own
+    /// counter under its own family key so a provider uuid is never a key id. It carries no
+    /// entity-type prefix — `privateKeyIdType` publishes none.
     pub fn next_saml_provider_uuid(&mut self) -> String {
         self.saml_provider_uuid_seq += 1;
-        uuid_hex_from_counter(SAML_PROVIDER_UUID_FAMILY_KEY, self.saml_provider_uuid_seq)
+        alphanumeric_id(
+            SAML_PROVIDER_UUID_FAMILY_KEY,
+            self.saml_provider_uuid_seq,
+            PRIVATE_KEY_ID_CHARACTERS,
+        )
     }
 
     /// Mint the next uploaded SAML private key's `KeyId`.
     ///
     /// The same id TYPE as
     /// [`next_saml_provider_uuid`](Self::next_saml_provider_uuid) — both members target
-    /// `privateKeyIdType` — but its own family: the member names the value nothing but a
-    /// unique identifier, so it is an [`opaque_id`] over the type's own alphabet rather than
-    /// a uuid, drawn from its own counter under its own family key, so a key id is never a
-    /// provider uuid.
+    /// `privateKeyIdType` — and so the same opaque form, but its own family: the value is an
+    /// [`alphanumeric_id`] over the type's own alphabet, drawn from its own counter under its
+    /// own family key, so a key id is never a provider uuid.
     pub fn next_saml_private_key_id(&mut self) -> String {
         self.saml_private_key_id_seq += 1;
-        opaque_id(
+        alphanumeric_id(
             SAML_PRIVATE_KEY_ID_FAMILY_KEY,
             self.saml_private_key_id_seq,
             PRIVATE_KEY_ID_CHARACTERS,
