@@ -602,9 +602,10 @@ fn broken_bounds(member: &::aws_smithy_schema::Schema, document: &Value) -> Vec<
         .collect()
 }
 
-/// The violation the value a table-naming member carried earns for breaking the form a
-/// table NAME takes — at most ONE, for the first rule it broke in the order that form states
-/// them, because a refusal counts one violation per member.
+/// The violations the value a table-naming member carried earns for breaking the form a
+/// table NAME takes — ONE PER RULE it broke, in the order that form states them, because the
+/// form is the whole shape the value has to have and a refusal that reported one of its rules
+/// would send the caller back for the other.
 ///
 /// The member admits a table's ARN as well as its name, so the bound the MODEL declares on it
 /// is wider than the form a name takes, and the clauses a caller reads are this form's: the
@@ -641,6 +642,7 @@ pub fn table_name_form_violations(req: &RtRequest) -> Vec<Violation> {
     };
     let echoed = crate::state::echoed_table_name(submitted);
     crate::state::submitted_table_name_rules(submitted)
+        .into_iter()
         .map(|rule| Violation {
             path: ::aws_smithy_schema_server::constraints::path::member(TABLE_NAME_MEMBER),
             kind: match rule {
@@ -654,10 +656,9 @@ pub fn table_name_form_violations(req: &RtRequest) -> Vec<Violation> {
                     ViolationKind::Pattern(pattern.to_string())
                 }
             },
-            value: Some(echoed),
+            value: Some(echoed.clone()),
             sensitive: false,
         })
-        .into_iter()
         .collect()
 }
 

@@ -358,10 +358,14 @@ async fn an_empty_name_is_reported_by_the_bound_the_refusal_states_it_against() 
     let below_the_minimum = "Value '' at 'tableName' failed to satisfy constraint: Member must \
                              have length greater than or equal to 1"
         .to_string();
-    // The clause the FORM a table NAME takes earns for the same value: the form's floor, which
-    // is the ONE rule a refusal reports a member by.
+    // The clause the FORM a table NAME takes earns for the same value: the form's floor, and
+    // the expression the empty name is outside of too — the form is the whole shape the value
+    // has to have, so a refusal that states it states every rule the value broke.
     let below_the_form = "Value '' at 'tableName' failed to satisfy constraint: Member must have \
                           length greater than or equal to 3"
+        .to_string();
+    let outside_the_form = "Value '' at 'tableName' failed to satisfy constraint: Member must \
+                            satisfy regular expression pattern: [a-zA-Z0-9_.-]+"
         .to_string();
     let capacity = "Value 'BOGUS' at 'returnConsumedCapacity' failed to satisfy constraint: \
                     Member must satisfy enum value set: [INDEXES, TOTAL, NONE]"
@@ -401,6 +405,7 @@ async fn an_empty_name_is_reported_by_the_bound_the_refusal_states_it_against() 
             json!({"TableName": "", "ReturnConsumedCapacity": "BOGUS"}),
             vec![
                 below_the_form.clone(),
+                outside_the_form.clone(),
                 absent_clause("key"),
                 capacity.clone(),
             ],
@@ -444,7 +449,7 @@ async fn an_empty_name_is_reported_by_the_bound_the_refusal_states_it_against() 
     // The other group, read back beside it: an operation whose refusal of that member is the
     // request validator's own states the FORM for the same value, so the line between the two
     // is visible rather than assumed.
-    let form = validation_envelope(&[below_the_form]);
+    let form = validation_envelope(&[below_the_form, outside_the_form]);
     for operation in ["DescribeContinuousBackups", "DescribeTimeToLive"] {
         let case = format!("an empty name on {operation}");
         let stated = refusal(&router, &case, operation, json!({"TableName": ""})).await;
