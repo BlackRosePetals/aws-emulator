@@ -10,9 +10,9 @@
 //!    the display name followed by ` Application` — for EVERY entry of the catalog,
 //!    whichever of the two id forms it carries (`catalog/<Name>` for a pre-integrated
 //!    application, a service slug for an Amazon Web Services managed one), and its
-//!    `DisplayData$IconUrl` is the address THIS emulator serves the icon of the
+//!    `DisplayData$IconUrl` is the address the published catalog addresses the icon of the
 //!    entry's own asset at
-//!    (`<the endpoint this emulator is published on>/app-<asset id>/icons/default.png`),
+//!    (`https://static.global.sso.amazonaws.com/app-<asset id>/icons/default.png`),
 //!    reported for EVERY entry.
 //!    `DescribeApplicationProvider` and
 //!    `ListApplicationProviders` compose both through the same builder, so they agree
