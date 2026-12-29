@@ -1223,6 +1223,17 @@ pub fn tabled_order_by_key<'s>(declared: &[&'s str], key: impl Fn(&str) -> Strin
 /// `cassandra` and `ec2` another, and each bucket is read in VALUE order, which the
 /// declaration-first chain of [`in_tabled_enum_order`] does not produce.
 ///
+/// The values do not come from nowhere: they are HANDED to the listing in a table of their own,
+/// one SIZED for the count rather than grown to it ([`handed_enum_table_buckets`]), and the
+/// listed table is filled by walking that one. So the order a chain carries two colliding values
+/// in is the HANDED table's order of them, which is their value order only while the two widths
+/// agree — as they do for every count away from a doubling boundary, the fifteen-value set above
+/// included. A set at such a boundary is listed in ascending listed bucket, then ascending
+/// handed bucket, then by value: a twenty-four-value set still fits in thirty-two buckets, so
+/// the listed table keeps that width while the handed one takes sixty-four, and two values
+/// sharing a listed bucket but not a handed one are read in handed-bucket order rather than in
+/// value order.
+///
 /// The order is computed from the declared values and their count alone, so it belongs to the
 /// enumerated TYPE and not to a member, an operation or a depth, and a type a model gains needs
 /// no row anywhere. The CLAUSE stays the framework's: this only re-orders what goes into it.
@@ -1249,12 +1260,53 @@ pub fn in_tabled_enum_order_by_value(violation: &Violation) -> Violation {
 /// [`Violation`].
 ///
 /// The values are put into the table in their own order, so the order they arrived in does not
-/// reach the result: this is [`tabled_enum_order`] over the same values sorted.
+/// reach the result.
+///
+/// They reach the listed table by way of the one they are HANDED IN
+/// ([`handed_enum_table_buckets`]), so a value set wide enough for the two widths to part is
+/// listed in ascending listed bucket, then in ascending handed bucket, then by the value's own
+/// text — the first two agreeing for every count whose widths agree, which is why a set at no
+/// doubling boundary is listed exactly as one table alone would list it.
 #[must_use]
 pub fn tabled_enum_order_by_value<S: AsRef<str>>(declared: &[S]) -> Vec<&str> {
     let mut filled: Vec<&str> = declared.iter().map(AsRef::as_ref).collect();
+    // The table the values are HANDED IN, filled from the values themselves and walked to
+    // fill the one the clause is listed from: sorted by value, then STABLY by handed bucket,
+    // so two values sharing a handed bucket keep their own order inside its chain.
     filled.sort_unstable();
+    let handed = handed_enum_table_buckets(filled.len());
+    filled.sort_by_cached_key(|value| {
+        crate::submitted_collections::map_entry_bucket(value, handed)
+    });
     tabled_order_by_key(&filled, |value| value.to_owned())
+}
+
+/// How wide the table a front door is HANDED an enumerated type's admissible values in is:
+/// sized ONCE for the count it is given rather than grown to it.
+///
+/// The second of the two widths behind [`in_tabled_enum_order_by_value`]. A table GROWN to a
+/// count starts at [`crate::submitted_collections::MAP_ENTRY_TABLE_MIN_BUCKETS`] and doubles
+/// once the values put into it pass three quarters of its width
+/// ([`crate::submitted_collections::map_entry_table_buckets`]); a table sized for a count up
+/// front takes the power of two at or above one more than four thirds of it, so that the count
+/// fits under three quarters of the width with nothing to grow. The two agree for most counts
+/// and part at a doubling boundary: twenty-four values still FIT in thirty-two buckets, which a
+/// grown table therefore keeps, while a table sized for twenty-four up front takes sixty-four.
+///
+/// The width is a function of the COUNT alone, so it belongs to the enumerated type exactly as
+/// the listed table's width does.
+#[must_use]
+pub fn handed_enum_table_buckets(values: usize) -> usize {
+    let min = crate::submitted_collections::MAP_ENTRY_TABLE_MIN_BUCKETS;
+    // Three quarters of the width must exceed the count, so the width wanted is one more than
+    // four thirds of it, rounded up to a power of two and never below the minimum.
+    let wanted = (values / 3 * 4 + values % 3 + 1).max(min);
+    let mut buckets = min;
+    // The guard keeps the doubling inside `usize` for a count no model could carry anyway.
+    while buckets < wanted && buckets <= usize::MAX / 2 {
+        buckets *= 2;
+    }
+    buckets
 }
 
 /// The clause a front door states a violation with by NAMING the member, where the
