@@ -395,9 +395,10 @@ async fn a_held_queue_earns_no_not_found_refusal_from_any_queue_operation() {
 /// name it carries is past the length a name of this service may be and so is no name to quote.
 ///
 /// The rows include an identifier whose NAME is malformed AND that is of another Region, which is
-/// answered for the Region: a cross-region identifier addresses no queue this request could reach
-/// whatever name it carries, so the Region is read before that name. A value whose ARN STRUCTURE
-/// is wrong is answered for the structure instead, whatever Region it names.
+/// answered for the NAME: the name is part of the identifier the value spells, so a value that
+/// spells no queue name is answered for the name whatever Region it names (RECORDED). A value
+/// whose ARN STRUCTURE is wrong is answered for the structure, and a value whose identifier reads
+/// whole is then answered for the Region.
 #[tokio::test]
 async fn a_malformed_queue_arn_is_refused_on_its_form() {
     let emulator = Emulator::new();
@@ -423,7 +424,7 @@ async fn a_malformed_queue_arn_is_refused_on_its_form() {
                 engine::EMULATOR_ACCOUNT_ID,
                 &"q".repeat(MAX_QUEUE_NAME_LENGTH + 1),
             ),
-            format!("region must be '{REGION}'."),
+            "queue name contains invalid characters.".to_string(),
         ),
         (
             "no Region at all",

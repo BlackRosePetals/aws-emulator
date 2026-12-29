@@ -165,25 +165,24 @@ pub const ACCOUNT_ID_PATTERN: &str = r"[0-9]{12}";
 pub const ACCOUNT_ID_MIN: usize = 12;
 pub const ACCOUNT_ID_MAX: usize = 12;
 
-/// WHICH `@length` bound a value broke, which is what decides the order of that value's
-/// clauses ([`stated_over_bound_and_expression`]).
+/// WHICH `@length` bound a value broke, which the clause the bound states names — the order
+/// of that value's clauses is the same either way ([`stated_over_bound_and_expression`]).
 #[derive(Debug, Clone, Copy)]
 pub enum LengthBound {
-    /// Past the ceiling: the bound clause opens that member's clauses, the expression
-    /// follows it.
+    /// Past the ceiling: the bound clause states the maximum.
     Ceiling(usize),
-    /// Under the floor: the expression opens them, the bound clause follows it.
+    /// Under the floor: the bound clause states the minimum.
     Floor(usize),
 }
 
 /// The message required of a `value` at `member` that broke `bound` AND the expression
-/// `pattern`: the two clauses in the order that bound puts them in, inside one counted
+/// `pattern`: the two clauses in the order the rule puts them in, inside one counted
 /// envelope.
 ///
-/// The ORDER is the rule the clause-order suites pin — a value past its CEILING is stated as
-/// too long and then as outside its expression, a value under its FLOOR as outside the
-/// expression and then as too short — so it is written here once and the suites differ only
-/// in the requests they drive it over.
+/// The ORDER is the rule the clause-order suites pin — the BOUND the value broke opens that
+/// member's clauses and the expression read over the value follows it, whichever of the two
+/// bounds it is — so it is written here once and the suites differ only in the requests they
+/// drive it over.
 pub fn stated_over_bound_and_expression(
     value: &str,
     member: &str,
@@ -191,17 +190,11 @@ pub fn stated_over_bound_and_expression(
     pattern: &str,
 ) -> String {
     let expression = validation_clause(value, member, &pattern_requirement(pattern));
-    let clauses = match bound {
-        LengthBound::Ceiling(max) => vec![
-            validation_clause(value, member, &length_at_most(max)),
-            expression,
-        ],
-        LengthBound::Floor(min) => vec![
-            expression,
-            validation_clause(value, member, &length_at_least(min)),
-        ],
+    let bound_clause = match bound {
+        LengthBound::Ceiling(max) => validation_clause(value, member, &length_at_most(max)),
+        LengthBound::Floor(min) => validation_clause(value, member, &length_at_least(min)),
     };
-    validation_envelope(&clauses)
+    validation_envelope(&[bound_clause, expression])
 }
 
 /// Assert one refused request: the status, the error code and the whole message, naming the

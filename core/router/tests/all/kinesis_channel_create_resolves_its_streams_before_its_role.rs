@@ -2,10 +2,11 @@
 
 //! An EMPTY suite — the husk of a two-service suite the OWNING crate carries.
 //!
-//! What it held — Kinesis `CreateChannel` resolving the EXISTENCE of the source streams its
-//! request names before it exercises the service execution role the channel would deliver as,
-//! so a create naming a stream this account and Region hold nothing for is refused with the
-//! modelled `ResourceNotFoundException` naming that stream whatever IAM answers about the role
+//! What it held — Kinesis `CreateChannel` resolving the service execution role the channel
+//! would deliver as before the EXISTENCE of the source streams its request names, so a create
+//! naming a role this account's IAM answers about as unassumable is refused with the modelled
+//! `ValidationException` whatever streams it names, and only a create whose role holds is then
+//! refused for a stream this account and Region hold nothing for
 //! — needs Kinesis and IAM and nothing else, which is a pair the OWNING crate's own test
 //! binary mounts on one engine.
 //!

@@ -4002,34 +4002,18 @@ pub fn execution_window_out_of_order() -> String {
 }
 
 /// An address the reads of the anomaly-detection model can resolve no MODEL RESULT at: a
-/// `StatisticId` the addressed profile holds no datapoint of, and — for
-/// `GetDataQualityModelResult`, whose address is the result of one statistic and which needs
-/// both of its ids to name one — every part of that address, the `ProfileId` included, plus a
-/// model whose training has produced nothing yet.
+/// `StatisticId` the addressed profile holds no datapoint of, a `ProfileId` no statistics run
+/// of this account minted, and — for `GetDataQualityModelResult`, whose address is the result
+/// of one statistic and which needs both of its ids to name one — every part of that address,
+/// plus a model whose training has produced nothing yet.
 ///
 /// RECORDED constant, and the whole message: the model reads state that the result was not
 /// found and echo back neither the profile nor the statistic the request addressed, so one
-/// wording answers every address that resolves to no model result. A `ProfileId` no run of
-/// this account minted is a different class on the read whose address is the PROFILE itself
-/// ([`data_quality_model_profile_not_found`]). The refusal is the operations' modelled
-/// `EntityNotFoundException`.
+/// wording answers every address that resolves to no model result. The refusal is the
+/// operations' modelled `EntityNotFoundException`. A missing profile is a different class only
+/// on the annotation WRITE, which names the profile it could not resolve
+/// ([`data_quality_profile_not_found`]).
 pub const DATA_QUALITY_MODEL_RESULT_NOT_FOUND: &str = "Unable to find Model Result";
-
-/// The read of a profile's model training status (`GetDataQualityModel`) for a `ProfileId` no
-/// statistics run of this account minted — a well-formed id, since a value outside the mint's
-/// grammar is the malformed request [`invalid_data_quality_profile_id`] answers.
-///
-/// RECORDED template: the fixed text states that no data profile was found and its one
-/// variable part is the `ProfileId` the request itself sent, which is the whole address of a
-/// profile and the member this read is addressed by — so the refusal names the profile that is
-/// missing. It is a DIFFERENT class from the model-result miss
-/// ([`DATA_QUALITY_MODEL_RESULT_NOT_FOUND`]) the same operation answers for a statistic the
-/// profile holds no datapoint of, because an id the service never handed out is permanent
-/// where a model result that is not there yet is not, and both carry the same modelled
-/// `EntityNotFoundException`, so the message is all a caller has to tell them apart by.
-pub fn data_quality_model_profile_not_found(profile_id: &str) -> String {
-    format!("No data profile found with profileId {profile_id}")
-}
 
 /// `PutDataQualityProfileAnnotation` for a `ProfileId` no statistics run of this account
 /// minted.

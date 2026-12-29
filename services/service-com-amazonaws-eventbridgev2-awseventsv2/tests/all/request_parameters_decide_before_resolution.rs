@@ -469,14 +469,13 @@ async fn a_token_the_member_cannot_carry_is_refused_before_the_bus_is_resolved()
         ),
         (
             // The member stated NOT AT ALL states no value for the member's constraints to hold,
-            // so it reaches no clause of the constraint envelope: it is the create's own
-            // required-parameter refusal, the fixed sentence naming the member, which
-            // `crate::an_idempotency_token_is_required` and
+            // so it reaches no clause of the constraint envelope — and no refusal either: the
+            // create is served, which `crate::an_idempotency_token_is_required` and
             // `crate::a_bus_create_states_no_idempotency_token` span.
             "a bus create omitting the member altogether",
             CreateEventBus::<InMemoryEngine>::NAME,
             encoded::<CreateEventBus<InMemoryEngine>>(&bus_create("tokenless-bus", None)),
-            format!("{CLIENT_TOKEN_MEMBER} is required"),
+            String::new(),
         ),
     ];
 
@@ -504,24 +503,20 @@ async fn a_token_the_member_cannot_carry_is_refused_before_the_bus_is_resolved()
     // refusals carried are not in the store and the served ones are.
     let case = "what the refused creates left behind";
     let buses = bus_names(&wire, case).await;
-    for refused in [
-        "empty-token-bus",
-        "spaced-token-bus",
-        "long-token-bus",
-        "tokenless-bus",
-    ] {
+    for refused in ["empty-token-bus", "spaced-token-bus", "long-token-bus"] {
         assert!(
             !buses.contains(&refused.to_string()),
             "case {case:?}: the refused create of {refused:?} must mint no bus, got {buses:?}"
         );
     }
-    // The create stating a usable token is the one that was served, so its bus is the one in the
-    // store.
-    let served = "usable-token-bus";
-    assert!(
-        buses.contains(&served.to_string()),
-        "case {case:?}: the served create of {served:?} must mint its bus, got {buses:?}"
-    );
+    // The creates stating a usable token and no token at all are the ones that were served, so
+    // their buses are the ones in the store.
+    for served in ["usable-token-bus", "tokenless-bus"] {
+        assert!(
+            buses.contains(&served.to_string()),
+            "case {case:?}: the served create of {served:?} must mint its bus, got {buses:?}"
+        );
+    }
     let sources = source_names(&wire, case, &bus).await;
     assert!(
         sources.is_empty(),

@@ -492,17 +492,17 @@ async fn a_create_is_served_only_where_iam_lets_this_service_assume_the_role() {
     }
 }
 
-/// The source streams are resolved BEFORE the role is: a create naming a source stream this
-/// account and Region hold nothing for is refused for THAT resource whichever standing the role
-/// beside it has — one this account's IAM holds nothing under, one whose trust policy admits
-/// another service only, one it can assume — while a create whose source stream this account does
-/// hold is then refused for a role IAM answered about as unassumable.
+/// The role is resolved BEFORE the source streams are: a create naming a role IAM answered about
+/// as unassumable is refused for THAT role whichever state the source stream beside it is in —
+/// ACTIVE, still inside its own `CREATING` -> `ACTIVE` transition, or one nothing ever created —
+/// while a create whose role this service CAN assume is then refused for a source stream this
+/// account and Region hold nothing for.
 ///
 /// The rows span both halves at once: the standing of the role (absent from IAM, held and
 /// untrusting, held and trusted) against the state of the source stream (ACTIVE, still inside
 /// the `CREATING` -> `ACTIVE` transition its own create armed, and one nothing ever created).
 #[tokio::test]
-async fn the_source_streams_are_resolved_before_the_role() {
+async fn the_role_is_resolved_before_the_source_streams() {
     let emulator = Emulator::new();
     // Two roles IAM ANSWERED about, differing in WHY the answer refuses: one this account's
     // IAM holds nothing under, and one it holds whose trust policy admits another service only.
@@ -533,23 +533,23 @@ async fn the_source_streams_are_resolved_before_the_role() {
     let absent_stream = stream_arn(REGION, "channel-role-no-such-source");
     let stream_missing = stream_not_found_message(&absent_stream);
 
-    // (case, role, source stream, the error code and sentence the pairing earns). A stream
-    // nothing holds refuses the create whatever the role beside it is; a role IAM answered about
-    // is reached only over a stream this account holds.
+    // (case, role, source stream, the error code and sentence the pairing earns). A role IAM
+    // answered about refuses the create whatever the stream beside it is; a stream nothing holds
+    // is reached only under a role this service can assume.
     let rows: [(&str, &String, &String, &str, &str); 7] = [
         (
             "an absent role over a stream nothing holds",
             &absent_role,
             &absent_stream,
-            "ResourceNotFoundException",
-            stream_missing.as_str(),
+            "ValidationException",
+            UNASSUMABLE_ROLE_SENTENCE,
         ),
         (
             "an untrusting role over a stream nothing holds",
             &untrusting_role,
             &absent_stream,
-            "ResourceNotFoundException",
-            stream_missing.as_str(),
+            "ValidationException",
+            UNASSUMABLE_ROLE_SENTENCE,
         ),
         (
             "a trusted role over a stream nothing holds",
@@ -706,8 +706,9 @@ fn tables_create_body(name: &str, role: &str, source: &str) -> Value {
 /// `^[a-zA-Z0-9_.-]+$`; `StreamARN` itself admits any non-space segment, so the longer name
 /// names no stream either way) — and the DESTINATION the create names, a general purpose
 /// bucket and a streaming table naming no partitioning specification, whose own
-/// required-member refusal the create takes only after the sources resolve. Each row names a
-/// role of a different standing, so no row's answer can be the role's.
+/// required-member refusal the create takes only after the sources resolve. Every row names a
+/// role this service CAN assume, because the role is resolved ahead of the sources, so the
+/// answer each row earns is the stream's.
 #[tokio::test]
 async fn a_missing_source_stream_is_named_whatever_its_form_and_destination() {
     let emulator = Emulator::new();
@@ -718,14 +719,13 @@ async fn a_missing_source_stream_is_named_whatever_its_form_and_destination() {
             &trusted_by_kinesis(),
         )
         .await;
-    let untrusting_role = emulator
+    let second_trusted_role = emulator
         .role(
-            "channel-role-missing-stream-untrusting",
-            "channel-role-missing-stream-untrusting",
-            &trust("Allow", json!(OTHER_PRINCIPAL), json!("sts:AssumeRole")),
+            "channel-role-missing-stream-trusted-two",
+            "channel-role-missing-stream-trusted-two",
+            &trusted_by_kinesis(),
         )
         .await;
-    let absent_role = role_arn_of("channel-role-missing-stream-absent");
 
     // The 128 characters a stream's own name is held to, and the one character past them.
     let longest: String = std::iter::repeat_n('n', 128).collect();
@@ -738,20 +738,20 @@ async fn a_missing_source_stream_is_named_whatever_its_form_and_destination() {
         (
             "a name carrying each separator the pattern admits",
             "Channel_role.missing-SOURCE-9",
-            &untrusting_role,
+            &second_trusted_role,
             false,
         ),
         ("the longest name", longest.as_str(), &trusted_role, false),
         (
             "one character past the longest name",
             past_longest.as_str(),
-            &absent_role,
+            &second_trusted_role,
             false,
         ),
         (
             "the shortest name, streaming table destination naming no partitioning",
             "k",
-            &untrusting_role,
+            &second_trusted_role,
             true,
         ),
         (
