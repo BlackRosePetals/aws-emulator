@@ -884,13 +884,80 @@ pub fn food_type_id(name: &str) -> String {
     normalize_tokens(name).join("_")
 }
 
+/// Where one word sits in the text it was read out of: the `[start, end)` span it
+/// occupies as CHAR indices — the indices the modeled `StartIndex`/`EndIndex`
+/// members report — and as BYTE offsets, so the word itself is sliced out in
+/// constant time rather than rescanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WordSpan {
+    /// Char index of the word's first character in the whole text.
+    pub start: usize,
+    /// Char index one past the word's last character.
+    pub end: usize,
+    /// Byte offset of the word's first character in the whole text.
+    pub byte_start: usize,
+    /// Byte offset one past the word's last character.
+    pub byte_end: usize,
+}
+
+impl WordSpan {
+    /// The word AS THE TEXT SPELLS IT, sliced out of the text it was read from.
+    pub fn of<'a>(&self, text: &'a str) -> &'a str {
+        &text[self.byte_start..self.byte_end]
+    }
+
+    /// The word normalized the way an indexed term is ([`normalize_tokens`]), so a
+    /// word of a query and a word of a result compare against each other through
+    /// [`affinity`] under ONE normalization.
+    pub fn normalized_in(&self, text: &str) -> String {
+        self.of(text).to_lowercase()
+    }
+}
+
+/// The words of a piece of text, in the order they occur in it, each with its
+/// place: a word is a maximal run of alphanumeric characters, which is the same
+/// rule [`normalize_tokens`] splits on.
+///
+/// This is the SINGLE segmentation in this service: a query text is segmented with
+/// it so a `ParsedQueryComponent`/`QueryRefinement` span can point back into the
+/// text the caller sent, and a result's own text is segmented with it so a
+/// `Highlight` can mark the sections a query accounted for. Both therefore describe
+/// the same words, with the same starts and ends, however the word rule changes.
+pub fn word_spans(text: &str) -> Vec<WordSpan> {
+    let mut spans: Vec<WordSpan> = Vec::new();
+    let mut open: Option<(usize, usize)> = None;
+    for (char_index, (byte_index, character)) in text.char_indices().enumerate() {
+        if character.is_alphanumeric() {
+            if open.is_none() {
+                open = Some((char_index, byte_index));
+            }
+        } else if let Some((start, byte_start)) = open.take() {
+            spans.push(WordSpan {
+                start,
+                end: char_index,
+                byte_start,
+                byte_end: byte_index,
+            });
+        }
+    }
+    if let Some((start, byte_start)) = open {
+        spans.push(WordSpan {
+            start,
+            end: text.chars().count(),
+            byte_start,
+            byte_end: text.len(),
+        });
+    }
+    spans
+}
+
 /// The words of a piece of text AS IT SPELLS THEM: the same runs of alphanumeric
 /// characters [`normalize_tokens`] splits on, each keeping its own casing, so a
 /// word taken from the catalog is reported the way the catalog writes it.
 pub fn display_words(text: &str) -> Vec<String> {
-    text.split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_string)
+    word_spans(text)
+        .into_iter()
+        .map(|span| span.of(text).to_string())
         .collect()
 }
 
@@ -1007,17 +1074,14 @@ fn text_affinity(terms: &[String], wanted: &[String]) -> Option<f64> {
     Some(matched / terms.len().max(wanted.len()) as f64)
 }
 
-/// One token of a query text, with the span it occupies in that text as CHAR
-/// indices — the indices `ParsedQueryComponent$StartIndex`/`$EndIndex` report —
-/// and as BYTE offsets, so the text of a span is sliced in constant time rather
-/// than rescanned.
+/// One token of a query text: the word normalized the way an indexed term is, and
+/// [where it sits](WordSpan) in the text the caller sent.
 #[derive(Debug, Clone)]
 struct QueryToken {
+    /// The token as it indexes, from [`WordSpan::normalized_in`].
     text: String,
-    start: usize,
-    end: usize,
-    byte_start: usize,
-    byte_end: usize,
+    /// The word's place in the query text.
+    span: WordSpan,
 }
 
 /// A free-form query tokenized ONCE: the text and its tokens, so a request that
@@ -1033,44 +1097,23 @@ pub struct QueryTokens<'a> {
 }
 
 impl<'a> QueryTokens<'a> {
-    /// Tokenize a query text: [`normalize_tokens`] with the positions kept, so a
-    /// parsed component can point back into the text the caller sent.
+    /// Tokenize a query text: the service's [word segmentation](word_spans) with
+    /// each word normalized the way an indexed term is, so a parsed component can
+    /// point back into the text the caller sent and its token compares against the
+    /// words of a result through [`affinity`].
     ///
     /// `text` is the text AS THE REQUEST CARRIED IT: every index taken from these
     /// tokens is an offset into this string, so a caller slicing its own text with
     /// a reported span gets the reported value back. Normalizing the text first
     /// (trimming it, say) would shift every span off the value it points at.
     pub fn new(text: &'a str) -> Self {
-        let mut tokens: Vec<QueryToken> = Vec::new();
-        let mut current = String::new();
-        let mut start = 0;
-        let mut byte_start = 0;
-        for (char_index, (byte_index, character)) in text.char_indices().enumerate() {
-            if character.is_alphanumeric() {
-                if current.is_empty() {
-                    start = char_index;
-                    byte_start = byte_index;
-                }
-                current.extend(character.to_lowercase());
-            } else if !current.is_empty() {
-                tokens.push(QueryToken {
-                    text: std::mem::take(&mut current),
-                    start,
-                    end: char_index,
-                    byte_start,
-                    byte_end: byte_index,
-                });
-            }
-        }
-        if !current.is_empty() {
-            tokens.push(QueryToken {
-                text: current,
-                start,
-                end: text.chars().count(),
-                byte_start,
-                byte_end: text.len(),
-            });
-        }
+        let tokens = word_spans(text)
+            .into_iter()
+            .map(|span| QueryToken {
+                text: span.normalized_in(text),
+                span,
+            })
+            .collect();
         Self { text, tokens }
     }
 
@@ -1098,9 +1141,9 @@ impl<'a> QueryTokens<'a> {
         let first = self.tokens.first()?;
         let last = self.tokens.last()?;
         Some((
-            first.start as i32,
-            last.end as i32,
-            &self.text[first.byte_start..last.byte_end],
+            first.span.start as i32,
+            last.span.end as i32,
+            &self.text[first.span.byte_start..last.span.byte_end],
         ))
     }
 
@@ -1112,10 +1155,10 @@ impl<'a> QueryTokens<'a> {
             .iter()
             .map(|token| {
                 (
-                    &self.text[token.byte_start..token.byte_end],
+                    token.span.of(self.text),
                     token.text.as_str(),
-                    token.start as i32,
-                    token.end as i32,
+                    token.span.start as i32,
+                    token.span.end as i32,
                 )
             })
             .collect()
@@ -1170,9 +1213,9 @@ fn locate(query: &QueryTokens<'_>, text: &str) -> Option<Located> {
     let last = &tokens[offset + wanted.len() - 1];
     Some(Located {
         score,
-        start_index: first.start as i32,
-        end_index: last.end as i32,
-        value: query.text[first.byte_start..last.byte_end].to_string(),
+        start_index: first.span.start as i32,
+        end_index: last.span.end as i32,
+        value: query.text[first.span.byte_start..last.span.byte_end].to_string(),
     })
 }
 
@@ -1207,43 +1250,25 @@ pub struct TextHighlight {
 struct TextWord<'a> {
     /// The word as the text spells it.
     text: &'a str,
-    /// Char index of the word's first character in the whole text.
-    start: usize,
-    /// Byte offset of the word's first character in the whole text.
-    byte_start: usize,
+    /// The word's place in the whole text.
+    span: WordSpan,
     /// The word normalized the way an indexed term is ([`normalize_tokens`]), so
     /// it compares against a query token through [`affinity`].
     normalized: String,
 }
 
 /// The words of a piece of text: the runs of alphanumeric characters
-/// [`normalize_tokens`] splits on, each one keeping its place in the text.
+/// [`normalize_tokens`] splits on ([`word_spans`]), each one keeping its place in
+/// the text and the normalization a query token is compared against.
 fn words_of(text: &str) -> Vec<TextWord<'_>> {
-    fn word(text: &str, start: usize, byte_start: usize, byte_end: usize) -> TextWord<'_> {
-        let slice = &text[byte_start..byte_end];
-        TextWord {
-            text: slice,
-            start,
-            byte_start,
-            normalized: slice.to_lowercase(),
-        }
-    }
-
-    let mut words = Vec::new();
-    let mut open: Option<(usize, usize)> = None;
-    for (char_index, (byte_index, character)) in text.char_indices().enumerate() {
-        if character.is_alphanumeric() {
-            if open.is_none() {
-                open = Some((char_index, byte_index));
-            }
-        } else if let Some((start, byte_start)) = open.take() {
-            words.push(word(text, start, byte_start, byte_index));
-        }
-    }
-    if let Some((start, byte_start)) = open {
-        words.push(word(text, start, byte_start, text.len()));
-    }
-    words
+    word_spans(text)
+        .into_iter()
+        .map(|span| TextWord {
+            text: span.of(text),
+            span,
+            normalized: span.normalized_in(text),
+        })
+        .collect()
 }
 
 /// The sections of one piece of a result's text that a query's terms accounted
@@ -1281,10 +1306,10 @@ pub fn highlight_matches(text: &str, query_tokens: &[String]) -> Vec<TextHighlig
         if taken.is_empty() {
             continue;
         }
-        let char_end = word.start + taken.chars().count();
-        let byte_end = word.byte_start + taken.len();
+        let char_end = word.span.start + taken.chars().count();
+        let byte_end = word.span.byte_start + taken.len();
         let joins_previous = spans.last().is_some_and(|last| {
-            !text[last[3]..word.byte_start]
+            !text[last[3]..word.span.byte_start]
                 .chars()
                 .any(char::is_alphanumeric)
         });
@@ -1293,7 +1318,7 @@ pub fn highlight_matches(text: &str, query_tokens: &[String]) -> Vec<TextHighlig
                 last[1] = char_end;
                 last[3] = byte_end;
             }
-            None => spans.push([word.start, char_end, word.byte_start, byte_end]),
+            None => spans.push([word.span.start, char_end, word.span.byte_start, byte_end]),
         }
     }
     spans
