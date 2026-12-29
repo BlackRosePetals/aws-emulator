@@ -673,14 +673,54 @@ fn boolean_value(value: &str) -> Option<bool> {
     }
 }
 
+/// Every operation of this service that addresses a plan by the ARN its request carries,
+/// and so the set [`plan_not_found_message`] words the refusal for.
+///
+/// The set is the operations whose input carries a member targeting `PlanArn`
+/// (`smithy_query(query="digest", model_path="services/service-com-amazonaws-arcregionswitch-arcregionswitch/smithy-model/com-amazonaws-arcregionswitch-arcregionswitch.json")`):
+/// resolving that ARN to a stored plan is what each of them does before anything else it
+/// is asked for, so an ARN this emulator holds no plan under is refused by every one of
+/// them. `ListServiceQuotaWarnings` is not one: its `planArns` targets `PlanArnList` and
+/// is documented to ignore a plan ARN the caller cannot reach, so it resolves no single
+/// plan and refuses nothing.
+///
+/// Written down ONCE, named by the input member that defines it rather than by a reading
+/// of which handlers happen to call the function, and checked against the shipped model
+/// by this crate's `plan_not_found_census` suite — so the set the sentence governs cannot
+/// drift from the set of operations that resolve a plan.
+pub const PLAN_ADDRESSED_OPERATIONS: [&str; 18] = [
+    "ApprovePlanExecutionStep",
+    "CancelPlanExecution",
+    "DeletePlan",
+    "GetPlan",
+    "GetPlanEvaluationStatus",
+    "GetPlanExecution",
+    "GetPlanInRegion",
+    "ListPlanExecutionEvents",
+    "ListPlanExecutions",
+    "ListRoute53HealthChecks",
+    "ListRoute53HealthChecksInRegion",
+    "ListTagsForResource",
+    "StartPlanExecution",
+    "TagResource",
+    "UntagResource",
+    "UpdatePlan",
+    "UpdatePlanExecution",
+    "UpdatePlanExecutionStep",
+];
+
 /// The `ResourceNotFoundException` message for a plan ARN this emulator cannot resolve a
 /// plan from, built from the ARN the REQUEST carried.
 ///
 /// One function so every operation that looks a plan up by ARN renders that refusal
-/// identically — `GetPlan`, `DeletePlan`, `StartPlanExecution`,
-/// `ListRoute53HealthChecks`, and the Region-scoped reads, which answer the same shape
-/// and the same message at [`IN_REGION_NOT_FOUND_STATUS`] instead of the status the
-/// shape's `@httpError` names.
+/// identically — the whole of [`PLAN_ADDRESSED_OPERATIONS`], reaching it from its own
+/// handler or through [`ExecutionMiss::message`]. A change to this sentence is a change
+/// to every operation that set names.
+///
+/// Each of them answers it with the status its own response carries: the one
+/// `ResourceNotFoundException`'s `@httpError` names, except the Region-scoped
+/// (`...InRegion`) reads, which answer the same shape and the same message at
+/// [`IN_REGION_NOT_FOUND_STATUS`] instead.
 pub fn plan_not_found_message(arn: &str) -> String {
     format!("Plan not found for ARN: {arn}")
 }
