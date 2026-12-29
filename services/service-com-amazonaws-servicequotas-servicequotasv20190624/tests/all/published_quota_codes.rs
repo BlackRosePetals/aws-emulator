@@ -135,7 +135,13 @@ fn services() -> Vec<Service> {
             code: "neptune",
             name: "Amazon Neptune",
             withdrawn: &["Clusters"],
-            published: &[],
+            published: &[
+                "L-368A3E00",
+                "L-A425F59F",
+                "L-22818E49",
+                "L-6D17A5A2",
+                "L-D6543DBD",
+            ],
         },
         Service {
             code: "personalize",
