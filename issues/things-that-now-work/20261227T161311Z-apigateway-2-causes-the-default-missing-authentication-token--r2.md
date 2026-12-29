@@ -8,8 +8,50 @@ Issue-Key: apigateway.rest-api-tls13-security-policy-tls12-handshake-rejected|_r
 Issue-Finder-Service: com.amazonaws.apigateway#BackplaneControlService
 Issue-Trace-Services: com.amazonaws.apigateway#BackplaneControlService
 Issue-Commit: f3a6f41d428450193b5969617bbb32766a905c1f
+Issue-Resolution: PARTIAL — cause 1, the default MISSING_AUTHENTICATION_TOKEN body's terminator, is fixed (its replay key reports `fixed`); cause 2, the TLS-1.3-only `securityPolicy` at the stage endpoint, stays still_failing and is blocked in the read-only core at `vendor/server/src/listeners.rs:192` (see "Resolution" below)
 
 # apigateway: 2 causes — the default MISSING_AUTHENTICATION_TOKEN body is served without its terminating newline, and a REST API's TLS-1.3-only securityPolicy is still not enforced at the stage endpoint
+
+## Resolution — one cause fixed, one blocked in the core
+
+* **Cause 1 (the default MISSING_AUTHENTICATION_TOKEN body's terminator) — fixed.** Where a
+  gateway-response default body ENDS is now a property of the REFUSAL rather than of its response
+  type (`src/service/invoke/gateway_refusal.rs`: `GatewayRefusal::document_ending`, appended by
+  `default_refusal_body` to each of its three renderings). A refusal about the request's
+  CREDENTIAL — a method whose authorization required one, reached with none
+  (`MISSING_AUTHENTICATION_CREDENTIAL`, raised by `method_authorization::authorization_refusal`
+  for an `AWS_IAM` method reached unsigned and by `response_cache::invalidation_refusal` for the
+  cache-invalidation ask a stage requires authorization for) — is served as the rendered document
+  followed by one line terminator, while the refusal of a request the deployment can place no
+  ROUTE for, answered through that same response type, still ends at its document, as does every
+  other class and every body an api's own `responseTemplates` rendered. That is what the two
+  recordings this tree holds for the type show, and it is why the ending could not be a single
+  shared body constant. Pinned by the unit table
+  `a_default_refusal_body_carries_the_ending_its_class_states` and by the suites
+  `tests/all/default_gateway_response_body_terminator.rs` and
+  `tests/all/default_body_terminator_beside_other_customizations.rs`, which read the served bytes
+  and the announced length for both halves of the type across three apis.
+* **Cause 2 (a TLS-1.3-only `securityPolicy` at the stage endpoint) — NOT fixed, blocked in
+  `vendor/`.** The control-plane half is already correct: `securityPolicy` and
+  `endpointAccessMode` are persisted and echoed (`src/ops/create_rest_api.rs`,
+  `src/ops/get_rest_api.rs`, `src/ops/update_rest_api.rs`, validated by
+  `src/state/rest_api_security_policy.rs` and `src/state/endpoint_access_mode.rs`), and the replay
+  gets past the `GetRestApi` echo and the TLS-1.3 `200` before timing out in its TLS-1.2 refusal
+  poll. What cannot be built from a service crate is the TLS termination. A REST API's stage is
+  reached at the api's own `execute-api` host, which resolves to the emulator's OWN data port —
+  the port `core/router/src/main.rs` serves — whose rustls configuration is built in the read-only
+  core by `Listeners::rustls_server_config` (`vendor/server/src/listeners.rs:192`, all that
+  `Listeners::tls_upgrader` at line 244 lends out): it takes no minimum or maximum protocol
+  version and exposes none per connection or per SNI name, and no service ever sees the handshake.
+  The one way a service in this tree binds TLS versions is a listener of its OWN whose `host:port`
+  a MODEL MEMBER publishes for a client to dial — `DomainName$regionalDomainName` does that
+  (`src/state/custom_domain_endpoint.rs`, with the floor derived from `securityPolicy` in
+  `src/service/custom_domain_socket.rs`) — and a REST API models no such member, so a per-api
+  listener here would be an address no client resolves or dials. **Required core change:** have
+  the emulator's own data port take a minimum and maximum TLS protocol version a service can
+  register per endpoint host (SNI), so the floor a stored `securityPolicy` states is applied to
+  the handshake and a `ClientHello` offering no admitted version is refused with an alert. Nothing
+  was changed for this cause: no refusal re-worded, no endpoint announced.
 
 > _Note: this issue was identified against the code base at commit `f3a6f41d428450193b5969617bbb32766a905c1f`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
