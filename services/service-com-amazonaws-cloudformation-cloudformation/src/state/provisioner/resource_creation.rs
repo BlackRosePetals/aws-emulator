@@ -1098,6 +1098,12 @@ impl Provisioner {
                 cognito_user_pool_bindings::create_terms(ctx, region, resource).await
             }
             Self::AcmAcmeEndpoint => create_acme_endpoint(ctx, region, resource, propagated).await,
+            // A DOMAIN VALIDATION of such an endpoint publishes `Tags` too, and
+            // `CreateAcmeDomainValidation` takes the same `[{Key, Value}]` list, so one a stack
+            // creates carries the tags CloudFormation gives it beside the declared ones.
+            Self::AcmAcmeDomainValidation => {
+                create_acme_domain_validation(ctx, region, resource, propagated).await
+            }
             Self::AcmAcmeExternalAccountBinding => {
                 create_acme_external_account_binding(ctx, region, resource, propagated).await
             }
@@ -2605,6 +2611,9 @@ impl Provisioner {
                 // certificate's and an external account binding's are left off the same way
                 // an ACME endpoint's are.
                 | Self::AcmAcmeExternalAccountBinding
+                // ...and on `CreateAcmeDomainValidation`'s own `Tags` list, in that same
+                // check, so a domain validation's are left off the same way.
+                | Self::AcmAcmeDomainValidation
                 | Self::AcmCertificate
                 // Amazon Web Services Private CA refuses a tag key in the reserved
                 // namespace on `CreateCertificateAuthority` and on

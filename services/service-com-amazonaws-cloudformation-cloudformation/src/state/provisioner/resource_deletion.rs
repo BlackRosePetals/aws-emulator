@@ -897,6 +897,11 @@ impl Provisioner {
             Self::AcmAcmeExternalAccountBinding => {
                 delete_acme_external_account_binding(ctx, region, physical_resource_id).await
             }
+            // ...and so is a domain validation: `DeleteAcmeDomainValidation` takes that ARN and
+            // nothing else.
+            Self::AcmAcmeDomainValidation => {
+                delete_acme_domain_validation(ctx, region, physical_resource_id).await
+            }
             // The delete withdraws the validation records this provider published into the
             // hosted zones the declaration named before it deletes the certificate, so it
             // takes the whole record rather than the ARN alone.

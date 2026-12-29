@@ -1664,6 +1664,22 @@ pub(super) fn declared_name_property(resource_type: &str) -> Option<&'static str
             Some("StatementName")
         }
         "AWS::BedrockAgentCore::Runtime" => Some("AgentRuntimeName"),
+        // An ACM ACME ENDPOINT is named by the `AcmeEndpointArn` its declaration may state:
+        // that ARN is the endpoint's PRIMARY IDENTIFIER — the handle `DescribeAcmeEndpoint`,
+        // `UpdateAcmeEndpoint` and `DeleteAcmeEndpoint` each address one by — and no other
+        // property of the type identifies an endpoint, so a declaration that states it asks for
+        // the endpoint that ARN belongs to. Reading it as the resource's name is what puts such
+        // a declaration to the PRE-DEPLOYMENT EXISTENCE CHECK
+        // ([`crate::state::early_validation`]): the identifier is the template's, so the stage
+        // can read it back and refuse a deployment that would create a second endpoint under an
+        // ARN ACM already holds one for. A declaration that states it nowhere names no endpoint
+        // at all and takes the identity `CreateAcmeEndpoint` mints, which no naming rule
+        // computes ([`super::identity_is_service_assigned`] names the type for that reason), and
+        // the ARN reaches no member of any call ACM publishes for a create (the provisioner's
+        // own `ACME_ENDPOINT_CREATE_MEMBERS` is the list of the members it does).
+        crate::state::template::ACM_ACME_ENDPOINT => {
+            Some(crate::state::provisioner::acm_resources::ACME_ENDPOINT_ARN)
+        }
         // Amazon AppStream 2.0's `CreateDirectoryConfig` takes the directory's own fully
         // qualified name as its `DirectoryName` member — the name every call of that service on
         // a Directory Config object addresses it by — so

@@ -815,6 +815,9 @@ impl Provisioner {
             Self::AcmAcmeExternalAccountBinding => {
                 describe_acme_external_account_binding(ctx, region, physical_resource_id).await
             }
+            Self::AcmAcmeDomainValidation => {
+                describe_acme_domain_validation(ctx, region, physical_resource_id).await
+            }
             Self::AcmCertificate => describe_certificate(ctx, region, physical_resource_id).await,
             Self::AcmPcaCertificateAuthority => {
                 describe_certificate_authority(ctx, region, physical_resource_id).await

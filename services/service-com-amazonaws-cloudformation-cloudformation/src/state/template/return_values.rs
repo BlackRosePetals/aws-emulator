@@ -849,6 +849,13 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
         // `UpdateVpcEndpoint` and `DeleteVpcEndpoint` each take.
         || resource_type == AOSS_VPC_ENDPOINT
         || resource_type == ACM_ACME_ENDPOINT
+        // ...and the DOMAIN VALIDATION under one is the same case:
+        // `CreateAcmeDomainValidation` takes no identifier for the validation — the
+        // declaration states the endpoint it authorizes, the domain it validates and the
+        // prevalidation ownership is proved with — and answers the
+        // `AcmeDomainValidationArn` ACM minted, which every later call on the validation
+        // takes.
+        || resource_type == crate::state::provisioner::acm_resources::ACM_ACME_DOMAIN_VALIDATION
         // ...and the EXTERNAL ACCOUNT BINDING of one is the same case:
         // `CreateAcmeExternalAccountBinding` takes no identifier for the binding — the
         // declaration states the endpoint it belongs to and the role it authorizes — and

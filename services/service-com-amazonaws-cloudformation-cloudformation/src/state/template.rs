@@ -2879,6 +2879,15 @@ pub fn conditionally_replacing_paths(resource_type: &str) -> &'static [&'static 
             "VectorKnowledgeBaseConfiguration",
             "EmbeddingModelArn",
         ]],
+        // An ACM ACME DOMAIN VALIDATION is the other: `UpdateAcmeDomainValidation` takes the
+        // whole prevalidation configuration, so what that property states IS applied to the
+        // validation the stack has — bar the hosted zone the prevalidation record was published
+        // into, which is fixed when the validation is made
+        // ([`crate::state::provisioner::acm_resources::ACME_DOMAIN_VALIDATION_CONDITIONALLY_REPLACING`]
+        // records why).
+        crate::state::provisioner::acm_resources::ACM_ACME_DOMAIN_VALIDATION => {
+            crate::state::provisioner::acm_resources::ACME_DOMAIN_VALIDATION_CONDITIONALLY_REPLACING
+        }
         _ => &[],
     }
 }

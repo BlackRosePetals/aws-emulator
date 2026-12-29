@@ -1683,6 +1683,14 @@ pub(super) enum Provisioner {
     /// branding style is in ([`cognito_user_pool_bindings`]).
     CognitoTerms,
     AcmAcmeEndpoint,
+    /// `AWS::CertificateManager::AcmeDomainValidation`: the domain validation
+    /// `CreateAcmeDomainValidation` mints under an ACME endpoint, which authorizes that
+    /// endpoint to issue certificates for the domain it names once the prevalidation it is
+    /// configured with has proved ownership. Its ARN is ACM's to assign,
+    /// `UpdateAcmeDomainValidation` writes its prevalidation configuration and
+    /// `DeleteAcmeDomainValidation` takes it away; every one of its arms lives in
+    /// [`acm_resources`].
+    AcmAcmeDomainValidation,
     /// `AWS::CertificateManager::AcmeExternalAccountBinding`: the binding
     /// `CreateAcmeExternalAccountBinding` mints under an ACME endpoint, whose ARN that
     /// service assigns — `DeleteAcmeExternalAccountBinding` takes it away — and whose every

@@ -1986,6 +1986,18 @@ impl Provisioner {
             )
             .await
             .map(Some),
+            // `UpdateAcmeDomainValidation` takes the ARN ACM minted together with the one
+            // property this type's provider applies to a live validation — its prevalidation
+            // configuration — so a changed declaration of it is applied to the validation the
+            // stack created rather than replacing it. The endpoint it authorizes and the domain
+            // it validates are create-only, which is why a declaration restating either replaces
+            // the resource ([`super::template::replacement_properties`]); its tags travel
+            // separately ([`Self::retag`]).
+            Self::AcmAcmeDomainValidation => acm_resources::update_acme_domain_validation(
+                ctx, region, resource, declared,
+            )
+            .await
+            .map(Some),
             Self::AcmCertificate => acm_resources::update_acm_certificate(
                 ctx, region, resource, declared,
             )
@@ -2632,14 +2644,15 @@ impl Provisioner {
                 )
                 .await
             }
-            // An ACME endpoint's and an external account binding's tags are ACM's own
-            // `TagResource`/`UntagResource`, and a certificate's that service's
+            // An ACME endpoint's, a domain validation's and an external account binding's tags
+            // are ACM's own `TagResource`/`UntagResource`, and a certificate's that service's
             // `AddTagsToCertificate`/`RemoveTagsFromCertificate`: each create's `Tags` list
             // applies to the resource that call makes and to no resource that already exists,
-            // and no call that reconfigures one of the three carries a tag at all — so this is
+            // and no call that reconfigures one of the four carries a tag at all — so this is
             // where the set each of them is to end up carrying is reconciled
             // ([`acm_resources`]), by the ARN ACM minted, which is the resource's physical id.
-            Self::AcmAcmeEndpoint | Self::AcmAcmeExternalAccountBinding => {
+            Self::AcmAcmeEndpoint | Self::AcmAcmeExternalAccountBinding
+            | Self::AcmAcmeDomainValidation => {
                 acm_resources::retag_acme_resource(ctx, region, resource, declared, propagated)
                     .await
             }

@@ -308,6 +308,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         }
         super::cognito_user_pool_bindings::COGNITO_TERMS => Some(Provisioner::CognitoTerms),
         ACM_ACME_ENDPOINT => Some(Provisioner::AcmAcmeEndpoint),
+        // The DOMAIN VALIDATION of such an endpoint, created in ACM itself
+        // ([`super::acm_resources`]).
+        super::acm_resources::ACM_ACME_DOMAIN_VALIDATION => {
+            Some(Provisioner::AcmAcmeDomainValidation)
+        }
         // The EXTERNAL ACCOUNT BINDING of such an endpoint, created in ACM itself
         // ([`super::acm_resources`]).
         super::acm_resources::ACM_ACME_EXTERNAL_ACCOUNT_BINDING => {

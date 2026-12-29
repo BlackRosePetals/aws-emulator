@@ -693,6 +693,10 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     // AWS Certificate Manager
     "AWS::CertificateManager::Account",
     "AWS::CertificateManager::AcmeEndpoint",
+    // The DOMAIN VALIDATION of such an endpoint: the validation that service's own
+    // `CreateAcmeDomainValidation` makes, which authorizes the endpoint to issue certificates
+    // for one domain name, and which `super::provisioner` creates there.
+    crate::state::provisioner::acm_resources::ACM_ACME_DOMAIN_VALIDATION,
     // The EXTERNAL ACCOUNT BINDING of such an endpoint: the binding that service's own
     // `CreateAcmeExternalAccountBinding` makes, which `super::provisioner` creates there.
     crate::state::provisioner::acm_resources::ACM_ACME_EXTERNAL_ACCOUNT_BINDING,

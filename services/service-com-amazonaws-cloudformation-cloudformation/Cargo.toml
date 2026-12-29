@@ -130,6 +130,13 @@ service-com-amazonaws-lambda-awsgirapiservice = { workspace = true }
 emulator-core-build-support = { workspace = true }
 
 [dev-dependencies]
+# AWS Certificate Manager, which OWNS the `AWS::CertificateManager::AcmeEndpoint` and
+# `AWS::CertificateManager::AcmeDomainValidation` a stack really creates there
+# (`state::provisioner::acm_resources`). It is mounted by ONE suite's own router
+# (`acm_acme_resource_types`), which reads the endpoint, the domain validation and the address
+# that service publishes for an endpoint back through its own wire — deliberately NOT by the
+# shared harness, which no other suite needs it in.
+service-com-amazonaws-acm-certificatemanager = { workspace = true }
 # Amazon Translate, which OWNS the `AWS::Translate::ParallelData` and
 # `AWS::Translate::Terminology` a stack really creates there
 # (`state::provisioner::translate_resources`). It is mounted by ONE suite's own router

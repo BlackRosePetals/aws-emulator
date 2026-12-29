@@ -2322,6 +2322,17 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // certificate authority reach the endpoint in place through that call, and its own
         // `Tags` are reconciled through that service's tagging calls.)
         ACM_ACME_ENDPOINT => &["AuthorizationBehavior", "CertificateTags"],
+        // A DOMAIN VALIDATION of such an endpoint keeps the ENDPOINT it authorizes and the
+        // DOMAIN NAME it validates, `UpdateAcmeDomainValidation` carrying a member for neither
+        // ([`crate::state::provisioner::acm_resources::ACME_DOMAIN_VALIDATION_REPLACEMENT_PROPERTIES`],
+        // read here rather than copied, so the replacement decision and that arm's own reading
+        // of a change it cannot apply cannot disagree). Its prevalidation configuration reaches
+        // the validation in place through that call, under the condition
+        // [`crate::state::template::conditionally_replacing_paths`] records, and its own `Tags`
+        // are reconciled through that service's tagging calls.
+        crate::state::provisioner::acm_resources::ACM_ACME_DOMAIN_VALIDATION => {
+            crate::state::provisioner::acm_resources::ACME_DOMAIN_VALIDATION_REPLACEMENT_PROPERTIES
+        }
         // An EXTERNAL ACCOUNT BINDING keeps every property but its tags, ACM publishing no
         // update of a binding at all
         // ([`crate::state::provisioner::acm_resources::ACME_EXTERNAL_ACCOUNT_BINDING_REPLACEMENT_PROPERTIES`],
