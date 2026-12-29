@@ -49,3 +49,22 @@ Model citations, from services/service-com-amazonaws-lightsail-lightsail-2016112
 3. Cause 1/3 by hand: call GetBlueprints and diff the returned list against AWS's catalog — from index 4 on, entries differ in description/productUrl/licenseUrl text, AWS's first-party blueprints such as 'wordpress_ls_1_0' are absent, Bitnami-packaged entries such as 'wordpress_multisite' stand in their place, and the shared entries sit at different indices.
 4. Cause 2 by hand: call GetBundles and look for bundleId 'm_large_ipv6_1_0' (or any '*_ipv6_1_0' bundle) — the list ends before the IPv6-only family, so none is returned; then compare 'm_12xlarge_win_1_0' and 'm_16xlarge_win_1_0' prices against the equivalently specified LINUX_UNIX bundles — the WINDOWS bundles carry the Linux price instead of AWS's higher Windows price.
 5. Both operations answer HTTP 200 with correct element structure; the catalog contents diverge.
+
+## What was fixed, and what the catalogs still owe
+
+The rule applied: a published catalog answers with every row the service offers — every image set it publishes and every column of the plan table each plan family is priced in — and every member of a row is the value published for THAT row, never one derived from another row or column.
+
+Closed here, in the catalog data the two handlers read:
+
+- the images this service publishes itself are rows of the blueprint catalog (`wordpress_ls_1_0` beside the vendor-packaged image of the same product), each with its own group, name, release, plan floor, product-site page and the service's own agreement document;
+- the copy of the images that preinstall a SQL Server edition on a Windows Server image carries the published software-and-drivers block and closes by naming the listing the image is offered under;
+- the memory-optimized plan family is published in the IPv6-only Linux/Unix column the plan table prices it in (`m_large_ipv6_1_0` through `m_16xlarge_ipv6_1_0`, `publicIpv4AddressCount` 0), and its two largest Windows rows carry that column's own figures ($3,164 and $4,204).
+
+Replay after the fix: `GetBlueprints`' first divergence moved from `$.blueprints[4]` to `$.blueprints[10]`, and `GetBundles`' from `$.bundles[56]` to `$.bundles[65]` — the two prices and the whole IPv6-only family this report names now match element for element.
+
+Still owed, and waiting on a recording that reports it rather than on another fix:
+
+- the blueprint rows the recorded answer serves from `$.blueprints[10]` on. The two fixtures in this report disagree about the catalog's membership there — the lifecycle fixture's answer puts `wordpress_ls_1_0` at index 18, which holds only with the row the catalog fixture's answer appears not to carry — and one emulator serves one catalog, so the membership the lifecycle fixture pins is the one served. The per-row text of the rows the two answers disagree on, and the `licenseUrl`/`productUrl` pair this report quotes as elided, are not readable from this checkout.
+- the 35 plan rows the recorded answer serves from `$.bundles[65]` on: the column or family they belong to is named nowhere this checkout can read, so no id, hardware or figure for them exists to publish.
+
+Writing either set from guesswork would publish images and plans `CreateInstances` has no business accepting, which is why those rows stay absent — the same policy every other unrecorded row of these catalogs follows.
