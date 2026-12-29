@@ -190,8 +190,7 @@ use crate::ops::types::{
     FINDING_REASON_CODE_VALUES,
     IDLE_FINDING_VALUES,
     IDLE_RECOMMENDATION_FILTER_NAME_VALUES, IDLE_RECOMMENDATION_RESOURCE_TYPE_VALUES,
-    IDLE_VALUES, INFERRED_WORKLOAD_TYPE_VALUES,
-    INSTANCE_RECOMMENDATION_FINDING_REASON_CODE_VALUES, JOB_FILTER_NAME_VALUES,
+    IDLE_VALUES, INFERRED_WORKLOAD_TYPE_VALUES, JOB_FILTER_NAME_VALUES,
     JOB_STATUS_VALUES, E_B_S_FILTER_NAME_VALUES, E_B_S_FINDING_VALUES,
     E_C_S_SERVICE_RECOMMENDATION_FILTER_NAME_VALUES,
     E_C_S_SERVICE_RECOMMENDATION_FINDING_REASON_CODE_VALUES,
@@ -3033,6 +3032,36 @@ pub const FILTER_INFERRED_WORKLOAD_TYPES: &str = "InferredWorkloadTypes";
 pub const FILTERED_SOURCE_TYPES: &[&str] =
     &[SOURCE_TYPE_EC2_INSTANCE, SOURCE_TYPE_AUTO_SCALING_GROUP];
 
+/// The reason codes a `FindingReasonCodes` filter of this surface admits: the options
+/// `Filter$values` enumerates under "specify one of the following options if you specify the
+/// `name` parameter as `FindingReasonCodes`" — the instance's CPU, memory, EBS throughput, EBS
+/// IOPS, network bandwidth, network PPS, disk IOPS and disk throughput configuration, each
+/// over- and under-provisioned, in the order the member lists them.
+///
+/// A PROPER SUBSET of the enum the name selects on
+/// (`crate::ops::types::INSTANCE_RECOMMENDATION_FINDING_REASON_CODE_VALUES`), which has outgrown
+/// the options the member offers by four GPU codes: a value the member does not offer is not a
+/// value of the parameter, so a filter naming one is refused rather than admitted and then
+/// selecting nothing.
+pub const FILTERED_FINDING_REASON_CODES: &[&str] = &[
+    "CPUOverprovisioned",
+    "CPUUnderprovisioned",
+    "MemoryOverprovisioned",
+    "MemoryUnderprovisioned",
+    "EBSThroughputOverprovisioned",
+    "EBSThroughputUnderprovisioned",
+    "EBSIOPSOverprovisioned",
+    "EBSIOPSUnderprovisioned",
+    "NetworkBandwidthOverprovisioned",
+    "NetworkBandwidthUnderprovisioned",
+    "NetworkPPSOverprovisioned",
+    "NetworkPPSUnderprovisioned",
+    "DiskIOPSOverprovisioned",
+    "DiskIOPSUnderprovisioned",
+    "DiskThroughputOverprovisioned",
+    "DiskThroughputUnderprovisioned",
+];
+
 /// [`resource_filter_rejection`] for the Amazon EC2 INSTANCE recommendations of this surface:
 /// the check `GetEC2InstanceRecommendations` and `ExportEC2InstanceRecommendations` apply, so
 /// a reader and the export of the same recommendations admit the same filters.
@@ -3156,10 +3185,11 @@ pub fn resource_filter_matches(
 ///   ([`FILTERED_SOURCE_TYPES`]) whichever of them is being filtered, so the filter is well
 ///   formed naming the other one and then selects nothing.
 /// * `InferredWorkloadTypes` and `FindingReasonCodes` are declared once for the whole
-///   surface: the `InferredWorkloadType` value set, and the instance reason codes the member
-///   documentation lists — `FindingReasonCodes` selects on either reason-code vocabulary this
-///   surface declares and the instance one is the superset, so it is what a filter's values
-///   are checked against.
+///   surface, whichever of the two resource types is being filtered: the
+///   `InferredWorkloadType` value set, and the reason codes the member enumerates as the
+///   options of a `FindingReasonCodes` filter ([`FILTERED_FINDING_REASON_CODES`]), which are
+///   NARROWER than the `InstanceRecommendationFindingReasonCode` enum that member's prose was
+///   written against — a reason code outside them is refused like any other undeclared value.
 ///
 /// A value set the model declares as such is BORROWED; the `Finding` one is projected out of
 /// the findings table, so it is the one a check owns.
@@ -3176,9 +3206,7 @@ fn resource_filter_vocabulary(
         )),
         FILTER_RECOMMENDATION_SOURCE_TYPE => Some(Cow::Borrowed(FILTERED_SOURCE_TYPES)),
         FILTER_INFERRED_WORKLOAD_TYPES => Some(Cow::Borrowed(INFERRED_WORKLOAD_TYPE_VALUES)),
-        FILTER_FINDING_REASON_CODES => Some(Cow::Borrowed(
-            INSTANCE_RECOMMENDATION_FINDING_REASON_CODE_VALUES,
-        )),
+        FILTER_FINDING_REASON_CODES => Some(Cow::Borrowed(FILTERED_FINDING_REASON_CODES)),
         _ => None,
     }
 }
