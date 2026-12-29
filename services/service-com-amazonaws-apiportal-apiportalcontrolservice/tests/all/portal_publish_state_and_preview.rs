@@ -34,7 +34,9 @@ use service_com_amazonaws_apiportal_apiportalcontrolservice::state::{
     portal_preview_path, ComAmazonawsApiportalApiportalcontrolserviceState,
 };
 
-use crate::product_harness::{Answer, Emulator, ACCOUNT_ID, REGION};
+use crate::product_harness::{
+    no_custom_domain, portal_content, portal_create_request, Answer, Emulator, ACCOUNT_ID, REGION,
+};
 
 /// The publish state a portal that nothing has published reports, and the states a preview
 /// build is in (`smithy_query(query="shape", shape="PublishStatus")` and
@@ -51,46 +53,11 @@ const HTML_MEDIA_TYPE: &str = "text/html; charset=utf-8";
 const NEVER_DUE_MILLIS: i64 = i64::MAX;
 const ALREADY_DUE_MILLIS: i64 = 0;
 
-/// A colour set every portal here carries, since `CustomColors` makes all six members
-/// `@required` (`smithy_query(query="shape", shape="CustomColors")`).
-fn custom_colors() -> Value {
-    json!({
-        "backgroundColor": "#ffffff",
-        "navigationColor": "#f2f3f3",
-        "headerColor": "#232f3e",
-        "textColor": "#16191f",
-        "accentColor": "#0073bb",
-        "errorValidationColor": "#d13212",
-    })
-}
-
-/// `portalContent` with `display_name` and `description` over that colour set.
-fn portal_content(display_name: &str, description: Option<&str>) -> Value {
-    let mut content = json!({
-        "displayName": display_name,
-        "theme": {"customColors": custom_colors()},
-    });
-    if let Some(description) = description {
-        content["description"] = json!(description);
-    }
-    content
-}
-
-/// `authorization` for a portal readers do not sign in to.
-fn public_authorization() -> Value {
-    json!({
-        "authorizationConfig": {"none": {}},
-        "fineGrainedAccessControl": "DISABLED",
-    })
-}
-
-/// A `CreatePortal` request carrying `portalContent` and nothing optional.
+/// A `CreatePortal` request carrying `portalContent` and nothing optional, over the
+/// portal fixtures every suite of this crate shares
+/// ([`crate::product_harness::portal_create_request`]).
 fn create_request(display_name: &str, description: Option<&str>) -> Value {
-    json!({
-        "portalContent": portal_content(display_name, description),
-        "endpointConfiguration": {"none": {}},
-        "authorization": public_authorization(),
-    })
+    portal_create_request(display_name, description, no_custom_domain())
 }
 
 /// The ARN of a product of this emulator's account.

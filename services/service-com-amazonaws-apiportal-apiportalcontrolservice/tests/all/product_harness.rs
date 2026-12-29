@@ -531,6 +531,64 @@ pub async fn put_sources(emulator: &Emulator, sources: &[&str]) -> Answer {
         .await
 }
 
+/// A colour set every portal fixture carries, since `CustomColors` makes all six members
+/// `@required` (`smithy_query(query="shape", shape="CustomColors")`). Stated once here, so
+/// every suite that creates a portal sends the one shape the model admits.
+pub fn portal_custom_colors() -> Value {
+    serde_json::json!({
+        "backgroundColor": "#ffffff",
+        "navigationColor": "#f2f3f3",
+        "headerColor": "#232f3e",
+        "textColor": "#16191f",
+        "accentColor": "#0073bb",
+        "errorValidationColor": "#d13212",
+    })
+}
+
+/// `portalContent` with `display_name` and `description` — the two members a caller
+/// chooses (`smithy_query(query="shape", shape="PortalContent")`) — over that colour set.
+/// An absent `description` leaves the member out of the request entirely.
+pub fn portal_content(display_name: &str, description: Option<&str>) -> Value {
+    let mut content = serde_json::json!({
+        "displayName": display_name,
+        "theme": {"customColors": portal_custom_colors()},
+    });
+    if let Some(description) = description {
+        content["description"] = serde_json::json!(description);
+    }
+    content
+}
+
+/// `authorization` for a portal readers do not sign in to, with fine-grained access
+/// control off (`smithy_query(query="shape", shape="Authorization")`).
+pub fn portal_public_authorization() -> Value {
+    serde_json::json!({
+        "authorizationConfig": {"none": {}},
+        "fineGrainedAccessControl": "DISABLED",
+    })
+}
+
+/// A `CreatePortal` request for a portal readers do not sign in to, served on
+/// `endpoint_configuration` — the union alternative the request brings
+/// (`smithy_query(query="shape", shape="EndpointConfigurationRequest")`).
+pub fn portal_create_request(
+    display_name: &str,
+    description: Option<&str>,
+    endpoint_configuration: Value,
+) -> Value {
+    serde_json::json!({
+        "portalContent": portal_content(display_name, description),
+        "endpointConfiguration": endpoint_configuration,
+        "authorization": portal_public_authorization(),
+    })
+}
+
+/// The `none` alternative of `EndpointConfigurationRequest`: "serve the portal only on its
+/// default domain".
+pub fn no_custom_domain() -> Value {
+    serde_json::json!({"none": {}})
+}
+
 /// Percent-encode a value for one URI path segment, the way an AWS SDK encodes an
 /// `@httpLabel` member.
 pub fn encode(value: &str) -> String {

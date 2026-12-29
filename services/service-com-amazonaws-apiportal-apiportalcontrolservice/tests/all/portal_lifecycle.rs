@@ -34,8 +34,8 @@
 use serde_json::{json, Value};
 
 use crate::product_harness::{
-    is_well_formed_product_id, string_of_length, Answer, Emulator, ACCOUNT_ID, MAX_RESULTS_MAX,
-    MAX_RESULTS_MIN, REGION,
+    is_well_formed_product_id, no_custom_domain, portal_content, portal_public_authorization,
+    string_of_length, Answer, Emulator, ACCOUNT_ID, MAX_RESULTS_MAX, MAX_RESULTS_MIN, REGION,
 };
 
 /// `PortalName`'s modelled `@length`, from
@@ -60,46 +60,14 @@ const PRODUCT_NOT_FOUND: &str = "Product not found";
 /// `DISABLED`, `smithy_query(query="shape", shape="PublishStatus")`).
 const PUBLISH_STATUS_DISABLED: &str = "DISABLED";
 
-/// A colour set every portal in these tables carries, since `CustomColors` makes all six
-/// members `@required` (`smithy_query(query="shape", shape="CustomColors")`).
-fn custom_colors() -> Value {
-    json!({
-        "backgroundColor": "#ffffff",
-        "navigationColor": "#f2f3f3",
-        "headerColor": "#232f3e",
-        "textColor": "#16191f",
-        "accentColor": "#0073bb",
-        "errorValidationColor": "#d13212",
-    })
-}
-
-/// `portalContent` with `display_name` and `description`, the two members a caller
-/// chooses, over that colour set.
-fn portal_content(display_name: &str, description: Option<&str>) -> Value {
-    let mut content = json!({
-        "displayName": display_name,
-        "theme": {"customColors": custom_colors()},
-    });
-    if let Some(description) = description {
-        content["description"] = json!(description);
-    }
-    content
-}
-
-/// `authorization` for a portal readers do not sign in to.
-fn public_authorization() -> Value {
-    json!({
-        "authorizationConfig": {"none": {}},
-        "fineGrainedAccessControl": "DISABLED",
-    })
-}
-
-/// The smallest `CreatePortal` request the model admits, as the base every row varies.
+/// The smallest `CreatePortal` request the model admits, as the base every row varies,
+/// over the portal fixtures every suite of this crate shares
+/// ([`crate::product_harness::portal_content`]).
 fn minimal_request() -> Value {
     json!({
         "portalContent": portal_content(&string_of_length(DISPLAY_NAME_MIN), None),
-        "endpointConfiguration": {"none": {}},
-        "authorization": public_authorization(),
+        "endpointConfiguration": no_custom_domain(),
+        "authorization": portal_public_authorization(),
     })
 }
 
@@ -151,7 +119,7 @@ fn create_cases() -> Vec<CreateCase> {
             request: json!({
                 "portalContent": portal_content(&longest_name, Some(&longest_description)),
                 "endpointConfiguration": {"none": {}},
-                "authorization": public_authorization(),
+                "authorization": portal_public_authorization(),
             }),
             display_name: longest_name.clone(),
             description: Some(longest_description.clone()),
@@ -165,7 +133,7 @@ fn create_cases() -> Vec<CreateCase> {
             request: json!({
                 "portalContent": portal_content("Empty copy", Some("")),
                 "endpointConfiguration": {"none": {}},
-                "authorization": public_authorization(),
+                "authorization": portal_public_authorization(),
             }),
             display_name: "Empty copy".to_string(),
             description: Some(String::new()),
@@ -631,7 +599,7 @@ async fn listing_pages_hold_each_created_portal_once() {
         let request = json!({
             "portalContent": portal_content(&format!("portal {index}"), None),
             "endpointConfiguration": {"none": {}},
-            "authorization": public_authorization(),
+            "authorization": portal_public_authorization(),
         });
         let answer = emulator.create_portal(&request).await;
         created.push(minted_portal_id("a portal of the listed account", &answer));
@@ -713,7 +681,7 @@ async fn the_portal_store_is_bounded_and_a_create_past_the_bound_is_refused() {
         let request = json!({
             "portalContent": portal_content(&format!("portal {index}"), None),
             "endpointConfiguration": {"none": {}},
-            "authorization": public_authorization(),
+            "authorization": portal_public_authorization(),
         });
         let answer = emulator.create_portal(&request).await;
         assert_eq!(
@@ -815,7 +783,7 @@ async fn a_deleted_portal_is_gone_from_every_reader() {
             let request = json!({
                 "portalContent": portal_content(&format!("portal {index}"), None),
                 "endpointConfiguration": {"none": {}},
-                "authorization": public_authorization(),
+                "authorization": portal_public_authorization(),
             });
             let answer = emulator.create_portal(&request).await;
             created.push(minted_portal_id(&case, &answer));
