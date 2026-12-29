@@ -1333,8 +1333,21 @@ pub async fn physical_resource_id(
     stack: &str,
     logical_id: &str,
 ) -> String {
-    let (code, body) = call(
+    physical_resource_id_in(router, case, REGION, stack, logical_id).await
+}
+
+/// [`physical_resource_id`], read in `region`: a stack is a REGIONAL record, so a suite that
+/// deployed outside this harness's own Region reads what the stack published THERE.
+pub async fn physical_resource_id_in(
+    router: &MultiServiceRouter,
+    case: &str,
+    region: &str,
+    stack: &str,
+    logical_id: &str,
+) -> String {
+    let (code, body) = call_in(
         router,
+        region,
         "DescribeStackResource",
         &[
             member("StackName", stack),
