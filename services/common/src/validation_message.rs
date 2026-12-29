@@ -2179,7 +2179,7 @@ pub fn aws_validation_refusal_withholding(
     refusal: &Refusal,
     withholds_value: impl Fn(&str) -> bool,
 ) -> Option<Refused> {
-    stated_refusal(refusal, unanchored, |violation| {
+    stated_refusal(refusal, &unanchored, &|violation: &Violation| {
         withholds_value(&violation.path)
     })
 }
@@ -2200,7 +2200,7 @@ pub fn aws_validation_refusal_withholding_violations(
     refusal: &Refusal,
     withholds_value: impl Fn(&Violation) -> bool,
 ) -> Option<Refused> {
-    stated_refusal(refusal, unanchored, withholds_value)
+    stated_refusal(refusal, &unanchored, &withholds_value)
 }
 
 /// [`aws_validation_refusal_withholding_violations`], with the `@pattern` rendering chosen by
@@ -2220,7 +2220,7 @@ pub fn aws_validation_refusal_withholding_violations_with(
     quote_pattern: impl Fn(&str) -> String,
     withholds_value: impl Fn(&Violation) -> bool,
 ) -> Option<Refused> {
-    stated_refusal(refusal, quote_pattern, withholds_value)
+    stated_refusal(refusal, &quote_pattern, &withholds_value)
 }
 
 /// [`aws_validation_refusal_withholding`], with the `@pattern` rendering chosen by the
@@ -2236,7 +2236,7 @@ pub fn aws_validation_refusal_withholding_with(
     quote_pattern: impl Fn(&str) -> String,
     withholds_value: impl Fn(&str) -> bool,
 ) -> Option<Refused> {
-    stated_refusal(refusal, quote_pattern, |violation| {
+    stated_refusal(refusal, &quote_pattern, &|violation: &Violation| {
         withholds_value(&violation.path)
     })
 }
@@ -2257,7 +2257,7 @@ pub fn aws_validation_refusal_with(
     // Nothing is withheld unless a service says so: the model trait that decides it is not
     // in the runtime schemas, so a caller that does not pass the decision gets the
     // framework's value half on every clause, exactly as before.
-    stated_refusal(refusal, quote_pattern, |_| false)
+    stated_refusal(refusal, &quote_pattern, &|_: &Violation| false)
 }
 
 /// [`aws_validation_refusal_with`], with ONE constraint class's clause restated by the
@@ -2279,7 +2279,12 @@ pub fn aws_validation_refusal_restating_with(
     quote_pattern: impl Fn(&str) -> String,
     restate_clause: impl Fn(&Violation) -> Option<String>,
 ) -> Option<Refused> {
-    restating_stated_refusal(refusal, quote_pattern, |_| false, restate_clause)
+    restating_stated_refusal(
+        refusal,
+        &quote_pattern,
+        &|_: &Violation| false,
+        &restate_clause,
+    )
 }
 
 /// The refusal a service states for a value one of its own `@pattern`s does not admit,
@@ -2623,12 +2628,17 @@ pub fn api_parameter_path(path: &str) -> String {
 /// rendered, so no clause is rewritten inside an already-rendered message (which would
 /// rescan and reallocate the whole message once per violation), and the count the envelope
 /// states is bounded by [`restated_violations`].
+///
+/// The choices arrive as `&dyn Fn`, the way [`grouped_refusal`]'s do: the entry points above
+/// are generic so a caller passes a closure, and this body is compiled ONCE for all of them
+/// rather than once per call site — every service in the workspace reaches it, and each copy
+/// is code in every binary that links them.
 fn stated_refusal(
     refusal: &Refusal,
-    quote_pattern: impl Fn(&str) -> String,
-    withholds_value: impl Fn(&Violation) -> bool,
+    quote_pattern: &dyn Fn(&str) -> String,
+    withholds_value: &dyn Fn(&Violation) -> bool,
 ) -> Option<Refused> {
-    restating_stated_refusal(refusal, quote_pattern, withholds_value, |_| None)
+    restating_stated_refusal(refusal, quote_pattern, withholds_value, &|_| None)
 }
 
 /// [`stated_refusal`] with one more choice: `restate_clause`, asked about each violation as
@@ -2640,9 +2650,9 @@ fn stated_refusal(
 /// [`stated_refusal`] renders, so a restated class cannot drift into a second envelope.
 fn restating_stated_refusal(
     refusal: &Refusal,
-    quote_pattern: impl Fn(&str) -> String,
-    withholds_value: impl Fn(&Violation) -> bool,
-    restate_clause: impl Fn(&Violation) -> Option<String>,
+    quote_pattern: &dyn Fn(&str) -> String,
+    withholds_value: &dyn Fn(&Violation) -> bool,
+    restate_clause: &dyn Fn(&Violation) -> Option<String>,
 ) -> Option<Refused> {
     let clauses = restating_stated_clauses(refusal, quote_pattern, withholds_value, restate_clause);
     if clauses.is_empty() {
@@ -2671,7 +2681,7 @@ pub fn stated_clauses(
     quote_pattern: impl Fn(&str) -> String,
     withholds_value: impl Fn(&Violation) -> bool,
 ) -> Vec<String> {
-    restating_stated_clauses(refusal, quote_pattern, withholds_value, |_| None)
+    restating_stated_clauses(refusal, &quote_pattern, &withholds_value, &|_| None)
 }
 
 /// [`stated_clauses`] with the one more choice [`restating_stated_refusal`] takes:
@@ -2679,9 +2689,9 @@ pub fn stated_clauses(
 /// whole clause.
 fn restating_stated_clauses(
     refusal: &Refusal,
-    quote_pattern: impl Fn(&str) -> String,
-    withholds_value: impl Fn(&Violation) -> bool,
-    restate_clause: impl Fn(&Violation) -> Option<String>,
+    quote_pattern: &dyn Fn(&str) -> String,
+    withholds_value: &dyn Fn(&Violation) -> bool,
+    restate_clause: &dyn Fn(&Violation) -> Option<String>,
 ) -> Vec<String> {
     let Refusal::Invalid(violations) = refusal else {
         return Vec::new();
@@ -2689,7 +2699,7 @@ fn restating_stated_clauses(
     // Every clause is the framework's, bar a class the caller restates; a COLLECTION's length
     // clause then drops its value half, which the framework has no way to leave out (a clause
     // carrying no value reads `Value null at …`, which is how an ABSENT member is stated).
-    restated_violations(violations, &quote_pattern)
+    restated_violations(violations, quote_pattern)
         .iter()
         .map(|violation| {
             let stated = restate_clause(violation).or_else(|| {
