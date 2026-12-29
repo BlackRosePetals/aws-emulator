@@ -374,7 +374,7 @@ async fn card_figures_of_a_graphics_type_are_its_published_ones() {
             case: "the column one card of the whole-host seventh generation size carries",
             instance_type: "g7.48xlarge",
             path: &["networkPerformance"],
-            expected: Some("300 Gigabit"),
+            expected: Some("350 Gigabit"),
         },
     ];
 

@@ -822,6 +822,29 @@ pub fn core_counts_in_domains_of(cores: i64, domain_cores: i64) -> Vec<i64> {
         .collect()
 }
 
+/// The core counts a size whose memory domain hands ITS cores out in PAIRS publishes
+/// (`VCpuInfo$ValidCores`): the even counts of one domain from [`PAIRED_DOMAIN_MINIMUM_CORES`]
+/// up, and above that the multiples of a whole domain, up to the size's own `cores`.
+///
+/// The ladder of a width whose domain is wide enough for its cores to be configured a pair at a
+/// time, which is what the widest sizes of a host publish beside the plain ladder above.
+pub fn paired_core_counts_in_domains_of(cores: i64, domain_cores: i64) -> Vec<i64> {
+    (1..=cores)
+        .filter(|count| {
+            *count >= PAIRED_DOMAIN_MINIMUM_CORES
+                && ((*count <= domain_cores && count % PAIRED_DOMAIN_CORE_STEP == 0)
+                    || count % domain_cores == 0)
+        })
+        .collect()
+}
+
+/// The step the published counts INSIDE such a domain go up in: its cores are configured a PAIR
+/// at a time.
+const PAIRED_DOMAIN_CORE_STEP: i64 = 2;
+
+/// And the smallest count such a width publishes, inside a domain as well as above it.
+const PAIRED_DOMAIN_MINIMUM_CORES: i64 = 4;
+
 /// The one reported instance type of a parsed body: the element that carries an
 /// `<instanceType>` of its own, so a member is never read out of a shape that merely shares
 /// its name.
