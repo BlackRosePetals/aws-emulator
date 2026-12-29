@@ -8063,6 +8063,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "minijinja"
+version = "2.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0adbe6e92a6ce0fd6c4aac593fdfd3e3950b0f61b1a63aa9731eb6fd85776fa3"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23758,6 +23767,7 @@ dependencies = [
  "flate2",
  "hex",
  "http",
+ "minijinja",
  "pdf-writer",
  "percent-encoding",
  "proptest",
