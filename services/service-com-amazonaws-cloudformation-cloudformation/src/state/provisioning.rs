@@ -1743,6 +1743,7 @@ pub async fn advance_stabilisations_in(
                             region,
                             &barrier.resource_type,
                             &barrier.physical_resource_id,
+                            declared.as_ref(),
                         ))
                         .await
                         .ok(),
@@ -2181,6 +2182,7 @@ async fn merge_published_attributes(
         region,
         &resource.resource_type,
         &resource.physical_resource_id,
+        Some(&resource.properties),
     ))
     .await
     else {

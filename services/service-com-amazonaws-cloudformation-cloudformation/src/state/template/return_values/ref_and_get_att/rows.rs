@@ -1355,6 +1355,25 @@ pub(crate) fn return_values(
             );
             (name.to_string(), attributes)
         }
+        // "Ref returns the capability ARN"; Fn::GetAtt: Arn, Status, Version. A third type
+        // `super::provisioning` creates on a cluster in Amazon EKS itself, and every one of
+        // those values is one only that service can produce — the ARN it minted, which carries
+        // the identifier it drew for the capability, the status it brings the capability up
+        // through and the version of the software it installed — so each stands in until the
+        // create and the read that follows report what EKS really answered
+        // ([`crate::state::provisioner::eks_capabilities`];
+        // [`identity_is_service_assigned`] names this type for the ARN).
+        crate::state::provisioner::eks_capabilities::EKS_CAPABILITY => {
+            for attribute in ["Status", "Version"] {
+                attributes.insert(
+                    attribute.to_string(),
+                    service_assigned_document(name, attribute),
+                );
+            }
+            let arn = service_assigned_document(name, "Arn");
+            attributes.insert("Arn".to_string(), arn.clone());
+            (arn, attributes)
+        }
         // "Ref returns the association ARN"; Fn::GetAtt: AssociationArn, AssociationId.
         // Amazon EKS ASSIGNS both — `CreatePodIdentityAssociation` takes the cluster, the
         // namespace, the service account and the role and answers the association it minted

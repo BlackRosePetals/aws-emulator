@@ -1047,6 +1047,14 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     // Amazon EKS
     "AWS::EKS::AccessEntry",
     "AWS::EKS::Addon",
+    // The managed CAPABILITY a cluster runs one piece of Amazon EKS-managed software as
+    // ("Capabilities provide fully managed capabilities to build and scale with Kubernetes…
+    // Amazon EKS provisions and manages the infrastructure required to run the capability
+    // outside of your cluster", `CreateCapability`), and the cluster CERTIFICATE AUTHORITY a
+    // template appends as the successor signer of its control plane
+    // ([`super::provisioner::eks_capabilities`] provisions both).
+    "AWS::EKS::Capability",
+    "AWS::EKS::CertificateAuthority",
     "AWS::EKS::Cluster",
     "AWS::EKS::FargateProfile",
     "AWS::EKS::IdentityProviderConfig",

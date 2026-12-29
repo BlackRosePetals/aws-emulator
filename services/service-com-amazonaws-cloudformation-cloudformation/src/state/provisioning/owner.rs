@@ -802,6 +802,7 @@ impl Owner {
         region: &str,
         resource_type: &str,
         physical_resource_id: &str,
+        declared: Option<&Value>,
     ) -> Result<BTreeMap<String, String>, Refusal> {
         match self {
             Self::Builtin(provisioner) => {
@@ -811,6 +812,7 @@ impl Owner {
                     region,
                     resource_type,
                     physical_resource_id,
+                    declared,
                 ))
                 .await
             }

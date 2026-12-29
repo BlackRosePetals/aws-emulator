@@ -127,6 +127,28 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // `Description` and `Rules` alone, so a declaration naming another `TargetArn` asks for a
         // ruleset this stack can only make by creating it.
         crate::state::provisioner::databrew_resources::DATABREW_RULESET => &["TargetArn"],
+        // An Amazon EKS CLUSTER keeps what only `CreateCluster` settles
+        // ([`crate::state::provisioner::eks_cluster_in_place::EKS_CLUSTER_REPLACEMENT_PROPERTIES`]):
+        // the role its control plane assumes, the envelope encryption of its secrets, the
+        // self-managed add-on bootstrap, the Outpost it sits on, its hybrid remote networks and
+        // the address families its Kubernetes services are assigned from. A declaration
+        // restating one of them asks for a cluster this stack can only make by creating it.
+        EKS_CLUSTER => {
+            crate::state::provisioner::eks_cluster_in_place::EKS_CLUSTER_REPLACEMENT_PROPERTIES
+        }
+        // An Amazon EKS CAPABILITY keeps the cluster it runs for and WHICH kind of capability
+        // it is: both are fixed by `CreateCapability` — the cluster is the URI label of every
+        // call on one and `UpdateCapability` takes no `type` member at all — so a declaration
+        // restating either asks for a DIFFERENT capability, which CloudFormation replaces.
+        // (Its name is create-only for every type whose service cannot rename the resource,
+        // which [`name_is_create_only`] catches.) A cluster CERTIFICATE AUTHORITY keeps the
+        // cluster it is appended to for the same reason.
+        crate::state::provisioner::eks_capabilities::EKS_CAPABILITY => {
+            crate::state::provisioner::eks_capabilities::EKS_CAPABILITY_REPLACEMENT_PROPERTIES
+        }
+        crate::state::provisioner::eks_capabilities::EKS_CERTIFICATE_AUTHORITY => {
+            crate::state::provisioner::eks_capabilities::EKS_CERTIFICATE_AUTHORITY_REPLACEMENT_PROPERTIES
+        }
         // An Application Insights application IS the monitoring of one resource group: that
         // group is what the application is keyed by, every call on one takes it, and
         // `UpdateApplication` carries no member for it — so a declaration naming another group

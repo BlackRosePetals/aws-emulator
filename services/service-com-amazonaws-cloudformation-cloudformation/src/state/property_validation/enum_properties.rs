@@ -44,6 +44,27 @@
 
 use super::{member_path, PropertyFailure, StoredResource};
 
+/// The `enum` the registry schema of `AWS::EKS::Capability` states for what becomes of the
+/// resources a capability manages when the capability is deleted.
+///
+/// The one value Amazon EKS publishes: "the delete propagation policy for the capability.
+/// Currently, the only supported value is `RETAIN`, which keeps all resources managed by the
+/// capability when the capability is deleted"
+/// (`Capability$deletePropagationPolicy`), which is that model's own
+/// `CapabilityDeletePropagationPolicy`
+/// (`smithy_query(query="shape", shape="CapabilityDeletePropagationPolicy")` of the `eks`
+/// model).
+pub const EKS_CAPABILITY_DELETE_PROPAGATION_POLICY_VALUES: &[&str] = &["RETAIN"];
+
+/// The `enum` that schema states for WHICH capability a declaration asks for, in the order
+/// that enum declares them.
+///
+/// Amazon EKS's own `CapabilityType` (`smithy_query(query="shape", shape="CapabilityType")`):
+/// "valid types are Argo CD for declarative GitOps deployment, Amazon Web Services
+/// Controllers for Kubernetes (ACK) for resource management, and Kube Resource Orchestrator
+/// (KRO) for Kubernetes custom resource orchestration" (`CreateCapability`).
+pub const EKS_CAPABILITY_TYPE_VALUES: &[&str] = &["ACK", "KRO", "ARGOCD"];
+
 /// One property whose admitted values its type's registry schema states as an `enum`.
 #[derive(Debug, Clone, Copy)]
 pub struct EnumProperty {
@@ -457,6 +478,21 @@ pub const ENUM_PROPERTIES: &[EnumProperty] = &[
     // The resiliency model an `AWS::DirectConnect::ResiliencyGroup` is created to meet: a
     // value outside that enum is one no handler of the type could be given, so the schema
     // validation refuses it — and the RESOURCE fails on it rather than the template.
+    // The two members of an `AWS::EKS::Capability` whose value set its schema states as an
+    // `enum`: WHICH capability the declaration asks for and what becomes of the resources it
+    // manages when it is deleted. A value outside either set is one no handler of the type
+    // could be given, so the schema validation refuses the operation before the capability is
+    // created anywhere.
+    EnumProperty {
+        resource_type: crate::state::provisioner::eks_capabilities::EKS_CAPABILITY,
+        property: &["DeletePropagationPolicy"],
+        values: EKS_CAPABILITY_DELETE_PROPAGATION_POLICY_VALUES,
+    },
+    EnumProperty {
+        resource_type: crate::state::provisioner::eks_capabilities::EKS_CAPABILITY,
+        property: &["Type"],
+        values: EKS_CAPABILITY_TYPE_VALUES,
+    },
     EnumProperty {
         resource_type: crate::state::template::DIRECT_CONNECT_RESILIENCY_GROUP,
         property: &["IntendedResiliencyModel"],

@@ -3744,6 +3744,8 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     EKS_ADDON,
     EKS_NODEGROUP,
     EKS_POD_IDENTITY_ASSOCIATION,
+    // The managed capability of a cluster, publishing the ARN Amazon EKS minted for it.
+    crate::state::provisioner::eks_capabilities::EKS_CAPABILITY,
     ELB_LISTENER,
     ELB_LISTENER_RULE,
     ELB_LOAD_BALANCER,

@@ -438,6 +438,21 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
         // states.)
         || resource_type
             == crate::state::provisioner::service_catalog_tag_options::SERVICECATALOG_TAG_OPTION
+        // An `AWS::EKS::CertificateAuthority` is one more: `CreateCertificateAuthority` takes
+        // the cluster the authority is appended to and no identifier at all, and answers the
+        // `id` Amazon EKS minted for it — the one every later call on the authority takes
+        // (`DescribeCertificateAuthority$certificateAuthorityId` and its siblings), so no
+        // naming rule could compute it and the declaration states only which cluster the
+        // authority belongs to
+        // ([`crate::state::provisioner::eks_capabilities`]). An `AWS::EKS::Capability` is in
+        // the same position: "Ref returns the capability ARN", and that ARN carries the
+        // identifier Amazon EKS drew for the capability beside the cluster, the kind and the
+        // name, so the identity in force is the one the create answered.
+        || matches!(
+            resource_type,
+            crate::state::provisioner::eks_capabilities::EKS_CERTIFICATE_AUTHORITY
+                | crate::state::provisioner::eks_capabilities::EKS_CAPABILITY
+        )
         || resource_type == APIGATEWAYV2_API
         // A REST API, a resource of one and a deployment of it are three more, for the same
         // reason the API Gateway v2 types below are: `CreateRestApi`, `CreateResource` and

@@ -267,6 +267,13 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         // that service can produce: it carries an identifier that service draws per
         // resource, so it is read off the resource it created rather than computed here.
         EKS_ADDON | EKS_NODEGROUP => &["Arn"],
+        // A capability publishes the ARN Amazon EKS minted for it beside the status it is in
+        // and the version of the software that service installed, each of them a value only
+        // that service can produce
+        // ([`crate::state::provisioner::eks_capabilities`] reads them off the capability).
+        crate::state::provisioner::eks_capabilities::EKS_CAPABILITY => {
+            &["Arn", "Status", "Version"]
+        }
         SSM_ASSOCIATION => &[SSM_ASSOCIATION_ID_ATTRIBUTE],
         // A resource policy publishes the two values Systems Manager computes for it — the id
         // it minted and the hash of the version in force — which are the properties its schema
