@@ -213,9 +213,11 @@ async fn a_missing_pipeline_version_names_the_account_the_name_and_the_version()
 }
 
 /// RULE: an execution id that names no execution of the pipeline it was looked up in is
-/// refused with text built from the pipeline name and the execution id the REQUEST
-/// carried — whichever member it arrived on, the operation's own `pipelineExecutionId`
-/// or a filter's.
+/// refused with text built from the pipeline name the REQUEST carried and the execution as
+/// the member that named it states it — the id itself for every member that addresses an
+/// execution (the operation's own `pipelineExecutionId`, a `target…` member, an
+/// execution-history filter's own `pipelineExecutionId`), and an unresolved reference for
+/// the id carried by the nested `latestInPipelineExecution` member of such a filter.
 ///
 /// The rows differ in the shape of the id (an id nothing ever minted, and the id of a
 /// REAL execution of ANOTHER pipeline, which is the "does not belong to the specified
@@ -259,13 +261,15 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
     ];
 
     // (case, the operation, how the request names the execution, the qualifier the
-    // sentence carries)
-    let operations: Vec<(&str, &str, ExecutionRequest, &str)> = vec![
+    // sentence carries, what its execution-id slot states when the member leaves that id
+    // unresolved)
+    let operations: Vec<(&str, &str, ExecutionRequest, &str, Option<&str>)> = vec![
         (
             "GetPipelineExecution",
             "GetPipelineExecution",
             |pipeline, id| json!({"pipelineName": pipeline, "pipelineExecutionId": id}),
             "",
+            None,
         ),
         (
             "ListActionExecutions",
@@ -274,6 +278,7 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
                 json!({"pipelineName": pipeline, "filter": {"pipelineExecutionId": id}})
             },
             "",
+            None,
         ),
         (
             "ListActionExecutions via latestInPipelineExecution",
@@ -290,6 +295,7 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
                 })
             },
             "",
+            Some("null"),
         ),
         (
             "ListRuleExecutions",
@@ -298,6 +304,7 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
                 json!({"pipelineName": pipeline, "filter": {"pipelineExecutionId": id}})
             },
             "",
+            None,
         ),
         (
             "ListRuleExecutions via latestInPipelineExecution",
@@ -314,6 +321,7 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
                 })
             },
             "",
+            Some("null"),
         ),
         (
             "RollbackStage",
@@ -326,11 +334,13 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
                 })
             },
             "Target ",
+            None,
         ),
     ];
 
     for (id_case, id) in &ids {
-        for (case, operation, build, qualifier) in &operations {
+        for (case, operation, build, qualifier, unresolved) in &operations {
+            let stated = unresolved.unwrap_or(id.as_str());
             let (status, code, message) =
                 refusal(&emulator, operation, &build("left", id)).await;
             assert_eq!(
@@ -342,11 +352,11 @@ async fn an_unknown_execution_names_the_id_and_the_pipeline_it_was_looked_up_in(
             assert_eq!(
                 message,
                 format!(
-                    "{qualifier}Pipeline Execution with id '{id}' does not exist in \
+                    "{qualifier}Pipeline Execution with id '{stated}' does not exist in \
                      pipeline with name 'left'"
                 ),
-                "case {id_case:?} via {case}: the message is built from the pipeline and \
-                 the execution id the request carried, got {message:?}"
+                "case {id_case:?} via {case}: the message is built from the pipeline the \
+                 request carried and the execution as its member states it, got {message:?}"
             );
         }
     }

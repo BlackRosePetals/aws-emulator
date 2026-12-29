@@ -120,3 +120,39 @@ Cause 4 — stop-execution-abandons-pending-approval#task#11:
   1. Create the fixture's pipeline (Fetch stage with an S3 source action 'Bundle', then a manual-approval stage), start a run and let the source action succeed.
   2. StopPipelineExecution with abandon on the run waiting at the approval.
   3. Call ListActionExecutions(pipelineName=<that pipeline>) and compare the 'Bundle' record's output block (executionResult.externalExecutionId / externalExecutionSummary and outputVariables) against the recorded one.
+
+## Resolution
+
+Cause 1 (the refusal's execution-id slot) is FIXED. An execution-history listing now states the
+execution as the request MEMBER that named it states it: an id carried by a member that addresses
+an execution directly fills the id slot, and an id carried by the nested
+`latestInPipelineExecution` member of a filter leaves that slot unresolved. The rule is one
+function both listings resolve their filters through
+(`src/state/execution_history_filter.rs`), so neither handler words its own, and it is asserted
+over both operations, both filter members and four ids by
+`tests/all/error_message_rules.rs` and `tests/all/list_filter_and_cursor_order.rs`, with the
+member table itself asserted in the module's own unit test.
+
+Cause 2 (`trigger.triggerDetail` of a `ManualRollback` execution) is DECLINED as an
+environment-specific identity, and the member's documented rule is implemented: the detail of an
+execution a caller's own command started is "the user ARN for a user-initiated
+`start-pipeline-execution` CLI command", so `RollbackStage` now records the ARN the request's own
+credential resolves to rather than echoing `targetPipelineExecutionId` back (which execution the
+stage was restored to is reported through `PipelineExecution$rollbackMetadata`). Both forms the
+recording's shape assertion has now rejected — the principal ARN and the target execution id —
+leave the recorded value as the principal the recording's OWN credential spoke for, which this
+emulator neither has nor fabricates.
+
+Causes 3 and 4 are DECLINED as ONE per-production value: the unique object name in the
+artifact-store key. The layout `<pipeline folder>/<artifact folder>/<unique object name>`, held
+to `S3Location$key`'s modelled length, is what `state/driver/artifact_keys.rs` composes, and the
+key reported is the key the artifact store really holds the object under
+(`tests/all/stopped_execution_history.rs` reads it back with a HEAD, and
+`tests/all/produced_artifact_keys.rs` pins the composition over several name lengths). Four
+successive forms of the unique segment (11 hex characters, 7 base62 characters, 7 base62 with a
+`.zip` suffix, and the present 7 base62) have failed the same shape assertion whose recorded value
+the replay withholds; every other member of cause 4's `output` block — `externalExecutionId` (the
+delivered object's version), `externalExecutionSummary` ("Amazon S3 version id: " and that
+version), the produced artifact's name and bucket, and the `BucketName`/`ETag`/`ObjectKey`/
+`VersionId` variables — is asserted member by member by `tests/all/stopped_execution_history.rs`,
+so what remains inside it is that per-run minted name.

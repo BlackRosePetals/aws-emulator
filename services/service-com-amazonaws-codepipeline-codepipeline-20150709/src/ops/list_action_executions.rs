@@ -141,25 +141,24 @@ impl From<ListActionExecutionsErrorModeled> for ListActionExecutionsError {
 /// the bound every page is clamped to.
 const DEFAULT_ACTION_EXECUTIONS_PER_PAGE: usize = 100;
 
-/// Every pipeline execution id the filter names: `pipelineExecutionId` and the one
-/// `latestInPipelineExecution` requires. Both members name a pipeline execution, so
-/// both are checked against the store the same way — the rule `ListRuleExecutions`
-/// applies to the same two members of its own filter.
-fn filtered_execution_ids(filter: Option<&ActionExecutionFilter>) -> Vec<&str> {
+/// Every pipeline execution id the filter names, each with the text a refusal states it
+/// by: `pipelineExecutionId` and the one `latestInPipelineExecution` requires. Both
+/// members name a pipeline execution, so both are checked against the store the same way
+/// — the rule `ListRuleExecutions` applies to the same two members of its own filter
+/// ([`crate::state::filtered_execution_ids`]).
+fn filtered_execution_ids(
+    filter: Option<&ActionExecutionFilter>,
+) -> Vec<crate::state::FilteredExecutionId<'_>> {
     let Some(filter) = filter else {
         return Vec::new();
     };
-    filter
-        .pipeline_execution_id
-        .as_deref()
-        .into_iter()
-        .chain(
-            filter
-                .latest_in_pipeline_execution
-                .as_ref()
-                .map(|latest| latest.pipeline_execution_id.as_str()),
-        )
-        .collect()
+    crate::state::filtered_execution_ids(
+        filter.pipeline_execution_id.as_deref(),
+        filter
+            .latest_in_pipeline_execution
+            .as_ref()
+            .map(|latest| latest.pipeline_execution_id.as_str()),
+    )
 }
 
 /// Whether `record` is one the filter selects: every execution id the filter names
@@ -171,7 +170,7 @@ fn selected_by(
 ) -> bool {
     filtered_execution_ids(filter)
         .iter()
-        .all(|execution_id| record.pipeline_execution_id == *execution_id)
+        .all(|filtered| record.pipeline_execution_id == filtered.id)
 }
 
 /// Whether the filter asks for only the LATEST execution of each action.
@@ -276,13 +275,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `PipelineExecutionNotFoundException` is documented for exactly this: an
         // execution that "cannot be found, or an execution ID does not belong to the
-        // specified pipeline". The refusal names the execution the REQUEST named — the id
-        // carried by the filter member being resolved — so a caller that named more than
-        // one execution learns which of them was rejected.
-        for execution_id in filtered_execution_ids(input.filter.as_ref()) {
+        // specified pipeline". The refusal names the execution the REQUEST named as the
+        // filter member that carried the id states it ([`filtered_execution_ids`]), so a
+        // caller that named more than one execution learns which of them was rejected.
+        for filtered in filtered_execution_ids(input.filter.as_ref()) {
             let belongs = state
                 .executions
-                .get(execution_id)
+                .get(filtered.id)
                 .is_some_and(|record| record.pipeline_name == input.pipeline_name);
             if !belongs {
                 return Err(
@@ -292,7 +291,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                                 crate::state::pipeline_execution_not_found_message(
                                     crate::state::PipelineExecutionNotFoundWording::Named,
                                     &input.pipeline_name,
-                                    execution_id,
+                                    filtered.reported,
                                 ),
                             ),
                         },

@@ -107,6 +107,9 @@ mod blocker_declarations;
 mod action_executions;
 /// How each paginated operation words its refusal of a cursor it did not issue.
 mod next_token_refusals;
+/// Which execution an execution-history filter names, and how a refusal that cannot
+/// resolve it states that execution.
+mod execution_history_filter;
 /// What an execution reports about the revisions it was STARTED for, projected the same
 /// way for every call that starts one.
 mod started_revisions;
@@ -115,6 +118,7 @@ mod started_revisions;
 mod variable_references;
 pub use variable_references::validate_variable_references;
 pub use action_executions::*;
+pub use execution_history_filter::*;
 pub use next_token_refusals::*;
 pub use started_revisions::*;
 pub use blocker_declarations::*;
@@ -4113,8 +4117,8 @@ pub fn pipeline_name_in_use_message(name: &str) -> String {
 pub enum PipelineExecutionNotFoundWording {
     /// The operations whose request names exactly ONE execution, the one they report on
     /// or act on (`pipelineExecutionId`): `GetPipelineExecution`, `RetryStageExecution`,
-    /// and the execution listings' filter member, whose id is reported as the request
-    /// carried it too.
+    /// and the execution listings, whose filter states the execution it named through
+    /// the member that carried it ([`execution_history_filter`]).
     Named,
     /// The operations whose request names the execution to go back TO — a `target…`
     /// member beside the execution the call itself mints (`RollbackStage`'s
@@ -4133,6 +4137,11 @@ pub enum PipelineExecutionNotFoundWording {
 /// execution that "cannot be found, or an execution ID does not belong to the specified
 /// pipeline", so the refusal names both halves of that lookup); `wording` adds the
 /// qualifier the request member carries.
+///
+/// `execution_id` is what the member that named the execution states it BY, which is the
+/// id itself for every member that addresses an execution directly and, for the nested
+/// member of an execution-history filter, the unresolved reference recorded behaviour
+/// leaves there instead ([`execution_history_filter`]).
 pub fn pipeline_execution_not_found_message(
     wording: PipelineExecutionNotFoundWording,
     pipeline_name: &str,

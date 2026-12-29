@@ -12,8 +12,9 @@
 //! * a pagination cursor this service never issued describes no page of any resource, so
 //!   it is refused before the resource the page would be read from is resolved;
 //! * an execution id that arrived in a FILTER is reported back in the not-found sentence
-//!   as the request carried it, exactly as the id an operation's own member addresses the
-//!   execution with is.
+//!   as the member that carried it states it: the filter's own `pipelineExecutionId` names
+//!   the id, exactly as the id an operation's own member addresses the execution with is,
+//!   while the nested `latestInPipelineExecution` member leaves that slot unresolved.
 
 use serde_json::{json, Value};
 
@@ -267,9 +268,12 @@ async fn an_unissued_cursor_is_refused_before_the_resource_the_page_names() {
     }
 }
 
-/// RULE: an execution id a request carries in a FILTER is reported back in
-/// `PipelineExecutionNotFoundException`'s sentence as the request carried it, exactly as
-/// the id an operation's own member addresses the execution with is.
+/// RULE: the execution an execution-history filter names is reported in
+/// `PipelineExecutionNotFoundException`'s sentence as the FILTER MEMBER that carried it
+/// states it — the filter's own `pipelineExecutionId` names the id, exactly as the id an
+/// operation's own member addresses the execution with is, and the nested
+/// `latestInPipelineExecution` member leaves that slot unresolved — while the pipeline-name
+/// slot is filled from the request either way.
 ///
 /// The rows differ in the id (one nothing minted, the all-zero id, and a REAL execution of
 /// ANOTHER pipeline), in the filter member it arrived on (`pipelineExecutionId` and
@@ -277,7 +281,7 @@ async fn an_unissued_cursor_is_refused_before_the_resource_the_page_names() {
 /// presented with it; the pipeline's OWN execution is still served, so the rule is the
 /// lookup and not a refusal of every filter.
 #[tokio::test]
-async fn an_execution_id_a_filter_named_is_reported_as_the_request_carried_it() {
+async fn an_execution_id_a_filter_named_is_reported_as_its_member_states_it() {
     let emulator = Emulator::new();
     for name in ["filtered", "elsewhere"] {
         emulator
@@ -298,24 +302,33 @@ async fn an_execution_id_a_filter_named_is_reported_as_the_request_carried_it() 
         ("a real execution of another pipeline", other_pipelines.clone()),
     ];
 
-    // (case, the filter carrying the id)
-    let filters: Vec<(&str, ExecutionFilter)> = vec![
-        ("filter.pipelineExecutionId", |id| {
-            json!({"pipelineExecutionId": id})
-        }),
-        ("filter.latestInPipelineExecution", |id| {
-            json!({
-                "latestInPipelineExecution": {
-                    "pipelineExecutionId": id,
-                    "startTimeRange": "Latest",
-                }
-            })
-        }),
+    // (case, the filter carrying the id, what the refusal's execution-id slot states for
+    // that member) — the nested member's id is left unresolved in the sentence, which the
+    // recorded service states as the four characters below.
+    let filters: Vec<(&str, ExecutionFilter, Option<&str>)> = vec![
+        (
+            "filter.pipelineExecutionId",
+            (|id| json!({"pipelineExecutionId": id})) as ExecutionFilter,
+            None,
+        ),
+        (
+            "filter.latestInPipelineExecution",
+            (|id| {
+                json!({
+                    "latestInPipelineExecution": {
+                        "pipelineExecutionId": id,
+                        "startTimeRange": "Latest",
+                    }
+                })
+            }) as ExecutionFilter,
+            Some("null"),
+        ),
     ];
 
     for operation in ["ListActionExecutions", "ListRuleExecutions"] {
         for (id_case, id) in &ids {
-            for (filter_case, build) in &filters {
+            for (filter_case, build, unresolved) in &filters {
+                let stated = unresolved.unwrap_or(id.as_str());
                 let refusal = emulator
                     .refusal(
                         operation,
@@ -328,18 +341,12 @@ async fn an_execution_id_a_filter_named_is_reported_as_the_request_carried_it() 
                         400,
                         "PipelineExecutionNotFoundException".to_string(),
                         format!(
-                            "Pipeline Execution with id '{id}' does not exist in pipeline \
+                            "Pipeline Execution with id '{stated}' does not exist in pipeline \
                              with name 'filtered'"
                         )
                     ),
-                    "case {id_case:?} on {filter_case} via {operation}: the sentence reports \
-                     the execution id the request carried, got {refusal:?}"
-                );
-                assert!(
-                    refusal.2.contains(id.as_str()),
-                    "case {id_case:?} on {filter_case} via {operation}: the filtered id is \
-                     named back, got {:?}",
-                    refusal.2
+                    "case {id_case:?} on {filter_case} via {operation}: the sentence states \
+                     the execution as that member states it, got {refusal:?}"
                 );
             }
 
@@ -367,7 +374,7 @@ async fn an_execution_id_a_filter_named_is_reported_as_the_request_carried_it() 
         }
 
         // And the pipeline's own execution is served through either filter member.
-        for (filter_case, build) in &filters {
+        for (filter_case, build, _) in &filters {
             let (status, response) = emulator
                 .call(
                     operation,

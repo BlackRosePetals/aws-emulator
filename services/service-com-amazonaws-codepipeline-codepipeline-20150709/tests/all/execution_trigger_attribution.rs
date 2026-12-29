@@ -9,13 +9,11 @@
 //! start-pipeline-execution CLI command"
 //! (`smithy_query query="shape" shape="ExecutionTrigger"`), so the detail IDENTIFIES that
 //! event in the terms of the `TriggerType` it is recorded under, and never a value fixed
-//! in this emulator: for an execution a caller's own `StartPipelineExecution` started the
-//! event is that request, so the detail is the identity of THAT request — the principal
-//! `sts:GetCallerIdentity` answers the same request with — while for a `ManualRollback`
-//! the event is the rollback of a stage to one earlier run of it, so the detail is the
-//! execution the stage was restored to (`RollbackStage$targetPipelineExecutionId`), which
-//! is what a reader of a rollback reconstructs its provenance from. WHICH execution a
-//! rollback restored also has a modelled member of its own
+//! in this emulator: an execution a caller's own command started — a
+//! `StartPipelineExecution` or the `RollbackStage` of a stage — was started by THAT
+//! request, so the detail is the identity of that request, the principal
+//! `sts:GetCallerIdentity` answers the same request with. WHICH execution a rollback
+//! restored is reported through the modelled member that states it
 //! (`PipelineExecution$rollbackMetadata`), asserted here beside the trigger.
 //!
 //! The rows differ along what the rule generalises over: which call started the execution
@@ -74,7 +72,11 @@ const DELIVERY_BUCKET: &str = "trigger-attribution-delivery";
 const DEPLOY_STAGE: &str = "Deploy";
 
 /// How long a row waits for the clock-owed steps of one execution before giving up.
-const WAIT: Duration = Duration::from_secs(20);
+///
+/// Generous rather than tight: the suite waits for the CONDITION (an execution that has
+/// reached a terminal status), and this is only the point at which a run that never
+/// reaches one is reported, so a loaded host gets room rather than a false failure.
+const WAIT: Duration = Duration::from_secs(60);
 
 /// One emulator: this service, Amazon S3, IAM and STS over ONE shared engine, the way the
 /// router mounts them.
@@ -420,18 +422,17 @@ async fn an_execution_is_attributed_to_the_principal_whose_call_started_it() {
                 reported["trigger"]["triggerType"].clone(),
                 reported["trigger"]["triggerDetail"].clone()
             ),
-            (json!("ManualRollback"), json!(target)),
+            (json!("ManualRollback"), json!(expected)),
             "case {case:?}: a rollback-started execution names the rollback and the \
-             execution the stage was restored to, got {reported}"
+             principal that asked for it, got {reported}"
         );
-        // ... and never the principal that asked for it: the detail of a rollback is the
-        // run it went back to, which is a different value from the identity a start's own
-        // detail carries.
+        // ... and never the execution it restored: that fact is reported where the model
+        // states it, below, rather than in the member that identifies the caller.
         assert_ne!(
             reported["trigger"]["triggerDetail"],
-            json!(expected),
-            "case {case:?}: the rollback's detail is its target rather than the calling \
-             principal, got {reported}"
+            json!(target),
+            "case {case:?}: the rollback's detail is the principal rather than the run it \
+             went back to, got {reported}"
         );
         // WHICH execution the stage was restored to is also reported where the model puts
         // it, so a client can correlate the rollback with the execution it restored
