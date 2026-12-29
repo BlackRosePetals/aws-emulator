@@ -104,7 +104,10 @@ async fn register_task(router: &MultiServiceRouter, case: &str, window_id: &str)
 
 /// Write `window_id`'s `CreatedDate` to `created_at`, so the minute the window was created in
 /// is the one the row states its schedule against.
-fn created_at(
+///
+/// Shared with `all/maintenance_window_created_inside_an_occurrence.rs`, whose rows place the
+/// create inside — or clear of — the minute their own schedule names the same way.
+pub(crate) fn created_at(
     engine: &Arc<engine::InMemoryEngine>,
     case: &str,
     window_id: &str,
