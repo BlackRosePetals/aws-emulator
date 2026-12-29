@@ -2285,6 +2285,20 @@ pub const PRIMARY_VPC_ASSOCIATION_UNSUPPORTED_MESSAGE: &str =
     "Security Group VPC association functionality is not supported for the primary VPC of \
      the security group.";
 
+/// The sentence EC2 refuses an association of a DEFAULT security group with: the feature is
+/// not offered for a group the service itself created with the VPC — "you cannot use this
+/// feature with default security groups" (`AssociateSecurityGroupVpc`) — nor for a group of
+/// the retired EC2-Classic network, which AWS names beside it in the same sentence.
+///
+/// The sibling of [`PRIMARY_VPC_ASSOCIATION_UNSUPPORTED_MESSAGE`] and worded the same way:
+/// what the request asked for is something the FEATURE does not do, which is a refusal of the
+/// group the request named as a value rather than of the caller's permission to make the call,
+/// so it is answered under EC2's parameter-value code beside that one. FIXED text: it names
+/// neither the group nor the VPC, so nothing of the request is interpolated into it.
+pub const DEFAULT_SECURITY_GROUP_ASSOCIATION_UNSUPPORTED_MESSAGE: &str =
+    "Security Group VPC association functionality is not supported for a default or legacy \
+     security group.";
+
 /// An association that is being established: the `associating` member of
 /// `SecurityGroupVpcAssociationState`
 /// (`smithy_query(query="shape",shape="SecurityGroupVpcAssociationState")`).

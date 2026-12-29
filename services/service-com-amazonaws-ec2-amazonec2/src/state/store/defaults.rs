@@ -277,6 +277,8 @@ impl Default for ComAmazonawsEc2Amazonec2State {
             store_image_tasks: BTreeMap::new(),
             addresses: BTreeMap::new(),
             next_elastic_ip: 0,
+            // An account that has released no address has none to recover.
+            recoverable_addresses: VecDeque::new(),
             address_ptr_records: BTreeMap::new(),
             route_servers: BTreeMap::new(),
             route_server_client_tokens: HashMap::new(),

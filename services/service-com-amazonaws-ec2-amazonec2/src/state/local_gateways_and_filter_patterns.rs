@@ -1670,10 +1670,7 @@ pub fn unresolvable_parameter_value<E>(
     parameter: &str,
     value: &str,
 ) -> crate::scaffolded::Scaffolded<E> {
-    invalid_parameter_value(format!(
-        "{}.",
-        invalid_value_for_parameter_message(parameter, value)
-    ))
+    invalid_parameter_value(invalid_value_for_parameter_sentence(parameter, value))
 }
 
 /// The request member an EC2 operation whose `Filters` are checked at the PARAMETER layer

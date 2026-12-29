@@ -3283,6 +3283,18 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// Monotonic source of the Elastic IP addresses [`Self::mint_elastic_ip`] hands out,
     /// so one allocation can never be given an address another still holds.
     pub(super) next_elastic_ip: u64,
+    /// The Elastic IP addresses this account RELEASED and may still recover, newest last —
+    /// see the module docs. "If you release an Elastic IP address, you might be able to
+    /// recover it […] To attempt to recover an Elastic IP address that you released, specify
+    /// it in this operation" (`AllocateAddress`), which is the one reader of this list;
+    /// `ReleaseAddress` is its one writer.
+    ///
+    /// A queue rather than a set, bounded by [`MAX_RECOVERABLE_ADDRESSES`]: the account
+    /// "MIGHT" be able to recover a released address, so the oldest release is forgotten when
+    /// the list is full rather than letting allocate/release cycles grow the store without
+    /// bound. Every entry is an address this service MINTED, so no caller-chosen bytes are
+    /// held here and the list makes no charge against the byte budget.
+    pub(super) recoverable_addresses: VecDeque<String>,
     /// The `domain-name` attribute of the account's Elastic IP addresses, by
     /// `AllocationId` — see the module docs. Ordered by that id, which is the order the
     /// attribute is reported and paged over in.
