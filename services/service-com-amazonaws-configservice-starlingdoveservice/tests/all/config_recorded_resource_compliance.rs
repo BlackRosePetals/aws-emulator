@@ -78,6 +78,11 @@ pub(crate) const ENABLED: &str = "Enabled";
 /// See [`ENABLED`].
 const SUSPENDED: &str = "Suspended";
 
+/// The versioning state a bucket whose versioning has never been set is IN, which Amazon S3
+/// reports by answering `GetBucketVersioning` without a status at all and the configuration
+/// item records as the state it is.
+const OFF: &str = "Off";
+
 /// How long a drain waits for the events a pass owes before giving up. A pass falls
 /// due a fraction of a second after the call that made it due, so this is many passes'
 /// worth of slack and not a span the behaviour depends on.
@@ -317,12 +322,36 @@ impl Emulator {
             });
     }
 
-    /// Remove `bucket` through Amazon S3's own API.
+    /// Remove `bucket` through Amazon S3's own API, emptying it first.
     ///
     /// What a suite uses once a delivery channel has been PUT against the bucket: the
     /// channel names a bucket that has to exist when it is put, and removing it again
     /// afterwards keeps the resources the recorder admits to the ones each case creates.
+    /// Amazon S3 refuses to delete a bucket that still holds an object (`BucketNotEmpty`),
+    /// and `PutDeliveryChannel` leaves its writability probe in the bucket it takes, so the
+    /// objects go first — exactly as a client removing such a bucket has to do.
     pub(crate) async fn delete_bucket(&self, bucket: &str) {
+        let held = self
+            .s3()
+            .list_objects_v2()
+            .bucket(bucket)
+            .send()
+            .await
+            .unwrap_or_else(|error| panic!("listing {bucket} must succeed, got {error:?}"));
+        for object in held.contents() {
+            let Some(key) = object.key() else {
+                continue;
+            };
+            self.s3()
+                .delete_object()
+                .bucket(bucket)
+                .key(key)
+                .send()
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("removing {bucket}/{key} must succeed, got {error:?}")
+                });
+        }
         self.s3()
             .delete_bucket()
             .bucket(bucket)
@@ -1062,12 +1091,13 @@ async fn the_configuration_history_reports_each_state_the_recorder_captured() {
     emulator.recording().await;
     emulator.create_bucket(bucket, &[]).await;
 
-    // The first item: the bucket as created, with versioning never set.
+    // The first item: the bucket as created, whose versioning has never been set — the
+    // state the item records as [`OFF`].
     let first = emulator.recorded_versioning_states(bucket, 1).await;
     assert_eq!(
         first,
-        vec![None],
-        "the recorder must capture the bucket as created, with no versioning status"
+        vec![Some(OFF.to_string())],
+        "the recorder must capture the bucket as created, with versioning off"
     );
 
     emulator.set_versioning(bucket, ENABLED).await;
@@ -1077,7 +1107,7 @@ async fn the_configuration_history_reports_each_state_the_recorder_captured() {
     let states = emulator.recorded_versioning_states(bucket, 2).await;
     assert_eq!(
         states,
-        vec![Some(ENABLED.to_string()), None],
+        vec![Some(ENABLED.to_string()), Some(OFF.to_string())],
         "the history must report the state the change produced first and the state it \
          replaced after it"
     );
@@ -1088,7 +1118,7 @@ async fn the_configuration_history_reports_each_state_the_recorder_captured() {
         .await;
     assert_eq!(
         versioning_states(&forward),
-        vec![None, Some(ENABLED.to_string())],
+        vec![Some(OFF.to_string()), Some(ENABLED.to_string())],
         "Forward must list the same items oldest first, got {forward}"
     );
 
@@ -1110,7 +1140,7 @@ async fn the_configuration_history_reports_each_state_the_recorder_captured() {
         .await;
     assert_eq!(
         (versioning_states(&rest), rest["nextToken"].as_str()),
-        (vec![None], None),
+        (vec![Some(OFF.to_string())], None),
         "the next page must carry the remaining item and no further token, got {rest}"
     );
 
