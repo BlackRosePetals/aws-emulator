@@ -62,7 +62,8 @@ use crate::ops::types::{
 };
 
 /// The addresses a meeting's `MediaPlacement` announces, which every projection of a
-/// meeting composes for the request that reads it.
+/// meeting composes on this emulator's one published endpoint base, whichever request
+/// reads it.
 mod media_endpoints;
 pub use media_endpoints::*;
 
@@ -657,9 +658,11 @@ pub enum MeetingCreateCall {
 #[derive(Debug, Clone)]
 pub struct StoredMeeting {
     /// The meeting record as stored, which every reader returns with its
-    /// `MediaPlacement` composed for the reading request ([`Self::announced_meeting`]):
-    /// the stored record carries no endpoints, because an address is only an address for
-    /// the caller it is announced to.
+    /// `MediaPlacement` composed at projection time ([`Self::announced_meeting`]): the
+    /// stored record carries no endpoints, because the address this emulator answers on is
+    /// a property of the deployment rather than of the meeting — and composing it on that
+    /// one published base ([`announced_authority`]) is what makes every reader of one
+    /// meeting report one set.
     pub meeting: Meeting,
     /// The attendees of this meeting, keyed by `AttendeeId`.
     pub attendees: BTreeMap<String, Attendee>,
