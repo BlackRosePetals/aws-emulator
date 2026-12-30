@@ -2516,24 +2516,54 @@ impl ComAmazonawsRoute53Awsdnsv20130401State {
             .count()
     }
 
-    /// The first `ChildHealthChecks` entry of `config` that names no health
-    /// check in this store, or `None` when every entry names one.
+    /// Every `ChildHealthChecks` entry of `config` that names no health check of
+    /// this account a CALCULATED check can add up, in the order the configuration
+    /// names them — empty when every entry resolves.
     ///
     /// A CALCULATED health check is "healthy" as a function of its children
     /// (`HealthCheckConfig$ChildHealthChecks`), so a child it names has to be a
-    /// health check the account holds — the same rule on the create that
-    /// persists the list and on the update that replaces it. A configuration of
-    /// any other type names no children, so there is nothing to resolve.
-    pub fn missing_child_health_check(&self, config: &HealthCheckConfig) -> Option<String> {
+    /// health check the account holds AND one whose health Route 53 OBSERVES —
+    /// an endpoint it probes, an alarm it reads, a routing control it follows —
+    /// rather than one whose health is itself computed from other health checks.
+    /// An id that never named a health check, one whose health check was deleted
+    /// (both of which this store holds nothing under) and one naming a CALCULATED
+    /// health check therefore all resolve to nothing here. The same rule on the
+    /// create that persists the list and on the update that replaces it; a
+    /// configuration of any other type names no children, so there is nothing to
+    /// resolve.
+    ///
+    /// ALL of them rather than the first, because the sentence that states the
+    /// refusal ([`unresolved_child_health_checks_message`]) names the ids the
+    /// request got wrong: a caller naming two unusable children learns about both
+    /// from one refusal.
+    pub fn unresolved_child_health_checks(&self, config: &HealthCheckConfig) -> Vec<String> {
         if config.r#type != HEALTH_CHECK_TYPE_CALCULATED {
-            return None;
+            return Vec::new();
         }
         config
             .child_health_checks
             .iter()
             .flatten()
-            .find(|child| !self.health_checks.contains_key(child.as_str()))
+            .filter(|child| !self.resolves_as_a_child_health_check(child))
             .cloned()
+            .collect()
+    }
+
+    /// Whether `id` names a health check of this account that a CALCULATED health
+    /// check can add up: one the account holds, and one that is not itself
+    /// CALCULATED.
+    ///
+    /// The second half is the service's own, recorded, answer rather than anything
+    /// the model states: a create naming the id of a CALCULATED health check the
+    /// account HOLDS is answered the very sentence
+    /// [`unresolved_child_health_checks_message`] states, so the resolution a child
+    /// reference goes through is over the health checks whose health Route 53
+    /// observes — and a check whose health is itself derived from other health
+    /// checks is not one of them, however long it has existed.
+    fn resolves_as_a_child_health_check(&self, id: &str) -> bool {
+        self.health_checks
+            .get(id)
+            .is_some_and(|held| held.config.r#type != HEALTH_CHECK_TYPE_CALCULATED)
     }
 
     /// How many traffic policies the account holds right now.

@@ -58,6 +58,16 @@ Fixture route53-create-health-check-alarm-and-calculated-child-references-reject
 
 Model evidence: Smithy CreateHealthCheck errors = InvalidInput(400) | HealthCheckAlreadyExists(409) | TooManyHealthChecks(400); CloudWatchAlarmConfiguration.Threshold target Threshold type=double required; HealthCheckConfig.ChildHealthChecks target ChildHealthCheckList length 0..256; HealthCheckAlreadyExists documentation enumerates the only two conditions that produce 409.
 
+## Resolution evidence (added when this was fixed)
+
+Replayed step by step while instrumenting the handler, the recorded fixture turned out to be narrower than the report's summary of it:
+
+- task#5 creates a CALCULATED health check whose child is the health check created at task#4, and is served 201.
+- task#6 is the step this issue is bound to. The child health check id its request names is the id of the health check task#5 created — a health check the account HOLDS, and one that is itself CALCULATED — and AWS answers it 400 InvalidInput 'Invalid parameter : Child health check IDs do not exist or are deleted: <that id>'. So the referential rule the recording shows is not only "the account holds an id": a child reference resolves over the health checks whose health Route 53 OBSERVES (an endpoint, an alarm, a routing control), and a CALCULATED health check is not one of them.
+- task#7 then creates the health check under the same CallerReference task#6 used, naming a child the account can add up, and is served 201 with a Location header — which is cause 2, downstream of cause 1 as the report hypothesised.
+
+With the three causes closed, every one of the fixture's 12 steps replays clean.
+
 ## Steps to Reproduce
 1. Replay fixture route53-create-health-check-alarm-and-calculated-child-references-rejected against the emulator.
 2. Cause 1: at task#6, POST /2013-04-01/healthcheck with HealthCheckConfig.Type=CALCULATED and a ChildHealthChecks entry naming a health-check id that was never created (or was deleted). Expect 400 InvalidInput 'Invalid parameter : Child health check IDs do not exist or are deleted: <that id>'; the emulator answers 201 and creates it.
