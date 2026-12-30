@@ -28,7 +28,10 @@
 
 use serde_json::{json, Value};
 
-use super::connection_lifecycle::{error_code, error_message, Emulator, ACCOUNT_ID, REGION};
+use super::connection_lifecycle::{
+    error_code, error_message, Emulator, ACCOUNT_ID, CONNECTION_NOT_FOUND_MESSAGE, PROVIDER_TYPES,
+    REGION,
+};
 
 /// What `CreateConnection` answers a request that names neither `ProviderType` nor
 /// `HostArn`, as a LITERAL: the point of asserting it is to pin what a client reads, so it
@@ -695,19 +698,13 @@ async fn a_refused_connection_arn_advertises_the_services_own_expression() {
     );
 }
 
-/// What an ARN that resolves to no connection reads, as a LITERAL: the point of asserting
-/// it is to pin what a client reads, so it is not read back out of the formatter the
-/// handlers write. The ARN the request supplied is the only variable part.
-fn connection_not_found_message(connection_arn: &str) -> String {
-    format!("Connection with ARN {connection_arn} was not found")
-}
-
 /// RULE: a connection ARN that names no connection this account holds is refused as the
-/// modelled absence with ONE template that NAMES the ARN that resolved to nothing, in every
-/// operation that resolves a connection by ARN and whatever the ARN looks like — so a client
-/// that logs the refusal can tell which connection the lookup missed.
+/// modelled absence with ONE CONSTANT sentence, in every operation that resolves a
+/// connection by ARN and whatever the ARN looks like — the sentence states that no
+/// connection matches the ARN the caller already holds and interpolates nothing of the
+/// request, so a client that branches on the text reads the same bytes for every absence.
 #[tokio::test]
-async fn an_absent_connection_names_the_arn_that_resolved_to_nothing() {
+async fn an_absent_connection_is_refused_with_one_constant_sentence() {
     let emulator = Emulator::new();
     // One connection that really exists, so the refusals below come from the lookup and not
     // from an empty store, and one its delete has freed.
@@ -737,9 +734,11 @@ async fn an_absent_connection_names_the_arn_that_resolved_to_nothing() {
     let mut arns = dangling_connection_arns();
     arns.push(("a connection a delete has freed", freed));
 
-    let mut templates: Vec<(String, String)> = Vec::new();
     for (arn_case, connection_arn) in &arns {
-        for (operation, body) in [
+        // The connection readers address a CONNECTION whatever the ARN names, so every row
+        // reaches them; a tag operation addresses a resource of any kind and words the kind
+        // the ARN names, so only the rows whose resource segment is a connection's reach it.
+        let mut operations: Vec<(&str, Value)> = vec![
             (
                 "GetConnection",
                 json!({ "ConnectionArn": connection_arn }),
@@ -748,7 +747,24 @@ async fn an_absent_connection_names_the_arn_that_resolved_to_nothing() {
                 "DeleteConnection",
                 json!({ "ConnectionArn": connection_arn }),
             ),
-        ] {
+        ];
+        if connection_arn.contains(":connection/") {
+            operations.extend([
+                (
+                    "TagResource",
+                    json!({ "ResourceArn": connection_arn, "Tags": [{ "Key": "env", "Value": "dev" }] }),
+                ),
+                (
+                    "UntagResource",
+                    json!({ "ResourceArn": connection_arn, "TagKeys": ["env"] }),
+                ),
+                (
+                    "ListTagsForResource",
+                    json!({ "ResourceArn": connection_arn }),
+                ),
+            ]);
+        }
+        for (operation, body) in operations {
             let case = format!("{operation} / {arn_case}");
             let (status, response) = emulator.call(operation, body).await;
             assert_eq!(
@@ -757,30 +773,105 @@ async fn an_absent_connection_names_the_arn_that_resolved_to_nothing() {
                 "case {case:?}: expected the modelled absence, got {status} {response:?}"
             );
             let message = error_message(&response);
+            // One sentence for every row and every operation, and nothing of the row in it:
+            // the ARN the request supplied does not appear, nor does the account, the region
+            // or the connection id it carries.
             assert_eq!(
-                message,
-                connection_not_found_message(connection_arn),
+                message, CONNECTION_NOT_FOUND_MESSAGE,
                 "case {case:?}: wrong refusal message in {response:?}"
             );
             assert!(
-                message.contains(connection_arn.as_str()),
-                "case {case:?}: the refusal must name the ARN that resolved to nothing, got \
+                !message.contains(connection_arn.as_str()),
+                "case {case:?}: the refusal must interpolate nothing of the request, got \
                  {message:?}"
             );
-            templates.push((
-                case,
-                message.replace(connection_arn.as_str(), "<ConnectionArn>"),
-            ));
+        }
+    }
+}
+
+/// RULE (the same one, on the DELETE path): once a connection is gone, every operation
+/// that resolves it answers that one constant sentence, whatever the connection was — its
+/// provider, its name and its minted ARN contribute nothing to the text, so a repeat
+/// delete, a read and a tag of a deleted connection are indistinguishable from an ARN that
+/// never named anything.
+#[tokio::test]
+async fn a_deleted_connection_reads_the_same_sentence_whatever_it_was() {
+    let emulator = Emulator::new();
+
+    // One row per value of the model's own `ProviderType` set (`PROVIDER_TYPES`, the
+    // generated catalog) crossed with the published `ConnectionName` length bounds, so what
+    // the connection WAS varies across every dimension a create may state.
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for (index, provider) in PROVIDER_TYPES.iter().enumerate() {
+        for length in [1usize, 32] {
+            let name = format!("{index}{}", "c".repeat(length - 1));
+            let case = format!("{provider}/name-len-{length}");
+            let arn = emulator
+                .create(
+                    &case,
+                    json!({ "ConnectionName": name, "ProviderType": provider }),
+                )
+                .await;
+            // Tag it, so the tagging surface has a record to lose with the connection.
+            let (status, response) = emulator
+                .call(
+                    "TagResource",
+                    json!({ "ResourceArn": &arn, "Tags": [{ "Key": "env", "Value": "dev" }] }),
+                )
+                .await;
+            assert_eq!(
+                status, 200,
+                "case {case:?}: expected TagResource to answer 200, got {status} {response:?}"
+            );
+            rows.push((case, arn));
         }
     }
 
-    // One template for every row and both operations: with each row's own ARN replaced by a
-    // placeholder the text is identical, so nothing that varies between the rows reached the
-    // message.
-    assert!(
-        templates.windows(2).all(|pair| pair[0].1 == pair[1].1),
-        "every row must word the refusal with one template, got {templates:?}"
-    );
+    for (case, arn) in &rows {
+        let (status, response) = emulator
+            .call("DeleteConnection", json!({ "ConnectionArn": arn }))
+            .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: expected the delete to answer 200, got {status} {response:?}"
+        );
+
+        for (operation, body) in [
+            ("GetConnection", json!({ "ConnectionArn": arn })),
+            // The repeat delete: the same ARN, now resolving to nothing.
+            ("DeleteConnection", json!({ "ConnectionArn": arn })),
+            (
+                "TagResource",
+                json!({ "ResourceArn": arn, "Tags": [{ "Key": "env", "Value": "dev" }] }),
+            ),
+            (
+                "UntagResource",
+                json!({ "ResourceArn": arn, "TagKeys": ["env"] }),
+            ),
+            ("ListTagsForResource", json!({ "ResourceArn": arn })),
+        ] {
+            let case = format!("{operation} / {case}");
+            let (status, response) = emulator.call(operation, body).await;
+            assert_eq!(
+                (status, error_code(&response).as_str()),
+                (400, "ResourceNotFoundException"),
+                "case {case:?}: expected the modelled absence, got {status} {response:?}"
+            );
+            let message = error_message(&response);
+            assert_eq!(
+                message, CONNECTION_NOT_FOUND_MESSAGE,
+                "case {case:?}: wrong refusal message in {response:?}"
+            );
+            // Not one field of the ARN reaches the sentence: not the ARN, not the account,
+            // not the region, not the connection id.
+            for part in [arn.as_str(), ACCOUNT_ID, REGION] {
+                assert!(
+                    !message.contains(part),
+                    "case {case:?}: the refusal must not carry {part:?}, got {message:?}"
+                );
+            }
+        }
+    }
 }
 
 /// What an unusable pagination cursor reads, as a LITERAL: entirely fixed text, written out

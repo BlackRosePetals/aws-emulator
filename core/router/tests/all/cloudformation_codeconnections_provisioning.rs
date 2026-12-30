@@ -1141,8 +1141,8 @@ async fn a_declared_legacy_connection_round_trips_and_is_deleted_with_the_stack(
             );
             assert_eq!(
                 error_message(&answered),
-                format!("Connection with ARN {connection_arn} was not found"),
-                "case {:?}: expected the template that endpoint answers for an absent \
+                "No connection exists with the ARN",
+                "case {:?}: expected the sentence that endpoint answers for an absent \
                  connection, got {answered}",
                 row.case
             );
