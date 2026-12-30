@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The ATTESTATION POLICY a workload identity template is created with, end to end over the
-//! awsQuery wire.
+//! The ATTESTATION POLICY a workload identity template holds, end to end over the awsQuery
+//! wire: the one its create supplied, and the one a later set
+//! (`PutWorkloadIdentityTemplateAttestationPolicy`) supersedes it with.
 //!
 //! RULE under test: `AttestationPolicy` carries a POLICY DOCUMENT — "a policy supplied here is
 //! equivalent to one supplied later by PutWorkloadIdentityTemplateAttestationPolicy"
@@ -11,6 +12,15 @@
 //! policy document is the policy grammar: it parses as a JSON object and declares a
 //! `Statement`. Which ELEMENTS an attestation statement carries is the attestation language's
 //! own business, so a statement an identity policy would be refused for is accepted here.
+//!
+//! The set is an UPSERT — "the operation is an upsert, so any previous policy is superseded"
+//! (`PutWorkloadIdentityTemplateAttestationPolicy`) — so the policy the read reports is the one
+//! written last, whatever the template held before, and it is held to that same reading of a
+//! policy document, plus the one thing a stored pattern decides: "the policy's conditions must
+//! fit the template's stored PathPattern" ($AttestationPolicy). The removal "leaves the template
+//! itself in place" and "a template that holds no policy returns NoSuchEntityException rather
+//! than success" (`DeleteWorkloadIdentityTemplateAttestationPolicy`), so the policy is the only
+//! thing a removal forgets and no removal reads as having cleared one that was not there.
 //!
 //! The rows differ along what the rule generalises over: HOW the text fails to be a policy
 //! document (not JSON at all, JSON that is not an object, an object declaring no statement),
@@ -203,6 +213,589 @@ async fn an_attestation_policy_that_is_a_policy_document_reads_back() {
             element(&read, "WorkloadIdentityTemplateArn"),
             arn,
             "case {case:?}: expected the template ARN echoed, got {read}"
+        );
+    }
+}
+
+/// The attestation policy documents the upsert rows below move a template between: the
+/// statement forms an attestation policy is written in, so a row's "before" and "after" differ
+/// in more than a renamed value. Each condition is keyed on an attestation context key
+/// `PATH_PATTERN` renders, which is what a set requires of a policy's conditions.
+const POLICY_STATEMENT_LIST: &str = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*"}]}"#;
+const POLICY_SINGLE_STATEMENT: &str = r#"{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*"}}"#;
+const POLICY_CONDITIONED: &str = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringEquals":{"aws:WorkloadAttestation/aws/eks/ClusterName":"payments"}}}]}"#;
+
+/// Set `attestation_policy` on the template at `template_arn`.
+async fn put_policy(
+    router: &MultiServiceRouter,
+    template_arn: &str,
+    attestation_policy: &str,
+) -> (u16, String) {
+    call(
+        router,
+        "PutWorkloadIdentityTemplateAttestationPolicy",
+        &[
+            ("WorkloadIdentityTemplateArn", template_arn),
+            ("AttestationPolicy", attestation_policy),
+        ],
+    )
+    .await
+}
+
+/// Read back the policy the template at `template_arn` holds.
+async fn read_policy(router: &MultiServiceRouter, template_arn: &str) -> (u16, String) {
+    call(
+        router,
+        "GetWorkloadIdentityTemplateAttestationPolicy",
+        &[("WorkloadIdentityTemplateArn", template_arn)],
+    )
+    .await
+}
+
+/// Create a template named `name`, carrying `attestation_policy` when one is supplied.
+async fn create_template_maybe_policy(
+    router: &MultiServiceRouter,
+    provider_arn: &str,
+    name: &str,
+    attestation_policy: Option<&str>,
+) -> (u16, String) {
+    let mut params = vec![
+        ("Name", name),
+        ("WorkloadIdentityProviderArn", provider_arn),
+        ("PathPattern", PATH_PATTERN),
+    ];
+    if let Some(policy) = attestation_policy {
+        params.push(("AttestationPolicy", policy));
+    }
+    call(router, "CreateWorkloadIdentityTemplate", &params).await
+}
+
+/// RULE: setting a template's attestation policy is an UPSERT — "the operation is an upsert, so
+/// any previous policy is superseded" (`PutWorkloadIdentityTemplateAttestationPolicy`) — so the
+/// document the call supplies becomes the one the policy read reports, whatever the template
+/// held before: the policy its create set, a policy an earlier set put there, or none at all.
+#[tokio::test]
+async fn a_put_supersedes_whatever_policy_the_template_held() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    // Rows differ along what the rule generalises over: the policy the template held when the
+    // set arrived (one from its create, none at all, one an earlier set wrote), how many sets
+    // follow one another, and the statement form each document is written in.
+    let rows: [(&str, Option<&str>, &[&str]); 4] = [
+        (
+            "a template created with a policy",
+            Some(POLICY_STATEMENT_LIST),
+            &[POLICY_SINGLE_STATEMENT],
+        ),
+        (
+            "a template created without one",
+            None,
+            &[POLICY_CONDITIONED],
+        ),
+        (
+            "a template whose policy was already superseded once",
+            Some(POLICY_STATEMENT_LIST),
+            &[POLICY_SINGLE_STATEMENT, POLICY_CONDITIONED],
+        ),
+        (
+            "the document the template already holds, set again",
+            Some(POLICY_STATEMENT_LIST),
+            &[POLICY_STATEMENT_LIST],
+        ),
+    ];
+    for (row, (case, created_with, sets)) in rows.into_iter().enumerate() {
+        let name = format!("upsert-{row}");
+        let (status, body) =
+            create_template_maybe_policy(&router, &provider_arn, &name, created_with).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the fixture template must be created, got {status}: {body}"
+        );
+        let arn = element(&body, "Arn");
+
+        for (step, attestation_policy) in sets.iter().enumerate() {
+            let (status, put) = put_policy(&router, &arn, attestation_policy).await;
+            assert_eq!(
+                status, 200,
+                "case {case:?} set {step}: the policy must be set, got {status}: {put}"
+            );
+
+            // Read back through a DIFFERENT operation than the write, so a set that stored
+            // nothing cannot pass.
+            let (status, read) = read_policy(&router, &arn).await;
+            assert_eq!(
+                status, 200,
+                "case {case:?} set {step}: the set policy must read back, got {status}: {read}"
+            );
+            assert_eq!(
+                document_element(&read, "AttestationPolicy"),
+                *attestation_policy,
+                "case {case:?} set {step}: expected the policy just set, got {read}"
+            );
+            assert_eq!(
+                element(&read, "WorkloadIdentityTemplateArn"),
+                arn,
+                "case {case:?} set {step}: expected the template ARN echoed, got {read}"
+            );
+        }
+
+        // The set writes the POLICY and nothing else: the template still reads back with the
+        // pattern and the provider its create supplied.
+        let (status, template) = call(
+            &router,
+            "GetWorkloadIdentityTemplate",
+            &[("WorkloadIdentityTemplateArn", arn.as_str())],
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the template must still read back, got {status}: {template}"
+        );
+        assert_eq!(
+            element(&template, "PathPattern"),
+            PATH_PATTERN,
+            "case {case:?}: expected the template's pattern untouched, got {template}"
+        );
+        assert_eq!(
+            element(&template, "WorkloadIdentityProviderArn"),
+            provider_arn,
+            "case {case:?}: expected the template's provider untouched, got {template}"
+        );
+    }
+}
+
+/// RULE: the policy a set supplies is held to the same reading of a policy document the create
+/// holds its own to — "a policy supplied here is equivalent to one supplied later by
+/// PutWorkloadIdentityTemplateAttestationPolicy"
+/// (`CreateWorkloadIdentityTemplateRequest$AttestationPolicy`) — so a text that is no policy
+/// document is refused with the sentence naming the member and why, and the policy the template
+/// already holds stands.
+#[tokio::test]
+async fn a_set_of_a_text_that_is_no_policy_document_is_refused_and_the_stored_policy_stands() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    let (status, body) = create_template_maybe_policy(
+        &router,
+        &provider_arn,
+        "policy-stands",
+        Some(POLICY_STATEMENT_LIST),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be created, got {status}: {body}"
+    );
+    let arn = element(&body, "Arn");
+
+    // Rows: how the text fails to be a policy document, and the reason the refusal states —
+    // the same class the create's own refusal spans.
+    let rows: [(&str, &str, &str); 4] = [
+        (
+            "an object declaring no statement",
+            r#"{"Version":"2012-10-17"}"#,
+            "Policy has no statements.",
+        ),
+        ("an empty object", "{}", "Policy has no statements."),
+        (
+            "text that is no JSON at all",
+            "not a policy",
+            "This policy contains invalid Json.",
+        ),
+        (
+            "JSON that is not an object",
+            r#"["Statement"]"#,
+            "This policy contains invalid Json.",
+        ),
+    ];
+    for (case, attestation_policy, reason) in rows {
+        let (status, refused) = put_policy(&router, &arn, attestation_policy).await;
+        assert_eq!(
+            status, 400,
+            "case {case:?}: expected HTTP 400, got {status}: {refused}"
+        );
+        let code = error_code(&refused);
+        assert_eq!(
+            code, "InvalidInput",
+            "case {case:?}: expected InvalidInput, got {code:?}: {refused}"
+        );
+        let message = element(&refused, "Message");
+        assert_eq!(
+            message,
+            format!("Invalid AttestationPolicy: {reason}"),
+            "case {case:?}: expected the member named and the reason stated, got {message:?}"
+        );
+
+        // The refused set wrote nothing: the template still holds the policy it held before.
+        let (status, read) = read_policy(&router, &arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the stored policy must still read back, got {status}: {read}"
+        );
+        assert_eq!(
+            document_element(&read, "AttestationPolicy"),
+            POLICY_STATEMENT_LIST,
+            "case {case:?}: expected the stored policy untouched, got {read}"
+        );
+    }
+}
+
+/// RULE: a template is addressed by its ARN, so an ARN the collection holds no template under
+/// names no template to set a policy on and the set is refused as an absent entity rather than
+/// creating one.
+#[tokio::test]
+async fn a_set_addressing_a_template_that_does_not_exist_is_refused() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    // A template that WAS created and then deleted, so one row addresses an ARN that resolved
+    // before and one addresses an ARN that never did.
+    let (status, body) =
+        create_template_maybe_policy(&router, &provider_arn, "gone-template", None).await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be created, got {status}: {body}"
+    );
+    let deleted_arn = element(&body, "Arn");
+    let (status, deleted) = call(
+        &router,
+        "DeleteWorkloadIdentityTemplate",
+        &[("WorkloadIdentityTemplateArn", deleted_arn.as_str())],
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be deleted, got {status}: {deleted}"
+    );
+
+    let never_created = format!(
+        "arn:aws:iam::{}:workload-identity-template/never-created",
+        crate::user_lifecycle::account_id()
+    );
+    for (case, template_arn, name) in [
+        (
+            "an ARN no template was ever created under",
+            never_created.as_str(),
+            "never-created",
+        ),
+        (
+            "the ARN of a template that was deleted",
+            deleted_arn.as_str(),
+            "gone-template",
+        ),
+    ] {
+        let (status, refused) = put_policy(&router, template_arn, POLICY_STATEMENT_LIST).await;
+        assert_eq!(
+            status, 404,
+            "case {case:?}: expected HTTP 404, got {status}: {refused}"
+        );
+        let code = error_code(&refused);
+        assert_eq!(
+            code, "NoSuchEntity",
+            "case {case:?}: expected NoSuchEntity, got {code:?}: {refused}"
+        );
+        let message = element(&refused, "Message");
+        assert_eq!(
+            message,
+            format!("The Workload Identity Template with name {name} cannot be found."),
+            "case {case:?}: expected the absent template named, got {message:?}"
+        );
+
+        // Nothing was created by the refused set: the ARN still holds no template.
+        let (status, read) = call(
+            &router,
+            "GetWorkloadIdentityTemplate",
+            &[("WorkloadIdentityTemplateArn", template_arn)],
+        )
+        .await;
+        assert_eq!(
+            status, 404,
+            "case {case:?}: the refused set must have stored nothing, got {status}: {read}"
+        );
+    }
+}
+
+/// RULE: "the policy's conditions must fit the template's stored PathPattern. A policy that
+/// does not returns InvalidInputException"
+/// (`PutWorkloadIdentityTemplateAttestationPolicyRequest$AttestationPolicy`) — the pattern names
+/// the attestation context keys the template renders its identifiers from, so a condition keyed
+/// on an attestation context key it does not name is refused, while a condition on a key the
+/// pattern renders, or on anything that is no attestation context key at all, is served.
+#[tokio::test]
+async fn a_set_whose_conditions_do_not_fit_the_stored_pattern_is_refused() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    let (status, body) = create_template_maybe_policy(
+        &router,
+        &provider_arn,
+        "conditioned",
+        Some(POLICY_STATEMENT_LIST),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be created, got {status}: {body}"
+    );
+    let arn = element(&body, "Arn");
+
+    // Rows differ along what the rule generalises over: whether a condition's key is an
+    // attestation context key at all, whether the stored pattern renders it, how it is spelled,
+    // and which statement of the document carries it. The pattern under test renders exactly
+    // one key, `aws:WorkloadAttestation/aws/eks/ClusterName` (`PATH_PATTERN`).
+    let rows: [(&str, &str, Option<&str>); 5] = [
+        (
+            "a condition on the key the pattern renders",
+            r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringLike":{"aws:WorkloadAttestation/aws/eks/ClusterName":"pay*"}}}]}"#,
+            None,
+        ),
+        (
+            "that key spelled in another case",
+            r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringEquals":{"aws:workloadattestation/aws/eks/clustername":"payments"}}}]}"#,
+            None,
+        ),
+        (
+            "a condition on no attestation context key at all",
+            r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringEquals":{"aws:PrincipalTag/team":"payments"}}}]}"#,
+            None,
+        ),
+        (
+            "a condition on an attestation context key the pattern does not render",
+            r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringEquals":{"aws:WorkloadAttestation/aws/eks/Namespace":"prod"}}}]}"#,
+            Some("aws:WorkloadAttestation/aws/eks/Namespace"),
+        ),
+        (
+            "a second statement conditioning on another source's key",
+            r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeWorkloadIdentity","Principal":"*"},{"Effect":"Deny","Action":"sts:AssumeWorkloadIdentity","Principal":"*","Condition":{"StringEquals":{"aws:WorkloadAttestation/aws/ec2/InstanceId":"i-0123456789abcdef0"}}}]}"#,
+            Some("aws:WorkloadAttestation/aws/ec2/InstanceId"),
+        ),
+    ];
+    // What the template holds, so a refused set can be shown to have written nothing.
+    let mut held = POLICY_STATEMENT_LIST.to_string();
+    for (case, attestation_policy, misfit) in rows {
+        let (status, answer) = put_policy(&router, &arn, attestation_policy).await;
+        match misfit {
+            None => {
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: the policy must be set, got {status}: {answer}"
+                );
+                held = attestation_policy.to_string();
+            }
+            Some(condition_key) => {
+                assert_eq!(
+                    status, 400,
+                    "case {case:?}: expected HTTP 400, got {status}: {answer}"
+                );
+                let code = error_code(&answer);
+                assert_eq!(
+                    code, "InvalidInput",
+                    "case {case:?}: expected InvalidInput, got {code:?}: {answer}"
+                );
+                let message = element(&answer, "Message");
+                assert_eq!(
+                    message,
+                    format!(
+                        "Invalid AttestationPolicy: The condition key {condition_key} is not \
+                         rendered by the template's PathPattern."
+                    ),
+                    "case {case:?}: expected the condition key named, got {message:?}"
+                );
+            }
+        }
+
+        // Whatever the answer, the policy the template holds is the one last accepted.
+        let (status, read) = read_policy(&router, &arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the held policy must read back, got {status}: {read}"
+        );
+        assert_eq!(
+            document_element(&read, "AttestationPolicy"),
+            held,
+            "case {case:?}: expected the last accepted policy, got {read}"
+        );
+    }
+}
+
+/// Remove the policy the template at `template_arn` holds.
+async fn delete_policy(router: &MultiServiceRouter, template_arn: &str) -> (u16, String) {
+    call(
+        router,
+        "DeleteWorkloadIdentityTemplateAttestationPolicy",
+        &[("WorkloadIdentityTemplateArn", template_arn)],
+    )
+    .await
+}
+
+/// RULE: removing a template's attestation policy "leaves the template itself in place. The
+/// template admits nothing until a policy is set again"
+/// (`DeleteWorkloadIdentityTemplateAttestationPolicy`), so the policy read answers the absence
+/// afterwards while the template still reads back, and a later set fills it again.
+#[tokio::test]
+async fn a_removal_clears_the_policy_and_leaves_the_template_in_place() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    // Rows differ along where the policy the removal clears came from, and which statement form
+    // it was written in.
+    let rows: [(&str, Option<&str>, Option<&str>); 3] = [
+        (
+            "a policy the create supplied",
+            Some(POLICY_STATEMENT_LIST),
+            None,
+        ),
+        (
+            "a policy a later set supplied",
+            None,
+            Some(POLICY_SINGLE_STATEMENT),
+        ),
+        (
+            "a policy a set superseded the create's with",
+            Some(POLICY_STATEMENT_LIST),
+            Some(POLICY_CONDITIONED),
+        ),
+    ];
+    for (row, (case, created_with, then_set)) in rows.into_iter().enumerate() {
+        let name = format!("cleared-{row}");
+        let (status, body) =
+            create_template_maybe_policy(&router, &provider_arn, &name, created_with).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the fixture template must be created, got {status}: {body}"
+        );
+        let arn = element(&body, "Arn");
+        if let Some(policy) = then_set {
+            let (status, put) = put_policy(&router, &arn, policy).await;
+            assert_eq!(
+                status, 200,
+                "case {case:?}: the fixture set must succeed, got {status}: {put}"
+            );
+        }
+
+        let (status, removed) = delete_policy(&router, &arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the policy must be removed, got {status}: {removed}"
+        );
+
+        // The policy is gone: the read answers the absence it answers for a template that was
+        // never given one.
+        let (status, read) = read_policy(&router, &arn).await;
+        assert_eq!(
+            status, 404,
+            "case {case:?}: expected the cleared policy to read as an absence, got {status}: \
+             {read}"
+        );
+        let code = error_code(&read);
+        assert_eq!(
+            code, "NoSuchEntity",
+            "case {case:?}: expected NoSuchEntity, got {code:?}: {read}"
+        );
+
+        // The TEMPLATE is still there, carrying what its create supplied.
+        let (status, template) = call(
+            &router,
+            "GetWorkloadIdentityTemplate",
+            &[("WorkloadIdentityTemplateArn", arn.as_str())],
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the template must stay in place, got {status}: {template}"
+        );
+        assert_eq!(
+            element(&template, "PathPattern"),
+            PATH_PATTERN,
+            "case {case:?}: expected the template's pattern untouched, got {template}"
+        );
+
+        // "Until a policy is set again": a set after the removal fills it once more.
+        let (status, put) = put_policy(&router, &arn, POLICY_CONDITIONED).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: a policy must be settable again, got {status}: {put}"
+        );
+        let (status, read) = read_policy(&router, &arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the newly set policy must read back, got {status}: {read}"
+        );
+        assert_eq!(
+            document_element(&read, "AttestationPolicy"),
+            POLICY_CONDITIONED,
+            "case {case:?}: expected the policy set after the removal, got {read}"
+        );
+    }
+}
+
+/// RULE: "a template that holds no policy returns NoSuchEntityException rather than success"
+/// (`DeleteWorkloadIdentityTemplateAttestationPolicy`), the same absence an ARN no template is
+/// held under answers — so a removal can never read as having cleared something it did not.
+#[tokio::test]
+async fn a_removal_with_no_policy_to_clear_is_refused() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    let (status, body) =
+        create_template_maybe_policy(&router, &provider_arn, "bare-for-removal", None).await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be created, got {status}: {body}"
+    );
+    let bare_arn = element(&body, "Arn");
+
+    // A template whose policy was ALREADY removed, so one row is a template that never held a
+    // policy and one is a template that held one and no longer does.
+    let (status, body) = create_template_maybe_policy(
+        &router,
+        &provider_arn,
+        "twice-removed",
+        Some(POLICY_STATEMENT_LIST),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "the fixture template must be created, got {status}: {body}"
+    );
+    let twice_arn = element(&body, "Arn");
+    let (status, removed) = delete_policy(&router, &twice_arn).await;
+    assert_eq!(
+        status, 200,
+        "the fixture removal must succeed, got {status}: {removed}"
+    );
+
+    let never_created = format!(
+        "arn:aws:iam::{}:workload-identity-template/never-created",
+        crate::user_lifecycle::account_id()
+    );
+    for (case, template_arn, name) in [
+        (
+            "a template that never held a policy",
+            bare_arn.as_str(),
+            "bare-for-removal",
+        ),
+        (
+            "a template whose policy was already removed",
+            twice_arn.as_str(),
+            "twice-removed",
+        ),
+        (
+            "an ARN no template is held under",
+            never_created.as_str(),
+            "never-created",
+        ),
+    ] {
+        let (status, refused) = delete_policy(&router, template_arn).await;
+        assert_eq!(
+            status, 404,
+            "case {case:?}: expected HTTP 404, got {status}: {refused}"
+        );
+        let code = error_code(&refused);
+        assert_eq!(
+            code, "NoSuchEntity",
+            "case {case:?}: expected NoSuchEntity, got {code:?}: {refused}"
+        );
+        let message = element(&refused, "Message");
+        assert_eq!(
+            message,
+            format!("The Workload Identity Template with name {name} cannot be found."),
+            "case {case:?}: expected the absence stated of the template, got {message:?}"
         );
     }
 }

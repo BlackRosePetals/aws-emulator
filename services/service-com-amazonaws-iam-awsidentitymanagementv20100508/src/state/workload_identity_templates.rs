@@ -350,6 +350,93 @@ pub fn invalid_attestation_policy(defect: super::PolicyDocumentDefect) -> String
     format!("Invalid {ATTESTATION_POLICY_MEMBER}: {reason}{full_stop}")
 }
 
+/// The namespace an ATTESTATION context key is spelled under, folded to lower case.
+///
+/// A template's pattern renders its identifiers from "an attestation context key wrapped in
+/// braces, spelled exactly as the condition key is spelled"
+/// (`WorkloadIdentityTemplatePathPatternType`), and the example that shape publishes spells one
+/// `aws:WorkloadAttestation/aws/eks/ClusterName` — so this prefix is what tells a condition on
+/// what the workload PROVED, which the pattern is written in, from a condition on anything
+/// else, which a pattern says nothing about. Folded, because a condition key is named without
+/// regard to case.
+const ATTESTATION_CONTEXT_KEY_PREFIX: &str = "aws:workloadattestation/";
+
+/// The attestation context keys `path_pattern` renders identifiers from: the key inside each of
+/// its placeholders, folded to lower case so a condition naming one is recognised however it
+/// spells it.
+///
+/// A placeholder is read as the text between an opening brace and the FIRST closing brace, the
+/// way the pattern's own form reads one
+/// ([`is_workload_identity_template_path_pattern`]) — a key carries no brace of its own.
+fn path_pattern_context_keys(path_pattern: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut rest = path_pattern;
+    while let Some((_, opened)) = rest.split_once('{') {
+        let Some((key, after)) = opened.split_once('}') else {
+            break;
+        };
+        keys.push(key.to_ascii_lowercase());
+        rest = after;
+    }
+    keys
+}
+
+/// The attestation context key a statement of `attestation_policy` conditions on that the
+/// template's stored `path_pattern` does not render, or `None` when the policy's conditions fit
+/// that pattern.
+///
+/// "The policy's conditions must fit the template's stored PathPattern"
+/// (`PutWorkloadIdentityTemplateAttestationPolicyRequest$AttestationPolicy`): the pattern names
+/// the attestation context keys this template's identifiers are rendered from, so a condition
+/// keyed on an attestation context key the pattern does not name asks about something the
+/// template never renders. A condition on anything OTHER than an attestation context key is
+/// untouched — the pattern makes no claim about it.
+///
+/// The document is read through the one parse of the policy grammar this crate holds
+/// ([`super::policy_statements`]), so a text that is no policy document at all is reported by
+/// [`invalid_attestation_policy`] rather than here, and the `Statement` element is admitted in
+/// both the forms that grammar admits: a list of statements, and a single statement.
+#[must_use]
+pub fn attestation_policy_condition_outside_path_pattern(
+    attestation_policy: &str,
+    path_pattern: &str,
+) -> Option<String> {
+    let statements = super::policy_statements(attestation_policy).ok()?;
+    let rendered = path_pattern_context_keys(path_pattern);
+    let listed = statements.as_array().map(Vec::as_slice);
+    let single = [statements.clone()];
+    for statement in listed.unwrap_or(&single) {
+        let Some(conditions) = statement
+            .get("Condition")
+            .and_then(::serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for keyed in conditions.values().filter_map(::serde_json::Value::as_object) {
+            for key in keyed.keys() {
+                let folded = key.to_ascii_lowercase();
+                if folded.starts_with(ATTESTATION_CONTEXT_KEY_PREFIX)
+                    && !rendered.contains(&folded)
+                {
+                    return Some(key.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// How IAM refuses an attestation policy whose conditions do not fit the template's stored
+/// pattern: the member's own refusal family ([`invalid_attestation_policy`]), with the reason
+/// naming the condition key the pattern does not render.
+#[must_use]
+pub fn attestation_policy_outside_path_pattern(condition_key: &str) -> String {
+    format!(
+        "Invalid {ATTESTATION_POLICY_MEMBER}: The condition key {condition_key} is not rendered \
+         by the template's PathPattern."
+    )
+}
+
 impl ComAmazonawsIamAwsidentitymanagementv20100508State {
     /// The id the NEXT workload identity template created at `resource_scope` carries: the
     /// account's counter, spelled with the prefix that scope's templates carry
