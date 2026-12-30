@@ -78,6 +78,22 @@ pub mod registry_type {
     pub const HOOK: &str = "HOOK";
 }
 
+/// Whether CloudFormation INVOKES handlers of an extension of `type_kind` — the question
+/// every setting that describes such an invocation is gated by.
+///
+/// A resource type is provisioned by the handlers its schema declares (registering an extension
+/// includes "determining which handlers, if any, have been specified for the extension",
+/// `RegisterType`) and a Hook is invoked on a stack operation, so both are code CloudFormation
+/// runs. A MODULE is not: "for modules, `company_or_organization::service::type::MODULE`"
+/// (`RegisterTypeInput$TypeName`) names a package of template fragments CloudFormation splices
+/// into a template, declaring no handlers at all — so there is no handler for an execution role
+/// to be assumed for, none whose logs a destination is configured for, and no handler set a
+/// provisioning behaviour is read from.
+#[must_use]
+pub fn invokes_handlers(type_kind: &str) -> bool {
+    type_kind != registry_type::MODULE
+}
+
 /// The model's `Visibility` enum: "PRIVATE: The extension is only visible and usable
 /// within the account in which it is registered. PUBLIC: The extension is publicly visible
 /// and usable within any Amazon Web Services account."
