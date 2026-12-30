@@ -98,6 +98,10 @@ pub mod body_door;
 /// call says.
 pub mod content_route;
 
+/// What the TAGS a request carries have to satisfy, and how the resource-tagging layer in
+/// front of this endpoint states a refusal of one whose value is past its bound.
+pub mod tag_entry_bounds;
+
 /// How long a signature over a request to this endpoint stays usable, and how a request
 /// presented past that window is refused.
 mod signature_window;

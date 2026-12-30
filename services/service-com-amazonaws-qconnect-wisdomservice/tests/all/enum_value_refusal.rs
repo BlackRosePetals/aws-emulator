@@ -62,10 +62,6 @@ const ID: &str = "11111111-1111-1111-1111-111111111111";
 /// `range 1..100` and `ListKnowledgeBases`' `nextToken` is `len 1..4096`
 /// (`smithy_query(query="operation",operation="CreateAssistant,ListAssistants,ListKnowledgeBases")`).
 const NAME_MAX: usize = 255;
-/// `CreateQuickResponse`'s own `name` bound, which is NOT `Name`'s:
-/// `QuickResponseName` is `len 1..100`
-/// (`smithy_query(query="operation",operation="CreateQuickResponse")`).
-const QUICK_RESPONSE_NAME_MAX: usize = 100;
 const MAX_RESULTS_MIN: i64 = 1;
 const MAX_RESULTS_MAX: i64 = 100;
 const NEXT_TOKEN_MAX: usize = 4096;
@@ -323,22 +319,21 @@ async fn a_body_value_outside_a_modelled_enum_is_refused_by_the_layer_ahead_of_t
 ///
 /// The rows differ along what the rule generalises over: which bound is broken (a maximum
 /// and a minimum), the member's position (the request's top level, and nested inside a
-/// union and a structure), and the operation (implemented and still scaffolded).
+/// union and a structure), and the operation.
 #[tokio::test]
 async fn a_body_value_outside_a_modelled_length_bound_is_refused_by_the_same_layer() {
     let router = router();
 
     // The bounds are the model's own
     // (`smithy_query(query="operation",operation="CreateAssistant,CreateKnowledgeBase,CreateSession")`
-    // and `smithy_query(query="shape",shape="ClientToken,QuickResponseName,Tags,AppIntegrationsConfiguration")`:
-    // `Name` is `len 1..255`, `ClientToken` `len 1..4096`, `QuickResponseName`
-    // `len 1..100`, a `Tags` value `len 1..256` and `appIntegrationArn` `len 1..2048`).
-    // Every row breaks a `@length` bound and NOTHING else: `ClientToken`,
-    // `QuickResponseName` and a tag value carry no `@pattern` at all, and the two over-long
-    // values satisfy the `@pattern` of the member they sit at, so each row is a pure length
-    // refusal rather than a mixed one (which the controls below cover).
+    // and `smithy_query(query="shape",shape="ClientToken,Tags,AppIntegrationsConfiguration")`:
+    // `Name` is `len 1..255`, `ClientToken` `len 1..4096`, a `Tags` value `len 1..256` and
+    // `appIntegrationArn` `len 1..2048`).
+    // Every row breaks a `@length` bound and NOTHING else: `ClientToken` and a tag value
+    // carry no `@pattern` at all, and the two over-long values satisfy the `@pattern` of the
+    // member they sit at, so each row is a pure length refusal rather than a mixed one
+    // (which the controls below cover).
     let over_long_name = "x".repeat(NAME_MAX + 1);
-    let over_long_quick_response_name = "x".repeat(QUICK_RESPONSE_NAME_MAX + 1);
     let over_long_arn = format!(
         "arn:aws:appintegrations:{REGION}:123456789012:data-integration/{}",
         "a".repeat(APP_INTEGRATION_ARN_MAX)
@@ -359,6 +354,11 @@ async fn a_body_value_outside_a_modelled_length_bound_is_refused_by_the_same_lay
             vec!["clientToken".to_string()],
         ),
         (
+            // A tag value under the `Tags` value MINIMUM: the bound the resource-tagging
+            // layer holds a tag value to admits it, so this refusal is the body
+            // validator's. A value past the MAXIMUM is that layer's own, stated at the
+            // member it names the tags a request adds
+            // (`tests/all/tag_value_and_quick_response_refusals.rs`).
             "CreateAssistant with a tag value under the Tags value minimum (nested in a map)",
             "POST",
             "/assistants".to_string(),
@@ -383,26 +383,6 @@ async fn a_body_value_outside_a_modelled_length_bound_is_refused_by_the_same_lay
             vec![
                 over_long_arn.clone(),
                 "sourceConfiguration.appIntegrations.appIntegrationArn".to_string(),
-            ],
-        ),
-        (
-            "CreateQuickResponse (scaffolded) with a name under its own Name minimum",
-            "POST",
-            format!("/knowledgeBases/{ID}/quickResponses"),
-            Some(json!({"name": "", "content": {"content": "hello"}})),
-            vec!["at 'name'".to_string()],
-        ),
-        (
-            "CreateQuickResponse (scaffolded) with a name past its own Name maximum",
-            "POST",
-            format!("/knowledgeBases/{ID}/quickResponses"),
-            Some(json!({
-                "name": over_long_quick_response_name.clone(),
-                "content": {"content": "hello"}
-            })),
-            vec![
-                over_long_quick_response_name.clone(),
-                QUICK_RESPONSE_NAME_MAX.to_string(),
             ],
         ),
     ];

@@ -29,6 +29,12 @@
 //! about, which the framework's walk stores as a summary of the map's SIZE and AWS states as
 //! the entries themselves.
 //!
+//! The QUICK-RESPONSE write is recorded the other way as well: a `CreateQuickResponse`
+//! whose `description` or `name` is past its modelled `@length` maximum is refused by the
+//! operation's own modelled `ValidationException` carrying AWS's constraint-violation
+//! sentence, so that operation is served in front of the door too — behind nothing but the
+//! stage that states a refusal of its TAGS ([`super::tag_entry_bounds`]).
+//!
 //! The RETRIEVAL and SESSION-MESSAGE operations are recorded that way too: a `Retrieve` whose
 //! `retrievalQuery` is past its `@length` maximum and a `SendMessage` whose `type` is outside
 //! its enumerated type are each refused by the operation's own modelled `ValidationException`
@@ -47,6 +53,12 @@
 //! a query parameter) whatever bound it broke. A request that breaks a class from each side
 //! is left whole to the service, so no message is half in one voice and half in the other.
 //!
+//! One class is neither of those two voices: a TAG whose VALUE is past the bound the
+//! resource-tagging layer holds one to. That layer judges the tags a request carries wherever
+//! the map was carried, and states its own REPORT — the member it names added tags under, the
+//! whole map it was handed and both of its own bounds — under the body validator's error
+//! code, so every door of the table below asks it first ([`super::tag_entry_bounds`]).
+//!
 //! The rule, the violations it reads, the envelope it answers in and the WORDING are the
 //! shared ones ([`::service_common::front_door`]), which is also the only layer that can
 //! place a violation: the refusal seam is handed the violations alone, with no operation, so
@@ -60,6 +72,8 @@
 //! own table and the SAME shared wording: the two are one endpoint, so a client cannot get a
 //! different code or sentence for the same body depending on which key it addressed.
 
+use ::aws_smithy_runtime_api::http::Request as RtRequest;
+use ::aws_smithy_schema::Schema;
 use ::service_common::front_door::{length_or_enum_body, FrontDoor, FrontDoorTable};
 use ::service_common::submitted_collections::{
     in_hashed_entry_order, QuotingSubmittedCollections, StatedClause,
@@ -93,14 +107,56 @@ fn length_body(refused: &[(Violation, SubmittedEcho)]) -> Option<Refused> {
     length_or_enum_body(refused)
 }
 
+/// How every door of this table words a refused body: the refusal the resource-tagging
+/// layer states for a tag whose VALUE is past the bound it holds one to
+/// ([`super::tag_entry_bounds`]), else the shared wording for the two classes the body
+/// validator refuses.
+///
+/// A report rather than a wording because the tagging layer's clause quotes the whole map the
+/// request carried, which the violations alone cannot state: the walk reports one ENTRY with
+/// the one bound it broke. The rule is the SERVICE's — which member a finding is about is
+/// read off the request and the model, not from a list of operations — so it is attached to
+/// the whole table.
+fn reported_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req)
+        .or_else(|| length_or_enum_body(refused))
+}
+
+/// The same report for the one operation whose out-of-set enum refusal is the service's own
+/// ([`length_body`]): the tagging layer's clause first, then the shared wording narrowed to
+/// the one class that operation still answers for.
+fn reported_length_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req).or_else(|| length_body(refused))
+}
+
+/// The report of an operation served in FRONT of the door: the tagging layer's clause for a
+/// tag past its bound, and NOTHING else — every other constraint its input declares is left
+/// to the service itself (`crate::service::EmulatedService::override_refusal`), in the
+/// modelled `ValidationException` with AWS's constraint-violation sentence.
+fn reported_modelled_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req)
+}
+
 /// Serve one operation behind a door this table words differently, under the same modelled
 /// name [`FrontDoorTable::serve`] would file it under.
-fn serve_worded<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
+fn serve_reporting<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
     table: &mut OperationRoutingTable,
     operation: O,
-    wording: ::service_common::front_door::BodyWording,
+    report: ::service_common::front_door::BodyReport,
 ) {
-    table.add_operation(O::NAME, Box::new(FrontDoor::worded(operation, wording)));
+    table.add_operation(O::NAME, Box::new(FrontDoor::reporting(operation, report)));
 }
 
 /// Serve one operation IN FRONT of the door, under the same modelled name
@@ -128,9 +184,9 @@ fn serve_authorized<O: Operation + ::smithy_server_runtime::ErasedOperation + 's
 ) {
     table.add_operation(
         O::NAME,
-        Box::new(ContentRouteAuthorized::<O, _>::new(FrontDoor::worded(
+        Box::new(ContentRouteAuthorized::<O, _>::new(FrontDoor::reporting(
             operation,
-            length_or_enum_body,
+            reported_body,
         ))),
     );
 }
@@ -211,7 +267,7 @@ fn serve_quoting<O: Operation + ::smithy_server_runtime::ErasedOperation + 'stat
 /// with AWS's constraint-violation sentence. They are the only ones listed by hand, each
 /// beside the recording that puts it there.
 pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingTable {
-    let mut door = FrontDoorTable::worded(length_or_enum_body);
+    let mut door = FrontDoorTable::reporting(reported_body);
     door.serve(crate::ops::activate_message_template::ActivateMessageTemplate::new(Arc::clone(
         engine,
     )))
@@ -238,7 +294,6 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     .serve(crate::ops::create_message_template_version::CreateMessageTemplateVersion::new(
         Arc::clone(engine),
     ))
-    .serve(crate::ops::create_quick_response::CreateQuickResponse::new(Arc::clone(engine)))
     .serve(crate::ops::create_session::CreateSession::new(Arc::clone(engine)))
     .serve(crate::ops::deactivate_message_template::DeactivateMessageTemplate::new(Arc::clone(
         engine,
@@ -374,11 +429,23 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
         crate::ops::send_message::SendMessage::new(Arc::clone(engine)),
     );
 
+    // The quick-response write, served in FRONT of the door: the recorded answer to a
+    // `CreateQuickResponse` whose `description` or `name` is past its modelled `@length`
+    // maximum is the operation's own modelled `ValidationException` carrying AWS's
+    // constraint-violation sentence — which names the member, the requirement and the value
+    // — rather than the door's fixed sentence. Its TAGS are still the tagging layer's to
+    // state, which is the one class its report answers for.
+    serve_reporting(
+        &mut table,
+        crate::ops::create_quick_response::CreateQuickResponse::new(Arc::clone(engine)),
+        reported_modelled_body,
+    );
+
     // The one operation whose out-of-set enum refusal is the service's own.
-    serve_worded(
+    serve_reporting(
         &mut table,
         crate::ops::start_import_job::StartImportJob::new(Arc::clone(engine)),
-        length_body,
+        reported_length_body,
     );
 
     // Every content operation whose route carries a `contentId`: the content read, its
