@@ -71,13 +71,19 @@
 //! the empty body alone. See `tests/all/no_content_framing.rs`, which pins both.
 
 use smithy_server_runtime::{
-    http, ErasedOperation, Refusal, Refused, Service, Violation, ViolationKind,
+    http, BoxFuture, ErasedOperation, Operation, OperationContext, Refusal, Refused, Service,
+    Violation, ViolationKind,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use aws_smithy_runtime_api::http::{Request as WireRequest, Response as WireResponse};
 use aws_smithy_schema::Schema;
 use aws_smithy_schema_server::{ProtocolError, ServerProtocol};
+
+/// Whether IAM lets a request to this service perform the action it asks for — the
+/// decision every operation of this service is served behind. See [`Gated`].
+pub mod authorization;
 
 /// The error code this service answers an input-constraint violation with: the
 /// modelled `ValidationException` (`@httpError 400`,
@@ -201,6 +207,9 @@ fn frame_empty_body(response: &mut WireResponse) {
 /// router builds one shared engine and hands it to `new`.
 pub struct EmulatedService<Eng: Send + Sync + 'static> {
     entry: crate::ServiceDefinition<Eng>,
+    /// One [`Gated`] per modelled operation, keyed by the routing key the model names that
+    /// operation by: the authorization decision AWS takes in front of a handler.
+    gated: HashMap<&'static str, Box<dyn ErasedOperation>>,
 }
 
 impl EmulatedService<::engine::InMemoryEngine> {
@@ -209,6 +218,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// operation's behaviour lives in that operation's own `impl Operation`.
     pub fn new(engine: Arc<::engine::InMemoryEngine>) -> Self {
         Self {
+            gated: gated_table::<::engine::InMemoryEngine>(&engine),
             entry: crate::ServiceDefinition::new(engine),
         }
     }
@@ -328,12 +338,13 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         &self,
         req: &aws_smithy_runtime_api::http::Request,
     ) -> Option<&dyn ErasedOperation> {
-        // Return `Some(op)` to serve a request the model's routing key cannot name
-        // correctly; `None` (the default) lets the generated routing table resolve
-        // it. `req` is the whole request, so a decision that depends on the body —
-        // the `Action` form field on a query protocol, say — is reachable here.
-        let _ = req;
-        None
+        // Every request this service serves is served behind the decision AWS takes in
+        // front of a handler: whether IAM lets the caller perform the action, taken before
+        // the operation reads or writes anything (see [`Gated`] and the `authorization`
+        // module). Keyed on the routing key the model names each operation by, so a request
+        // that names no modelled operation resolves exactly as it did before.
+        let key = self.entry.protocol().routing_key(req).ok()?;
+        self.gated.get(key).map(|gated| &**gated)
     }
 
     fn override_refusal(&self, refusal: &Refusal) -> Option<Refused> {
@@ -398,4 +409,141 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         let _ = error;
         None
     }
+}
+
+/// One modelled operation, served behind the authorization decision AWS takes in front of a
+/// handler.
+///
+/// AWS answers a request whose identity-based policies do not allow the action with
+/// `AccessDeniedException` and performs nothing: no store of the service is read, no
+/// resource is minted, and the caller is told nothing about the resource it named — not
+/// even whether it exists. That is a property of the REQUEST (the credential it presented
+/// and the ARN it addressed) rather than of any one operation's own error set, which is why
+/// it is decided here, once, in front of every operation, instead of at the top of each of
+/// this service's forty handlers.
+///
+/// A permitted request is delegated to the generated operation unchanged, so the
+/// deserialize -> validate -> handle -> serialize sequence, every modelled constraint and
+/// every modelled error stay exactly where the framework puts them.
+struct Gated<Op, Eng> {
+    /// The operation this one stands in front of, constructed from the same shared engine
+    /// the generated routing table constructs its own copy from.
+    operation: Op,
+    /// The shared engine, which is where the IAM and STS stores the decision is read from
+    /// live.
+    engine: Arc<Eng>,
+}
+
+impl<Op: Operation + ErasedOperation, Eng: Send + Sync + 'static> ErasedOperation
+    for Gated<Op, Eng>
+{
+    fn run<'r>(
+        &'r self,
+        svc: &'r dyn Service,
+        req: &'r WireRequest,
+        ctx: &'r OperationContext<'r>,
+    ) -> BoxFuture<'r, WireResponse> {
+        Box::pin(async move {
+            // The resource is the one the REQUEST addresses, read off the request line, the
+            // query and the document — never one resolved from a stored record, so a
+            // refused call cannot tell an unauthorized caller whether that resource exists.
+            if let Some(refused) = refusal_for(&*self.engine, ctx, Op::NAME, req) {
+                return refused;
+            }
+            self.operation.run(svc, req, ctx).await
+        })
+    }
+
+    fn auth_schemes(&self) -> Option<&'static [&'static str]> {
+        // The wrapper is not an operation of its own: the request is signed (or not) as the
+        // MODEL says for the operation it names, so authentication is decided by the
+        // modelled operation this wrapper stands in front of.
+        self.operation.auth_schemes()
+    }
+}
+
+/// The answer to a request IAM does not let the caller make, or `None` for one it permits.
+///
+/// Generic over the ENGINE alone and not over the operation — the operation travels as its
+/// own name — so the gate is compiled once rather than once per operation: forty copies of
+/// the decision would be forty copies of the same code in every binary this crate is linked
+/// into. [`Gated::run`] keeps only the call and the delegation.
+fn refusal_for<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    ctx: &OperationContext<'_>,
+    operation: &str,
+    req: &WireRequest,
+) -> Option<WireResponse> {
+    let addressed = authorization::addressed(req);
+    authorization::authorize(engine, ctx, operation, addressed.as_deref())
+        .err()
+        .map(|denial| authorization::refusal_response(&denial))
+}
+
+/// One [`Gated`] per modelled operation of this service, keyed by the routing key the model
+/// names that operation by.
+///
+/// Every operation is listed, because IAM takes the decision for every one of them:
+/// authorization is a property of the request rather than of the operation's own error set,
+/// so no operation is left unjudged.
+fn gated_table<Eng: Send + Sync + 'static>(
+    engine: &Arc<Eng>,
+) -> HashMap<&'static str, Box<dyn ErasedOperation>> {
+    let mut wrappers: HashMap<&'static str, Box<dyn ErasedOperation>> = HashMap::new();
+    macro_rules! gate {
+        ($($operation:ty),* $(,)?) => {
+            $(
+                wrappers.insert(
+                    <$operation as Operation>::NAME,
+                    Box::new(Gated {
+                        operation: <$operation>::new(Arc::clone(engine)),
+                        engine: Arc::clone(engine),
+                    }) as Box<dyn ErasedOperation>,
+                );
+            )*
+        };
+    }
+    gate!(
+        crate::ops::associate_channel::AssociateChannel<Eng>,
+        crate::ops::associate_managed_notification_account_contact::AssociateManagedNotificationAccountContact<Eng>,
+        crate::ops::associate_managed_notification_additional_channel::AssociateManagedNotificationAdditionalChannel<Eng>,
+        crate::ops::associate_organizational_unit::AssociateOrganizationalUnit<Eng>,
+        crate::ops::create_event_rule::CreateEventRule<Eng>,
+        crate::ops::create_notification_configuration::CreateNotificationConfiguration<Eng>,
+        crate::ops::delete_event_rule::DeleteEventRule<Eng>,
+        crate::ops::delete_notification_configuration::DeleteNotificationConfiguration<Eng>,
+        crate::ops::deregister_notification_hub::DeregisterNotificationHub<Eng>,
+        crate::ops::disable_notifications_access_for_organization::DisableNotificationsAccessForOrganization<Eng>,
+        crate::ops::disassociate_channel::DisassociateChannel<Eng>,
+        crate::ops::disassociate_managed_notification_account_contact::DisassociateManagedNotificationAccountContact<Eng>,
+        crate::ops::disassociate_managed_notification_additional_channel::DisassociateManagedNotificationAdditionalChannel<Eng>,
+        crate::ops::disassociate_organizational_unit::DisassociateOrganizationalUnit<Eng>,
+        crate::ops::enable_notifications_access_for_organization::EnableNotificationsAccessForOrganization<Eng>,
+        crate::ops::get_event_rule::GetEventRule<Eng>,
+        crate::ops::get_managed_notification_child_event::GetManagedNotificationChildEvent<Eng>,
+        crate::ops::get_managed_notification_configuration::GetManagedNotificationConfiguration<Eng>,
+        crate::ops::get_managed_notification_event::GetManagedNotificationEvent<Eng>,
+        crate::ops::get_notification_configuration::GetNotificationConfiguration<Eng>,
+        crate::ops::get_notification_event::GetNotificationEvent<Eng>,
+        crate::ops::get_notifications_access_for_organization::GetNotificationsAccessForOrganization<Eng>,
+        crate::ops::list_channels::ListChannels<Eng>,
+        crate::ops::list_event_rules::ListEventRules<Eng>,
+        crate::ops::list_managed_notification_channel_associations::ListManagedNotificationChannelAssociations<Eng>,
+        crate::ops::list_managed_notification_child_events::ListManagedNotificationChildEvents<Eng>,
+        crate::ops::list_managed_notification_configurations::ListManagedNotificationConfigurations<Eng>,
+        crate::ops::list_managed_notification_events::ListManagedNotificationEvents<Eng>,
+        crate::ops::list_member_accounts::ListMemberAccounts<Eng>,
+        crate::ops::list_notification_configurations::ListNotificationConfigurations<Eng>,
+        crate::ops::list_notification_events::ListNotificationEvents<Eng>,
+        crate::ops::list_notification_hubs::ListNotificationHubs<Eng>,
+        crate::ops::list_organizational_units::ListOrganizationalUnits<Eng>,
+        crate::ops::list_tags_for_resource::ListTagsForResource<Eng>,
+        crate::ops::register_notification_hub::RegisterNotificationHub<Eng>,
+        crate::ops::tag_resource::TagResource<Eng>,
+        crate::ops::untag_resource::UntagResource<Eng>,
+        crate::ops::update_event_rule::UpdateEventRule<Eng>,
+        crate::ops::update_managed_notification_channel_association::UpdateManagedNotificationChannelAssociation<Eng>,
+        crate::ops::update_notification_configuration::UpdateNotificationConfiguration<Eng>,
+    );
+    wrappers
 }

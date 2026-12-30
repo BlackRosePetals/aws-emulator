@@ -1939,6 +1939,40 @@ pub fn not_found_message(resource: &str, identifier: &str, value: &str) -> Strin
     format!("{resource} with {identifier} {value} not found")
 }
 
+/// The wire error code this service's TAG operations answer an ARN they resolve no
+/// resource for with: `NotFoundException`, which is not the name of any shape this
+/// model declares.
+///
+/// `TagResource`, `UntagResource` and `ListTagsForResource` are the three operations AWS
+/// fronts with its shared resource-tagging plane rather than with this service's own
+/// resource reads, and that plane answers an ARN it cannot resolve in its own words: the
+/// recorded refusal of a tag read naming a well-formed configuration ARN the account does
+/// not hold is `('NotFoundException', 'Resource was not found')`, where the model's
+/// corresponding shape is `ResourceNotFoundException` and this service's own reads word
+/// the absence with [`not_found_message`]. A client branches on the code it is sent, so
+/// the code is answered as recorded, through
+/// [`crate::scaffolded::Scaffolded::wire_coded`].
+pub const TAGGED_RESOURCE_NOT_FOUND_CODE: &str = "NotFoundException";
+
+/// The status that refusal carries: the same 404 the modelled not-found shape carries.
+pub const TAGGED_RESOURCE_NOT_FOUND_STATUS: u16 = 404;
+
+/// The whole message that refusal carries: ONE fixed sentence, with nothing interpolated
+/// from the request — not the ARN it named, and not the kind of resource that ARN names.
+/// See [`TAGGED_RESOURCE_NOT_FOUND_CODE`].
+pub const TAGGED_RESOURCE_NOT_FOUND_MESSAGE: &str = "Resource was not found";
+
+/// The refusal a tag operation answers an ARN it resolves no resource for with: the
+/// tagging plane's own code, status and sentence, built in one place so the three
+/// operations cannot drift apart.
+pub fn tagged_resource_not_found<E>() -> crate::scaffolded::Scaffolded<E> {
+    crate::scaffolded::Scaffolded::wire_coded(
+        TAGGED_RESOURCE_NOT_FOUND_CODE,
+        TAGGED_RESOURCE_NOT_FOUND_STATUS,
+        TAGGED_RESOURCE_NOT_FOUND_MESSAGE,
+    )
+}
+
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
 ///
 /// Answer `None` with a modelled server error, never with a fresh engine.
