@@ -1046,14 +1046,18 @@ pub const MAX_STAGING_DISTRIBUTION_DNS_NAMES: usize = 10;
 /// than growing further.
 pub const MAX_ORIGIN_ACCESS_IDENTITIES: usize = 100;
 
-/// How many lowercase-hex characters an Amazon S3 canonical user id is written in.
+/// How many lowercase-hex characters the canonical user id of an ORIGIN ACCESS IDENTITY is
+/// written in.
 ///
 /// `CloudFrontOriginAccessIdentity$S3CanonicalUserId` is "The Amazon S3 canonical user ID
 /// for the origin access identity, used when giving the origin access identity read
-/// permission to an object in Amazon S3", and S3 writes a canonical user id as 64
-/// lowercase hex characters — the form a bucket ACL grantee takes, which is what makes
-/// the shape part of the contract rather than cosmetic.
-pub const S3_CANONICAL_USER_ID_LEN: usize = 64;
+/// permission to an object in Amazon S3", and the id CloudFront mints for one is written in
+/// 96 lowercase hex characters — recorded behaviour, the identity's create and its listing
+/// summary reporting the same value. It is the form a bucket ACL grantee naming the identity
+/// takes, which is what makes the width part of the contract rather than cosmetic; it is
+/// WIDER than the 64 hex characters an ACCOUNT's own canonical user id is written in, which
+/// is a different identifier of a different principal.
+pub const S3_CANONICAL_USER_ID_LEN: usize = 96;
 
 /// The most origin access controls this emulator holds.
 ///
@@ -4019,10 +4023,16 @@ pub fn managed_security_headers_config() -> crate::ops::types::ResponseHeadersPo
         content_type_options: Some(crate::ops::types::ResponseHeadersPolicyContentTypeOptions {
             r#override: true,
         }),
+        // The published policy states a `max-age` and NOTHING else: neither
+        // `IncludeSubdomains` nor `Preload`, so the header the edge puts on an answer served
+        // under it is `max-age=<a year>` on its own. Recorded behaviour, as the model states
+        // no values for a published policy — and the stronger commitment a subdomain
+        // directive makes is one the account states in a policy of its own rather than one
+        // the managed policy makes for it.
         strict_transport_security: Some(
             crate::ops::types::ResponseHeadersPolicyStrictTransportSecurity {
                 r#override: false,
-                include_subdomains: Some(true),
+                include_subdomains: Some(false),
                 preload: Some(false),
                 access_control_max_age_sec: MANAGED_STRICT_TRANSPORT_SECURITY_MAX_AGE_SECONDS,
             },
