@@ -84,6 +84,28 @@
 //! sentence itself — see `crate::state::ADDED_TAGS_MEMBER` and `crate::state::tag_refusal`
 //! for both.
 //!
+//! # A value its member's expression does not account for
+//!
+//! A member's `@pattern` is a requirement about the REQUEST, and it is read the way the engine
+//! AWS validates with reads it: the expression has to account for the WHOLE value, with a `.`
+//! matching every character except a line terminator. So the dot repetition this model writes
+//! for a description admits a value only while that value stays on ONE line
+//! ([`single_line_values`]), and a description carrying a terminator is refused with the
+//! front door's own `@pattern` clause, quoting the expression and the value.
+//!
+//! The framework's constraint walk reads that same text differently — it compiles the
+//! expression and SEARCHES the value with it, and the tree's shared evaluation of an
+//! expression compiles a `.` to reach a line terminator too
+//! (`service_common::unapplied_patterns`, whose module header states why) — so the requirement
+//! the model states for such a member reached no request: a value AWS refuses as invalid input
+//! instead travelled into a handler and was stored on a pipe. Every OTHER expression of this
+//! model names character classes of its own, and the walk's reading of those is left exactly as
+//! it was.
+//!
+//! It is asked HERE, in [`FrontDoor`], for the reason the clauses above are: the requirement is
+//! applied to the REQUEST, against the input schema of the operation the request named, and the
+//! `override_refusal` seam is handed the violations alone.
+//!
 //! # A name this service resolves rather than grades
 //!
 //! `PipeName` declares a `@length` maximum and a `@pattern`, and the model puts that shape
@@ -148,9 +170,13 @@ use service_common::validation_message::{
 };
 use smithy_server_runtime::{
     http, BoxFuture, ErasedOperation, Operation, OperationContext, OperationRoutingTable, Refusal,
-    Refused, Service, Violation, ViolationKind,
+    Refused, ServerHttpProtocol, Service, Violation, ViolationKind,
 };
 use std::sync::Arc;
+
+// The expression grammar's own reading of a `.`, applied to the values this model declares one
+// for. See "A value its member's expression does not account for".
+mod single_line_values;
 
 /// The error code the layer that fronts this service's tagging operations refuses a
 /// broken tag rule with. No operation of this model declares it — the layer is not the
@@ -458,7 +484,11 @@ where
             // below would make this future non-`Send`.
             let decided = {
                 let protocol = svc.definition().protocol();
-                let violations = refusing_violations_with_echoes::<O>(protocol, req);
+                let mut violations = refusing_violations_with_echoes::<O>(protocol, req);
+                // The requirement the walk reads differently from the engine AWS validates
+                // with: a value whose member's expression accounts for it only while it stays
+                // on ONE line. See "A value its member's expression does not account for".
+                violations.extend(outside_the_single_line_class::<O>(protocol, req));
                 // A request the walk refuses ONLY for a requirement this service does not
                 // apply is not worded at all: it is served past the walk, by the handler
                 // that owns the answer. Decided from the violations THIS door already read
@@ -525,6 +555,55 @@ where
     fn auth_schemes(&self) -> Option<&'static [&'static str]> {
         self.operation.auth_schemes()
     }
+}
+
+/// Every value of `req` whose member's expression does not ACCOUNT FOR it end to end, as
+/// clauses for the refusal this door words — empty for a request whose values the framework's
+/// constraint walk and this door read alike, which leaves that request, and every refusal the
+/// walk itself states, exactly where they were.
+///
+/// Which positions of an operation's input declare such an expression is read off that
+/// operation's own input schema by the tree's one statement of this rule
+/// (`::service_common::unapplied_patterns::violations_outside_the_applied_class`), and which
+/// values each expression admits is [`single_line_values`]'s — so neither a member nor an
+/// expression is named here and a model refresh needs no edit.
+///
+/// The ECHO is restored from the request's own leaves for a `@sensitive` member, whose value
+/// that walk withholds: this service's clause QUOTES the submitted value for every other rule
+/// about such a member (a `Description` past its `@length` maximum states its text), so a
+/// clause about its expression states it the same way. The leaves come from the same
+/// deserializer the violations came from, so a clause can never quote a value the caller did
+/// not send.
+fn outside_the_single_line_class<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> Vec<(Violation, SubmittedEcho)> {
+    let refused = service_common::unapplied_patterns::violations_outside_the_applied_class::<O>(
+        protocol,
+        req,
+        single_line_values::admitted_values,
+        &[],
+    );
+    if refused.is_empty() {
+        return refused;
+    }
+    let submitted: std::collections::HashMap<String, String> =
+        service_common::validation::submitted_request_leaves::<O>(protocol, req)
+            .into_iter()
+            .collect();
+    refused
+        .into_iter()
+        .map(|(violation, echo)| match echo {
+            SubmittedEcho::Unrendered => {
+                let restored = submitted
+                    .get(&violation.path)
+                    .cloned()
+                    .map_or(SubmittedEcho::Unrendered, SubmittedEcho::Rendered);
+                (violation, restored)
+            }
+            echo => (violation, echo),
+        })
+        .collect()
 }
 
 /// What this service's front door decided about one request, before any handler ran.

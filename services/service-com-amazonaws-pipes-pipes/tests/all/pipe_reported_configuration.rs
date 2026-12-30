@@ -328,70 +328,181 @@ async fn a_lifecycle_call_and_an_update_leave_every_container_reported() {
     }
 }
 
-/// RULE: a parameters object an `UpdatePipe` DOES carry REPLACES the stored one — a member
-/// it omits is back at its system default, including the `BatchSize`, which leaves the pipe
-/// polled under, and reported with, the service's default — and the read reports what the
-/// pipe is left configured with: the update path writes the same configuration a create does.
+/// One row of the carried-size table: the source a pipe is created over, the
+/// `SourceParameters` its create carries, the `SourceParameters` a later update carries, and
+/// the whole `SourceParameters` a read must report once the update has landed.
+struct Carried {
+    case: &'static str,
+    source: &'static str,
+    /// The create's `SourceParameters`, or `Value::Null` for a create that carries none.
+    configured: Value,
+    /// The `SourceParameters` the update carries beside the `RoleArn` it must.
+    sent: Value,
+    reported: Value,
+}
+
+/// RULE: the `BatchSize` a pipe's source is polled under is a size the service holds IN FORCE
+/// for the pipe rather than a bound a write states or leaves unset — a pipe always polls in
+/// batches of some size — so a write that names none leaves the size in force standing: a read
+/// after an update reports the size the LAST write to name one named, and the service's own
+/// number only for a pipe no write ever named a size for. Every OTHER optional member of a
+/// parameters object an update NAMES is overridden as one, so a member that update leaves out
+/// reads back absent.
+///
+/// The rows differ along what the rule generalises over: the KIND of source (a queue, both
+/// kinds of stream), whether the pipe was created with a size and where in `LimitMax10000`'s
+/// `@range` it sits, whether the update names a size, which sibling member the update names
+/// beside it (a batching window, a parallelization factor, a retry limit, none at all), and
+/// whether the update names the source's own object at all.
 #[tokio::test]
-async fn an_update_that_replaces_a_container_is_reported_with_the_batch_size_in_force() {
-    // (the case, the SourceParameters the update carries, what the read must report)
-    let cases = [
-        (
-            // The update restates the batching window only. The rest of the object it names
-            // is back at its default, the batch size included, so the pipe is polled under
-            // the size the service supplies and the read reports that one.
-            "update-omits-the-batch-size",
-            json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 5}}),
-            json!({
-                "SqsQueueParameters": {
-                    "BatchSize": DEFAULT_BATCH_SIZE,
-                    "MaximumBatchingWindowInSeconds": 5,
-                },
+async fn an_update_that_names_no_batch_size_leaves_the_one_in_force_standing() {
+    let rows = [
+        Carried {
+            // The cited class: the update restates the batching window only, so the window
+            // it names moves and the size the pipe already polls under stands.
+            case: "queue-update-omits-the-batch-size",
+            source: SOURCE_SQS,
+            configured: json!({
+                "SqsQueueParameters": {"BatchSize": 4, "MaximumBatchingWindowInSeconds": 20},
             }),
-        ),
-        (
-            "update-names-a-batch-size",
-            json!({"SqsQueueParameters": {"BatchSize": 7}}),
-            json!({"SqsQueueParameters": {"BatchSize": 7}}),
-        ),
-        (
+            sent: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 5}}),
+            reported: json!({
+                "SqsQueueParameters": {"BatchSize": 4, "MaximumBatchingWindowInSeconds": 5},
+            }),
+        },
+        Carried {
+            // The object the update names is otherwise EMPTY: the window it leaves out is
+            // back at its system default (absent), and the size in force still stands.
+            case: "queue-update-names-an-empty-object",
+            source: SOURCE_SQS,
+            configured: json!({
+                "SqsQueueParameters": {"BatchSize": 4, "MaximumBatchingWindowInSeconds": 20},
+            }),
+            sent: json!({"SqsQueueParameters": {}}),
+            reported: json!({"SqsQueueParameters": {"BatchSize": 4}}),
+        },
+        Carried {
+            // A size the update DOES name replaces the one in force, whichever it was.
+            case: "queue-update-names-a-batch-size",
+            source: SOURCE_SQS,
+            configured: json!({"SqsQueueParameters": {"BatchSize": BATCH_SIZE_MIN}}),
+            sent: json!({"SqsQueueParameters": {"BatchSize": 7}}),
+            reported: json!({"SqsQueueParameters": {"BatchSize": 7}}),
+        },
+        Carried {
             // An empty array of filters removes the filter, so no `FilterCriteria` is left
             // to report; the queue parameters this request does not name are untouched.
-            "update-carries-only-filter-criteria",
-            json!({"FilterCriteria": {"Filters": []}}),
-            json!({"SqsQueueParameters": {"BatchSize": 3}}),
-        ),
+            case: "queue-update-carries-only-filter-criteria",
+            source: SOURCE_SQS,
+            configured: json!({
+                "SqsQueueParameters": {"BatchSize": BATCH_SIZE_MAX},
+                "FilterCriteria": {"Filters": [{"Pattern": "{\"body\":[\"keep\"]}"}]},
+            }),
+            sent: json!({"FilterCriteria": {"Filters": []}}),
+            reported: json!({"SqsQueueParameters": {"BatchSize": BATCH_SIZE_MAX}}),
+        },
+        Carried {
+            // No write of this pipe ever named a size, so the one in force is the service's
+            // own number and the update leaves that standing too.
+            case: "queue-created-without-a-size-and-updated-without-one",
+            source: SOURCE_SQS,
+            configured: Value::Null,
+            sent: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 2}}),
+            reported: json!({
+                "SqsQueueParameters": {
+                    "BatchSize": DEFAULT_BATCH_SIZE,
+                    "MaximumBatchingWindowInSeconds": 2,
+                },
+            }),
+        },
+        Carried {
+            // A source read per shard: the update names the factor only, and the size the
+            // stream is polled under — one record per batch, the published minimum — stands.
+            case: "kinesis-stream-update-names-only-the-parallelization-factor",
+            source: SOURCE_KINESIS,
+            configured: json!({
+                "KinesisStreamParameters": {
+                    "StartingPosition": "TRIM_HORIZON",
+                    "BatchSize": BATCH_SIZE_MIN,
+                },
+            }),
+            sent: json!({"KinesisStreamParameters": {"ParallelizationFactor": 1}}),
+            reported: json!({
+                "KinesisStreamParameters": {
+                    "StartingPosition": "TRIM_HORIZON",
+                    "BatchSize": BATCH_SIZE_MIN,
+                    "ParallelizationFactor": 1,
+                },
+            }),
+        },
+        Carried {
+            // The other kind of stream, with a different sibling named: one rule for every
+            // source type, not one per member that happens to be recorded.
+            case: "dynamodb-stream-update-names-only-the-retry-limit",
+            source: SOURCE_DDB,
+            configured: json!({
+                "DynamoDBStreamParameters": {"StartingPosition": "LATEST", "BatchSize": 5},
+            }),
+            sent: json!({"DynamoDBStreamParameters": {"MaximumRetryAttempts": 3}}),
+            reported: json!({
+                "DynamoDBStreamParameters": {
+                    "StartingPosition": "LATEST",
+                    "BatchSize": 5,
+                    "MaximumRetryAttempts": 3,
+                },
+            }),
+        },
+        Carried {
+            // A stream created without a size: the number in force is the service's own, and
+            // an update that names a size installs the named one in its place.
+            case: "dynamodb-stream-created-without-a-size-and-updated-with-one",
+            source: SOURCE_DDB,
+            configured: json!({"DynamoDBStreamParameters": {"StartingPosition": "LATEST"}}),
+            sent: json!({"DynamoDBStreamParameters": {"BatchSize": DEFAULT_BATCH_SIZE - 1}}),
+            reported: json!({
+                "DynamoDBStreamParameters": {
+                    "StartingPosition": "LATEST",
+                    "BatchSize": DEFAULT_BATCH_SIZE - 1,
+                },
+            }),
+        },
     ];
 
-    for (index, (case, sent, expected)) in cases.into_iter().enumerate() {
+    for (index, row) in rows.into_iter().enumerate() {
         let router = router();
         let name = format!("updated{index}");
-        let mut body = minimal_body(SOURCE_SQS, TARGET_LAMBDA);
+        let mut body = minimal_body(row.source, TARGET_LAMBDA);
         body["RoleArn"] = json!(ROLE);
         body["DesiredState"] = json!("STOPPED");
-        body["SourceParameters"] = json!({"SqsQueueParameters": {"BatchSize": 3}});
+        if !row.configured.is_null() {
+            body["SourceParameters"] = row.configured.clone();
+        }
         let created = create(&router, &name, body).await;
         assert_eq!(
             created.status, 200,
-            "case {case:?}: CreatePipe must succeed, got {created:?}"
+            "case {:?}: CreatePipe must succeed, got {created:?}",
+            row.case
         );
         resting(&router, &name).await;
 
         let updated = update(
             &router,
             &name,
-            json!({"RoleArn": ROLE, "SourceParameters": sent}),
+            json!({"RoleArn": ROLE, "SourceParameters": row.sent}),
         )
         .await;
         assert_eq!(
             updated.status, 200,
-            "case {case:?}: UpdatePipe must succeed, got {updated:?}"
+            "case {:?}: UpdatePipe must succeed, got {updated:?}",
+            row.case
         );
         let described = resting(&router, &name).await;
         assert_eq!(
             described.member("SourceParameters"),
-            &expected,
-            "case {case:?}: DescribePipe must report SourceParameters as {expected}, got {:?}",
+            &row.reported,
+            "case {:?}: DescribePipe must report SourceParameters as {}, got {:?}",
+            row.case,
+            row.reported,
             described.member("SourceParameters")
         );
     }
