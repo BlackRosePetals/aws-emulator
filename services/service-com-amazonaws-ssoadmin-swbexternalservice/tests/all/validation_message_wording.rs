@@ -26,6 +26,14 @@
 //! pattern is the member's modelled one, named in the constant that holds it
 //! (`smithy_query(query="operation",operation="DescribeInstance,DeleteInstance,ListTagsForResource,TagResource,ListInstances",model_path="services/service-com-amazonaws-ssoadmin-swbexternalservice/smithy-model/com-amazonaws-ssoadmin-swbexternalservice.json")`).
 //!
+//! A constraint broken by one ELEMENT of a LIST is the one violation stated somewhere other
+//! than where the walk found it: the clause names the member the LIST sat at, with no element
+//! position in the path, and requires the element shape's WHOLE declared constraint set nested
+//! inside `Member must satisfy constraint: [ … ]` — the `@length` maximum, its minimum, then
+//! the `@pattern`. The second table below asserts that over the lists of this service's
+//! inputs, at the top level and nested inside a structure and inside another list's element,
+//! with one offending element and with two, and with one element breaking two constraints.
+//!
 //! Every call goes through `MultiServiceRouter::dispatch`, so the boundary validator, the
 //! service's own refusal wording and the `awsJson1_1` error envelope are all exercised
 //! rather than bypassed. The harness is the one `ssoadmin_permission_sets.rs` owns.
@@ -346,4 +354,252 @@ async fn a_successful_answer_is_untouched() {
         Value::Null,
         "a success carries no detail text, got {body}"
     );
+}
+
+/// The requirement a clause states at a COLLECTION member: the element shape's whole declared
+/// constraint set, nested in the sentence that holds it.
+fn element_set(requirements: &[&str]) -> String {
+    format!("Member must satisfy constraint: [{}]", requirements.join(", "))
+}
+
+/// The `@length` maximum clause for an element shape.
+fn max_length(bound: u32) -> String {
+    format!("Member must have length less than or equal to {bound}")
+}
+
+/// The `@length` minimum clause for an element shape.
+fn min_length(bound: u32) -> String {
+    format!("Member must have length greater than or equal to {bound}")
+}
+
+/// The `TagKey` expression, as the model declares it on `TagKeyList`'s element
+/// (`smithy_query(query="shape",shape="TagKeyList")`).
+const TAG_KEY_PATTERN: &str = r"([\p{L}\p{Z}\p{N}_.:/=+\-@]*)";
+
+/// The `AccessControlAttributeValueSource` expression, off the element of
+/// `AccessControlAttributeValueSourceList`
+/// (`smithy_query(query="shape",shape="AccessControlAttributeValueSourceList")`).
+const ATTRIBUTE_SOURCE_PATTERN: &str = r#"[\p{L}\p{Z}\p{N}_.:\/=+\-@\[\]\{\}\$\\"]*"#;
+
+/// The `FirstOrThirdPartyApplicationArnType` expression, off the element of
+/// `ApplicationArnList` (`smithy_query(query="shape",shape="ApplicationArnList")`).
+const EXCLUDED_APPLICATION_ARN_PATTERN: &str =
+    r"arn:aws(-[a-z]{1,5}){0,3}:[a-z0-9-]+:[a-z0-9-*]*:[0-9]{12}:[-a-zA-Z0-9./:_*]+";
+
+/// The `ScopeTarget` expression, off the element of `ScopeTargets`
+/// (`smithy_query(query="shape",shape="ScopeTargets")`).
+const SCOPE_TARGET_PATTERN: &str = r"arn:aws(-[a-z]{1,5}){0,3}:sso::(\d{12}:application/(sso)?ins-[a-zA-Z0-9-.]{16}/apl-[a-zA-Z0-9]{16}|:instance/(sso)?ins-[a-zA-Z0-9-.]{16})";
+
+/// An `ApplicationArn` the model's pattern admits, so a row can refuse a LIST member of an
+/// application write rather than its application ARN.
+const VALID_APPLICATION_ARN: &str =
+    "arn:aws:sso::123456789012:application/ssoins-0000000000000000/apl-0000000000000000";
+
+/// A constraint one element of a list broke is stated at the member the LIST sat at, over the
+/// element shape's whole declared set.
+#[tokio::test]
+async fn a_collection_whose_elements_are_refused_names_the_collection_and_its_element_set() {
+    let router = router();
+
+    let tag_key_set = || {
+        element_set(&[
+            &max_length(128),
+            &min_length(1),
+            &pattern_requirement(TAG_KEY_PATTERN),
+        ])
+    };
+    let excluded_arn_set = || {
+        element_set(&[
+            &max_length(1224),
+            &min_length(10),
+            &pattern_requirement(EXCLUDED_APPLICATION_ARN_PATTERN),
+        ])
+    };
+
+    // (case, operation, request body, the Message the refusal must carry)
+    let rows: Vec<(&str, &str, Value, String)> = vec![
+        (
+            "a tag key outside its expression",
+            "UntagResource",
+            json!({"ResourceArn": TAGGABLE_INSTANCE_ARN, "TagKeys": ["bad key!"]}),
+            clause("tagKeys", &tag_key_set()),
+        ),
+        (
+            // TWO offending elements of one list: one member, one clause.
+            "two tag keys outside their expression",
+            "UntagResource",
+            json!({"ResourceArn": TAGGABLE_INSTANCE_ARN, "TagKeys": ["bad key!", "worse key?"]}),
+            clause("tagKeys", &tag_key_set()),
+        ),
+        (
+            // A list member of a nested structure, inside the element of ANOTHER list: the
+            // leaf's own position and collection step leave the path, nothing else does.
+            "an attribute value source outside its expression",
+            "CreateInstanceAccessControlAttributeConfiguration",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "InstanceAccessControlAttributeConfiguration": {
+                    "AccessControlAttributes": [
+                        {"Key": "department", "Value": {"Source": ["bad source!"]}}
+                    ]
+                }
+            }),
+            clause(
+                "instanceAccessControlAttributeConfiguration.accessControlAttributes.1.member.value.source",
+                &element_set(&[
+                    &max_length(256),
+                    &min_length(0),
+                    &pattern_requirement(ATTRIBUTE_SOURCE_PATTERN),
+                ]),
+            ),
+        ),
+        (
+            // The same member on the UPDATE: the wording belongs to the validator, not to
+            // one operation.
+            "an attribute value source outside its expression on the update",
+            "UpdateInstanceAccessControlAttributeConfiguration",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "InstanceAccessControlAttributeConfiguration": {
+                    "AccessControlAttributes": [
+                        {"Key": "department", "Value": {"Source": ["bad source!"]}}
+                    ]
+                }
+            }),
+            clause(
+                "instanceAccessControlAttributeConfiguration.accessControlAttributes.1.member.value.source",
+                &element_set(&[
+                    &max_length(256),
+                    &min_length(0),
+                    &pattern_requirement(ATTRIBUTE_SOURCE_PATTERN),
+                ]),
+            ),
+        ),
+        (
+            "an excluded application ARN outside its expression",
+            "UpdateInstance",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "NetworkConfiguration": {
+                    "VpceAccessRequired": true,
+                    "ExcludeApplicationArns": ["not-an-arn"]
+                }
+            }),
+            clause(
+                "networkConfiguration.excludeApplicationArns",
+                &excluded_arn_set(),
+            ),
+        ),
+        (
+            // ONE element breaking TWO of its constraints — past the maximum length AND
+            // outside the expression — is still one clause about one member.
+            "an excluded application ARN past its maximum length",
+            "UpdateInstance",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "NetworkConfiguration": {
+                    "VpceAccessRequired": true,
+                    "ExcludeApplicationArns": ["x".repeat(1225)]
+                }
+            }),
+            clause(
+                "networkConfiguration.excludeApplicationArns",
+                &excluded_arn_set(),
+            ),
+        ),
+        (
+            // A member no recorded refusal of this family named, on an operation of another
+            // resource: the same rule, read off the same model.
+            "an access-scope target outside its expression",
+            "PutApplicationAccessScope",
+            json!({
+                "ApplicationArn": VALID_APPLICATION_ARN,
+                "Scope": "sso:account:access",
+                "AuthorizedTargets": ["not-an-arn"]
+            }),
+            clause(
+                "authorizedTargets",
+                &element_set(&[
+                    &max_length(100),
+                    &min_length(1),
+                    &pattern_requirement(SCOPE_TARGET_PATTERN),
+                ]),
+            ),
+        ),
+    ];
+
+    for (case, operation, body, expected) in rows {
+        let (status, answer) = call(&router, operation, &body).await;
+        assert_eq!(
+            status, 400,
+            "case {case:?}: expected HTTP 400 for {body}, got {status} {answer}"
+        );
+        assert_eq!(
+            error_code(&answer),
+            "ValidationException",
+            "case {case:?}: expected ValidationException, got {answer}"
+        );
+        assert_eq!(
+            answer["Message"].as_str(),
+            Some(expected.as_str()),
+            "case {case:?}: expected Message {expected:?}, got {answer}"
+        );
+    }
+}
+
+/// A list whose elements are INSIDE their constraints is not refused on that member: the
+/// element set is a requirement stated about a refusal, not a refusal of its own.
+#[tokio::test]
+async fn a_collection_whose_elements_satisfy_their_constraints_is_not_refused_on_it() {
+    let router = router();
+
+    // (case, operation, body) — each list carries a value its element shape admits.
+    let rows: [(&str, &str, Value); 3] = [
+        (
+            "a tag key inside its expression",
+            "UntagResource",
+            json!({"ResourceArn": TAGGABLE_INSTANCE_ARN, "TagKeys": ["team.owner"]}),
+        ),
+        (
+            "an excluded application ARN inside its expression",
+            "UpdateInstance",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "NetworkConfiguration": {
+                    "VpceAccessRequired": true,
+                    "ExcludeApplicationArns": [VALID_APPLICATION_ARN]
+                }
+            }),
+        ),
+        (
+            "an attribute value source inside its expression",
+            "CreateInstanceAccessControlAttributeConfiguration",
+            json!({
+                "InstanceArn": UNKNOWN_INSTANCE_ARN,
+                "InstanceAccessControlAttributeConfiguration": {
+                    "AccessControlAttributes": [
+                        {"Key": "department", "Value": {"Source": ["path:department"]}}
+                    ]
+                }
+            }),
+        ),
+    ];
+
+    for (case, operation, body) in rows {
+        let (status, answer) = call(&router, operation, &body).await;
+        // Every list a row carries holds a value its element shape admits, so whatever the
+        // operation answers — a success, or its own refusal about the resource — it is never
+        // a constraint refusal, and no element set is stated anywhere in it.
+        assert_ne!(
+            error_code(&answer),
+            "ValidationException",
+            "case {case:?}: a list inside its constraints must not be refused by them, got \
+             {status} {answer}"
+        );
+        let message = answer["Message"].as_str().unwrap_or_default();
+        assert!(
+            !message.contains("Member must satisfy constraint: ["),
+            "case {case:?}: a satisfied element set must not be stated, got {answer}"
+        );
+    }
 }
