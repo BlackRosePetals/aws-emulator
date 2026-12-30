@@ -1,23 +1,29 @@
 Issue-Severity: HIGH
 Issue-Corpus: simparity-behavioral-aws-v1
 Issue-Corpus-Kind: behavioral
-Issue-Trace-Ids: rds.oracle-admin-user-contract rds.oracle-ja16euctilde-database-stores-fullwidth-tilde-as-euc-a1c1 rds.oracle-unsupported-character-set-rejected-el8mswin1253-accepted rds.oracle-rollback-unique-constraint-and-dynamic-parameter-apply rds.sqlserver-express-admin-login-identity-and-privilege-boundary rds.sqlserver-express-database-table-round-trip-visible-to-second-session rds.sqlserver-express-managed-secret-login-and-dynamic-parameter-applies rds.sqlserver-express-transaction-rollback-and-unique-constraint-violation
+Issue-Trace-Ids: rds.sqlserver-express-admin-login-identity-and-privilege-boundary rds.sqlserver-express-database-table-round-trip-visible-to-second-session rds.sqlserver-express-managed-secret-login-and-dynamic-parameter-applies rds.sqlserver-express-transaction-rollback-and-unique-constraint-violation
 Issue-Shape-Id: com.amazonaws.rds#AmazonRDSv19
-Issue-Key: rds.oracle-admin-user-contract|run#15|AssertionError|assert (code, message) == (1017, expected), (
-Issue-Key: rds.oracle-ja16euctilde-database-stores-fullwidth-tilde-as-euc-a1c1|_connect#22|AssertionError|raise AssertionError(f"no SQL connection to the instance endpoint: {exc}") from exc
-Issue-Key: rds.oracle-unsupported-character-set-rejected-el8mswin1253-accepted|_connect#22|AssertionError|raise AssertionError(f"no SQL connection to the instance endpoint: {exc}") from exc
-Issue-Key: rds.oracle-rollback-unique-constraint-and-dynamic-parameter-apply|_connect_first#18|TimeoutError|raise TimeoutError("first admin login: the run budget ended first; not graded") from exc
-Issue-Key: rds.sqlserver-express-admin-login-identity-and-privilege-boundary|_connect_first#9|Timeout|time.sleep(2)
-Issue-Key: rds.sqlserver-express-database-table-round-trip-visible-to-second-session|_connect_first#9|Timeout|time.sleep(2)
-Issue-Key: rds.sqlserver-express-managed-secret-login-and-dynamic-parameter-applies|_connect_first#12|TimeoutError|raise TimeoutError("the first login: the run budget ended first; not graded") from exc
-Issue-Key: rds.sqlserver-express-transaction-rollback-and-unique-constraint-violation|_connect_first#11|TimeoutError|raise TimeoutError("the first login: the run budget ended first; not graded") from exc
 Issue-Finder-Service: com.amazonaws.rds#AmazonRDSv19
 Issue-Trace-Services: com.amazonaws.rds#AmazonRDSv19
 Issue-Commit: c10de5e3fecfedd1bf08ad75b036d28d66a20e37
 
 # rds: no native engine session can be opened on a served DB instance endpoint — the Oracle listener closes every logon (and never answers ORA-01017) and the SQL Server (sqlserver-ex) endpoint never completes a TDS login (2 causes)
 
-> _Note: this issue was identified against the code base at commit `c10de5e3fecfedd1bf08ad75b036d28d66a20e37`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
+> _WHAT WAS FIXED, and what was not. Cause 2 — the SQL Server (`sqlserver-*`) endpoint, which
+> completed no TDS login — is fixed: that endpoint now speaks the Tabular Data Stream protocol, a
+> stock client logs in on it, and its statements run against the instance's own storage
+> (`services/service-com-amazonaws-rds-amazonrdsv19/src/state/data_plane/tds_wire.rs`, driven by
+> `tests/all/sqlserver_instance_tds_session.rs`). The REPLAY KEYS of this report are therefore
+> carried by the two reports filed for what still fails, and are deliberately not listed above, so
+> no key that fails is recorded as working:_
+>
+> * _cause 1, the Oracle endpoint, which speaks no Oracle Net protocol at all:
+>   `issues/things-that-do-not-work/20261226T152405Z-rds-an-oracle-db-instance-endpoint-speaks-no-oracle-net-protocol.md`
+>   (its four keys, and the blocker that holds it);_
+> * _the layer the four `sqlserver-express` checks now stop at, one step past the login — the `sys`
+>   catalog views and the server-property functions:
+>   `issues/things-that-do-not-work/20261226T152406Z-rds-a-sql-server-session-reads-nothing-out-of-the-sys-catalog-views.md`
+>   (their four keys)._
 
 ## Operation
 CreateDBInstance
