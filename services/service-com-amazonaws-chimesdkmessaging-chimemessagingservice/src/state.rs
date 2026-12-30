@@ -1420,27 +1420,21 @@ pub fn input_arn_refusal(members: &[ArnMember<'_>]) -> Option<InputArnRefusal> {
     })
 }
 
-/// The `Message` a read SCOPED to the app instance identity `app_instance_user_arn` names is
-/// refused with, or `None` when the value reads as an identity's ARN.
+/// The refusal a read SCOPED to the app instance identity `app_instance_user_arn` owes for a
+/// value that is no identity's ARN, or `None` when the value reads as one.
 ///
-/// The reads whose scope is a NAMED identity rather than a resource of this service — the
-/// membership and the moderation a request asks about `…ForAppInstanceUser` /
-/// `…ByAppInstanceUser` — disclose nothing about an identity they cannot report for: a
-/// well-formed identity the channel holds no record of and a value that is no identity's ARN
-/// at all are both refused with the modelled `ForbiddenException` (HTTP 403, `Code`
-/// `Forbidden`), the one error class those operations answer for a scope they will not read.
-/// So the value's admission is weighed HERE rather than among the request's input ARNs
-/// ([`input_arn_refusal`]), which refuse a member the request ACTS on with the 400 a defect
-/// in the request owes; the SENTENCE is the same one, because what a value naming the wrong
-/// kind is worded as cannot depend on which operation was asked ([`unadmitted_arn`]).
+/// The identity a `…ForAppInstanceUser` / `…ByAppInstanceUser` read is scoped to is an ARN-typed
+/// INPUT member like any other, so a value it cannot be read from is a defect in the REQUEST:
+/// the modelled `BadRequestException` (HTTP 400, `Code` `BadRequest`) carrying the sentence that
+/// value's kind owes ([`unadmitted_arn`]), which is the answer AWS records for an
+/// `AppInstanceUserArn` that satisfies the `ChimeArn` pattern and names no Chime resource. It is
+/// decided BEFORE any permission is, so a request that names an unreadable identity is never
+/// answered as an access decision about one: `ForbiddenException` is left for a WELL-FORMED
+/// identity whose channels are not the caller's to read
+/// ([`INSUFFICIENT_ACCESS_MESSAGE`]).
 #[must_use]
-pub fn scoped_identity_refusal(app_instance_user_arn: &str) -> Option<&'static str> {
-    (!names_app_instance_identity(app_instance_user_arn)).then(|| {
-        unadmitted_arn(
-            ArnMember::Identity(app_instance_user_arn),
-            app_instance_user_arn,
-        )
-    })
+pub fn scoped_identity_refusal(app_instance_user_arn: &str) -> Option<InputArnRefusal> {
+    input_arn_refusal(&[ArnMember::Identity(app_instance_user_arn)])
 }
 
 /// The sentence a value that cannot name the kind `member` addresses is refused with.
