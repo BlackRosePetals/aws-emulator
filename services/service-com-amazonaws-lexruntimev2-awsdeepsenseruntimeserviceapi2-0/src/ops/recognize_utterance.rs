@@ -745,8 +745,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             &key,
             &model,
             now,
-            &transcript,
-            &turn,
+            crate::state::conversation_log::LoggedTurn {
+                operation: Self::NAME,
+                transcript: &transcript,
+                request_attributes: request_attributes.as_ref(),
+                turn: &turn,
+            },
         )
         .await;
 
