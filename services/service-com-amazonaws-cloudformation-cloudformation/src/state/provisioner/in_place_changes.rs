@@ -98,8 +98,12 @@ impl Provisioner {
                 event_endpoints::update_endpoint(ctx, region, resource, declared).await
             }
             // `PutParameter` is documented "Create or update a parameter in Parameter
-            // Store", and `Overwrite` is what makes the second of the two: the changed
-            // declaration reaches Systems Manager as a new version of the same parameter.
+            // Store", and `Overwrite` is what makes the second of the two: a changed
+            // declaration whose difference is a member that call carries reaches Systems
+            // Manager as a new version of the same parameter — while one whose whole
+            // difference is the `Tags` that call cannot carry at all reaches it through
+            // the tag plane alone, so it mints no version
+            // ([`network_and_delivery::update_parameter`]).
             Self::SsmParameter => update_parameter(ctx, region, resource, declared)
                 .await
                 .map(Some),
