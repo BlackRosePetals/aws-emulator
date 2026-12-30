@@ -77,7 +77,13 @@
 //! so the AWS tags a client writes on a machine ([`StoredVirtualMachine::tags`], which
 //! are not the VMware tags its inventory reported) live on the record beside the rest of
 //! it, and a resource a read of this service resolves is one the tagging operations
-//! resolve too.
+//! resolve too. Nothing REMOVES a machine on its own either — no operation of this model
+//! deletes one — so the one event that takes a record out of here is the deletion of the
+//! hypervisor whose inventory it is part of
+//! ([`ComAmazonawsBackupgatewayBackuponpremisesV20210101State::remove_hypervisor`], reached
+//! by `DeleteHypervisor`): a machine is a machine ON a hypervisor, so its inventory goes
+//! with it, the AWS tags a client wrote on those machines included, and every operation
+//! above reports none for them afterwards.
 //!
 //! WHICH machines an inventory holds is this emulator's own answer ([`synced_inventory`]):
 //! it stands in for the on-premises hypervisor as much as for the service, and has no
@@ -2623,7 +2629,11 @@ impl ComAmazonawsBackupgatewayBackuponpremisesV20210101State {
     /// The machines of its inventory go with it: a [`StoredVirtualMachine`] is a machine
     /// ON a hypervisor, so once the hypervisor is gone the service holds no inventory for
     /// it and `ListVirtualMachines` reports none — rather than machines whose
-    /// `HypervisorId` names nothing.
+    /// `HypervisorId` names nothing. The AWS tags a client wrote on those machines go with
+    /// them, because a tag lives ON the record it was written to
+    /// ([`StoredVirtualMachine::tags`]): nothing this store holds carries them afterwards,
+    /// and the inventory a later import of the same host reports is that NEW record's own
+    /// ([`synced_inventory`]), minted under fresh ARNs with no tags on them.
     ///
     /// The ASSOCIATION a gateway holds to it does NOT go with it: the link is a fact about
     /// the GATEWAY ([`Self::associate_gateway_to_server`]), which stays its own resource,
