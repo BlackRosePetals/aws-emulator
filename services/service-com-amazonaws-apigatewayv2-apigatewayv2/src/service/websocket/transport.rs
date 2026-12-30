@@ -1381,8 +1381,9 @@ async fn admission(plane: &WebSocketPlane, call: &ConnectionRequest<'_>) -> Deci
         }
     };
     let Some(connect) = offered.connect else {
-        // No `$connect` route: there is nothing to refuse the connection, and no integration
-        // was sent the connection request — and so nothing selected a subprotocol either.
+        // No `$connect` route, or one that dispatches the connection request to nothing: there
+        // is nothing to refuse the connection, and no integration was sent the connection
+        // request — and so nothing selected a subprotocol either.
         metrics.served(route, CallOutcome::Served);
         return Decided::admitted(admitted(connection, ROUTE_SUCCEEDED_STATUS, None));
     };
@@ -1625,7 +1626,7 @@ fn offered(
             caller_identity,
         },
         authorizer,
-        connect: integration::select_route_key(deployed, dispatch::CONNECT_ROUTE_KEY),
+        connect: integration::select_lifecycle_route(deployed, dispatch::CONNECT_ROUTE_KEY),
         // Whether the stage this handshake addressed publishes a per-route series for the
         // route that serves a connection request, read under this same lock.
         per_route_connect: metrics::publishes_per_route(stage, dispatch::CONNECT_ROUTE_KEY)
@@ -2041,13 +2042,12 @@ async fn disconnected(
         let store = state.lock();
         integration::deployed(&store, &connection.api_id, &connection.stage_name).and_then(
             |(_api, stage, deployed)| {
-                integration::select_route_key(deployed, dispatch::DISCONNECT_ROUTE_KEY).map(
-                    |selected| {
+                integration::select_lifecycle_route(deployed, dispatch::DISCONNECT_ROUTE_KEY)
+                    .map(|selected| {
                         let per_route = metrics::publishes_per_route(stage, &selected.route_key)
                             .then(|| selected.route_key.clone());
                         (selected, per_route)
-                    },
-                )
+                    })
             },
         )
     };
