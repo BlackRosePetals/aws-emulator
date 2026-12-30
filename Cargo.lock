@@ -24555,6 +24555,7 @@ dependencies = [
  "http",
  "minicbor",
  "serde_json",
+ "service-com-amazonaws-budgets-awsbudgetservicegateway",
  "service-com-amazonaws-cloudformation-cloudformation",
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-s3-amazons3",

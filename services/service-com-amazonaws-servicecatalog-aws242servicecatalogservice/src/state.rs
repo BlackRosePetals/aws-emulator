@@ -19,6 +19,12 @@ pub use principal_identity::{
     PRINCIPAL_TYPE_IAM_PATTERN,
 };
 
+/// How a budget a request NAMES is resolved against the service that owns budgets: its own
+/// concern, in its own file.
+mod named_budget;
+
+pub use named_budget::{account_holds_budget, budget_not_found_message};
+
 /// What the stack behind a provisioned product is TAGGED with: its own concern, in its
 /// own file.
 mod launch_tags;
