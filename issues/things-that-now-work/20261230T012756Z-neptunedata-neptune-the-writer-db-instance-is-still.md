@@ -59,3 +59,49 @@ Notable contradiction inside the checkout: services/service-com-amazonaws-neptun
 6. Poll neptune DescribeDBInstances(DBInstanceIdentifier=<name>-w) and read DBInstances[0].DBInstanceStatus. Expected: it leaves the transient status and becomes 'available' promptly. Actual: it stays 'creating' for the whole window and no terminal status ('available', 'failed', 'incompatible-network', 'incompatible-parameters', 'storage-full') and no error ever appear.
 7. Once the writer reaches 'available', read DBCluster.Endpoint/Port and confirm each graded refusal: GetGremlinQueryStatus(queryId=<a well-formed UUID naming no query>) -> HTTP 400 InvalidParameterException "Supplied queryId <that uuid> is invalid"; ListMLModelTransformJobs(maxItems=1024) -> HTTP 200 with ids=[] and maxItems=1025 -> InvalidParameterException "Max allowed value of maxItems is 1024"; CancelMLModelTransformJob(id=<an id never started>) -> HTTP 404 MLResourceNotFoundException "Invalid ID provided. Please check whether a resource with the given ID exists."; ExecuteOpenCypherExplainQuery(openCypherQuery="CREATE (v:<Label> {seq: 1}) RETURN v", explainMode="static") -> HTTP 400 UnsupportedOperationException "EXPLAIN is not supported for update queries".
 8. Re-replay the four check ids in trace_ids to confirm the fix.
+
+## Resolution: cause 1 DECLINED — the end-to-end lifecycle converges on the started binary; the four waits give it no window
+
+Closed with no behaviour change, and with the observable lifecycle this report doubts now pinned on the
+emulator a customer STARTS, which is where the report says the divergence lives
+(`core/router/tests/all/neptune_writer_converges_on_a_started_emulator.rs`). That suite drives the
+recorded bring-up against the built binary over its own TLS port with every call signed as an SDK
+signs one — EC2 VPC, two zonal subnets, a security group with ingress on 8182, `CreateDBSubnetGroup`,
+`CreateDBCluster(Engine=neptune, StorageEncrypted, EnableIAMDatabaseAuthentication)`,
+`CreateDBInstance(<cluster>-w, db.t4g.medium, PubliclyAccessible=false)` — and asserts that each
+create is answered in the transient `creating` it stored and that the writer then reports `available`
+within the first few `DescribeDBInstances` reads of a client that makes no other call, after which a
+further report does not move it and the cluster reports `available` while still publishing the
+`Endpoint`/`Port` the caller dials. Measured on that binary: the five control-plane/EC2 calls ahead of
+the wait cost the client ~0.11 s in total, and the writer answers `available` to the client's second or
+third read, about 0.6 s after its create. So neither half of the report's hypothesis holds — the
+transition IS materialised on the record these checks read (`settle_due_transitions` at the top of
+`DescribeDBInstances`, against the due instant `CreateDBInstance` stored), and the bring-up ahead of
+the poll consumes nothing of the caller's window.
+
+What the four replay keys fail on is the WINDOW each check computes for itself, not a status the
+emulator withholds: three of them enter `min(1500, ctx.time_left() - 400)` already non-positive, so
+`DescribeDBInstances` is never called at all and no emulator response takes part in the failure
+(`status None`), and the fourth makes a single read immediately after the create and reports what AWS
+reports there too — the transient status. Only a provisioning span of ZERO would satisfy that single
+read, and a zero span is not AWS behaviour: `CreateDBInstance` is asynchronous, a newly created DB
+instance is never reported `available` to the first read after the create, and the transient window is
+what the state errors of a provisioning instance are observable in. The elapsed seconds of one recorded
+run are per-run, as this report itself says. The same single-read placement was located by the two
+reverted replay experiments recorded in
+`issues/things-that-now-work/20261127T094259Z-neptunedata-a-neptune-writer-db-instance-never-reaches-dbinstancestatus.md`.
+
+Downstream, the four graded neptunedata contracts (GetGremlinQueryStatus' invalid-queryId refusal,
+ListMLModelTransformJobs' maxItems ceiling, CancelMLModelTransformJob's unknown id and
+ExecuteOpenCypherExplainQuery's update-query refusal) are untouched by this report and remain graded by
+their own checks once a window exists.
+
+On the report's own observation that 29 other checks in the same replay DID get an available writer:
+nothing about the emulator's answer differs between those 29 and these four. What differs is the window
+each check computes for itself out of the session's REMAINING time (`ctx.time_left()` less a reserve of
+400 s, or 120 s for the one that reads once): a check that still has budget polls and sees the
+transition, and a check whose remaining budget has fallen to the reserve gets a non-positive window and
+reads once or not at all. That is why the same four ids fail every replay while the rest pass, and why
+the symptom looks non-deterministic from outside — it tracks how much of the session's clock was left
+when each check ran, not anything the control plane did differently. The convergence itself is
+deterministic and is now asserted on the started binary by the suite named above.
