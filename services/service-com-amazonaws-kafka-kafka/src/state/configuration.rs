@@ -183,6 +183,66 @@ pub fn configuration_arn_not_found() -> BadRequestException {
     }
 }
 
+/// One configuration this registry HELD and holds no longer: the ARN it was
+/// addressed by, the Region it lived in and the NAME it occupied there.
+///
+/// What makes an ARN that is GONE tellable from one this endpoint never minted —
+/// the same distinction the channel registry keeps for a removed channel. The name
+/// is kept beside the ARN because a later create may take that name over, and an
+/// ARN whose name a NEWER configuration now holds is a reference to a resource that
+/// no longer exists rather than a reference that never resolved
+/// ([`unresolvable_configuration_reference`]).
+#[derive(Debug, Clone)]
+pub struct RemovedConfiguration {
+    pub arn: String,
+    /// The Region the configuration lived in — half of its registry key, so one
+    /// Region's removals say nothing about another's.
+    pub region: String,
+    pub name: String,
+}
+
+/// How many configuration removals this registry remembers, oldest forgotten
+/// first.
+///
+/// A process-safety backstop, not an AWS quota: every create-and-delete cycle adds
+/// one removal, so the record would otherwise grow with the number of calls. Sized
+/// at the configurations the registry may hold at once
+/// ([`MAX_CONFIGURATIONS_IN_REGISTRY`]), for the reason the channel registry bounds
+/// its own removals at the channels one cluster may hold.
+pub const MAX_REMEMBERED_CONFIGURATION_REMOVALS: usize = MAX_CONFIGURATIONS_IN_REGISTRY;
+
+/// Which refusal an operation that ADDRESSES a configuration by `Arn` answers an
+/// `Arn` of its own Region that resolves to no configuration with, given whether
+/// that ARN has been SUPERSEDED
+/// ([`ComAmazonawsKafkaKafkaState::configuration_arn_superseded`]).
+///
+/// Amazon MSK reports the two conditions differently, and the difference is what a
+/// client branches on: an ARN that is merely absent from the ARN-keyed store — one
+/// never minted, or one whose configuration is deleted and gone while the name it
+/// held is still free — is a reference the request got wrong, the bad request
+/// carrying [`CONFIGURATION_ARN_NOT_FOUND_MESSAGE`]; an ARN whose NAME a newer
+/// configuration has since taken over names a resource that was replaced, which is
+/// the service's missing-resource answer (`NotFoundException`, HTTP 404, the one
+/// fixed sentence [`RESOURCE_NOT_FOUND_MESSAGE`]). So a handle that has legitimately
+/// been superseded surfaces to the caller as a resource that is gone rather than as
+/// a malformed request.
+///
+/// Built HERE rather than in each handler so every operation of the family selects
+/// between the two the same way, and each lifts the payload into its OWN modelled
+/// error because the error channel is the operation's.
+pub fn unresolvable_configuration_reference(
+    superseded: bool,
+) -> configuration_arn::ArnRegionRefusal {
+    use configuration_arn::ArnRegionRefusal;
+    if superseded {
+        ArnRegionRefusal::NotFound(resource_not_found(
+            configuration_arn::CONFIGURATION_ARN_MEMBER,
+        ))
+    } else {
+        ArnRegionRefusal::BadRequest(configuration_arn_not_found())
+    }
+}
+
 /// What Amazon MSK answers a create whose name is already taken: ONE fixed
 /// sentence for every resource the service names by name, disclosing neither the
 /// name submitted nor the resource already holding it.

@@ -29,7 +29,7 @@ use service_com_amazonaws_kafka_kafka::state::{
     BROKER_REBOOT_DELAY, CHANNEL_ACTIVATION_DELAY, CLUSTER_ACTIVATION_DELAY,
     CLUSTER_UPDATE_DELAY, CONFIGURATION_ARN_NOT_FOUND_MESSAGE, CONFIGURATION_DELETION_DELAY,
     CONFIGURATION_STATES_A_CHANGE_IS_ACCEPTED_FROM, DEFAULT_NETWORK_TYPE, NETWORK_TYPE_MEMBER,
-    VPC_CONNECTION_ACTIVATION_DELAY, VPC_CONNECTION_REJECTION_DELAY,
+    RESOURCE_NOT_FOUND_MESSAGE, VPC_CONNECTION_ACTIVATION_DELAY, VPC_CONNECTION_REJECTION_DELAY,
 };
 use smithy_server_runtime::MultiServiceRouter;
 
@@ -1170,6 +1170,53 @@ pub fn assert_configuration_arn_resolves_to_nothing(
     assert_eq!(
         reply.at("/invalidParameter").as_str(),
         Some("arn"),
+        "case {case}: the refusal must name the arn parameter at fault, by the wire name the \
+         request carries, got {}",
+        reply.body
+    );
+    for (what, value) in [("the ARN", arn), ("the region", region), ("the account", ACCOUNT)] {
+        assert!(
+            !reply.error_message().contains(value),
+            "case {case}: the message must not interpolate {what} ({value:?}), got {:?}",
+            reply.error_message()
+        );
+    }
+}
+
+/// Assert `reply` is the answer the configuration family gives for a
+/// configuration it reports as a MISSING RESOURCE rather than as a reference the
+/// request got wrong: HTTP 404 `NotFoundException`, naming the `arn` parameter at
+/// fault by its WIRE name, carrying the service's one fixed not-found sentence —
+/// which interpolates nothing, so neither `arn` nor `region` nor the account id
+/// may appear in it.
+///
+/// Two conditions reach it: `ListConfigurationRevisions` on an `Arn` it resolves
+/// to no configuration at all, and any ARN-addressed configuration operation on
+/// an ARN whose NAME a newer configuration has since taken over. Shared by every
+/// configuration suite, so none of them can drift from another about what that
+/// answer is.
+pub fn assert_configuration_reference_is_gone(
+    reply: &Reply,
+    case: &str,
+    arn: &str,
+    region: &str,
+) {
+    assert_eq!(
+        (reply.status, reply.error_code()),
+        (404, "NotFoundException"),
+        "case {case}: expected 404 NotFoundException, got {} {}",
+        reply.status,
+        reply.body
+    );
+    assert_eq!(
+        reply.error_message(),
+        RESOURCE_NOT_FOUND_MESSAGE,
+        "case {case}: expected the service's fixed not-found sentence, got {:?}",
+        reply.error_message()
+    );
+    assert_eq!(
+        reply.at("/invalidParameter").as_str(),
+        Some(CONFIGURATION_ARN_MEMBER),
         "case {case}: the refusal must name the arn parameter at fault, by the wire name the \
          request carries, got {}",
         reply.body

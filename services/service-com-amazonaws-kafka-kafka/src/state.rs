@@ -3242,6 +3242,18 @@ pub struct ComAmazonawsKafkaKafkaState {
     /// [`Self::register_configuration`] so the per-region quota costs a lookup
     /// rather than a walk of the registry.
     pub configurations_per_region: HashMap<String, usize>,
+    /// The configurations this registry HELD and holds no longer, oldest first.
+    ///
+    /// What makes a configuration ARN that is GONE distinguishable from one this
+    /// endpoint never minted, the way [`Self::removed_channel_arns`] does for a
+    /// channel: a removed configuration's NAME can be taken over by a later
+    /// create, and an ARN whose name a newer configuration now holds names a
+    /// resource that was replaced rather than a reference that never resolved —
+    /// the two are refused differently
+    /// ([`unresolvable_configuration_reference`]). Bounded at
+    /// [`MAX_REMEMBERED_CONFIGURATION_REMOVALS`] by forgetting the oldest removal
+    /// first, so the record cannot grow with the number of calls.
+    pub removed_configurations: VecDeque<RemovedConfiguration>,
     /// Monotonic counter feeding the configuration ARNs, so each configuration
     /// gets a distinct identity.
     pub next_configuration_suffix: u64,
