@@ -1829,11 +1829,30 @@ fn long_term_caller_identity<Eng: Send + Sync + 'static>(
 /// The message AWS answers an `AttributePath` an update cannot change with: an
 /// identifier, a service-generated value, or an attribute the resource does not have.
 ///
-/// Built from the requested path, which is the rule AWS states for it — so this is the
-/// ONE place the text lives, for both update operations.
+/// `Invalid Attribute Path: <path> does not support in schema` — a sentence about the
+/// path being outside the resource's SCHEMA, which is AWS's wording for it, built from
+/// the requested path. The ONE place the text lives, for both update operations.
 pub fn unsupported_attribute_path_message(path: &str) -> String {
-    format!("Updates for AttributePath: {path} is not supported")
+    format!("Invalid Attribute Path: {path} does not support in schema")
 }
+
+/// The message AWS answers an `AlternateIdentifier` whose `UniqueAttribute` names an
+/// attribute the resource is not uniquely identified by.
+///
+/// `The attribute <path> is not a unique attribute` — stated of the attribute the request
+/// named, so the answer is about THAT attribute's uniqueness rather than about a list of
+/// paths one operation happens to accept. The ONE place the text lives, for every
+/// operation that resolves a resource by a unique attribute.
+pub fn not_a_unique_attribute_message(path: &str) -> String {
+    format!("The attribute {path} is not a unique attribute")
+}
+
+/// The modelled constraints this service applies ITSELF, where the request boundary walks
+/// nothing — a map's keys, a union's member, an expression narrower than the model
+/// snapshot's trait. A submodule because it is one concern shared by the operations that
+/// carry those values.
+mod applied_constraints;
+pub use applied_constraints::*;
 
 /// How the VALUE an `AttributeOperation` carries is read and constraint-checked: a
 /// submodule because the modelled constraints of the member being written are a concern of
