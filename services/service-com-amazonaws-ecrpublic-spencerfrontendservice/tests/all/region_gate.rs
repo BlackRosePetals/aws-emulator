@@ -7,14 +7,14 @@
 //! scope names a Region publishing none never reached ECR Public there at all, so every
 //! operation is answered with the service-common `UnsupportedCommandException` (HTTP 400)
 //! naming the operation the caller invoked and the Region such a caller is directed to.
-//! Second, the account-global control action — the registry-catalog write that rebrands the
-//! account's single public registry for the whole gallery
-//! (`state::REGION_SCOPED_OPERATIONS`) — is performed at the PRIMARY front door alone
-//! (`state::API_REGION`), so a caller that reached this API at its other published front door
-//! is refused that one action while every other action is served there. Third, that refusal
-//! comes BEFORE the registry, the repository, the upload or anything else the request names is
-//! resolved, so the body is the same whether or not what the request names exists, and nothing
-//! is created, read or changed by a call so refused.
+//! Second, the actions AWS performs at the PRIMARY front door alone
+//! (`state::REGION_SCOPED_OPERATIONS`, `state::API_REGION`) — the registry-catalog write that
+//! rebrands the account's single public registry for the whole gallery, and the layer part
+//! upload AWS's own refusal states is only supported in that Region — are refused at the
+//! other published front door too, while every other action is served there. Third, that
+//! refusal comes BEFORE the registry, the repository, the upload or anything else the request
+//! names is resolved, so the body is the same whether or not what the request names exists,
+//! and nothing is created, read or changed by a call so refused.
 //!
 //! `UnsupportedCommandException` ("The action isn't supported in this Region", client,
 //! httpError 400) is declared service-wide rather than per operation —
@@ -90,9 +90,30 @@ pub(crate) fn served_region_spellings() -> Vec<String> {
         .collect()
 }
 
-/// The account-global write, the one action performed at the primary front door alone, which
-/// the sibling catalog suites pin the Region of by name.
+/// The account-global write, the first action performed at the primary front door alone,
+/// which the sibling catalog suites pin the Region of by name.
 pub(crate) const REGION_SCOPED_OPERATION: &str = "PutRegistryCatalogData";
+
+/// Every action this API performs at the PRIMARY front door alone, named here rather than
+/// read back out of the service: the account-global registry-catalog write, and the layer
+/// part upload AWS's own refusal states is only supported in that one Region.
+pub(crate) const PRIMARY_FRONT_DOOR_ONLY: &[&str] = &[REGION_SCOPED_OPERATION, "UploadLayerPart"];
+
+/// Whether `operation` is one of [`PRIMARY_FRONT_DOOR_ONLY`]. A Region name is compared
+/// without ASCII case, and so is the action's own name.
+pub(crate) fn only_at_the_primary_front_door(operation: &str) -> bool {
+    PRIMARY_FRONT_DOOR_ONLY
+        .iter()
+        .any(|scoped| scoped.eq_ignore_ascii_case(operation))
+}
+
+/// Whether a caller signed for `region` is served `operation`, as the rule states it: this
+/// API performs its actions where it publishes a front door, and the actions above at the
+/// primary one alone.
+pub(crate) fn served_in(region: &str, operation: &str) -> bool {
+    serves_region(region)
+        && (!only_at_the_primary_front_door(operation) || region.eq_ignore_ascii_case(API_REGION))
+}
 
 /// The refusal message a call signed for a Region that does not perform it is answered
 /// with: fixed wording whose variable parts are the operation the caller invoked and the
@@ -397,9 +418,9 @@ async fn the_decision_function_follows_the_front_doors_and_the_scoped_action() {
             let scoped = performed_only_in_the_api_region(operation);
             assert_eq!(
                 scoped,
-                operation == REGION_SCOPED_OPERATION,
-                "case {case:?}: only the account-global write is performed at the primary \
-                 front door alone, got scoped={scoped}"
+                only_at_the_primary_front_door(operation),
+                "case {case:?}: exactly the actions performed at the primary front door alone \
+                 are scoped to it, got scoped={scoped}"
             );
             let performed = published && (!scoped || primary);
             let performs = performs_in_region(reached_as, operation);
@@ -455,7 +476,7 @@ async fn a_request_that_names_no_region_has_nothing_to_be_refused_for() {
                  SignedHeaders=host, Signature=00",
             ),
             true,
-            false,
+            true,
         ),
         (
             "a credential scope for a Region this API publishes no front door in",
@@ -480,9 +501,9 @@ async fn a_request_that_names_no_region_has_nothing_to_be_refused_for() {
         ),
     ];
 
-    // The gate is asserted over two operations, because the rule splits them: the
-    // account-global write, performed at the primary front door alone, and a layer-part
-    // upload, performed at either.
+    // The gate is asserted over two operations, because the rule splits them by Region: the
+    // account-global write and the layer part upload, each performed at the primary front
+    // door alone, against a scope that names no Region at all.
     for (case, authorization, write_refused, upload_refused) in rows {
         let mut builder = http::Request::builder().method("POST").uri("/");
         if let Some(authorization) = authorization {
@@ -631,7 +652,7 @@ async fn a_refusal_for_the_region_precedes_the_registry_and_repository_answers()
 
     for region in every_region()
         .into_iter()
-        .filter(|region| !serves_region(region))
+        .filter(|region| !served_in(region, "UploadLayerPart"))
     {
         for (row, body) in &rows {
             let case = format!("{row}, signed for {region}");
@@ -748,35 +769,26 @@ async fn a_refusal_for_the_region_precedes_the_model_s_own_input_validation() {
     for (row, operation, body) in &rows {
         // From a Region that performs the action, the modelled refusal is what answers:
         // that is the contrast the rule is about, and it is asserted in the same table so
-        // the two cannot drift apart — at every front door this API publishes, since each
-        // performs these actions.
-        for region in served_region_spellings() {
+        // the two cannot drift apart — over every Region a caller can sign for, each row
+        // landing on whichever answer the rule gives it there.
+        for region in every_region_spelling() {
             let case = format!("{row}, signed for {region}");
             let (status, parsed) =
                 call_signed_for(&router, operation, body.clone(), &region).await;
             assert_eq!(
                 status, 400,
-                "case {case:?}: expected the modelled refusal's 400, got {status} with \
+                "case {case:?}: expected a modelled refusal's 400, got {status} with \
                  {parsed}"
             );
             let wire_type = parsed["__type"].as_str().unwrap_or_default().to_string();
-            assert!(
-                wire_type.ends_with("InvalidParameterException"),
-                "case {case:?}: expected InvalidParameterException, got {wire_type:?} with \
-                 {parsed}"
-            );
-        }
-
-        for region in refused_region_spellings() {
-            let case = format!("{row}, signed for {region}");
-            let (status, parsed) =
-                call_signed_for(&router, operation, body.clone(), &region).await;
-            assert_eq!(
-                status, 400,
-                "case {case:?}: expected the modelled Region refusal's 400, got {status} \
-                 with {parsed}"
-            );
-            let wire_type = parsed["__type"].as_str().unwrap_or_default().to_string();
+            if served_in(&region, operation) {
+                assert!(
+                    wire_type.ends_with("InvalidParameterException"),
+                    "case {case:?}: expected InvalidParameterException, got {wire_type:?} \
+                     with {parsed}"
+                );
+                continue;
+            }
             assert!(
                 wire_type.ends_with("UnsupportedCommandException"),
                 "case {case:?}: expected UnsupportedCommandException ahead of the model's \
