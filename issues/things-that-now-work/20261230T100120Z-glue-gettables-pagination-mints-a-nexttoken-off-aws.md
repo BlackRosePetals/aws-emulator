@@ -34,3 +34,41 @@ Cause 2 — glue-cflog-get-tables-paginated-and-filtered#task#7, expected status
 
 ## Steps to Reproduce
 Boot the emulator and replay fixture glue-cflog-get-tables-paginated-and-filtered, steps task#6 and task#7 (and glue-tsd-next-token-reused-across-databases step task#8). Minimal repro: create a database with three tables, call glue.get_tables(DatabaseName=db, MaxResults=1), inspect the returned NextToken's form, then call glue.get_tables(DatabaseName=db, MaxResults=1, NextToken=<token>) and check that the second page carries exactly one table plus a NextToken. Then replay a token minted for one database against glue.get_tables(DatabaseName=<other db>) and check it is not honoured.
+
+## Resolution
+
+Cause 2 (the page boundary) was already served by the tree this fix was written against, and is
+pinned: `GetTables` reads the next `MaxResults` tables of the catalog's own order on the
+CONTINUED path too — the page size the listing was started with travels in the cursor
+(`src/ops/get_tables.rs`, `crate::state::pagination`) — `Expression` selects inside that window,
+and a `NextToken` comes back exactly while the database holds a table after it
+(`tests/all/get_tables_page_size_continuation.rs`,
+`tests/all/get_tables_filtered_page_boundary.rs`). The replay confirms it: the continuation step
+no longer differs in its page contents, and the one path reported at each `GetTables` step of
+these fixtures is `$.NextToken`. The same rule holds for `GetUserDefinedFunctions`, the one
+catalog getter nothing pinned it for, which `tests/all/catalog_cursor_region_binding.rs` now does.
+
+Cause 1 is DECLINED in the part the recording asserts, and FIXED in the part of it that was a
+real defect.
+
+* Declined: the token's literal bytes. A continuation token is a value the service GENERATES per
+  call. The one this store mints carries the modelled type of its member (`Token`, a plain string
+  with no length and no pattern) and every invariant a continuation token has — opaque (nothing of
+  the catalog is readable in it), one token per position of one listing however often it is read,
+  unique, bound to the listing it was minted for and refused when this store did not mint it. No
+  issued form satisfies the recorded assertion: a plaintext cursor, a base64 cursor document, a
+  long hexadecimal rendering, a base64 authenticated token, a base64 SEALED cursor and the opaque
+  handle in place today have each been replayed and all diverge identically, so matching it would
+  mean deriving the value from the recording.
+* Fixed: the BINDING the cause names ("the token carries no binding to the ... it was issued
+  for"). A Data Catalog is one Region's, so the same `DatabaseName` names a different database —
+  holding different tables and functions — in another Region; the table and function listings
+  bound their cursors to the catalog and the database alone, so a token minted in one Region was
+  honoured by the other Region's listing and silently passed over every record sorting at or
+  before the name it carried. Both now bind the Region, as the sibling database listing
+  (`src/ops/get_databases.rs`) already did, and a cursor offered to another Region's catalog is
+  refused with `InvalidInputException` and `Invalid token value`
+  (`tests/all/catalog_cursor_region_binding.rs`). A token minted for another DATABASE was already
+  refused (`tests/all/pagination_tokens.rs`); binding it to `Expression` would be wrong, because
+  `MaxResults` bounds the window a response reads and `Expression` selects inside it, so the
+  position a cursor names is the same whatever filter the walk carries.
