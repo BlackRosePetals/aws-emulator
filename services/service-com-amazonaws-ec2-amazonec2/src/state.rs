@@ -3887,6 +3887,11 @@ mod vpc_endpoint_service_private_dns_verification;
 /// `crate::state::endpoint_service_principal_type` like any primitive of this module.
 mod vpc_endpoint_service_permissions;
 mod volumes;
+/// What one EBS-volume `ClientToken` claimed: the members of a stored volume the request that
+/// minted it decided, and the sentence a volume COPY refuses a replay that does not match them
+/// with. Everything it declares is re-exported below, so a handler reaches it as
+/// `crate::state::RequestedVolume` like any other primitive of this module.
+mod volume_idempotency;
 /// Whether the KMS key an encrypted volume is to be created under will produce that
 /// volume's data key, asked of the service that owns the key. Everything it declares is
 /// re-exported below, so a handler reaches it as `crate::state::volume_key_refusal` like any
@@ -4062,6 +4067,7 @@ pub use multi_volume_snapshot_notifications::*;
 pub use image_state_notifications::*;
 pub use instance_state_notifications::*;
 pub use volumes::*;
+pub use volume_idempotency::*;
 pub use import_image_tasks_and_verified_access::*;
 pub use export_image_tasks::*;
 pub use verified_access_trust_provider_attachments::*;

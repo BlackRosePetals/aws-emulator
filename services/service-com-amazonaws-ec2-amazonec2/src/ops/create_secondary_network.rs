@@ -369,10 +369,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 && stored.default_native_vlan == default_native_vlan
                 && state::same_tags(stored.tags.as_deref().unwrap_or_default(), &tags);
             if !same_request {
-                // The code and the sentence this service answers an idempotency conflict with
-                // ([`state::idempotent_parameter_mismatch`], the one wording site for the
-                // class on the resource creates).
-                return Err(state::idempotent_parameter_mismatch());
+                // The code the whole class carries, in the sentence this resource's surface
+                // words it with ([`state::secondary_network_idempotent_parameter_mismatch`],
+                // the one wording site for it), naming the token the request itself carried.
+                return Err(state::secondary_network_idempotent_parameter_mismatch(
+                    input.client_token.as_deref().unwrap_or_default(),
+                ));
             }
         }
 

@@ -187,8 +187,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(deleted_before) = replayed {
             if deleted_before != input.secondary_network_id {
                 // The same code and sentence the create of this resource answers an
-                // idempotency conflict with ([`state::idempotent_parameter_mismatch`]).
-                return Err(state::idempotent_parameter_mismatch());
+                // idempotency conflict with
+                // ([`state::secondary_network_idempotent_parameter_mismatch`]), naming the
+                // token the request itself carried.
+                return Err(state::secondary_network_idempotent_parameter_mismatch(
+                    input.client_token.as_deref().unwrap_or_default(),
+                ));
             }
             if input.dry_run == Some(true) {
                 return Err(state::dry_run_operation());

@@ -426,7 +426,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
         use crate::state::{
             availability_zones_in_region, default_trim_on_attach,
             multi_az_configuration_requested, provisions_throughput, request_region,
-            require_service_state, tag_list, validate_tag_size, volume_iops_range,
+            require_service_state, tag_list, validate_tag_size, volume_iops_range, RequestedVolume,
             volume_limit_exceeded, volume_payload_bytes, volume_performance_refusal,
             volume_size_range,
             volume_source_snapshot_unresolvable, volume_types_phrase,
@@ -868,6 +868,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
                 trim_on_attach: Some(trim_on_attach.clone()),
                 encrypted: Some(encrypted),
                 kms_key_id: kms_key_id.clone(),
+                // "Creates an Amazon EBS volume ... You can create a new empty volume or
+                // restore a volume from an Amazon EBS snapshot" (`CreateVolume`): WHICH
+                // snapshot this volume restores is part of the request the token names, read
+                // the one way the comparison reads a volume's source
+                // ([`crate::state::named_volume_source`]).
+                snapshot_id: crate::state::named_volume_source(input.snapshot_id.as_deref()),
+                // A create mints a volume from a snapshot or from nothing, never a copy of
+                // another volume, so a token spent here and replayed on `CopyVolumes` names a
+                // different request.
+                source_volume_id: None,
                 tags: tags
                     .iter()
                     .map(|(key, value)| (key.clone(), value.clone()))
@@ -968,86 +978,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
     }
 }
 
-/// The members of a stored volume that a `CreateVolume` REQUEST decides.
-///
-/// What two calls carrying one `ClientToken` must agree on for the token to name one
-/// volume: anything else makes the second call a different request, which EC2 refuses with
-/// `IdempotentParameterMismatch` ([`crate::state::idempotent_parameter_mismatch`]). The
-/// members the SERVICE derives — the id, the ARN, the owning account, the creation instant,
-/// the attachments and the state the clock moves — are deliberately absent: they follow
-/// from the ones here, so comparing them would make a replay differ from itself.
-///
-/// `encrypted` holds the EFFECTIVE state the volume was created in rather than the member
-/// the request sent, so a token replayed while the Region's EBS encryption-by-default
-/// setting is unchanged still matches, and the `availability_zone` is the resolved zone's
-/// name, so naming one zone by its name and then by its id is not a difference.
-#[derive(Debug, PartialEq, Eq)]
-struct RequestedVolume {
-    availability_zone: Option<String>,
-    size: Option<i32>,
-    volume_type: Option<String>,
-    iops: Option<i32>,
-    throughput: Option<i32>,
-    multi_attach_enabled: Option<bool>,
-    /// The volume's Multi-Availability Zone configuration as the two members of it a request
-    /// decides: the configuration type, and the standby Availability Zones BY NAME, whichever
-    /// spelling the request named them by — so naming one standby zone by its name and then by
-    /// its id is not a difference. `None` for a volume with a single replica.
-    multi_az_configuration: Option<(String, Vec<String>)>,
-    trim_on_attach: Option<String>,
-    encrypted: Option<bool>,
-    kms_key_id: Option<String>,
-    /// The volume's tags as a SET — sorted key/value pairs — because the order a request
-    /// names its tags in is not a difference between two requests.
-    tags: Vec<(String, String)>,
-}
-
-impl RequestedVolume {
-    /// The same members, read back off a volume this store already holds.
-    fn of(view: &crate::state::VolumeView) -> Self {
-        let mut tags: Vec<(String, String)> = view
-            .tags
-            .iter()
-            .flatten()
-            .map(|tag| {
-                (
-                    tag.key.clone().unwrap_or_default(),
-                    tag.value.clone().unwrap_or_default(),
-                )
-            })
-            .collect();
-        tags.sort();
-        Self {
-            availability_zone: view.availability_zone.clone(),
-            size: view.size,
-            volume_type: view.volume_type.clone(),
-            iops: view.iops,
-            throughput: view.throughput,
-            multi_attach_enabled: view.multi_attach_enabled,
-            multi_az_configuration: Self::multi_az_of(
-                view.multi_availability_zone_configuration.as_ref(),
-            ),
-            trim_on_attach: view.trim_on_attach.clone(),
-            encrypted: view.encrypted,
-            kms_key_id: view.kms_key_id.clone(),
-            tags,
-        }
-    }
-
-    /// A Multi-Availability Zone configuration as the comparison reads it: its type and its
-    /// standby zone names, which is what two calls carrying one token must agree on.
-    fn multi_az_of(
-        configuration: Option<&MultiAvailabilityZoneVolumeConfiguration>,
-    ) -> Option<(String, Vec<String>)> {
-        let configuration = configuration?;
-        Some((
-            configuration.configuration_type.clone().unwrap_or_default(),
-            configuration
-                .standby_availability_zones
-                .iter()
-                .flatten()
-                .map(|standby| standby.availability_zone.clone().unwrap_or_default())
-                .collect(),
-        ))
-    }
-}
+// The members of a stored volume that the REQUEST which minted it decides live beside the
+// volume store itself ([`crate::state::RequestedVolume`]), because BOTH paths that mint a
+// volume — this create and `CopyVolumes` — share one token map and so must judge a replayed
+// token by one comparison.

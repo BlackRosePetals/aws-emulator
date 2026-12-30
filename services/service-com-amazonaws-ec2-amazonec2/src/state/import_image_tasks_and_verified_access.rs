@@ -1424,6 +1424,42 @@ pub fn secondary_network_limit_exceeded<E>(
     crate::scaffolded::Scaffolded::service_error(SECONDARY_NETWORK_LIMIT_EXCEEDED, 400, message)
 }
 
+/// The FIXED text this resource's surface words an idempotency conflict with, which the token
+/// the REQUEST carried follows.
+///
+/// EC2 does not word [`IDEMPOTENT_PARAMETER_MISMATCH`] the same way on every action that reads
+/// a `ClientToken`: the older resource creates answer the clause
+/// [`IDEMPOTENT_PARAMETER_MISMATCH_MESSAGE`] states, the `NetworkInsights*` actions answer
+/// [`NETWORK_INSIGHTS_IDEMPOTENT_PARAMETER_MISMATCH_MESSAGE`], and the secondary network
+/// actions state that the ARGUMENTS of the request bearing that token are wrong and name the
+/// token itself — the one variable part, taken from the request rather than from any one run.
+pub const SECONDARY_NETWORK_CLIENT_TOKEN_MISMATCH_PREFIX: &str =
+    "Wrong arguments for request with token ";
+
+/// Refuse a secondary network request that reuses an idempotency token for a request that is
+/// not the one that token already named: HTTP 400 [`IDEMPOTENT_PARAMETER_MISMATCH`], in the
+/// sentence this resource's surface words that class with
+/// ([`SECONDARY_NETWORK_CLIENT_TOKEN_MISMATCH_PREFIX`] followed by the request's own token).
+///
+/// The ONE construction of that refusal for this resource, so the create and the delete answer
+/// one wording and the suites that assert it cannot drift from the handlers. The token is a
+/// caller-chosen string, so the echo is bounded the way every refusal of this crate that quotes
+/// a caller-chosen value bounds it ([`echoed_resource_id`]) — the same count of characters a
+/// client token may be ([`MAX_CLIENT_TOKEN_CHARS`]), so a token the service accepted is always
+/// named in full.
+pub fn secondary_network_idempotent_parameter_mismatch<E>(
+    client_token: &str,
+) -> crate::scaffolded::Scaffolded<E> {
+    crate::scaffolded::Scaffolded::service_error(
+        IDEMPOTENT_PARAMETER_MISMATCH,
+        400,
+        format!(
+            "{SECONDARY_NETWORK_CLIENT_TOKEN_MISMATCH_PREFIX}{}",
+            echoed_resource_id(client_token)
+        ),
+    )
+}
+
 /// The Region this request was signed for, from its SigV4 credential scope — in either
 /// presentation SigV4 states one in; the emulator's default Region when it carries none.
 ///
