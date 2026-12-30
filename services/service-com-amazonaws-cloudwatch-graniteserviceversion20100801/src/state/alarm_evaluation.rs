@@ -20,10 +20,10 @@
 //!   ([`EvaluationGrid`]): a rolling one that "advances each time the alarm is evaluated"
 //!   (`SlidingWindow`), which is also the window an alarm naming none uses and whose periods are
 //!   counted back from the end that range has advanced to, or one aligned to the clock
-//!   boundaries the alarm's period repeats at (`WallClockWindow`) — a rolling range ending where
-//!   the clock has carried it, so the period it is in is graded as it stands ("the fastest
-//!   detection"), and an aligned one grading only the periods that have CLOSED, the aligned
-//!   period the clock is in still being published into
+//!   boundaries the alarm's period repeats at (`WallClockWindow`) — either way only the periods
+//!   that have CLOSED are graded, the period the clock is in still being published into, and what
+//!   a rolling window buys is that its boundaries move a storage granule at a time rather than
+//!   waiting for the next boundary of the alarm's own period ("the fastest detection")
 //!   ([`EvaluationGrid::newest_graded_period`]);
 //! * each window yields one datapoint — the alarm's `Statistic` or `ExtendedStatistic` over
 //!   the datapoints in it — or no datapoint at all when the window holds none;
