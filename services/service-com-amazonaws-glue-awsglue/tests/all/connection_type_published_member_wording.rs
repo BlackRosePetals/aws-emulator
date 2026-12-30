@@ -44,9 +44,14 @@ async fn describe(router: &MultiServiceRouter, connection_type: &str) -> Value {
     .await
 }
 
-/// What the catalog states the STORED SECRET must be: the ARN of a secret of the service that
-/// holds it, which is what the pattern published beside it admits.
+/// What the catalog states the STORED SECRET must be for a connector it CATALOGUES: the ARN of a
+/// secret of the service that holds it, which is what the pattern published beside it admits.
 const SECRET_ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in SecretsManager ARN format";
+
+/// What it states for the same property on a connector published BY THE PROTOCOL its connector
+/// speaks: the sentence recorded beside that kind's own pattern, which the catalog states of every
+/// ARN-valued property of such a document.
+const REST_CONNECTOR_SECRET_ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in IAM ARN format";
 
 /// The label the catalog publishes the stored secret under for a connector it CATALOGUES.
 const SECRET_ARN_DISPLAY_NAME: &str = "AWS Secret Manager ARN";
@@ -64,6 +69,9 @@ struct SecretRow {
     connection_type: &'static str,
     /// The label the catalog publishes the secret under for that kind of connector.
     display_name: &'static str,
+    /// What the form published beside it requires of the value, which the catalog records per
+    /// kind of connector beside the label.
+    validation: &'static str,
 }
 
 /// One row per kind of connector the catalog serves: three it catalogues itself, reached three
@@ -73,11 +81,13 @@ const SECRET_ROWS: &[SecretRow] = &[
         case: "a SaaS source read over the vendor's API",
         connection_type: "ADOBEANALYTICS",
         display_name: SECRET_ARN_DISPLAY_NAME,
+        validation: SECRET_ARN_VALIDATION_DESCRIPTION,
     },
     SecretRow {
         case: "a relational engine reached over JDBC",
         connection_type: "MYSQL",
         display_name: SECRET_ARN_DISPLAY_NAME,
+        validation: SECRET_ARN_VALIDATION_DESCRIPTION,
     },
     SecretRow {
         // A document store whose row records no form of the secret: the rows of the two stores
@@ -86,11 +96,13 @@ const SECRET_ROWS: &[SecretRow] = &[
         case: "a document store reached with its own API token",
         connection_type: "AZURECOSMOS",
         display_name: SECRET_ARN_DISPLAY_NAME,
+        validation: SECRET_ARN_VALIDATION_DESCRIPTION,
     },
     SecretRow {
         case: "a connector published as a REST integration",
         connection_type: "TYPEFORM",
         display_name: REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME,
+        validation: REST_CONNECTOR_SECRET_ARN_VALIDATION_DESCRIPTION,
     },
 ];
 
@@ -139,9 +151,9 @@ async fn the_stored_secret_is_published_as_the_catalog_records_it() {
         let validation = &secret["Validations"][0];
         assert_eq!(
             validation.get("Description").and_then(Value::as_str),
-            Some(SECRET_ARN_VALIDATION_DESCRIPTION),
-            "case {case:?}: expected the form stated as {SECRET_ARN_VALIDATION_DESCRIPTION:?}, got \
-             {validation}"
+            Some(row.validation),
+            "case {case:?}: expected the form stated as {:?}, got {validation}",
+            row.validation
         );
         let patterns = string_list(validation, "Patterns");
         let published = Regex::new(&patterns[0]).unwrap_or_else(|error| {

@@ -1503,8 +1503,13 @@ pub fn authentication_configuration(
             .then(|| secret_arn_property(profile, published_by_protocol)),
         o_auth2_properties: supports(AUTHENTICATION_TYPE_OAUTH2)
             .then(|| at_credential_phase(oauth2_properties(profile, connector))),
-        basic_authentication_properties: supports(AUTHENTICATION_TYPE_BASIC)
-            .then(|| at_credential_phase(basic_authentication_properties(family, profile))),
+        basic_authentication_properties: supports(AUTHENTICATION_TYPE_BASIC).then(|| {
+            at_credential_phase(basic_authentication_properties(
+                family,
+                profile,
+                published_by_protocol,
+            ))
+        }),
         custom_authentication_properties: supports(AUTHENTICATION_TYPE_CUSTOM)
             .then(|| at_credential_phase(custom_authentication_properties(profile))),
         __type: Some(AUTH_CONFIGURATION_TYPE_TAG.to_string()),
@@ -1548,19 +1553,18 @@ fn secret_arn_property(
             SECRET_ARN_DISPLAY_NAME
         });
     let mut property = supplied_at_credential_phase(labelled(stated, label));
+    // The pattern the value is matched against and the sentence stating what that pattern
+    // requires are ONE record per kind of connector, because the catalog publishes them
+    // together: the recorded answer of a connector published by the protocol it speaks carries
+    // the pair of [`REST_CONNECTOR_SECRET_ARN_FORM`] and the recorded answer of one the catalog
+    // catalogues itself the pair of [`CATALOGUED_CONNECTOR_SECRET_ARN_FORM`], so neither half of
+    // a pair is read off the other half of the other.
     let form = profile
         .and_then(|profile| profile.secret_form)
-        .unwrap_or(PublishedForm {
-            pattern: if published_by_protocol {
-                REST_CONNECTOR_SECRET_ARN_PATTERN
-            } else {
-                SECRET_ARN_PATTERN
-            },
-            // The value this property holds is the ARN of a SECRETS MANAGER secret — that is
-            // what the pattern published beside it admits — so what the form requires of the
-            // value is stated as that service's own ARN and not as the ARN form of the role a
-            // connection is reached as ([`ARN_VALIDATION_DESCRIPTION`]).
-            description: SECRETS_MANAGER_ARN_VALIDATION,
+        .unwrap_or(if published_by_protocol {
+            REST_CONNECTOR_SECRET_ARN_FORM
+        } else {
+            CATALOGUED_CONNECTOR_SECRET_ARN_FORM
         });
     property.validations = Some(vec![regex_validation(form.pattern, form.description)]);
     ordered(property, SECRET_ARN_ORDER)
@@ -1606,11 +1610,12 @@ const SECRET_ARN_ORDER: i32 = 3;
 /// value names a resource of that service ([`role_arn_property`]).
 const ARN_VALIDATION_DESCRIPTION: &str = "Entry must be in IAM ARN format";
 
-/// What the validation of the STORED SECRET requires of the value: the ARN of a Secrets Manager
-/// secret, named after the service that holds it. Published for that property wherever the
-/// document reports it — the value is a secret of that service whichever connector the read
-/// answers, which is what the pattern beside it admits ([`SECRET_ARN_PATTERN`]) — and a row
-/// recording the form of its own states it over this one ([`ConnectorProfile::secret_form`]).
+/// What the validation of the STORED SECRET requires of the value, as the catalog states it for a
+/// connector it CATALOGUES itself: the ARN of a Secrets Manager secret, named after the service
+/// that holds it, which is what the pattern published beside it admits
+/// ([`CATALOGUED_CONNECTOR_SECRET_ARN_FORM`]). A connector published by the protocol it speaks
+/// states the sentence its own kind records ([`REST_CONNECTOR_SECRET_ARN_FORM`]), and a row
+/// recording the form of its own states that over either ([`ConnectorProfile::secret_form`]).
 pub(super) const SECRETS_MANAGER_ARN_VALIDATION: &str =
     "Entry must be in SecretsManager ARN format";
 
@@ -1628,6 +1633,25 @@ const SECRET_ARN_PATTERN: &str = r"^(arn:(?:aws|aws-cn|aws-us-gov|aws-eusc):secr
 /// recorded answer for a connector the catalog catalogues itself carries neither — so neither
 /// form is composed from the other and a connector is published the one its own kind records.
 const REST_CONNECTOR_SECRET_ARN_PATTERN: &str = r"^(arn:(?:aws|aws-cn|aws-us-gov|aws-eusc|aws-iso-e):secretsmanager:[\w\d-]*:\d{0,12}:secret:[\w\d-]*\/?[\w\d-]*)(\/.*)?.*$";
+
+/// The form the catalog publishes for the stored secret of a connector published BY THE PROTOCOL
+/// it speaks: the pattern that kind of connector's form names, with the sentence published beside
+/// it — the one the catalog states of every ARN-valued property of such a document
+/// ([`ARN_VALIDATION_DESCRIPTION`]). RECORDED as the PAIR it is published as, like the label of
+/// the same property is ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]).
+const REST_CONNECTOR_SECRET_ARN_FORM: PublishedForm = PublishedForm {
+    pattern: REST_CONNECTOR_SECRET_ARN_PATTERN,
+    description: ARN_VALIDATION_DESCRIPTION,
+};
+
+/// The form it publishes for the same property on a connector it CATALOGUES itself: that kind's
+/// own pattern, with what the pattern requires of the value stated as the ARN of a secret of the
+/// service that holds secrets ([`SECRETS_MANAGER_ARN_VALIDATION`]). See
+/// [`REST_CONNECTOR_SECRET_ARN_FORM`] for why each kind's pair is recorded whole.
+const CATALOGUED_CONNECTOR_SECRET_ARN_FORM: PublishedForm = PublishedForm {
+    pattern: SECRET_ARN_PATTERN,
+    description: SECRETS_MANAGER_ARN_VALIDATION,
+};
 
 /// The pattern the catalog publishes for a role: the ARN of an IAM resource of the account, in
 /// the partitions that property's own form names — the four the secret's form names and the
@@ -2179,9 +2203,17 @@ const SCOPE_DESCRIPTION: &str =
 /// calls each half of the credential and what the value is are published per connector, so
 /// two connectors reached with an account's own credentials are not answered with one
 /// account of them.
+///
+/// `published_by_protocol` is whether the catalog publishes this connector BY THE PROTOCOL it
+/// speaks ([`ConnectionTypeEntry::rest_integration`]), whose document writes every name as the
+/// KEY spells it rather than as a label composed from that key's words — the same rule its
+/// credential keys ([`rest_connector_credential_descriptors`]) and the mechanisms it admits
+/// ([`authentication_type_description`]) are published under, so one document spells one name
+/// one way.
 fn basic_authentication_properties(
     family: ConnectionFamily,
     profile: Option<&ConnectorProfile>,
+    published_by_protocol: bool,
 ) -> HashMap<String, Property> {
     let mut properties = property_map(
         [
@@ -2191,6 +2223,9 @@ fn basic_authentication_properties(
         .into_iter()
         .map(|(name, description, order)| {
             let mut credential = property(name, description, true, PROPERTY_TYPE_SECRET);
+            if published_by_protocol {
+                credential.display_name = Some(name.to_string());
+            }
             if family.reached_by_rest_requests() {
                 credential.key_override = Some(name.to_lowercase());
                 credential.property_location = Some(PROPERTY_LOCATION_HEADER.to_string());
