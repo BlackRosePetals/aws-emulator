@@ -7,9 +7,10 @@
 //! `WAFNonexistentItemException` ("WAF couldn't perform the operation because your resource
 //! doesn't exist") and `WAFUnavailableEntityException` ("WAF couldn't retrieve a resource
 //! that you specified for this operation … you might just need to wait a few minutes … for
-//! changes to propagate"), both HTTP 400 — and which one a refusal gets follows the SIDE of
-//! the association that failed, not the kind of resource: an ARN whose owning service holds no
-//! such resource is a target this service could not RETRIEVE, so the SAME class
+//! changes to propagate"), both HTTP 400 — and which one a refusal gets follows what is
+//! KNOWN about the resource, not the kind of resource: an ARN whose owning service reported
+//! that it holds no such resource and nothing more is a target this service could not
+//! RETRIEVE, so the SAME class
 //! and the same fixed sentence come back for every such ARN, however that resource
 //! came not to exist and however often the call is made. The reads addressed by a protected
 //! resource's ARN (`GetWebACLForResource`, `DisassociateWebACL`) report the absence of the
@@ -96,8 +97,8 @@ async fn delete_user_pool(router: &MultiServiceRouter, case: &str, id: &str) {
 
 /// Every operation of the association surface addressed by a protected resource's ARN, the
 /// body it takes for one, and the class it refuses an ARN nobody holds with: the association's
-/// class is the one the resource KIND carries, while the reads report the binding's own
-/// absence for every kind alike.
+/// class is the one its owner's answer about the resource calls for, while the reads report the
+/// binding's own absence for every kind alike.
 fn addressed_by_resource(
     web_acl_arn: &str,
     resource_arn: &str,
@@ -239,8 +240,8 @@ async fn the_refusal_class_for_an_absent_resource_follows_the_side_that_failed()
         );
 
         // Every operation addressed by this ARN, and each of them TWICE: the class an absent
-        // resource is refused in is a property of its kind, so a client that calls again
-        // gets the same answer rather than another class or a success.
+        // resource is refused in follows its owner's answer about it, so a client that calls
+        // again gets the same answer rather than another class or a success.
         for (operation, body, expected) in
             addressed_by_resource(&web_acl, &row.arn, row.absent_association)
         {
