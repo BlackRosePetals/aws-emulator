@@ -47,15 +47,17 @@ const BATCH_SIZE_MAX: i64 = 10_000;
 
 /// The `BatchSize` a source polls with when its parameters name none, written out here
 /// rather than imported from the crate, so a row fails if the service's number changes:
-/// ONE default for every kind of source.
+/// one number per kind of source.
 ///
 /// It is RECORDED — a read of a pipe whose configuration names no `BatchSize` reports ten
-/// records per batch, over each of the source types this service polls. The
-/// STREAM number beside it is not a default a read reports at all: it is the largest batch a
+/// records per batch over a STREAM source and one record per batch over a QUEUE source. The
+/// STREAM-threshold number beside them is not a default a read reports at all: it is the
+/// largest batch a
 /// source read per shard may be configured for without a batching window, the number this
 /// service's own refusal of such a configuration calls the default
 /// (`"… greater than the default 100 value."`).
 const DEFAULT_BATCH_SIZE: i64 = 10;
+const DEFAULT_SQS_BATCH_SIZE: i64 = 1;
 const DEFAULT_STREAM_BATCH_SIZE: i64 = 100;
 
 /// One row of the reported-configuration table.
@@ -81,7 +83,7 @@ fn rows() -> Vec<Row> {
             case: "sqs-source-nothing-configured",
             source: SOURCE_SQS,
             configured: json!({}),
-            source_parameters: json!({"SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE}}),
+            source_parameters: json!({"SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE}}),
             enrichment_parameters: json!({}),
             target_parameters: json!({}),
             tags: json!({}),
@@ -120,7 +122,7 @@ fn rows() -> Vec<Row> {
             }),
             source_parameters: json!({
                 "SqsQueueParameters": {
-                    "BatchSize": DEFAULT_BATCH_SIZE,
+                    "BatchSize": DEFAULT_SQS_BATCH_SIZE,
                     "MaximumBatchingWindowInSeconds": 30,
                 },
             }),
@@ -140,7 +142,7 @@ fn rows() -> Vec<Row> {
             }),
             source_parameters: json!({
                 "FilterCriteria": {"Filters": [{"Pattern": "{\"body\":[{\"prefix\":\"a\"}]}"}]},
-                "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE},
+                "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE},
             }),
             enrichment_parameters: json!({}),
             target_parameters: json!({}),
@@ -410,7 +412,7 @@ async fn an_update_that_names_no_batch_size_leaves_the_one_in_force_standing() {
             sent: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 2}}),
             reported: json!({
                 "SqsQueueParameters": {
-                    "BatchSize": DEFAULT_BATCH_SIZE,
+                    "BatchSize": DEFAULT_SQS_BATCH_SIZE,
                     "MaximumBatchingWindowInSeconds": 2,
                 },
             }),
@@ -541,7 +543,7 @@ async fn the_reported_batch_size_is_the_supplied_one_or_that_kind_of_sources_def
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: Value::Null,
-            reported: json!({"BatchSize": DEFAULT_BATCH_SIZE}),
+            reported: json!({"BatchSize": DEFAULT_SQS_BATCH_SIZE}),
         },
         InForce {
             // The cited class: a supplied size is never replaced by the default, however
@@ -581,7 +583,7 @@ async fn the_reported_batch_size_is_the_supplied_one_or_that_kind_of_sources_def
                 },
             }),
             reported: json!({
-                "BatchSize": DEFAULT_BATCH_SIZE,
+                "BatchSize": DEFAULT_SQS_BATCH_SIZE,
                 "MaximumBatchingWindowInSeconds": 7,
             }),
         },
@@ -633,7 +635,7 @@ async fn the_reported_batch_size_is_the_supplied_one_or_that_kind_of_sources_def
         },
         InForce {
             // The other kind of stream: the same default, because one number answers for
-            // every source this service polls.
+            // every source read per shard.
             case: "kinesis-stream-without-a-batch-size",
             source: SOURCE_KINESIS,
             member: "KinesisStreamParameters",
@@ -710,15 +712,15 @@ struct Named {
 }
 
 /// RULE: the `BatchSize` a read reports is the one the pipe's configuration NAMES, reported
-/// exactly as written, and the one value the service has in force only where no write named
-/// one at all — no other number is ever substituted for a member the model gives no
-/// `@default`.
+/// exactly as written, and the value the service has in force for that source KIND only where
+/// no write named one at all — no other number is ever substituted for a member the model
+/// gives no `@default`.
 ///
 /// The rows differ along what the rule generalises over: the FORM a configuration that names
 /// no size takes (no `SourceParameters` at all, the source's own object empty, that object
 /// carrying only its sibling member, a `SourceParameters` carrying only `FilterCriteria`), the
-/// SIZE a configuration does name (both published bounds of `LimitMax10000`, one under the
-/// number the service has in force, that number itself and one past it), and
+/// SIZE a configuration does name (both published bounds of `LimitMax10000`, the number in
+/// force for that kind of source, one past it and one well above it), and
 /// the KIND of source (a queue, both kinds of stream).
 #[tokio::test]
 async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
@@ -728,14 +730,14 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: Value::Null,
-            reported: DEFAULT_BATCH_SIZE,
+            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-object-carrying-no-member-at-all",
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: json!({"SourceParameters": {"SqsQueueParameters": {}}}),
-            reported: DEFAULT_BATCH_SIZE,
+            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-object-carrying-only-its-sibling",
@@ -746,7 +748,7 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
                     "SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 300},
                 },
             }),
-            reported: DEFAULT_BATCH_SIZE,
+            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-source-parameters-carrying-only-filter-criteria",
@@ -757,7 +759,7 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
                     "FilterCriteria": {"Filters": [{"Pattern": "{\"body\":[\"keep\"]}"}]},
                 },
             }),
-            reported: DEFAULT_BATCH_SIZE,
+            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-named-at-the-published-minimum",
@@ -774,32 +776,35 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
             member: "SqsQueueParameters",
             configured: json!({
                 "SourceParameters": {
-                    "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE + 1},
+                    "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE + 1},
                 },
             }),
-            reported: DEFAULT_BATCH_SIZE + 1,
+            reported: DEFAULT_SQS_BATCH_SIZE + 1,
         },
         Named {
-            // Under the number in force: a configuration that asks for a SMALLER batch than
-            // the service's own is reported as it asked, never raised to that number.
-            case: "queue-named-under-the-value-in-force",
+            // Well ABOVE the number in force for a queue — the number a source read per shard
+            // has in force: a configuration that asks for a bigger batch than the queue's own
+            // is reported as it asked, never lowered to that number.
+            case: "queue-named-well-above-the-value-in-force",
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: json!({
                 "SourceParameters": {
-                    "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE - 1},
+                    "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE},
                 },
             }),
-            reported: DEFAULT_BATCH_SIZE - 1,
+            reported: DEFAULT_BATCH_SIZE,
         },
         Named {
             case: "queue-named-the-value-in-force-itself",
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: json!({
-                "SourceParameters": {"SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE}},
+                "SourceParameters": {
+                    "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE},
+                },
             }),
-            reported: DEFAULT_BATCH_SIZE,
+            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-named-at-the-published-maximum",
@@ -907,12 +912,15 @@ struct OneNumber {
     configured: Value,
     /// The `SourceParameters` the update rewrites the object with, naming no size either.
     rewritten: Value,
+    /// The number this kind of source has in force.
+    expected: i64,
 }
 
 /// RULE: the `BatchSize` in force — the one a read reports where no write of the pipe named a
-/// size — is ONE number for every source type this service polls, inside the member's
-/// published `@range`, and it stays in force after a write that rewrites the parameters object
-/// without naming a size.
+/// size — belongs to the KIND of source the pipe reads, is inside the member's
+/// published `@range`, and stays in force after a write that rewrites the parameters object
+/// without naming a size. It is ONE number per kind, not one per operation or per read path:
+/// both kinds of stream, which are read shard by shard, report the same number.
 ///
 /// The rows differ along what the rule generalises over: the KIND of source (a queue and both
 /// kinds of stream), the FORM a write that names no size takes (no `SourceParameters` at all,
@@ -927,6 +935,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             member: "SqsQueueParameters",
             configured: Value::Null,
             rewritten: json!({"SqsQueueParameters": {}}),
+            expected: DEFAULT_SQS_BATCH_SIZE,
         },
         OneNumber {
             case: "queue-object-carrying-only-its-sibling",
@@ -934,6 +943,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             member: "SqsQueueParameters",
             configured: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 2}}),
             rewritten: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 4}}),
+            expected: DEFAULT_SQS_BATCH_SIZE,
         },
         OneNumber {
             case: "dynamodb-stream-naming-no-size",
@@ -943,6 +953,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             // The update shape of a stream carries no `StartingPosition` — the stored one is
             // carried over — so the object it rewrites names a sibling member only.
             rewritten: json!({"DynamoDBStreamParameters": {"ParallelizationFactor": 2}}),
+            expected: DEFAULT_BATCH_SIZE,
         },
         OneNumber {
             case: "kinesis-stream-naming-no-size",
@@ -952,12 +963,13 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
                 "KinesisStreamParameters": {"StartingPosition": "TRIM_HORIZON"},
             }),
             rewritten: json!({"KinesisStreamParameters": {"MaximumRetryAttempts": 3}}),
+            expected: DEFAULT_BATCH_SIZE,
         },
     ];
 
-    // Every number a read reported for a configuration that named none: the rule holds only
-    // if this comes to exactly ONE number, whichever source type was read.
-    let mut in_force: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    // Every number a read reported for a stream configuration that named none: the rule holds
+    // only if this comes to exactly ONE number, whichever kind of stream was read.
+    let mut per_shard: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
     for (index, row) in rows.into_iter().enumerate() {
         let router = router();
         let name = format!("one-number{index}");
@@ -978,10 +990,11 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
         let reported = described.member("SourceParameters")[row.member]["BatchSize"].as_i64();
         assert_eq!(
             reported,
-            Some(DEFAULT_BATCH_SIZE),
+            Some(row.expected),
             "case {:?}: a read of a pipe whose configuration names no BatchSize must report \
-             the one number in force ({DEFAULT_BATCH_SIZE}) under {}, got {:?}",
+             the number in force ({}) under {}, got {:?}",
             row.case,
+            row.expected,
             row.member,
             described.member("SourceParameters")
         );
@@ -992,7 +1005,9 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
              ({BATCH_SIZE_MIN}..={BATCH_SIZE_MAX}), got {number}",
             row.case
         );
-        in_force.insert(number);
+        if row.source != SOURCE_SQS {
+            per_shard.insert(number);
+        }
 
         let updated = update(
             &router,
@@ -1009,20 +1024,23 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
         let after = described.member("SourceParameters")[row.member]["BatchSize"].as_i64();
         assert_eq!(
             after,
-            Some(DEFAULT_BATCH_SIZE),
+            Some(row.expected),
             "case {:?}: an update that rewrites the object without naming a size leaves the \
-             number in force ({DEFAULT_BATCH_SIZE}) reported, got {:?}",
+             number in force ({}) reported, got {:?}",
             row.case,
+            row.expected,
             described.member("SourceParameters")
         );
-        in_force.insert(after.unwrap_or_default());
+        if row.source != SOURCE_SQS {
+            per_shard.insert(after.unwrap_or_default());
+        }
     }
 
     assert_eq!(
-        in_force.len(),
+        per_shard.len(),
         1,
-        "the BatchSize in force must be ONE number for every polled source type, the reads \
-         reported {in_force:?}"
+        "the BatchSize in force must be ONE number for every source read shard by shard, the \
+         reads reported {per_shard:?}"
     );
 }
 

@@ -688,23 +688,35 @@ pub fn target_batch_size_cap(target: &str) -> Option<(&str, i32)> {
         .map(|(_, cap)| (vendor, *cap))
 }
 
-/// The `BatchSize` a source polls with when that source's parameters name none, as a read of
-/// the pipe reports it and as the poller in [`data_plane`] reads the source with — one number
-/// for every source type, whichever member carries it.
+/// The `BatchSize` a STREAM source polls with when that source's parameters name none, as a
+/// read of the pipe reports it and as the poller in [`data_plane`] reads the source with.
 ///
 /// Not one of the `BatchSize` members declares a `@default` (each declares only its
 /// `@range`), and the model documents the default of the members that have one — a
 /// `ParallelizationFactor` of 1, a `MaximumRetryAttempts` of -1 — while documenting none for
 /// this one, so the value in force where a configuration names none is the SERVICE's own and
-/// nothing in the model states it: it is RECORDED, from reads of pipes whose stored
-/// parameters carry no `BatchSize` at all over each of the three source types this emulator
-/// polls — a queue, a Kinesis stream and a DynamoDB stream — every one of which reports TEN
-/// records per batch. It is NOT a value any request carried: a `BatchSize` a
+/// nothing in the model states it: it is RECORDED, per source kind, and a stream source — a
+/// Kinesis data stream, a DynamoDB table's stream — reports TEN records per batch where a
+/// queue source reports one ([`DEFAULT_SQS_BATCH_SIZE`]). It is NOT a value any request
+/// carried: a `BatchSize` a
 /// request DID carry is stored and reported verbatim ([`stored_source_parameters`], and the
 /// `get_or_insert` of [`SOURCE_TYPE_MEMBERS`], which fills an absent member and never replaces
 /// a supplied one), so this constant is read back only where no write ever named one. A pipe
 /// that wants another number says so.
 pub const DEFAULT_BATCH_SIZE: i32 = 10;
+
+/// The same value for an Amazon SQS QUEUE source: the number of records a pipe whose
+/// `SqsQueueParameters` name no `BatchSize` polls that queue with, and the number a read of
+/// the pipe reports as in force.
+///
+/// RECORDED, from reads of pipes created over a queue source whose parameters name no
+/// `BatchSize` at all: each reports ONE record per batch, where a stream source reports ten
+/// ([`DEFAULT_BATCH_SIZE`]). The number in force belongs to the SOURCE KIND, because it is
+/// what that source's own reader takes per pass, and a queue is read one visible message at a
+/// time where a shard is read in blocks. It is inside the member's own `@range` (1..10000),
+/// so a read reports a value the member can carry, and it is read back only where no write
+/// ever named one.
+pub const DEFAULT_SQS_BATCH_SIZE: i32 = 1;
 
 /// The largest batch a source read PER SHARD — a DynamoDB or a Kinesis stream — may be
 /// configured for without naming a batching window.
@@ -712,8 +724,8 @@ pub const DEFAULT_BATCH_SIZE: i32 = 10;
 /// It is the number this service's own refusal of such a configuration CALLS the default
 /// ([`batching_window_reason`]), so the threshold the rule applies and the number that
 /// sentence names are one constant. It is not the batch size a read reports as in force where
-/// a configuration names none, which is one number for every source type
-/// ([`DEFAULT_BATCH_SIZE`]).
+/// a configuration names none, which belongs to the source kind ([`DEFAULT_BATCH_SIZE`],
+/// [`DEFAULT_SQS_BATCH_SIZE`]).
 pub const DEFAULT_STREAM_BATCH_SIZE: i32 = 100;
 
 /// The batch size a pipe's source parameters configure, whichever source type they are
@@ -984,7 +996,8 @@ pub struct SourceTypeMember {
     /// A no-op where the configuration already names one, and where this emulator polls no
     /// source of that type: there is no value in force to report then, so the stored
     /// configuration is reported exactly as it was written. Every type that IS polled
-    /// reports the default its poller uses ([`DEFAULT_BATCH_SIZE`]), and only the one member
+    /// reports the number its own poller uses ([`DEFAULT_BATCH_SIZE`] for a stream,
+    /// [`DEFAULT_SQS_BATCH_SIZE`] for a queue), and only the one member
     /// whose shape can be synthesized (`omittable`) is added to a configuration that lacks
     /// it — the others declare a `@required` member this has no value for.
     pub report_effective_batch_size: fn(&mut PipeSourceParameters),
@@ -1045,7 +1058,7 @@ pub const SOURCE_TYPE_MEMBERS: &[SourceTypeMember] = &[
                 .sqs_queue_parameters
                 .get_or_insert_with(Default::default)
                 .batch_size
-                .get_or_insert(DEFAULT_BATCH_SIZE);
+                .get_or_insert(DEFAULT_SQS_BATCH_SIZE);
         },
     },
     SourceTypeMember {
@@ -2183,9 +2196,21 @@ mod tests {
 
     /// The `BatchSize` a read of a pipe reports where its configuration names none, written
     /// out here rather than read off [`DEFAULT_BATCH_SIZE`], so a row fails if the number
-    /// this service reports changes: ONE number, whichever kind of source the pipe reads —
-    /// ten records per batch.
+    /// this service reports changes: ten records per batch over a STREAM source.
     const IN_FORCE: i32 = 10;
+
+    /// The same for an Amazon SQS QUEUE source ([`DEFAULT_SQS_BATCH_SIZE`]), written out for
+    /// the same reason: one record per batch.
+    const IN_FORCE_FOR_A_QUEUE: i32 = 1;
+
+    /// The number a read fills an absent `BatchSize` with for the source type `source_type`.
+    fn in_force_for(source_type: &str) -> i32 {
+        if source_type == PIPES_SERVICE_SQS {
+            IN_FORCE_FOR_A_QUEUE
+        } else {
+            IN_FORCE
+        }
+    }
 
     /// Sizes a configuration can NAME: both published bounds of every `BatchSize` member
     /// (`@range(min: 1, max: 10000)` on the `LimitMax10000` shape each of them targets), the
@@ -2329,16 +2354,16 @@ mod tests {
         }
     }
 
-    /// RULE: where a configuration names no `BatchSize`, a read reports the one value the
-    /// service has in force, which is the same number for every kind of source — never a
-    /// number derived from that source type's own reader.
+    /// RULE: where a configuration names no `BatchSize`, a read reports the value the
+    /// service has in force for that source KIND — the number that source's own reader takes
+    /// per pass — and never a number derived from the request.
     #[test]
     fn an_absent_batch_size_is_reported_as_the_one_value_in_force() {
         // (case, the source type, the configuration as stored, the BatchSize a read reports)
         let rows: Vec<(&str, &str, Option<PipeSourceParameters>, i32)> = vec![
             // A queue source needs no parameters at all, so a pipe can be stored with none:
             // the read still reports what the pipe polls the queue with.
-            ("queue-without-any-source-parameters", PIPES_SERVICE_SQS, None, IN_FORCE),
+            ("queue-without-any-source-parameters", PIPES_SERVICE_SQS, None, IN_FORCE_FOR_A_QUEUE),
             (
                 "queue-with-a-window-and-no-batch-size",
                 PIPES_SERVICE_SQS,
@@ -2349,7 +2374,7 @@ mod tests {
                     }),
                     ..Default::default()
                 }),
-                IN_FORCE,
+                IN_FORCE_FOR_A_QUEUE,
             ),
             (
                 "kinesis-stream-without-a-batch-size",
@@ -2377,9 +2402,10 @@ mod tests {
         }
 
         // The same holds for every source type the table names, including the ones no
-        // recording covers: a member left unnamed reads back as the ONE number in force or
-        // as nothing at all, never as a size of that source type's own choosing.
+        // recording covers: a member left unnamed reads back as the number in force for that
+        // source kind or as nothing at all, never as a size of some other choosing.
         for entry in SOURCE_TYPE_MEMBERS {
+            let expected = in_force_for(entry.source_type);
             let reported = pipe(
                 &source_of(entry.source_type),
                 Some(parameters_of(entry.member, None)),
@@ -2387,9 +2413,9 @@ mod tests {
             .reported_source_parameters();
             let reported = configured_batch_size(&reported);
             assert!(
-                reported.is_none_or(|size| size == IN_FORCE),
-                "case {:?}: an absent BatchSize reads back as the one value in force \
-                 ({IN_FORCE}) or as nothing, got {reported:?}",
+                reported.is_none_or(|size| size == expected),
+                "case {:?}: an absent BatchSize reads back as the value in force \
+                 ({expected}) or as nothing, got {reported:?}",
                 entry.member
             );
         }

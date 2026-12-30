@@ -261,8 +261,12 @@ const MAX_RECORDS_PER_BATCH: usize = 1_000;
 
 /// The `BatchSize` a pipe whose source parameters name none polls with: the same value a read
 /// of the pipe reports as in force, so the batch the poller takes and the batch the pipe
-/// reports are one number ([`super::DEFAULT_BATCH_SIZE`]), whichever kind of source it is.
+/// reports are one number for that source kind ([`super::DEFAULT_BATCH_SIZE`] for a stream,
+/// [`super::DEFAULT_SQS_BATCH_SIZE`] for a queue).
 const DEFAULT_BATCH_SIZE: usize = super::DEFAULT_BATCH_SIZE as usize;
+
+/// See [`DEFAULT_BATCH_SIZE`]: the same number for an Amazon SQS queue source.
+const DEFAULT_SQS_BATCH_SIZE: usize = super::DEFAULT_SQS_BATCH_SIZE as usize;
 
 /// `BatchSize`'s own `@range`, from `PipeSourceSqsQueueParameters` in
 /// `smithy-model/com-amazonaws-pipes-pipes.json`.
@@ -4139,7 +4143,7 @@ fn resolve_run(pipe: &PipeRecord) -> Result<RunningPipe, String> {
                 },
                 batch_size: queue.and_then(|p| p.batch_size),
                 window_seconds: queue.and_then(|p| p.maximum_batching_window_in_seconds),
-                default_batch_size: DEFAULT_BATCH_SIZE,
+                default_batch_size: DEFAULT_SQS_BATCH_SIZE,
                 // `PipeSourceSqsQueueParameters` carries none of those members: a queue's
                 // records are retried for as long as the queue holds them, there is no
                 // dead-letter destination of the PIPE's — the queue has one of its own — and

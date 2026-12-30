@@ -50,10 +50,8 @@ const NOT_FOUND_CODE: &str = "NotFoundException";
 const NOT_FOUND_SENTENCE: &str = "The requested resource doesn\u{2019}t exist.";
 
 /// The whole message the REPLICATOR surface carries for that same absence: the sentence
-/// above, behind the `Invalid parameter <member>: ` framing the replication plane names a
-/// parameter at fault with, the same member travelling in `invalidParameter` beside it.
-const REPLICATOR_NOT_FOUND_MESSAGE: &str =
-    "Invalid parameter replicatorArn: The requested resource doesn\u{2019}t exist.";
+/// above, whole, the member at fault travelling in `invalidParameter` alone.
+const REPLICATOR_NOT_FOUND_MESSAGE: &str = "The requested resource doesn\u{2019}t exist.";
 
 /// The status and wire code of the authorization refusal rule 2 calls for.
 const ACCESS_DENIED_STATUS: u16 = 403;

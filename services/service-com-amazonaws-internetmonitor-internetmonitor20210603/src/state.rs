@@ -1065,6 +1065,86 @@ pub fn percentage_out_of_range_message(member_path: &str, closing: char, value: 
     )
 }
 
+/// The sentence refusing the first health-event percentage `config` carries that this
+/// service will not store, or `None` when every percentage it carries is one this service
+/// stores.
+///
+/// ONE walk of the configuration for every operation whose body carries one
+/// (`CreateMonitor`, `UpdateMonitor`), so the two cannot measure the same member
+/// differently. The configuration's own thresholds are measured before those of the local
+/// configurations under it, in the order the model declares them, so a request carrying
+/// several such values is refused on the first of them
+/// (`smithy_query(query="shape",shape="HealthEventsConfig,LocalHealthEventsConfig")`).
+///
+/// A value the PUBLISHED range does not admit never reaches here: the framework's boundary
+/// walk refuses it ahead of the handler as the input-validation failure this service words
+/// with [`INVALID_REQUEST_BODY_MESSAGE`], so what is left to measure is the narrower bound
+/// this service stores by ([`stored_percentage`]).
+///
+/// It is judged INSIDE the handler, after the operation has resolved the resource its
+/// request addresses: the resource a request is addressed to is resolved before the VALUE of
+/// any body member is judged, so a request naming a monitor this endpoint holds no record of
+/// is answered as that absence whatever its body carries.
+pub fn health_events_percentage_violation(
+    config: &crate::ops::types::HealthEventsConfig,
+) -> Option<String> {
+    let refused = |value: f64| modelled_percentage(value) && !stored_percentage(value);
+    let thresholds: [(&str, f64, char); 2] = [
+        (
+            "AvailabilityScoreThreshold",
+            config.availability_score_threshold,
+            PERCENTAGE_MAX_EXCLUDED,
+        ),
+        (
+            "PerformanceScoreThreshold",
+            config.performance_score_threshold,
+            PERCENTAGE_MAX_EXCLUDED,
+        ),
+    ];
+    for (member, value, closing) in thresholds {
+        if refused(value) {
+            return Some(percentage_out_of_range_message(member, closing, value));
+        }
+    }
+    let locals: [(&str, Option<&crate::ops::types::LocalHealthEventsConfig>); 2] = [
+        (
+            "AvailabilityLocalHealthEventsConfig",
+            config.availability_local_health_events_config.as_ref(),
+        ),
+        (
+            "PerformanceLocalHealthEventsConfig",
+            config.performance_local_health_events_config.as_ref(),
+        ),
+    ];
+    for (name, carried) in locals {
+        let Some(carried) = carried else {
+            continue;
+        };
+        let members: [(&str, f64, char); 2] = [
+            (
+                "HealthScoreThreshold",
+                carried.health_score_threshold,
+                PERCENTAGE_MAX_EXCLUDED,
+            ),
+            (
+                "MinTrafficImpact",
+                carried.min_traffic_impact,
+                PERCENTAGE_MAX_INCLUDED,
+            ),
+        ];
+        for (member, value, closing) in members {
+            if refused(value) {
+                return Some(percentage_out_of_range_message(
+                    &format!("{name}.{member}"),
+                    closing,
+                    value,
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Refuse a time window whose start instant lies after its end instant, which selects no
 /// instant at all.
 ///
@@ -1182,4 +1262,176 @@ pub fn service_state<Eng: Send + Sync + 'static>(
     (engine as &dyn ::std::any::Any)
         .downcast_ref::<::engine::InMemoryEngine>()
         .map(::engine::InMemoryEngine::state::<ComAmazonawsInternetmonitorInternetmonitor20210603State>)
+}
+
+#[cfg(test)]
+mod health_event_percentages {
+    use super::*;
+    use crate::ops::types::{HealthEventsConfig, LocalHealthEventsConfig};
+
+    /// Where in the configuration one row puts the percentage under test.
+    #[derive(Clone, Copy, Debug)]
+    enum Carrier {
+        AvailabilityScoreThreshold,
+        PerformanceScoreThreshold,
+        AvailabilityLocalHealthScore,
+        AvailabilityLocalMinTrafficImpact,
+        PerformanceLocalHealthScore,
+        PerformanceLocalMinTrafficImpact,
+    }
+
+    impl Carrier {
+        /// The member path a refusal names for this carrier.
+        fn path(self) -> &'static str {
+            match self {
+                Self::AvailabilityScoreThreshold => "AvailabilityScoreThreshold",
+                Self::PerformanceScoreThreshold => "PerformanceScoreThreshold",
+                Self::AvailabilityLocalHealthScore => {
+                    "AvailabilityLocalHealthEventsConfig.HealthScoreThreshold"
+                }
+                Self::AvailabilityLocalMinTrafficImpact => {
+                    "AvailabilityLocalHealthEventsConfig.MinTrafficImpact"
+                }
+                Self::PerformanceLocalHealthScore => {
+                    "PerformanceLocalHealthEventsConfig.HealthScoreThreshold"
+                }
+                Self::PerformanceLocalMinTrafficImpact => {
+                    "PerformanceLocalHealthEventsConfig.MinTrafficImpact"
+                }
+            }
+        }
+
+        /// How a refusal closes this member's interval: a health SCORE stops below the whole
+        /// 100%, and the share of traffic a local event needs is stated as reaching it.
+        fn closing(self) -> char {
+            match self {
+                Self::AvailabilityLocalMinTrafficImpact | Self::PerformanceLocalMinTrafficImpact => {
+                    PERCENTAGE_MAX_INCLUDED
+                }
+                _ => PERCENTAGE_MAX_EXCLUDED,
+            }
+        }
+
+        /// A configuration carrying `value` under this carrier and nothing else.
+        fn config(self, value: f64) -> HealthEventsConfig {
+            let local = |score: f64, impact: f64| LocalHealthEventsConfig {
+                status: None,
+                health_score_threshold: score,
+                min_traffic_impact: impact,
+            };
+            let mut config = HealthEventsConfig::default();
+            match self {
+                Self::AvailabilityScoreThreshold => config.availability_score_threshold = value,
+                Self::PerformanceScoreThreshold => config.performance_score_threshold = value,
+                Self::AvailabilityLocalHealthScore => {
+                    config.availability_local_health_events_config = Some(local(value, 0.0));
+                }
+                Self::AvailabilityLocalMinTrafficImpact => {
+                    config.availability_local_health_events_config = Some(local(0.0, value));
+                }
+                Self::PerformanceLocalHealthScore => {
+                    config.performance_local_health_events_config = Some(local(value, 0.0));
+                }
+                Self::PerformanceLocalMinTrafficImpact => {
+                    config.performance_local_health_events_config = Some(local(0.0, value));
+                }
+            }
+            config
+        }
+    }
+
+    /// Every member of the configuration that carries a percentage, including the ones no
+    /// recorded request names
+    /// (`smithy_query(query="shape",shape="HealthEventsConfig,LocalHealthEventsConfig")`).
+    const EVERY_CARRIER: [Carrier; 6] = [
+        Carrier::AvailabilityScoreThreshold,
+        Carrier::PerformanceScoreThreshold,
+        Carrier::AvailabilityLocalHealthScore,
+        Carrier::AvailabilityLocalMinTrafficImpact,
+        Carrier::PerformanceLocalHealthScore,
+        Carrier::PerformanceLocalMinTrafficImpact,
+    ];
+
+    /// RULE: one walk refuses a health-event percentage exactly when the range the model
+    /// publishes admits it and this service will not store it, whichever member carries it,
+    /// and the sentence names that member's path, the interval its values lie in and the
+    /// rejected value.
+    ///
+    /// The rows span both bounds of the published range, values inside it, the first value
+    /// this service will not store and values outside the published range (which the
+    /// framework's own walk refuses ahead of the handler, so this walk states nothing about
+    /// them).
+    #[test]
+    fn every_health_event_percentage_is_measured_against_the_same_bounds() {
+        // (the value, whether this walk refuses it)
+        let values = [
+            (PERCENTAGE_MIN, false),
+            (0.5_f64, false),
+            (50.0, false),
+            (99.999, false),
+            (PERCENTAGE_MAX, true),
+            (100.5, false),
+            (1000.0, false),
+            (-0.5, false),
+            (-100.0, false),
+        ];
+
+        for carrier in EVERY_CARRIER {
+            for (value, refused) in values {
+                let case = format!("{}={value}", carrier.path());
+                let actual = health_events_percentage_violation(&carrier.config(value));
+                assert_eq!(
+                    actual.is_some(),
+                    refused,
+                    "case {case:?}: expected refused={refused}, got {actual:?}"
+                );
+                if let Some(sentence) = actual {
+                    let expected = percentage_out_of_range_message(
+                        carrier.path(),
+                        carrier.closing(),
+                        value,
+                    );
+                    assert_eq!(
+                        sentence, expected,
+                        "case {case:?}: expected {expected:?}, got {sentence:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// RULE: a configuration whose every percentage is one this service stores is not
+    /// refused, and one carrying several it will not store is refused on the FIRST of them,
+    /// in the order the model declares the members.
+    #[test]
+    fn a_stored_configuration_passes_and_the_first_refused_member_answers() {
+        let nothing = health_events_percentage_violation(&HealthEventsConfig::default());
+        assert!(
+            nothing.is_none(),
+            "case \"a configuration at every member's default\": expected no refusal, got \
+             {nothing:?}"
+        );
+
+        let mut both = Carrier::AvailabilityScoreThreshold.config(PERCENTAGE_MAX);
+        both.performance_score_threshold = PERCENTAGE_MAX;
+        both.performance_local_health_events_config = Some(LocalHealthEventsConfig {
+            status: None,
+            health_score_threshold: PERCENTAGE_MAX,
+            min_traffic_impact: PERCENTAGE_MAX,
+        });
+        let first = health_events_percentage_violation(&both);
+        assert_eq!(
+            first.as_deref(),
+            Some(
+                percentage_out_of_range_message(
+                    Carrier::AvailabilityScoreThreshold.path(),
+                    PERCENTAGE_MAX_EXCLUDED,
+                    PERCENTAGE_MAX,
+                )
+                .as_str()
+            ),
+            "case \"several refused members\": expected the first the model declares, got \
+             {first:?}"
+        );
+    }
 }

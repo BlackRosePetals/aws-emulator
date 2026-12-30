@@ -59,10 +59,8 @@ use crate::kafka_harness::{
 const RESOURCE_NOT_FOUND: &str = "The requested resource doesn\u{2019}t exist.";
 
 /// The whole message the REPLICATOR surface states that same condition with: the sentence
-/// above, behind the `Invalid parameter <member>: ` framing the replication plane names a
-/// parameter at fault with — `invalidParameter` naming the same member beside it.
-const REPLICATOR_NOT_FOUND: &str =
-    "Invalid parameter replicatorArn: The requested resource doesn\u{2019}t exist.";
+/// above, whole — `invalidParameter` naming the member at fault beside it.
+const REPLICATOR_NOT_FOUND: &str = "The requested resource doesn\u{2019}t exist.";
 
 /// The status and wire code an authorization refusal carries.
 const ACCESS_DENIED_STATUS: u16 = 403;

@@ -71,9 +71,10 @@ const ISSUED_IDENTIFIER: &str = "7c6d5e4f-3a2b-4c5d-9a8b-4d8c1f7a2b3e-1";
 /// The service-execution role a `CreateReplicator` request passes.
 const ROLE_ARN: &str = "arn:aws:iam::000000000000:role/service-role/msk-replicator";
 
-/// The WHOLE message the replicator-keyed routes state an unresolvable reference in.
+/// The WHOLE message the replicator-keyed routes state an unresolvable reference in: the
+/// service's absence sentence, whole, with the member at fault in `invalidParameter` alone.
 fn framed_absence() -> String {
-    format!("{PARAMETER_FAULT_FRAMING} {REPLICATOR_ARN_MEMBER}: {ABSENT_SENTENCE}")
+    ABSENT_SENTENCE.to_string()
 }
 
 /// A replicator ARN of this endpoint's Region and account, in the form this service mints.
@@ -176,9 +177,9 @@ fn assert_framed_absence(reply: &Reply, case: &str, arn: &str) {
         reply.body
     );
     assert!(
-        reply.error_message().ends_with(ABSENT_SENTENCE),
-        "case {case:?}: expected the service's absence sentence {ABSENT_SENTENCE:?} behind the \
-         {PARAMETER_FAULT_FRAMING:?} framing, got {:?}",
+        !reply.error_message().starts_with(PARAMETER_FAULT_FRAMING),
+        "case {case:?}: expected the service's absence sentence {ABSENT_SENTENCE:?} whole, with \
+         no {PARAMETER_FAULT_FRAMING:?} framing, got {:?}",
         reply.error_message()
     );
     assert!(

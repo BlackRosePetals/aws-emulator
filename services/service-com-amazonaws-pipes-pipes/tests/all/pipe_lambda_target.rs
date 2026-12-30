@@ -460,13 +460,13 @@ async fn a_lambda_function_target_is_invoked_once_per_polled_batch() {
 
         // The batches the backlog is polled in, and therefore the invocations it comes to:
         // one per batch, whatever each batch holds. A row that names no `BatchSize` is polled
-        // under the one value the service has in force
-        // (`crate::pipe_lifecycle::DEFAULT_BATCH_SIZE`), so this count is what proves that
+        // under the number its own kind of source has in force — a queue, here
+        // (`crate::pipe_lifecycle::DEFAULT_SQS_BATCH_SIZE`), so this count is what proves that
         // number is the size the poller actually takes and not just a size a read reports.
         let batches = batch_sizes(
             row.records,
             row.batch_size
-                .unwrap_or(crate::pipe_lifecycle::DEFAULT_BATCH_SIZE)
+                .unwrap_or(crate::pipe_lifecycle::DEFAULT_SQS_BATCH_SIZE)
                 .try_into()
                 .unwrap_or(1),
         );

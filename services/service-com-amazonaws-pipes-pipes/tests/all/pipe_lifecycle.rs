@@ -46,10 +46,11 @@ const OPTIONAL_CREATE_MEMBERS: &[&str] = &[
 /// The `SourceParameters` members whose source type this service POLLS a source of, each
 /// with the batch size a read reports where that source's parameters name none — read from
 /// the crate rather than restated here. Source: the source types
-/// `state::SOURCE_TYPE_MEMBERS` reports an effective batch size for, each under the one
-/// default this service polls every source with (`state::DEFAULT_BATCH_SIZE`).
+/// `state::SOURCE_TYPE_MEMBERS` reports an effective batch size for, each under the number
+/// its own kind of source is polled with (`state::DEFAULT_SQS_BATCH_SIZE` for a queue,
+/// `state::DEFAULT_BATCH_SIZE` for a stream).
 const POLLED_SOURCE_PARAMETERS: &[(&str, i64)] = &[
-    ("SqsQueueParameters", DEFAULT_BATCH_SIZE),
+    ("SqsQueueParameters", DEFAULT_SQS_BATCH_SIZE),
     ("KinesisStreamParameters", DEFAULT_BATCH_SIZE),
     ("DynamoDBStreamParameters", DEFAULT_BATCH_SIZE),
 ];
@@ -57,9 +58,11 @@ const POLLED_SOURCE_PARAMETERS: &[(&str, i64)] = &[
 /// The batch size a read reports where a polled source's parameters name none, written out
 /// here rather than imported from the crate, so a row fails if the service's number changes:
 /// it is RECORDED (a read of a pipe whose configuration names no `BatchSize` reports ten
-/// records per batch, whichever of the polled source types it reads). The whole projection
+/// records per batch over a source read shard by shard, and one record per batch over a
+/// queue). The whole projection
 /// has its own table in `tests/all/pipe_reported_configuration.rs`.
 pub(crate) const DEFAULT_BATCH_SIZE: i64 = 10;
+pub(crate) const DEFAULT_SQS_BATCH_SIZE: i64 = 1;
 
 /// One emulator holding only this service, reached exactly as the router reaches it.
 pub(crate) fn router() -> MultiServiceRouter {
