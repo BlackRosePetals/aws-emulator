@@ -18,6 +18,56 @@ Issue-Commit: 94dbd04fac4549311ed1db249de9cd50eeecff6c
 
 # Built-in catalog content and response bodies diverge from the published AWS data
 
+## FIXED
+
+Cause 4 is fixed and its replay key passes: a workload's discovery configuration no longer
+synthesises a `WorkloadResourceDefinition`. The member is neither required nor defaulted, and the
+mode to identify a workload's resources by is a choice only a caller makes, so it is reported
+exactly as `CreateWorkload`/`UpdateWorkload` set it and omitted until one of them does
+(`WorkloadRecord::effective_discovery_config`). `TrustedAdvisorIntegrationStatus` keeps its
+service-maintained default, which the recording reports.
+
+Cause 2's rule is applied where the catalog carries published prose: the questionnaire is served
+with the publisher's own punctuation, the typographic apostrophe (U+2019) a possessive or a
+contraction is written with, never an ASCII-folded copy of it.
+
+Cause 3's published vocabulary is carried as far as this report discloses it: the improvement
+priorities question states the eight priorities whose published `ChoiceId` and `ChoiceTitle` the
+report quotes, each at its published POSITION (indices 0-7), so a client reading an id at an index
+and writing it back finds the same priority there.
+
+Cause 1: the `iot` row now carries the published description and the published `LensVersion` this
+report quotes, which `ListLenses` and `GetLens` both report.
+
+DECLINED, with evidence, as part of cause 1: `LensSummary$LensAlias` on AWS-official summaries. The
+report reads the recorded summaries as carrying no `LensAlias`, but the emulator emits one on every
+official summary and the same replay reports `$.LensSummaries[0]`..`[6]` as MATCHING — an extra
+member inside a compared element is reported (cause 4 is exactly such a report), so the recorded
+summaries do carry the member. The claim is the report's, not the recording's, and the member stays.
+
+RESIDUE, for whoever picks these keys up next — in every case the published text is data the
+replay withholds for a wire step and this report does not quote, and none of it can be derived
+from another member (the catalog's own rule: what it does not hold is omitted rather than composed,
+and composing the short form over a lens's `LensName` was filed as the defect in
+20261219T201804Z):
+
+* `ListLenses` `$.LensSummaries[7]`: the recording holds MORE of the Government Lens's published
+  paragraph than the sentence this report and 20261221T045739Z quote; the row carries that sentence
+  and no further.
+* `$.LensSummaries[9]`: `iot` reports no `CreatedAt`/`UpdatedAt` — the instants AWS publishes for
+  that lens are quoted nowhere.
+* `$.LensSummaries[10]`..`[15]`: `machinelearning`, `mergersandacquisitions`, `migration`, `sap`,
+  `softwareasaservice` and `serverless` hold no published description and no publication instants,
+  and five of them carry this catalog's own content revision as their `LensVersion`.
+* `GetProfile` `$.Profile.ProfileQuestions[0].QuestionChoices[1,2,4].ChoiceDescription` and the
+  `QuestionDescription`/`ChoiceDescription` of the questions after the first: the published wording
+  of those bodies is not quoted by this report or by 20261224T114802Z, so they stay this emulator's
+  own prose.
+* `GetProfile` `$.Profile.ProfileQuestions[3].QuestionChoices[8]`..`[13]`: the report quotes six of
+  the fourteen published priorities' ids and titles (and two were already carried); the remaining
+  six positions stay this emulator's own entries, because an id a selection is keyed by is not text
+  to compose here.
+
 > _Note: this issue was identified against the code base at commit `94dbd04fac4549311ed1db249de9cd50eeecff6c`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
