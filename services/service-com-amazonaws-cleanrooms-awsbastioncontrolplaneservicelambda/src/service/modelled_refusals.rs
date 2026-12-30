@@ -238,6 +238,37 @@ pub(crate) fn constraint_validation_exception(
     })
 }
 
+/// The refusal a HANDLER's own check of a modelled constraint states, in this service's
+/// envelope: [`constraint_validation_exception`] over `violations`, with the value each
+/// clause quotes restored to the one the REQUEST carried.
+///
+/// Why the restoration: the framework's validating walk elides a long value at its own echo
+/// ceiling as it records a violation, and this model declares members whose `@length`
+/// maximum is above that ceiling, so a clause built from the recorded violation alone could
+/// never quote in full the value its bound refuses — which is the one thing a constraint
+/// message always does. The boundary's own path restores the echo from the request bytes
+/// (`service_common::validation::refusing_violations`); a handler already HAS the value, so
+/// it restores it here, under the one ceiling a clause of this tree quotes a value at
+/// (`service_common::validation::quoted_echo`), and the two paths cannot carry different
+/// ceilings.
+///
+/// The CHECK is still made against the value the caller sent: only what the clause quotes
+/// is rendered here.
+pub(crate) fn handler_constraint_refusal(
+    violations: Vec<Violation>,
+    submitted: &str,
+) -> Option<ValidationException> {
+    let quoted = service_common::validation::quoted_echo(submitted).into_owned();
+    let restored: Vec<Violation> = violations
+        .into_iter()
+        .map(|violation| Violation {
+            value: Some(quoted.clone()),
+            ..violation
+        })
+        .collect();
+    constraint_validation_exception(&restored)
+}
+
 /// How this service states a refusal the FRAMEWORK still renders, or `None` to keep the
 /// framework's own wording.
 ///
@@ -542,7 +573,10 @@ pub fn in_modelled_envelope<Eng: Send + Sync + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::state::test_emulator::{at, error_code, error_message, Emulator};
 
     /// One violation of `kind` at `path`, for a value the request carried.
     fn broke(path: &str, kind: ViolationKind) -> Violation {
@@ -794,6 +828,265 @@ mod tests {
             assert_eq!(
                 clause, expected,
                 "case {case:?}: expected {expected:?}, got {clause:?}"
+            );
+        }
+    }
+
+    /// The membership every association below is created under, in a collaboration whose
+    /// creator may query.
+    async fn given_membership(emulator: &Emulator, name: &str) -> String {
+        let (status, collaboration) = emulator
+            .cleanrooms(
+                "POST",
+                "/collaborations",
+                Some(json!({
+                    "name": name,
+                    "creatorDisplayName": "role-arn-owner",
+                    "creatorMemberAbilities": ["CAN_QUERY"],
+                    "members": [],
+                    "queryLogStatus": "DISABLED",
+                })),
+            )
+            .await;
+        assert_eq!(
+            status, 200,
+            "setup {name:?}: CreateCollaboration answered {collaboration}"
+        );
+        let (status, membership) = emulator
+            .cleanrooms(
+                "POST",
+                "/memberships",
+                Some(json!({
+                    "collaborationIdentifier": at(&collaboration, "/collaboration/id"),
+                    "queryLogStatus": "DISABLED",
+                })),
+            )
+            .await;
+        assert_eq!(
+            status, 200,
+            "setup {name:?}: CreateMembership answered {membership}"
+        );
+        at(&membership, "/membership/id").to_string()
+    }
+
+    /// A configured table to associate. Nothing of its dataset is staged, so its column
+    /// list stands as sent.
+    async fn given_configured_table(emulator: &Emulator, name: &str) -> String {
+        let (status, created) = emulator
+            .cleanrooms(
+                "POST",
+                "/configuredTables",
+                Some(json!({
+                    "name": name,
+                    "tableReference": {
+                        "glue": { "tableName": name, "databaseName": "role_arn_db" },
+                    },
+                    "allowedColumns": ["shopper"],
+                    "analysisMethod": "DIRECT_QUERY",
+                })),
+            )
+            .await;
+        assert_eq!(
+            status, 200,
+            "setup {name:?}: CreateConfiguredTable answered {created}"
+        );
+        at(&created, "/configuredTable/id").to_string()
+    }
+
+    /// A `roleArn` of exactly `length` characters in the published `RoleArn` syntax
+    /// (`arn:aws:iam::<account>:role/<path>`), so the only thing a refusal of it can be
+    /// about is its LENGTH. The role path is padded to make the value long; where `length`
+    /// leaves no room for this account's own 12-digit id and a path, the account segment is
+    /// the padded one instead — the model's pattern admits an account of any length, and a
+    /// value refused for its length is refused before any role is resolved.
+    fn role_arn_of_length(length: usize) -> String {
+        let fixed = "arn:aws:iam::".len() + ":role/".len();
+        assert!(
+            length > fixed + 1,
+            "a {length}-character role ARN cannot hold the {fixed} fixed characters and a path"
+        );
+        let account = crate::state::caller_account_id();
+        if length > fixed + account.len() {
+            return format!(
+                "arn:aws:iam::{account}:role/{}",
+                "p".repeat(length - fixed - account.len())
+            );
+        }
+        format!(
+            "arn:aws:iam::{}:role/p",
+            "0".repeat(length - fixed - 1)
+        )
+    }
+
+    /// `POST /memberships/{membershipIdentifier}/configuredTableAssociations`.
+    async fn create_association(
+        emulator: &Emulator,
+        membership_id: &str,
+        configured_table_id: &str,
+        name: &str,
+        role_arn: &str,
+    ) -> (u16, serde_json::Value) {
+        emulator
+            .cleanrooms(
+                "POST",
+                &format!("/memberships/{membership_id}/configuredTableAssociations"),
+                Some(json!({
+                    "configuredTableIdentifier": configured_table_id,
+                    "name": name,
+                    "roleArn": role_arn,
+                })),
+            )
+            .await
+    }
+
+    /// RULE: a member whose modelled `@length` this service checks in the HANDLER rather
+    /// than at the request boundary is refused in the SAME envelope as every other member's
+    /// — this API's "invalid request parameter" sentence, with the framework's own clause
+    /// naming the member, the value the request carried and the bound it broke, inside it —
+    /// and never in the framework's generic aggregate form. `roleArn` is that member on both
+    /// configured-table-association operations (the published `RoleArn` syntax is not what
+    /// Clean Rooms refuses a role on, so the boundary checks it for neither), and the bound
+    /// it keeps is the modelled `@length` min 32 / max 512.
+    ///
+    /// The rows span the class: each published bound, one character past each of them, and
+    /// the create and the update that both declare the member.
+    #[tokio::test]
+    async fn a_handler_checked_length_is_refused_in_this_services_envelope() {
+        // (case, the value's length, the bound clause a refusal states, or None when the
+        // length is admissible)
+        let rows: [(&str, usize, Option<&str>); 4] = [
+            (
+                "one character under the floor",
+                31,
+                Some("greater than or equal to 32"),
+            ),
+            ("the floor itself", 32, None),
+            ("the ceiling itself", 512, None),
+            (
+                "one character past the ceiling",
+                513,
+                Some("less than or equal to 512"),
+            ),
+        ];
+
+        let emulator = Emulator::new();
+        let membership_id = given_membership(&emulator, "role-arn-collab").await;
+        for (index, (case, length, bound)) in rows.into_iter().enumerate() {
+            let role_arn = role_arn_of_length(length);
+            assert_eq!(
+                role_arn.len(),
+                length,
+                "case {case:?}: the value under test must be {length} characters"
+            );
+            let configured_table_id =
+                given_configured_table(&emulator, &format!("role_arn_table_{index}")).await;
+            let name = format!("role_arn_alias_{index}");
+            let (status, answered) = create_association(
+                &emulator,
+                &membership_id,
+                &configured_table_id,
+                &name,
+                &role_arn,
+            )
+            .await;
+
+            let Some(bound) = bound else {
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: a value inside the bound is accepted, got {status} with \
+                     {answered}"
+                );
+                let association_id = at(&answered, "/configuredTableAssociation/id").to_string();
+                let (status, read) = emulator
+                    .cleanrooms(
+                        "GET",
+                        &format!(
+                            "/memberships/{membership_id}/configuredTableAssociations/\
+                             {association_id}"
+                        ),
+                        None,
+                    )
+                    .await;
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: GetConfiguredTableAssociation answered {status} with {read}"
+                );
+                assert_eq!(
+                    at(&read, "/configuredTableAssociation/roleArn"),
+                    role_arn,
+                    "case {case:?}: the read must report the stored role, got {read}"
+                );
+                continue;
+            };
+
+            let expected = format!(
+                "The following request parameter is invalid: Value '{role_arn}' at 'roleArn' \
+                 failed to satisfy constraint: Member must have length {bound}."
+            );
+            assert_eq!(
+                status, 400,
+                "case {case:?}: a value outside the bound is refused, got {status} with \
+                 {answered}"
+            );
+            assert_eq!(
+                error_code(&answered),
+                VALIDATION_EXCEPTION_CODE,
+                "case {case:?}: expected the modelled code, got {answered}"
+            );
+            assert_eq!(
+                error_message(&answered),
+                expected,
+                "case {case:?}: expected {expected:?}, got {:?}",
+                error_message(&answered)
+            );
+            assert_eq!(
+                at(&answered, "/fieldList/0/name"),
+                "roleArn",
+                "case {case:?}: the refusal must name the member it is about, got {answered}"
+            );
+
+            // The UPDATE of an existing association states the same member's refusal the
+            // same way, and stores nothing.
+            let (status, created) = create_association(
+                &emulator,
+                &membership_id,
+                &configured_table_id,
+                &name,
+                &role_arn_of_length(64),
+            )
+            .await;
+            assert_eq!(
+                status, 200,
+                "case {case:?}: the association the update addresses must exist, got {status} \
+                 with {created}"
+            );
+            let association_id = at(&created, "/configuredTableAssociation/id").to_string();
+            let stored = at(&created, "/configuredTableAssociation/roleArn").to_string();
+            let path = format!(
+                "/memberships/{membership_id}/configuredTableAssociations/{association_id}"
+            );
+            let (status, refused) = emulator
+                .cleanrooms("PATCH", &path, Some(json!({ "roleArn": role_arn })))
+                .await;
+            assert_eq!(
+                status, 400,
+                "case {case:?}: the update is refused too, got {status} with {refused}"
+            );
+            assert_eq!(
+                error_message(&refused),
+                expected,
+                "case {case:?}: expected {expected:?} from the update, got {:?}",
+                error_message(&refused)
+            );
+            let (status, read) = emulator.cleanrooms("GET", &path, None).await;
+            assert_eq!(
+                status, 200,
+                "case {case:?}: GetConfiguredTableAssociation answered {status} with {read}"
+            );
+            assert_eq!(
+                at(&read, "/configuredTableAssociation/roleArn"),
+                stored,
+                "case {case:?}: a refused update must leave the stored role alone, got {read}"
             );
         }
     }
