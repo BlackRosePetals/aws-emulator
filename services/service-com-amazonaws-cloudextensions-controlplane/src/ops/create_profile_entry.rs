@@ -7,11 +7,13 @@
 //! back.
 //!
 //! What the entry STORES is what the caller gave: its name, description, version policy,
-//! settings, interface options, execution role and approved capability paths. What this
-//! operation REPORTS beyond that is computed from the catalog and the owning profile — the
-//! extension's display name and latest release, the release the version policy selects,
-//! the defaults the entry inherits, the settings in force — by the same projection every
-//! other entry reader uses, so two readers cannot answer differently.
+//! settings, interface options, execution role and approved capability paths — with the
+//! service's own version policy stored where the request states none, so the policy the
+//! entry's release is selected by is always on the record. What this operation REPORTS
+//! beyond that is computed from the catalog and the owning profile — the extension's
+//! display name, the latest release the entry's policy leaves eligible, the release that
+//! policy selects, the defaults the entry inherits, the settings in force — by the same
+//! projection every other entry reader uses, so two readers cannot answer differently.
 //!
 //! A `profileIdentifier` naming no profile of the request's region, or an
 //! `extensionIdentifier` the catalog does not publish, is the modelled
@@ -326,11 +328,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .clone()
             .unwrap_or_else(|| crate::state::extension_name(&extension.id).to_string());
 
+        // The version policy in FORCE for this entry: the one the request states, or the
+        // service's own where it states none ([`Extension::default_version_policy`]). Stored
+        // either way, so every later read of the entry reports the policy its release is
+        // selected by and an update replaces a policy that is always there.
+        let version_policy = input
+            .version_policy
+            .clone()
+            .or_else(|| extension.default_version_policy());
+
         // The release the entry's policy selects, and the release it is pinned to when the
         // policy names no selector to re-select from — the same selection an update of the
         // entry's policy makes (`crate::state::selected_release`).
         let (resolved_version, pinned_version) =
-            match crate::state::selected_release(extension, input.version_policy.as_ref()) {
+            match crate::state::selected_release(extension, version_policy.as_ref()) {
                 Ok(selection) => selection,
                 Err(crate::state::PolicyRefusal::Field(refusal)) => {
                     return Err(CreateProfileEntryErrorModeled::ValidationException(refusal).into())
@@ -447,7 +458,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 arn,
                 profile_id: profile_id.clone(),
                 extension_id,
-                version_policy: input.version_policy,
+                version_policy,
                 pinned_version,
                 settings: input.settings,
                 interfaces: input

@@ -70,6 +70,33 @@ impl Extension {
             .max_by_key(|release| semantic_version(&release.version))
     }
 
+    /// The version policy in force for an entry of this extension that states none of its
+    /// own: automatic updates ("Automatically update to newer versions that match the
+    /// versionSelector") inside the extension's EARLIEST published major line.
+    ///
+    /// A binding that constrains nothing does not take a major release the deployer never
+    /// asked for: a major version is where an extension's published configuration changes,
+    /// so the policy a request that states none is given pins the first major line the
+    /// extension published, and the entry adopts the minor and patch releases inside it. The
+    /// selector is written `<major>.x.x`, the `SemanticVersionSelector` spelling of every
+    /// version carrying that major ("Use 'x' in the minor or patch position to match any
+    /// value within that range").
+    ///
+    /// `None` for an extension with no readable release at all: there is then no major line
+    /// to pin and nothing for the Cloud Extensions Runtime to run.
+    pub fn default_version_policy(&self) -> Option<VersionPolicy> {
+        let major = self
+            .versions
+            .iter()
+            .filter_map(|release| semantic_version(&release.version))
+            .map(|version| version.major)
+            .min()?;
+        Some(VersionPolicy {
+            update_strategy: Some(super::UPDATE_STRATEGY_AUTOMATIC.to_string()),
+            version_selector: Some(format!("{major}.x.x")),
+        })
+    }
+
     /// The release carrying exactly `version`, or `None` when this extension never
     /// published it.
     pub fn version(&self, version: &str) -> Option<&ExtensionVersion> {

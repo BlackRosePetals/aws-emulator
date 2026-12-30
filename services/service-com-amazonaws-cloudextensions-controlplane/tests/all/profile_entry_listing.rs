@@ -184,7 +184,7 @@ async fn a_listing_reports_every_entry_as_a_read_reports_it() {
     }
 
     // The pinned entry is the row that proves a summary's derived members are computed and
-    // not echoed: its policy selects a release the catalog no longer publishes as latest.
+    // not echoed: its policy names one release, which is the only one it leaves eligible.
     let pinned = listed["items"]
         .as_array()
         .and_then(|items| {
@@ -201,9 +201,40 @@ async fn a_listing_reports_every_entry_as_a_read_reports_it() {
     );
     assert_eq!(
         pinned["latestVersion"],
-        json!("2.0.0"),
-        "a summary reports the extension's latest release whether or not the entry selects \
-         it, got {pinned}"
+        json!("1.2.0"),
+        "an exact selector leaves exactly one release eligible, so that release is the \
+         latest release the entry has, got {pinned}"
+    );
+
+    // The entry that sets nothing of its own is the row that proves the service's default
+    // policy is reported and applied: the extension publishes a later major
+    // (`aws:parameterstore` releases 1.0.0 and 2.1.0), which the default policy's selector
+    // leaves ineligible, so neither version member reports it.
+    let defaulted = listed["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["extensionId"] == json!(PARAMETERS_EXTENSION))
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    assert_eq!(
+        defaulted["versionPolicy"],
+        json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.x.x" }),
+        "an entry that states no policy is given the service's own, got {defaulted}"
+    );
+    assert_eq!(
+        defaulted["resolvedVersion"],
+        json!("1.0.0"),
+        "the default policy runs the newest release of the earliest published major line, \
+         got {defaulted}"
+    );
+    assert_eq!(
+        defaulted["latestVersion"],
+        json!("1.0.0"),
+        "a summary reports the latest release the entry's policy leaves eligible, got \
+         {defaulted}"
     );
 }
 
