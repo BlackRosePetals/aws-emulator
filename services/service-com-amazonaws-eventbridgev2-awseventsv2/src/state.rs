@@ -29,7 +29,11 @@
 //! WEBHOOK EventSource's configuration is held to, and [`webhook_secret`] the
 //! AWS Secrets Manager secret such a source's credential lives in — the one
 //! resource of this service's own that belongs to another service's store.
+//! [`authorization`] is whether IAM lets the CALLER of a request perform the
+//! action it asks for on the resource that request acts on, which is asked before
+//! a call writes anything.
 
+pub mod authorization;
 mod bus_states;
 mod event_expressions;
 mod event_sources;
