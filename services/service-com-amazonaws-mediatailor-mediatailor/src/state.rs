@@ -64,6 +64,12 @@ mod functions_over_the_wire;
 #[path = "state/source_locations_over_the_wire.rs"]
 mod source_locations_over_the_wire;
 
+/// What a source create stores and what it refuses, driven through the router
+/// with this service mounted on it.
+#[cfg(test)]
+#[path = "state/source_create_over_the_wire.rs"]
+mod source_create_over_the_wire;
+
 /// The number of playback configurations this emulator will hold at once.
 ///
 /// A real account's playback configurations are limited per Region through
