@@ -132,6 +132,11 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "allo
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 ctr = "0.9"
+# The ASYMMETRIC key pairs that same `crypto` core module generates, and the signatures it
+# produces and checks with them (`state::execution::node::asymmetric`): a handler that signs a
+# token or verifies one draws the pair and signs with the library rather than with anything
+# written here, which is the same library the services holding asymmetric keys sign with.
+aws-lc-rs = "1"
 # The other two digest families the `crypto` core module a Node handler imports computes
 # (`state::execution::node::digest`), beside the SHA-2 one above, and the keyed form of all
 # of them. Taken from crates rather than written here: a digest is arithmetic a maintained

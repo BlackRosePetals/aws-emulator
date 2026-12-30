@@ -72,6 +72,10 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     var hostHmac = globalThis.__hostHmac;
     var hostCipher = globalThis.__hostCipher;
     var hostCiphers = globalThis.__hostCiphers;
+    var hostGenerateKeyPair = globalThis.__hostGenerateKeyPair;
+    var hostPrivateKeyDetails = globalThis.__hostPrivateKeyDetails;
+    var hostSign = globalThis.__hostSign;
+    var hostVerify = globalThis.__hostVerify;
     var hostHkdf = globalThis.__hostHkdf;
     var hostPbkdf2 = globalThis.__hostPbkdf2;
     var hostDeflate = globalThis.__hostDeflate;
@@ -83,6 +87,7 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     var hostAwsSandboxRequest = globalThis.__hostAwsSandboxRequest;
     var hostAwsSandboxAnswer = globalThis.__hostAwsSandboxAnswer;
     var hostHttpSend = globalThis.__hostHttpSend;
+    var hostSocket = globalThis.__hostSocket;
     var hostCompileScript = globalThis.__hostCompileScript;
     var hostZoneOffsetMs = globalThis.__hostZoneOffsetMs;
     var hostChild = globalThis.__hostChild;
@@ -110,6 +115,10 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     delete globalThis.__hostHmac;
     delete globalThis.__hostCipher;
     delete globalThis.__hostCiphers;
+    delete globalThis.__hostGenerateKeyPair;
+    delete globalThis.__hostPrivateKeyDetails;
+    delete globalThis.__hostSign;
+    delete globalThis.__hostVerify;
     delete globalThis.__hostHkdf;
     delete globalThis.__hostPbkdf2;
     delete globalThis.__hostDeflate;
@@ -121,6 +130,7 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     delete globalThis.__hostAwsSandboxRequest;
     delete globalThis.__hostAwsSandboxAnswer;
     delete globalThis.__hostHttpSend;
+    delete globalThis.__hostSocket;
     delete globalThis.__hostCompileScript;
     delete globalThis.__hostZoneOffsetMs;
     delete globalThis.__hostChild;
@@ -181,6 +191,10 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     // before wrapping it ([`installErrorStack`]): it answers the frames of an error, which is
     // what the wrapper reports under the head line a node runtime opens a stack with.
     var engineStack = null;
+    // What the HANDLER installed on `Error.prepareStackTrace` is the property's own value; this
+    // runtime holds nothing of it. What it does hold is whether the CALL SITES the engine hands
+    // such a hook have been completed ([`completeCallSites`]).
+    var completedCallSites = false;
 
     // ---------------------------------------------------------------- paths
 
@@ -1985,6 +1999,7 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
         }
         installAbort();
         installErrorStack();
+        completeCallSites();
         installErrorText();
         // The performance clock, and the worker types a program holds a channel's two ends
         // by: taken off the core module that implements each, so a handler that imports the
@@ -2215,6 +2230,142 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
         });
     }
 
+    // "Error.prepareStackTrace(error, structuredStackTrace)": the hook a program installs to
+    // read an error's frames as OBJECTS rather than as text. The engine calls that hook itself
+    // and hands it CALL SITES of its own, which carry some of the readings a node runtime
+    // defines on one and not others — and a program reading one the engine omits (which frame
+    // named a method, which named a type, whether the frame is top level, the frame written as
+    // the line of a stack) would be calling something that is not there.
+    //
+    // So the readings the engine omits are added to the PROTOTYPE its call sites share, once
+    // per execution environment: the engine is asked for one frame through a hook of this
+    // runtime, and every reading that prototype does not carry is defined on it in terms of the
+    // ones it does. Nothing of the property itself is taken over — a program reads back the
+    // function it installed — and an engine whose call sites share no prototype of their own is
+    // left exactly as it is.
+    function completeCallSites() {
+        if (completedCallSites) {
+            return;
+        }
+        completedCallSites = true;
+        var held = Error.prepareStackTrace;
+        var frames = null;
+        Error.prepareStackTrace = function (error, taken) {
+            frames = taken;
+            return taken;
+        };
+        try {
+            var probe = new Error('the frame this runtime reads the call site of');
+            // The engine prepares a stack either as the error is built or as its `stack` is
+            // read; reading it here covers both.
+            engineFrames(probe);
+        } catch (unavailable) {
+            frames = null;
+        } finally {
+            Error.prepareStackTrace = held;
+        }
+        if (frames === null || typeof frames.length !== 'number' || frames.length === 0) {
+            return;
+        }
+        var site = frames[0];
+        if (site === null || typeof site !== 'object') {
+            return;
+        }
+        var proto = Object.getPrototypeOf(site);
+        if (proto === null || proto === Object.prototype) {
+            return;
+        }
+        var readings = callSiteReadings();
+        var named = Object.keys(readings);
+        for (var index = 0; index < named.length; index += 1) {
+            if (!carriesReading(proto, named[index])) {
+                Object.defineProperty(proto, named[index], {
+                    configurable: true,
+                    writable: true,
+                    enumerable: false,
+                    value: readings[named[index]]
+                });
+            }
+        }
+    }
+
+    // Whether the call-site prototype `proto` already carries the reading `name`, which is a
+    // reading of its own rather than one every object has.
+    function carriesReading(proto, name) {
+        for (var held = proto; held !== null && held !== Object.prototype;
+            held = Object.getPrototypeOf(held)) {
+            if (Object.prototype.hasOwnProperty.call(held, name)) {
+                return typeof held[name] === 'function';
+            }
+        }
+        return false;
+    }
+
+    // The readings a node call site carries, as a frame that states none of itself answers
+    // them: nothing is invented — a reading the engine has no answer for is the absence node
+    // reports for a frame that carries none.
+    function callSiteReadings() {
+        var read = function (frame, name, absent) {
+            if (typeof frame[name] !== 'function') {
+                return absent;
+            }
+            try {
+                var answered = frame[name]();
+                return answered === undefined ? absent : answered;
+            } catch (unavailable) {
+                return absent;
+            }
+        };
+        return {
+            // "Returns the value of this": the receiver of the call, which a frame of a
+            // strict-mode call carries none of.
+            getThis: function () { return undefined; },
+            // "Returns the type of this as a string", which is the constructor name of that
+            // receiver: a frame with no receiver has none.
+            getTypeName: function () { return null; },
+            getFunction: function () { return undefined; },
+            getFunctionName: function () { return null; },
+            // "Returns the name of the property of this or one of its prototypes that holds
+            // the current function": a frame naming no method has none.
+            getMethodName: function () { return null; },
+            getFileName: function () { return undefined; },
+            getLineNumber: function () { return null; },
+            getColumnNumber: function () { return null; },
+            getEvalOrigin: function () { return undefined; },
+            // "Is this a top-level invocation, that is, is this the global object?": a frame
+            // whose call had no receiver.
+            isToplevel: function () { return read(this, 'getTypeName', null) === null; },
+            isEval: function () { return false; },
+            isNative: function () { return false; },
+            isConstructor: function () { return false; },
+            isAsync: function () { return false; },
+            isPromiseAll: function () { return false; },
+            getPromiseIndex: function () { return null; },
+            getScriptNameOrSourceURL: function () {
+                return read(this, 'getFileName', undefined);
+            },
+            // "Returns the string representing the state of this frame", which is the line the
+            // frame is written as in a stack of text.
+            toString: function () {
+                var name = read(this, 'getFunctionName', null);
+                var file = read(this, 'getFileName', null);
+                var at = file === null ? '<anonymous>' : String(file);
+                var line = read(this, 'getLineNumber', null);
+                if (line !== null) {
+                    at += ':' + String(line);
+                    var column = read(this, 'getColumnNumber', null);
+                    if (column !== null) {
+                        at += ':' + String(column);
+                    }
+                }
+                if (name === null || String(name) === '') {
+                    return at;
+                }
+                return String(name) + ' (' + at + ')';
+            }
+        };
+    }
+
     // An error AS TEXT — `String(error)`, `` `${error}` `` and `error.toString()`, the three
     // spellings a handler writes one to its log by: the head line a stack opens with
     // ([`errorHead`]), which is the `<name>: <message>` an `Error.prototype.toString` answers
@@ -2354,6 +2505,12 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
         process.env = input.environment;
         process.argv = ['/var/lang/bin/node', RUNTIME_ROOT + '/index.mjs'];
         process.argv0 = 'node';
+        // "The process.execArgv property returns the set of Node.js-specific command-line
+        // options passed when the Node.js process was launched": a managed runtime is launched
+        // with none of its own, and the options the FUNCTION states are the ones its
+        // `NODE_OPTIONS` carries ([`applyNodeOptions`]) — which is what a program reading this
+        // list is asking about.
+        process.execArgv = nodeOptionWords(input.environment.NODE_OPTIONS);
         process.execPath = '/var/lang/bin/node';
         // The platform and the architecture this process really runs on, and the Node
         // release line the function's own `Runtime` names.
@@ -2597,12 +2754,21 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
     // ([`super::super`]'s `runtime_exit_reason`).
     var EXITED_UNSTATED = 'Runtime exited without providing a reason';
 
+    // The words `NODE_OPTIONS` carries, which is what this process was launched with beyond
+    // the runtime's own entry ([`installProcess`]'s `execArgv`).
+    function nodeOptionWords(options) {
+        if (typeof options !== 'string' || options.trim() === '') {
+            return [];
+        }
+        return options.trim().split(/\s+/);
+    }
+
     // Apply `NODE_OPTIONS`, or report the exit a bad option makes. `null` is applied.
     function applyNodeOptions(options) {
         if (typeof options !== 'string' || options.trim() === '') {
             return null;
         }
-        var words = options.trim().split(/\s+/);
+        var words = nodeOptionWords(options);
         var preload = [];
         for (var index = 0; index < words.length; index += 1) {
             var word = words[index];
@@ -4050,6 +4216,47 @@ pub(super) const RUNTIME_SOURCE: &str = r##"
         ciphers: function () {
             var named = hostCiphers();
             return named === null || named === undefined ? [] : named;
+        },
+        // ONE asymmetric key pair, drawn by the library that implements the algorithm
+        // ([`super::asymmetric`]): the answer is the document the `crypto` module builds its
+        // key objects from, or the reason no pair was drawn.
+        generateKeyPair: function (kind, parameters) {
+            return JSON.parse(hostGenerateKeyPair(String(kind), JSON.stringify(parameters)));
+        },
+        // What a private half the handler brought REPORTS about itself.
+        privateKeyDetails: function (key) {
+            return JSON.parse(hostPrivateKeyDetails(String(key)));
+        },
+        // The signature of one message under one key, and the check of one: the key crosses
+        // as PEM text and the message and signature as hex, and a call the library would not
+        // perform is refused rather than answered with bytes nothing produced.
+        sign: function (key, digest, message, probabilistic) {
+            var signed = hostSign(String(key), String(digest), String(message),
+                probabilistic === true);
+            if (signed === null || signed === undefined) {
+                var error = new Error('error:0680006C:asn1 encoding routines::no matching '
+                    + 'choice type');
+                error.code = 'ERR_OSSL_UNSUPPORTED';
+                throw error;
+            }
+            return signed;
+        },
+        verify: function (key, digest, message, signature, probabilistic) {
+            var held = hostVerify(String(key), String(digest), String(message),
+                String(signature), probabilistic === true);
+            if (held === null || held === undefined) {
+                var refused = new Error('error:0680006C:asn1 encoding routines::no matching '
+                    + 'choice type');
+                refused.code = 'ERR_OSSL_UNSUPPORTED';
+                throw refused;
+            }
+            return held;
+        },
+        // ONE call on a STREAM SOCKET of this run ([`super::super::guest_socket`]): the verb
+        // names what the call does and the document carries what it does it with, and the
+        // answer is either what the call produced or the failure it came to.
+        socket: function (verb, request) {
+            return JSON.parse(hostSocket(String(verb), JSON.stringify(request)));
         },
         // The key a digest derives from the parts a derivation is given, which is the one
         // the construction itself states ([`super::digest`]).

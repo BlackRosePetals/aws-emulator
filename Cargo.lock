@@ -19778,6 +19778,7 @@ dependencies = [
  "aws-emulator-smithy-macros",
  "aws-emulator-smithy-schema-server",
  "aws-emulator-smithy-server-runtime",
+ "aws-lc-rs",
  "aws-sdk-cloudformation",
  "aws-sdk-cloudfront",
  "aws-sdk-dynamodbstreams",
