@@ -316,6 +316,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         // `EnableRouting`: "Default: false" — routing is something the request asks for.
         let enable_routing = input.enable_routing.unwrap_or(false);
+        // The admin user belongs to the ROUTING endpoint — it is the user "the routing endpoint
+        // uses to connect to the member DB clusters" — so credentials on a group this create
+        // enables no routing for name a login for an endpoint the group has none of. Refused
+        // BEFORE anything is resolved or written, so the identifier holds no group afterwards.
+        if !enable_routing
+            && (input.admin_username.is_some() || input.admin_user_password.is_some())
+        {
+            return Err(CreateDBClusterGroupError::invalid_parameter_value(
+                crate::state::ADMIN_USER_NEEDS_ROUTING_ON_CREATE_MESSAGE.to_string(),
+            ));
+        }
         // `RoutingEndpointConfiguration`: "Specify this parameter only when EnableRouting is
         // true", so a configuration for a routing endpoint this create makes none of names
         // nothing.

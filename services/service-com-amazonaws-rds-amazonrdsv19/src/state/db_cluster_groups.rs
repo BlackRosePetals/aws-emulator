@@ -388,6 +388,28 @@ pub fn admin_user_pair_message(named: &str, missing: &str) -> String {
     format!("{missing} must be specified together with {named}")
 }
 
+/// What a CREATE that names admin user credentials for a DB cluster group it is not enabling
+/// routing for is refused with.
+///
+/// `AdminUsername` and `AdminUserPassword` are the credentials "the ROUTING endpoint uses to
+/// connect to the member DB clusters", and `EnableRouting` is "default: false" — so credentials
+/// on a group that gets no routing endpoint name a login nothing would ever use, and the request
+/// is refused before a group exists rather than stored as a configuration the real service never
+/// admits. Aurora words it as what it can't do, the state of affairs that blocks it and the two
+/// ways out of it, interpolating NOTHING: neither the identifier nor the user name is in the
+/// sentence, so a caller matching on it reads one text and no credential is echoed back.
+pub const ADMIN_USER_NEEDS_ROUTING_ON_CREATE_MESSAGE: &str =
+    "Aurora can't create the DB cluster group with admin user credentials because routing isn't \
+     enabled. Enable routing for the new DB cluster group, or omit the admin user credentials.";
+
+/// What a MODIFY that names admin user credentials while routing is not enabled for the group is
+/// refused with: the same rule at the other front door that takes the pair, worded for the change
+/// it refuses rather than for a group being created, and interpolating nothing for the reason
+/// above.
+pub const ADMIN_USER_NEEDS_ROUTING_ON_MODIFY_MESSAGE: &str =
+    "Aurora can't modify the DB cluster group with admin user credentials because routing isn't \
+     enabled. Enable routing for the DB cluster group, or omit the admin user credentials.";
+
 /// What a `VpcSubnetIds` set holding fewer than [`MIN_ROUTING_ENDPOINT_SUBNETS`] subnets is
 /// refused with: the documented placement rule, with the count the request named.
 ///
