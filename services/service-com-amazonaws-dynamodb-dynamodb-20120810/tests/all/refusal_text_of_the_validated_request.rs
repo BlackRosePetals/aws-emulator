@@ -676,7 +676,8 @@ fn attribute_value_frame(field: &str, value: &str) -> String {
     format!("AttributeValue({})", rendered.join(", "))
 }
 
-/// One put of an item keyed `pk`, as that rendering writes the write request.
+/// One put of an item keyed `pk`, as the OBJECT rendering writes the write request — what a
+/// clause about the bound the map's VALUES are held to quotes.
 fn rendered_put(key: &str) -> String {
     format!(
         "WriteRequest(putRequest=PutRequest(item={{pk={}}}, workloadProfileName=null), \
@@ -702,7 +703,7 @@ async fn a_batched_write_states_each_request_map_constraint_where_it_belongs() {
     describe_when_active(&router, "the batched table", "RefusalTextBatched").await;
 
     // The KEY half: a key that names no table, over the ways a key can fail to name one. The
-    // clause quotes the map in the object rendering, whichever key was refused.
+    // clause quotes the map as the JSON the request carried, whichever key was refused.
     for (case, key) in [
         ("a key below the form's floor", "ab".to_string()),
         ("a key the form's pattern excludes", "bad name!".to_string()),
@@ -718,7 +719,8 @@ async fn a_batched_write_states_each_request_map_constraint_where_it_belongs() {
             json!({"RequestItems": {key.clone(): [{"PutRequest": {"Item": {"pk": {"S": "k0"}}}}]}}),
         )
         .await;
-        let quoted = format!("{{{key}=[{}]}}", rendered_put("k0"));
+        let quoted = json!({key.clone(): [{"PutRequest": {"Item": {"pk": {"S": "k0"}}}}]})
+            .to_string();
         let expected = validation_envelope(&[format!(
             "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map keys must \
              satisfy constraint: [Member must have length less than or equal to 255, Member must \
@@ -733,52 +735,34 @@ async fn a_batched_write_states_each_request_map_constraint_where_it_belongs() {
 
     // The VALUE half: a list outside the bound the map's value shape declares
     // (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#BatchWriteItemRequestMap")`
-    // gives a value of `WriteRequests`, `@length` 1..25). A list PAST the most a value may hold
-    // breaks the map's own VALUE constraint, so its clause quotes the submitted map at the map's
-    // member path and states the value shape's WHOLE set — both ends of the bound — exactly as
-    // the KEY half above states the key shape's. A list carrying NO write at all asks one table
-    // for nothing, which is a fact of that entry's collection, so its clause names the path down
-    // to it and echoes nothing.
-    let empty_list_case = "an empty list";
-    let stated = refusal(
-        &router,
-        empty_list_case,
-        "BatchWriteItem",
-        json!({"RequestItems": {"RefusalTextBatched": Vec::<Value>::new()}}),
-    )
-    .await;
-    let expected = validation_envelope(&[
-        "Value at 'RequestItems.RefusalTextBatched.member' failed to satisfy constraint: Member \
-         must have length greater than or equal to 1"
-            .to_string(),
-    ]);
-    assert_eq!(
-        stated, expected,
-        "case {empty_list_case:?}: expected {expected:?}, got {stated:?}"
-    );
-
-    let past_the_bound_case = "a list past the bound";
-    let requests: Vec<Value> = (0..26)
-        .map(|at| json!({"PutRequest": {"Item": {"pk": {"S": format!("k{at}")}}}}))
-        .collect();
-    let stated = refusal(
-        &router,
-        past_the_bound_case,
-        "BatchWriteItem",
-        json!({"RequestItems": {"RefusalTextBatched": requests}}),
-    )
-    .await;
-    let rendered: Vec<String> = (0..26).map(|at| rendered_put(&format!("k{at}"))).collect();
-    let quoted = format!("{{RefusalTextBatched=[{}]}}", rendered.join(", "));
-    let expected = validation_envelope(&[format!(
-        "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map value must satisfy \
-         constraint: [Member must have length less than or equal to 25, Member must have length \
-         greater than or equal to 1]"
-    )]);
-    assert_eq!(
-        stated, expected,
-        "case {past_the_bound_case:?}: expected {expected:?}, got {stated:?}"
-    );
+    // gives a value of `WriteRequests`, `@length` 1..25) is the MAP's own constraint, so its
+    // clause quotes the submitted map at the map's member path and states the value shape's
+    // WHOLE set — both ends of the bound — exactly as the KEY half above states the key shape's,
+    // at either end of it: a list carrying no write at all and a list past the most it may carry
+    // alike.
+    for (case, count) in [("an empty list", 0_usize), ("a list past the bound", 26_usize)] {
+        let requests: Vec<Value> = (0..count)
+            .map(|at| json!({"PutRequest": {"Item": {"pk": {"S": format!("k{at}")}}}}))
+            .collect();
+        let stated = refusal(
+            &router,
+            case,
+            "BatchWriteItem",
+            json!({"RequestItems": {"RefusalTextBatched": requests}}),
+        )
+        .await;
+        let rendered: Vec<String> = (0..count).map(|at| rendered_put(&format!("k{at}"))).collect();
+        let quoted = format!("{{RefusalTextBatched=[{}]}}", rendered.join(", "));
+        let expected = validation_envelope(&[format!(
+            "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map value must \
+             satisfy constraint: [Member must have length less than or equal to 25, Member must \
+             have length greater than or equal to 1]"
+        )]);
+        assert_eq!(
+            stated, expected,
+            "case {case:?}: expected {expected:?}, got {stated:?}"
+        );
+    }
 
     // The control: a map whose key names the table and whose list is inside the bound is
     // served, so the rows above are about the member's own constraints.

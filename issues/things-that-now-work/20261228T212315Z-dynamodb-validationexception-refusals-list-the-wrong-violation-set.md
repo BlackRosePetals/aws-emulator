@@ -96,3 +96,20 @@ Model used: GetItem.TableName/@required -> TableArn (@length 1..1024), GetItem.K
 5. Cause 5: CreateTable(<t>, PAY_PER_REQUEST, pk HASH / pk S), then BatchWriteItem(RequestItems={<t>: [26 PutRequest entries]}). Assert 400 and the ValidationException class (already correct), then assert Error.Message opens "1 validation error detected: Value '", echoes the submitted RequestItems value, and continues "' at 'requestItems' failed to satisfy constraint: " naming both @length bounds of the map value (25 and 1) in one bracketed clause. The emulator emits no value echo, uses the per-element path 'RequestItems.<t>.member' and only the maximum clause.
 6. Regression guards: a valid TableName must still pass every Describe*/item operation untouched; a GetItem naming a 3+ character valid table with a Key present must not produce any validation message; a 25-entry BatchWriteItem must still be accepted and written in full; the clause ORDER and the '; ' joiner of the already-correct clauses must not change.
 7. Re-replay ALL FIVE representatives before closing: dynamodb-malformed-table-names-listed-with-other-violations#task#8, dynamodb-describe-continuous-backups-table-name-length-bounds#task#9, dynamodb-describe-contributor-insights-table-name-length#task#6, dynamodb-get-item-combined-table-name-key-and-attributes-to-get-validation#task#4 and dynamodb-batch-caps-and-unprocessed#task#9, plus the other fixtures listed under each cause's Traces.
+
+## Resolution
+All five causes are fixed and re-replayed: the four keys their clusters carry
+(`dynamodb|DescribeContinuousBackups`, `dynamodb|DescribeContributorInsights`, `dynamodb|GetItem`
+and `dynamodb|BatchWriteItem`, all `|4xx->4xx|$.message`) replay clean, and cause 4's
+representative step `dynamodb-malformed-table-names-listed-with-other-violations#task#8` passes,
+with the fixtures named under causes 4 and 5 passing beside it.
+
+STILL OPEN, carried by the `dynamodb|UpdateItem|4xx->4xx|$.message` key rather than by any of the
+five causes above: `dynamodb-single-item-write-violations-listed-without-key-or-item#task#2`, a
+keyed update that breaks SIX members at once (its four report members, the legacy combining member
+and an absent key). Every clause that refusal states now matches the recording, and its first two
+clauses are in the recorded order; what still differs is where the combining member's and the
+absent key's clauses stand among the last four, which the replay's truncated expected message does
+not reveal. Whoever picks that up: the clause order lives in `STATED_MEMBER_ORDERS`' keyed-item-write
+row in `services/service-com-amazonaws-dynamodb-dynamodb-20120810/src/service.rs`, whose comment
+records which positions a recording pins and which it does not.

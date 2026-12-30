@@ -322,7 +322,7 @@ async fn a_cursor_that_states_a_mismatched_key_element_is_told_which_rule_turned
 /// gives a value of `WriteRequests`, itself `@length{min:1,max:25}`).
 const MAX_WRITE_REQUESTS: usize = 25;
 
-/// RULE 2: a per-table list PAST that bound breaks the MAP's own value constraint, so it is
+/// RULE 2: a per-table list OUTSIDE that bound breaks the MAP's own value constraint, so it is
 /// refused at the map member, with the submitted map quoted and the value shape's whole
 /// declared set stated.
 #[tokio::test]

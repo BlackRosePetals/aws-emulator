@@ -1379,37 +1379,35 @@ async fn a_batched_write_states_its_modelled_bounds_and_absorbs_a_full_batch() {
 
     // Smithy models `BatchWriteItemInput$RequestItems` with `@length{min:1,max:25}` over
     // the write requests it carries (`smithy_query(query="operation",
-    // operation="BatchWriteItem")`). A list PAST that bound breaks the MAP's own value
-    // constraint, so it is stated at the map member with the submitted map quoted and the value
-    // shape's whole set; a list carrying NO write at all asks that table for nothing, which is
-    // stated AT THE ENTRY that carried it, echoing nothing. The rows are both
+    // operation="BatchWriteItem")`). A list OUTSIDE that bound — at either end of it — breaks
+    // the MAP's own value constraint, so it is stated at the map member with the submitted map
+    // quoted and the value shape's whole set. The rows are both
     // ends of it. A
     // map with no entry at all is not among them: this operation requires the parameter of
     // its own accord and words that absence itself
     // (`tests/all/batch_write_table_key_forms.rs` pins the sentence).
-    for (case, body, member, requirement) in [
+    for (case, body, rendered) in [
         (
             "a batched write whose only table was given no request",
             json!({"RequestItems": {BATCH: []}}),
-            format!("Value at 'RequestItems.{BATCH}.member' failed to satisfy constraint: "),
-            "Member must have length greater than or equal to 1".to_string(),
+            format!("{{{BATCH}=[]}}"),
         ),
         (
             "a batched write one request past the 25-request bound",
             json!({"RequestItems": {BATCH: write_requests(26)}}),
-            "' at 'requestItems' failed to satisfy constraint: ".to_string(),
-            "Map value must satisfy constraint: [Member must have length less than or equal to \
-             25, Member must have length greater than or equal to 1]"
-                .to_string(),
+            crate::coral_value_rendering::write_request_items(&json!({BATCH: write_requests(26)})),
         ),
     ] {
         let stated = refused(&router, case, "BatchWriteItem", body).await;
+        let clause = format!(
+            "Value '{rendered}' at 'requestItems' failed to satisfy constraint: Map value must \
+             satisfy constraint: [Member must have length less than or equal to 25, Member must \
+             have length greater than or equal to 1]"
+        );
         assert!(
-            stated.starts_with(ENVELOPE)
-                && stated.contains(&member)
-                && stated.ends_with(&requirement),
-            "case {case:?}: expected the counted envelope over a clause carrying {member:?} \
-             and ending in {requirement:?}, got {stated:?}"
+            stated.starts_with(ENVELOPE) && stated.ends_with(&clause),
+            "case {case:?}: expected the counted envelope over the clause {clause:?}, got \
+             {stated:?}"
         );
     }
 
