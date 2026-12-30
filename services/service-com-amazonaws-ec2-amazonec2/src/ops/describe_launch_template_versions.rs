@@ -204,11 +204,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             LAUNCH_TEMPLATE_VERSION_DEFAULT, LAUNCH_TEMPLATE_VERSION_LATEST,
             LaunchTemplateRecord, MAX_FILTER_MATCH_STEPS, MAX_FILTER_VALUE_BYTES,
             MAX_FILTER_VALUES, MAX_FILTERS, MAX_RESOURCE_IDS, MatchBudget, decode_page_token,
-            encode_page_token, invalid_launch_template_id_malformed,
-            invalid_launch_template_name_not_found, invalid_pagination_token_for,
+            encode_page_token, invalid_launch_template_id_malformed, invalid_pagination_token_for,
             matches_every_filter, max_results_outside_published_range, request_region,
             require_service_state, resolve_launch_template_version, resolved_image_alias,
-            specified_launch_template_id_not_found,
+            specified_launch_template_id_not_found, specified_launch_template_name_not_found,
         };
 
         // A launch template version carries no Region member of its own, so the Region the
@@ -454,9 +453,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 vec![record]
             }
             TemplateSelector::Name(name) => {
+                // This operation's member names ONE template, so the refusal says WHICH name
+                // is absent, the way the id half does — the plural sentence belongs to the
+                // members that take a LIST of templates.
                 let id = store
                     .launch_template_id_for_name(name)
-                    .ok_or_else(invalid_launch_template_name_not_found)?;
+                    .ok_or_else(|| specified_launch_template_name_not_found(name))?;
                 let record = store.launch_templates.get(&id).ok_or_else(|| {
                     Scaffolded::internal_error(format!("launch template '{id}' is not stored"))
                 })?;

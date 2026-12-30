@@ -314,6 +314,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 ));
             }
 
+            // `RetryStrategy$attempts`: "The number of times to move a job to the RUNNABLE
+            // status. You can specify between 1 and 10 attempts." A submit's own retry
+            // strategy "overrides the retry strategy defined" in the job definition, so the
+            // same bound binds here; the member targets a plain `Integer`, so the bound is
+            // applied in the handler. It is a fact of the REQUEST, so it is answered BEFORE
+            // the job definition the submit names is resolved — a caller whose attempts are
+            // out of range is told that, rather than being told its definition is missing —
+            // with the sentence this service words the range in
+            // ([`batch::retry_attempts_range_message`]), inside the frontend envelope.
+            if input
+                .retry_strategy
+                .as_ref()
+                .and_then(|strategy| strategy.attempts)
+                .is_some_and(|attempts| {
+                    !(batch::MIN_RETRY_ATTEMPTS..=batch::MAX_RETRY_ATTEMPTS).contains(&attempts)
+                })
+            {
+                return Err(SubmitJobErrorModeled::ClientException(
+                    batch::client_exception_enveloped(batch::retry_attempts_range_message()),
+                )
+                .into());
+            }
+
             // AWS resolves the JOB DEFINITION before the job queue: a submit naming
             // neither is refused on the definition. The two ways a reference fails to name
             // a runnable revision are DISTINCT refusals: nothing stored for it is the
@@ -439,27 +462,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     )
                     .into());
                 }
-            }
-
-            // `RetryStrategy$attempts`: "The number of times to move a job to the RUNNABLE
-            // status. You can specify between 1 and 10 attempts." A submit's own retry
-            // strategy "overrides the retry strategy defined" in the job definition, so
-            // the same bound binds here; the member targets a plain `Integer`.
-            if let Some(attempts) = input
-                .retry_strategy
-                .as_ref()
-                .and_then(|strategy| strategy.attempts)
-                .filter(|attempts| {
-                    !(batch::MIN_RETRY_ATTEMPTS..=batch::MAX_RETRY_ATTEMPTS).contains(attempts)
-                })
-            {
-                return Err(SubmitJobErrorModeled::ClientException(batch::client_exception(
-                    format!(
-                        "retryStrategy.attempts {attempts} must be between {} and {}",
-                        batch::MIN_RETRY_ATTEMPTS, batch::MAX_RETRY_ATTEMPTS
-                    ),
-                ))
-                .into());
             }
 
             // AWS documents the bound on `SubmitJob$dependsOn`: "A job can depend upon a
