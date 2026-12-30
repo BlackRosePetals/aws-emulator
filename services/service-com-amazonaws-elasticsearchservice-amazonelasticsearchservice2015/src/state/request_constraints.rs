@@ -62,6 +62,48 @@ use crate::ops::types::{
 /// quotes exactly that.
 pub const VPC_ENDPOINT_ID_PATTERN: &str = r"^aos-[a-zA-Z0-9]*$";
 
+/// The syntax an AWS ACCOUNT the VPC-endpoint access operations name has to satisfy, as this
+/// model declares it (`smithy_query(query="shape",shape="AWSAccount")`): a run of digits.
+///
+/// Listed in [`PUBLISHED_AS_DECLARED`] because the API publishes this expression WITH the
+/// pair: the `Pattern` the AWS API reference documents for that member is `^[0-9]+$`, anchors
+/// included, and a recorded refusal of a value outside it quotes exactly that — which is also
+/// the only reading that states a requirement of the WHOLE value, since the unanchored run
+/// matches inside every value this expression rejects.
+pub const AWS_ACCOUNT_PATTERN: &str = r"^[0-9]+$";
+
+/// The syntax one value of a PACKAGE listing's filter has to satisfy, as this model declares
+/// it (`smithy_query(query="shape",shape="DescribePackagesFilterValue")`).
+///
+/// The CHECK is this text, as written. What a clause QUOTES for the shape is the expression
+/// the API publishes for it ([`DESCRIBE_PACKAGES_FILTER_VALUE_PUBLISHED`]), which is this
+/// model's text with the pair and with the non-empty run the API documents.
+pub const DESCRIBE_PACKAGES_FILTER_VALUE_PATTERN: &str = r"^[0-9a-zA-Z\*\.\\/\?-]*$";
+
+/// The expression the API publishes for a package listing's filter value: the `Pattern` its
+/// API reference documents for that member, which differs from this model's text in three
+/// ways — the whole-value pair is kept, the run is NON-EMPTY, and the separator inside the
+/// class is escaped. A recorded refusal of a value outside the class quotes exactly this.
+pub const DESCRIBE_PACKAGES_FILTER_VALUE_PUBLISHED: &str = r"^[0-9a-zA-Z\*\.\\\/\?-]+$";
+
+/// The model `@pattern` texts this API publishes under a DIFFERENT expression from the one
+/// the model declares, as `(declared, published)`.
+///
+/// WHY A TABLE: the expression a clause quotes is the one the SERVICE publishes for that
+/// member's shape — the `Pattern` its API reference documents — and for one shape of this
+/// surface that text is not a rendering of the model's at all, so it is reference data about
+/// the shape rather than anything recoverable from the model's text. Keyed by the declared
+/// EXPRESSION for the reason [`PUBLISHED_AS_DECLARED`] is: what is published belongs to the
+/// shape, so every member targeting it quotes the one expression alike, and so does the
+/// element set stated at a collection of them.
+///
+/// A shape absent from here is published as [`PUBLISHED_AS_DECLARED`] decides, which is every
+/// other shape of this model.
+pub const PUBLISHED_EXPRESSIONS: &[(&str, &str)] = &[(
+    DESCRIBE_PACKAGES_FILTER_VALUE_PATTERN,
+    DESCRIBE_PACKAGES_FILTER_VALUE_PUBLISHED,
+)];
+
 /// The model `@pattern` texts this API publishes EXACTLY as the model writes them, anchors
 /// included.
 ///
@@ -78,14 +120,16 @@ pub const VPC_ENDPOINT_ID_PATTERN: &str = r"^aos-[a-zA-Z0-9]*$";
 ///
 /// Recorded both ways on this surface: `DomainName`'s `^[a-z][a-z0-9\-]+$` is published
 /// `[a-z][a-z0-9\-]+` (AWS documents that member's `Pattern` without the pair) while
-/// [`VPC_ENDPOINT_ID_PATTERN`] is published as declared. A shape absent from here is
-/// published without the pair, which is every other shape of this model.
-pub const PUBLISHED_AS_DECLARED: &[&str] = &[VPC_ENDPOINT_ID_PATTERN];
+/// [`VPC_ENDPOINT_ID_PATTERN`] and [`AWS_ACCOUNT_PATTERN`] are published as declared. A shape
+/// absent from here is published without the pair, which is every other shape of this model.
+pub const PUBLISHED_AS_DECLARED: &[&str] = &[VPC_ENDPOINT_ID_PATTERN, AWS_ACCOUNT_PATTERN];
 
 /// How this API quotes a `@pattern` requirement in a refusal: the expression the SERVICE
 /// publishes for the member's shape.
 ///
-/// For a shape [`PUBLISHED_AS_DECLARED`] names, that is the model's text verbatim. For every
+/// Three cases, in the order they are decided. A shape the API publishes under an expression
+/// of its OWN quotes that one ([`PUBLISHED_EXPRESSIONS`]). For a shape
+/// [`PUBLISHED_AS_DECLARED`] names, it is the model's text verbatim. For every
 /// other shape it is the model's text without the whole-value pair the model wrapped it in —
 /// and the model's text unchanged where what that pair encloses carries an anchor of its
 /// OWN, because the two ends of such a text are the first and last BRANCH's anchors and
@@ -99,11 +143,17 @@ pub const PUBLISHED_AS_DECLARED: &[&str] = &[VPC_ENDPOINT_ID_PATTERN];
 /// The RULE is the fleet's one home for it
 /// ([`::service_common::validation::unanchored_unless_published_as_declared`]), called rather
 /// than restated so this API cannot drift from another recorded stating both forms; what is
-/// this crate's is the row above, which is about this model's shapes. ONE home for the
+/// this crate's is the rows above, which are about this model's shapes. ONE home for the
 /// dialect, reached by the refusal seam (`crate::service`) and by the handler-stated clauses
 /// here alike, so the boundary and a handler cannot quote one member's expression two ways.
 /// The CHECK is always the model's pattern as written.
 pub fn quoted_pattern(pattern: &str) -> String {
+    if let Some((_, published)) = PUBLISHED_EXPRESSIONS
+        .iter()
+        .find(|(declared, _)| *declared == pattern)
+    {
+        return (*published).to_string();
+    }
     ::service_common::validation::unanchored_unless_published_as_declared(
         pattern,
         PUBLISHED_AS_DECLARED,
