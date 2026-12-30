@@ -44,7 +44,7 @@ const COMPLIANCE_CHANGE_DETAIL_TYPE: &str = "Config Rules Compliance Change";
 const COMPLIANCE_CHANGE_MESSAGE_TYPE: &str = "ComplianceChangeNotification";
 
 /// The resource type Config records an S3 bucket under.
-const BUCKET_RESOURCE_TYPE: &str = "AWS::S3::Bucket";
+pub(crate) const BUCKET_RESOURCE_TYPE: &str = "AWS::S3::Bucket";
 
 /// The API version every Amazon SNS awsQuery call carries, from that service's model.
 const SNS_API_VERSION: &str = "2010-03-31";
@@ -66,15 +66,15 @@ fn urlencode(value: &str) -> String {
 }
 
 /// `ComplianceType` values.
-const COMPLIANT: &str = "COMPLIANT";
+pub(crate) const COMPLIANT: &str = "COMPLIANT";
 /// See [`COMPLIANT`].
-const NON_COMPLIANT: &str = "NON_COMPLIANT";
+pub(crate) const NON_COMPLIANT: &str = "NON_COMPLIANT";
 /// See [`COMPLIANT`].
 const INSUFFICIENT_DATA: &str = "INSUFFICIENT_DATA";
 
 /// The bucket versioning statuses `PutBucketVersioning` takes
 /// (`com.amazonaws.s3#BucketVersioningStatus`).
-const ENABLED: &str = "Enabled";
+pub(crate) const ENABLED: &str = "Enabled";
 /// See [`ENABLED`].
 const SUSPENDED: &str = "Suspended";
 
@@ -366,7 +366,7 @@ impl Emulator {
 
     /// Create an SQS queue and an EventBridge rule on the default bus that targets it,
     /// matching on `source` and `detail-type` alone, and hand back the queue's url.
-    async fn queue_fed_by_compliance_changes(&self, queue_name: &str) -> String {
+    pub(crate) async fn queue_fed_by_compliance_changes(&self, queue_name: &str) -> String {
         let created = self
             .sqs("CreateQueue", &json!({ "QueueName": queue_name }))
             .await;
@@ -462,7 +462,7 @@ impl Emulator {
     /// The next `want` events the queue receives, waiting up to [`DRAIN_BUDGET`] for
     /// the passes that publish them. Fewer than `want` means they never arrived, which
     /// the caller asserts on.
-    async fn drain_at_least(&self, queue_url: &str, want: usize) -> Vec<Value> {
+    pub(crate) async fn drain_at_least(&self, queue_url: &str, want: usize) -> Vec<Value> {
         let deadline = Instant::now() + DRAIN_BUDGET;
         let mut drained = Vec::new();
         while drained.len() < want && Instant::now() < deadline {
@@ -476,7 +476,7 @@ impl Emulator {
 
     /// Whatever the queue receives over [`QUIET_BUDGET`] — several passes' worth of
     /// time — which is how a row asserts that nothing FURTHER is owed.
-    async fn drain_while_quiet(&self, queue_url: &str) -> Vec<Value> {
+    pub(crate) async fn drain_while_quiet(&self, queue_url: &str) -> Vec<Value> {
         let deadline = Instant::now() + QUIET_BUDGET;
         let mut drained = Vec::new();
         while Instant::now() < deadline {
@@ -489,7 +489,7 @@ impl Emulator {
     /// The verdict the rule `rule` holds for each resource, as
     /// `GetComplianceDetailsByConfigRule` reports it: `(resourceType, resourceId,
     /// complianceType)` per recorded result.
-    async fn recorded_verdicts(&self, rule: &str) -> Vec<(String, String, String)> {
+    pub(crate) async fn recorded_verdicts(&self, rule: &str) -> Vec<(String, String, String)> {
         let body = self
             .config(
                 "GetComplianceDetailsByConfigRule",
@@ -689,7 +689,7 @@ fn bucket_rule(name: &str, identifier: &str, bucket: Option<&str>) -> Value {
 
 /// The verdict an event reports as holding now, the one it reports it replaced, and the
 /// resource it is about.
-fn reported(event: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
+pub(crate) fn reported(event: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
     (
         event["detail"]["newEvaluationResult"]["complianceType"].as_str(),
         event["detail"]["oldEvaluationResult"]["complianceType"].as_str(),
@@ -698,7 +698,7 @@ fn reported(event: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
 }
 
 /// Assert the envelope every compliance-change event carries, whatever the verdict.
-fn assert_envelope(case: &str, position: usize, event: &Value, rule: &str) {
+pub(crate) fn assert_envelope(case: &str, position: usize, event: &Value, rule: &str) {
     assert_eq!(
         (
             event["source"].as_str(),
@@ -886,7 +886,7 @@ async fn a_recorded_bucket_is_evaluated_and_every_verdict_change_reaches_the_que
 }
 
 /// The managed rule this issue's recorded check uses.
-const VERSIONING_RULE: &str = "S3_BUCKET_VERSIONING_ENABLED";
+pub(crate) const VERSIONING_RULE: &str = "S3_BUCKET_VERSIONING_ENABLED";
 /// The catalogue entry this issue did NOT cite: every bucket has a default encryption
 /// configuration, so this rule places a bucket COMPLIANT.
 const ENCRYPTION_RULE: &str = "S3_BUCKET_SERVER_SIDE_ENCRYPTION_ENABLED";
