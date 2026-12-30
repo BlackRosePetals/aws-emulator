@@ -11,19 +11,22 @@
 //! Value of input '<member path>' failed to satisfy constraint: <requirement>
 //! ```
 //!
-//! with several clauses joined by `"; "` in the REVERSE of the order the input shape
-//! declares the members they name, and a `@pattern` requirement quoted as the service
-//! publishes the expression — without the `^…$` pair the model wraps it in. The clause
-//! names the member and the constraint it broke and does not quote the rejected value
-//! back.
+//! with several clauses joined by `"; "` and ordered by the member they name, in the
+//! order the input shape declares those members; a member that broke several constraints
+//! at once states its `@pattern` clause first; a request carrying a value past a member's
+//! MAXIMUM length states that length alone, with no `@pattern` clause beside it for that
+//! member or for any other; and a `@pattern` requirement is quoted as the service publishes
+//! the expression — without the `^…$` pair the model wraps it in. The clause names the
+//! member and the constraint it broke and does not quote the rejected value back.
 //!
 //! The table spans the class the rule generalises over rather than the one recorded
 //! request: every constraint class the model puts on this service's inputs (`@pattern`,
-//! `@length` at its minimum, `@range` at both published bounds, and an absent `@required`
-//! member), the same member refused from several operations, operations whose refusal
-//! names TWO members, and the same two members submitted in both body orders — so the
-//! message can only come from the rule and not from the request's own order. Each quoted
-//! pattern is the member's modelled one, named in the constant that holds it
+//! `@length` at both bounds, `@range` at both published bounds, an enum value set, and an
+//! absent `@required` member), the same member refused from several operations, operations
+//! whose refusal names TWO members, a nested member inside a filter and inside a list, and
+//! the same two members submitted in both body orders — so the message can only come from
+//! the rule and not from the request's own order. Each quoted pattern is the member's
+//! modelled one, named in the constant that holds it
 //! (`smithy_query(query="operation",operation="DescribeInstance,DeleteInstance,ListTagsForResource,TagResource,ListInstances",model_path="services/service-com-amazonaws-ssoadmin-swbexternalservice/smithy-model/com-amazonaws-ssoadmin-swbexternalservice.json")`).
 //!
 //! A constraint broken by one ELEMENT of a LIST is the one violation stated somewhere other
@@ -60,6 +63,19 @@ const TOKEN_PATTERN: &str = r"[-a-zA-Z0-9+=/_]*";
 /// OTHER than the resource ARN.
 const TAGGABLE_INSTANCE_ARN: &str = "arn:aws:sso:::instance/ssoins-0000000000000000";
 
+/// A `PermissionSetArn` the model's pattern admits, so a row can refuse a member OTHER
+/// than the permission set ARN.
+const WELL_FORMED_PERMISSION_SET_ARN: &str =
+    "arn:aws:sso:::permissionSet/ssoins-0000000000000000/ps-0000000000000000";
+
+/// The `ManagedPolicyPath` pattern, as the model declares it
+/// (`CustomerManagedPolicyReference`'s `Path`).
+const MANAGED_POLICY_PATH_PATTERN: &str = r"((/[A-Za-z0-9\.,\+@=_-]+)*)/";
+
+/// The `AccountId` pattern, as the model declares it (`ListApplicationsFilter`'s
+/// `ApplicationAccount`).
+const ACCOUNT_ID_PATTERN: &str = r"\d{12}";
+
 /// One clause of a refusal, for the member at `path` and the requirement it broke.
 fn clause(path: &str, requirement: &str) -> String {
     format!("Value of input '{path}' failed to satisfy constraint: {requirement}")
@@ -75,7 +91,7 @@ fn pattern_requirement(pattern: &str) -> String {
 struct Case {
     label: &'static str,
     operation: &'static str,
-    body: &'static str,
+    body: fn() -> String,
     message: fn() -> String,
 }
 
@@ -84,7 +100,7 @@ const CASES: &[Case] = &[
     Case {
         label: "a malformed InstanceArn on a read",
         operation: "DescribeInstance",
-        body: r#"{"InstanceArn":"arn:aws:sso:::instance/not-a-valid-id"}"#,
+        body: || r#"{"InstanceArn":"arn:aws:sso:::instance/not-a-valid-id"}"#.to_owned(),
         message: || clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
     },
     Case {
@@ -92,29 +108,29 @@ const CASES: &[Case] = &[
         // service's validator, not to one operation.
         label: "a malformed InstanceArn on a delete",
         operation: "DeleteInstance",
-        body: r#"{"InstanceArn":"arn:aws:sso:::instance/not-a-valid-id"}"#,
+        body: || r#"{"InstanceArn":"arn:aws:sso:::instance/not-a-valid-id"}"#.to_owned(),
         message: || clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
     },
     Case {
         label: "a malformed InstanceArn in another partition's spelling",
         operation: "DescribeInstance",
-        body: r#"{"InstanceArn":"arn:aws-us-gov:sso:::instance/ssoins-000"}"#,
+        body: || r#"{"InstanceArn":"arn:aws-us-gov:sso:::instance/ssoins-000"}"#.to_owned(),
         message: || clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
     },
     Case {
-        // TWO members refused by one request: the clauses come in the reverse of the
-        // order `ListTagsForResourceRequest` declares them (`InstanceArn`, `ResourceArn`).
+        // TWO members refused by one request: the clauses come in the order
+        // `ListTagsForResourceRequest` declares them (`InstanceArn`, `ResourceArn`).
         label: "two malformed ARNs, the resource ARN written first",
         operation: "ListTagsForResource",
-        body: r#"{"ResourceArn":"not-an-arn","InstanceArn":"not-an-arn"}"#,
+        body: || r#"{"ResourceArn":"not-an-arn","InstanceArn":"not-an-arn"}"#.to_owned(),
         message: || {
             format!(
                 "{}; {}",
+                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
                 clause(
                     "resourceArn",
                     &pattern_requirement(TAGGABLE_RESOURCE_ARN_PATTERN)
-                ),
-                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN))
+                )
             )
         },
     },
@@ -123,15 +139,15 @@ const CASES: &[Case] = &[
         // order is the model's, so the request's own order cannot change it.
         label: "two malformed ARNs, the instance ARN written first",
         operation: "ListTagsForResource",
-        body: r#"{"InstanceArn":"not-an-arn","ResourceArn":"not-an-arn"}"#,
+        body: || r#"{"InstanceArn":"not-an-arn","ResourceArn":"not-an-arn"}"#.to_owned(),
         message: || {
             format!(
                 "{}; {}",
+                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
                 clause(
                     "resourceArn",
                     &pattern_requirement(TAGGABLE_RESOURCE_ARN_PATTERN)
-                ),
-                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN))
+                )
             )
         },
     },
@@ -139,24 +155,49 @@ const CASES: &[Case] = &[
         // A write refusing the same two members, with its own required members satisfied.
         label: "two malformed ARNs on a tag write",
         operation: "TagResource",
-        body: r#"{"ResourceArn":"not-an-arn","InstanceArn":"not-an-arn","Tags":[{"Key":"k","Value":"v"}]}"#,
+        body: || {
+            r#"{"ResourceArn":"not-an-arn","InstanceArn":"not-an-arn","Tags":[{"Key":"k","Value":"v"}]}"#
+                .to_owned()
+        },
         message: || {
             format!(
                 "{}; {}",
+                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
                 clause(
                     "resourceArn",
                     &pattern_requirement(TAGGABLE_RESOURCE_ARN_PATTERN)
-                ),
-                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN))
+                )
             )
         },
     },
     Case {
-        // `@length` and `@pattern` on ONE member: the walk checks the length first, so
-        // the pattern clause is stated first.
+        // Two members of one request, both outside their pattern: `InstanceArn` is
+        // declared before `CustomerManagedPolicyReference`, so its clause is stated first
+        // even though the nested member was written first.
+        label: "two members outside their pattern, one of them nested",
+        operation: "AttachCustomerManagedPolicyReferenceToPermissionSet",
+        body: || {
+            format!(
+                r#"{{"CustomerManagedPolicyReference":{{"Name":"policy","Path":"engineering/"}},"InstanceArn":"not-an-arn","PermissionSetArn":"{WELL_FORMED_PERMISSION_SET_ARN}"}}"#
+            )
+        },
+        message: || {
+            format!(
+                "{}; {}",
+                clause("instanceArn", &pattern_requirement(INSTANCE_ARN_PATTERN)),
+                clause(
+                    "customerManagedPolicyReference.path",
+                    &pattern_requirement(MANAGED_POLICY_PATH_PATTERN)
+                )
+            )
+        },
+    },
+    Case {
+        // `@length` and `@pattern` on ONE member, SHORT of the minimum: the value is
+        // matched against the pattern too, and that clause is stated first.
         label: "an empty InstanceArn, short AND malformed",
         operation: "DescribeInstance",
-        body: r#"{"InstanceArn":""}"#,
+        body: || r#"{"InstanceArn":""}"#.to_owned(),
         message: || {
             format!(
                 "{}; {}",
@@ -169,21 +210,133 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        // The same two constraints PAST the maximum: the length is the only thing stated.
+        label: "an InstanceArn past its maximum length, also malformed",
+        operation: "DescribeInstance",
+        body: || {
+            let arn = format!("arn:aws:sso:::instance/ssoins-{}", "0".repeat(1_200));
+            format!(r#"{{"InstanceArn":"{arn}"}}"#)
+        },
+        message: || {
+            clause(
+                "instanceArn",
+                "Member must have length less than or equal to 1224",
+            )
+        },
+    },
+    Case {
+        // …and nothing is stated about ANOTHER member outside its pattern either.
+        label: "one member past its maximum beside another outside its pattern",
+        operation: "TagResource",
+        body: || {
+            let arn = format!("arn:aws:sso:::instance/ssoins-{}", "0".repeat(2_048));
+            format!(
+                r#"{{"ResourceArn":"{arn}","InstanceArn":"not-an-arn","Tags":[{{"Key":"k","Value":"v"}}]}}"#
+            )
+        },
+        message: || {
+            clause(
+                "resourceArn",
+                "Member must have length less than or equal to 2048",
+            )
+        },
+    },
+    Case {
+        // Two members past their maximum, one of them inside a list: both lengths are
+        // stated, in the order `CreateInstanceRequest` declares them (`Name`, `Tags`).
+        label: "two members past their maximum, one of them in a list",
+        operation: "CreateInstance",
+        body: || {
+            format!(
+                r#"{{"Name":"{}","Tags":[{{"Key":"{}","Value":"v"}}]}}"#,
+                "n".repeat(256),
+                "k".repeat(129)
+            )
+        },
+        message: || {
+            format!(
+                "{}; {}",
+                clause("name", "Member must have length less than or equal to 255"),
+                clause(
+                    "tags.1.member.key",
+                    "Member must have length less than or equal to 128"
+                )
+            )
+        },
+    },
+    Case {
+        // A nested member of a filter, one past its (equal) bounds: the length alone.
+        label: "a filter member past its maximum length",
+        operation: "ListApplications",
+        body: || {
+            format!(
+                r#"{{"InstanceArn":"{TAGGABLE_INSTANCE_ARN}","Filter":{{"ApplicationAccount":"1234567890123"}}}}"#
+            )
+        },
+        message: || {
+            clause(
+                "filter.applicationAccount",
+                "Member must have length less than or equal to 12",
+            )
+        },
+    },
+    Case {
+        // The same nested member SHORT of its minimum: the pattern clause as well.
+        label: "a filter member short of its minimum length",
+        operation: "ListApplications",
+        body: || {
+            format!(
+                r#"{{"InstanceArn":"{TAGGABLE_INSTANCE_ARN}","Filter":{{"ApplicationAccount":"12345678901"}}}}"#
+            )
+        },
+        message: || {
+            format!(
+                "{}; {}",
+                clause(
+                    "filter.applicationAccount",
+                    &pattern_requirement(ACCOUNT_ID_PATTERN)
+                ),
+                clause(
+                    "filter.applicationAccount",
+                    "Member must have length greater than or equal to 12"
+                )
+            )
+        },
+    },
+    Case {
+        // An enum member: the accepted values are published as a SET, in ascending order,
+        // where the model declares `LATEST_PERMISSION_SET_PROVISIONED` first.
+        label: "a value outside an enum's value set",
+        operation: "ListAccountsForProvisionedPermissionSet",
+        body: || {
+            format!(
+                r#"{{"InstanceArn":"{TAGGABLE_INSTANCE_ARN}","PermissionSetArn":"{WELL_FORMED_PERMISSION_SET_ARN}","ProvisioningStatus":"NOT_A_STATUS"}}"#
+            )
+        },
+        message: || {
+            clause(
+                "provisioningStatus",
+                "Member must satisfy enum value set: [LATEST_PERMISSION_SET_NOT_PROVISIONED, \
+                 LATEST_PERMISSION_SET_PROVISIONED]",
+            )
+        },
+    },
+    Case {
         label: "an absent required member",
         operation: "DescribeInstance",
-        body: "{}",
+        body: || "{}".to_owned(),
         message: || clause("instanceArn", "Member must not be null"),
     },
     Case {
         label: "an absent required member on a tag write",
         operation: "TagResource",
-        body: r#"{"ResourceArn":"arn:aws:sso:::instance/ssoins-0000000000000000"}"#,
+        body: || r#"{"ResourceArn":"arn:aws:sso:::instance/ssoins-0000000000000000"}"#.to_owned(),
         message: || clause("tags", "Member must not be null"),
     },
     Case {
         label: "a page size past the published maximum",
         operation: "ListInstances",
-        body: r#"{"MaxResults":101}"#,
+        body: || r#"{"MaxResults":101}"#.to_owned(),
         message: || {
             clause(
                 "maxResults",
@@ -194,7 +347,7 @@ const CASES: &[Case] = &[
     Case {
         label: "a page size below the published minimum",
         operation: "ListInstances",
-        body: r#"{"MaxResults":0}"#,
+        body: || r#"{"MaxResults":0}"#.to_owned(),
         message: || {
             clause(
                 "maxResults",
@@ -207,13 +360,16 @@ const CASES: &[Case] = &[
         // rule quotes it the same way.
         label: "a pagination token outside its pattern",
         operation: "ListTagsForResource",
-        body: r#"{"ResourceArn":"arn:aws:sso:::instance/ssoins-0000000000000000","NextToken":"not a token!"}"#,
+        body: || {
+            r#"{"ResourceArn":"arn:aws:sso:::instance/ssoins-0000000000000000","NextToken":"not a token!"}"#
+                .to_owned()
+        },
         message: || clause("nextToken", &pattern_requirement(TOKEN_PATTERN)),
     },
     Case {
         label: "a pagination token outside its pattern on a list",
         operation: "ListInstances",
-        body: r#"{"NextToken":"not a token!"}"#,
+        body: || r#"{"NextToken":"not a token!"}"#.to_owned(),
         message: || clause("nextToken", &pattern_requirement(TOKEN_PATTERN)),
     },
 ];
@@ -225,11 +381,12 @@ async fn a_refused_request_states_every_member_and_the_constraint_it_broke() {
     let router = router();
 
     for case in CASES {
-        let (status, body) = call_raw(&router, TEST_REGION, case.operation, case.body).await;
+        let sent = (case.body)();
+        let (status, body) = call_raw(&router, TEST_REGION, case.operation, &sent).await;
         assert_eq!(
             status, 400,
-            "case {:?}: expected HTTP 400 for {}, got {status} {body}",
-            case.label, case.body
+            "case {:?}: expected HTTP 400 for {sent}, got {status} {body}",
+            case.label
         );
         assert_eq!(
             error_code(&body),
