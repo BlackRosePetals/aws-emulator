@@ -111,13 +111,13 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         connection_type: "ADOBEANALYTICS",
         key: "Scope",
         description: None,
-        display_name: Some("OAuth Scopes"),
+        display_name: Some("Scope"),
         default_value: Some(
             "openid,read_organizations,additional_info.projectedProductContext,\
              additional_info.job_function",
         ),
         required: false,
-        property_type: "USER_INPUT",
+        property_type: "READ_ONLY",
         grants: &[AUTHORIZATION_CODE],
         validated: false,
     },
@@ -224,10 +224,10 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         connection_type: "DATABRICKSICEBERGRESTCATALOG",
         key: "Scope",
         description: None,
-        display_name: Some("OAuth Scopes"),
+        display_name: Some("Scope"),
         default_value: Some("all-apis"),
         required: false,
-        property_type: "USER_INPUT",
+        property_type: "READ_ONLY",
         grants: &[CLIENT_CREDENTIALS],
         validated: false,
     },
@@ -236,10 +236,10 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         connection_type: "DOCUSIGNMONITOR",
         key: "Scope",
         description: None,
-        display_name: Some("OAuth Scopes"),
+        display_name: Some("Scope"),
         default_value: Some("extended"),
         required: false,
-        property_type: "USER_INPUT",
+        property_type: "READ_ONLY",
         grants: &[AUTHORIZATION_CODE],
         validated: false,
     },
@@ -248,10 +248,10 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         connection_type: "ASANA",
         key: "Scope",
         description: None,
-        display_name: Some("OAuth Scopes"),
+        display_name: Some("Scope"),
         default_value: Some("default"),
         required: false,
-        property_type: "USER_INPUT",
+        property_type: "READ_ONLY",
         grants: &[AUTHORIZATION_CODE],
         validated: false,
     },
@@ -373,11 +373,12 @@ async fn the_lakehouse_token_endpoint_publishes_the_form_its_workspace_address_t
                 )
             });
         // The addresses the form admits and the ones it does not: a workspace's identity
-        // endpoint, that same endpoint with a trailing separator, another provider's endpoint,
-        // and a path of the same workspace that issues no token.
+        // endpoint on each of the clouds the vendor serves a workspace on, another provider's
+        // endpoint, and a path of the same workspace that issues no token.
         for (address, admitted) in [
             ("https://dbc-12ab34cd-5e6f.cloud.databricks.com/oidc/v1/token", true),
-            ("https://my-workspace.cloud.databricks.com/oidc/v1/token/", true),
+            ("https://my-workspace.azuredatabricks.net/oidc/v1/token", true),
+            ("https://my-workspace.gcp.databricks.com/oidc/v1/token", true),
             ("https://api.domo.com/oauth/token", false),
             ("https://my-workspace.cloud.databricks.com/oidc/v2/token", false),
         ] {
@@ -467,7 +468,7 @@ const CREDENTIAL_ROWS: &[CredentialRow] = &[
         connection_type: "DATABRICKSICEBERGRESTCATALOG",
         key: "BEARER_TOKEN",
         display_name: "Bearer token",
-        authentication_type: ("CUSTOM", "Custom Authentication"),
+        authentication_type: ("CUSTOM", "CUSTOM Authentication"),
     },
 ];
 

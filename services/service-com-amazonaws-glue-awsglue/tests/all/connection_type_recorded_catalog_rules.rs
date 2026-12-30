@@ -139,10 +139,10 @@ struct MechanismRow {
     description: &'static str,
 }
 
-/// One row per vocabulary the one mechanism the catalog words two ways is published in: a
-/// product whose provider's own API names the mechanism, and three stores this service reaches
-/// with a driver of its own, whose rows record no account of it — a document store, a relational
-/// engine and the store reached by a JDBC URL the caller writes out.
+/// One row per kind of connector the one mechanism is published for: a product whose
+/// provider's own API names the mechanism, and three stores this service reaches with a driver
+/// of its own — a document store, a relational engine and the store reached by a JDBC URL the
+/// caller writes out. Every one of them publishes the mechanism as the VALUE spells it.
 const MECHANISM_ROWS: &[MechanismRow] = &[
     MechanismRow {
         case: "a product whose provider's API names the mechanism itself",
@@ -153,27 +153,27 @@ const MECHANISM_ROWS: &[MechanismRow] = &[
     MechanismRow {
         case: "a document store reached by one URL",
         connection_type: "MONGODB",
-        display_name: "Basic",
-        description: "Basic Authentication",
+        display_name: "BASIC",
+        description: "BASIC Authentication",
     },
     MechanismRow {
         case: "a relational engine reached over JDBC",
         connection_type: "DB2",
-        display_name: "Basic",
-        description: "Basic Authentication",
+        display_name: "BASIC",
+        description: "BASIC Authentication",
     },
     MechanismRow {
         case: "a store reached by a JDBC URL the caller writes out",
         connection_type: "JDBC",
-        display_name: "Basic",
-        description: "Basic Authentication",
+        display_name: "BASIC",
+        description: "BASIC Authentication",
     },
 ];
 
 /// The label an admitted mechanism is published under and the account the catalog gives it are
-/// published TOGETHER: a connector whose own row records its provider's account of a mechanism
-/// names that mechanism as that account spells it, and a connector recording none is published
-/// with the word the catalog names the mechanism by.
+/// published TOGETHER: one mechanism is named by the VALUE it is written as, followed by what it
+/// is, whichever kind of connector admits it — and a connector whose own row records its
+/// provider's account of a mechanism publishes that account instead.
 #[tokio::test]
 async fn a_mechanism_is_published_in_the_vocabulary_its_row_records() {
     let router = emulator();

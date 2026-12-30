@@ -127,9 +127,9 @@ const DESCRIPTOR_ROWS: &[DescriptorRow] = &[
             "openid,read_organizations,additional_info.projectedProductContext,\
              additional_info.job_function",
         ),
-        // The catalog publishes the scopes of the OAuth2 structure under its own label for
-        // what the value is, and not under the label composed from the member's own name.
-        display_name: Some("OAuth Scopes"),
+        // The catalog publishes the scopes of the OAuth2 structure under the member's own
+        // name, which is the name the model binds the value under.
+        display_name: Some("Scope"),
         required: Some(false),
         ..row(
             "the scopes one provider's token is asked for",

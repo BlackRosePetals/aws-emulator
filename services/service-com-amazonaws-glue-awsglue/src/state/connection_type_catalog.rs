@@ -513,6 +513,13 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
         Some(profile) => profile.listed_connection_options(family.listed_connection_options()),
         None => family.listed_connection_options(),
     };
+    // The form the ENTITY option's value takes is published naming the product whose entity it
+    // is ([`naming_the_entity_of`]), so a client told a name is malformed is told which
+    // source's entities it has to name.
+    let listed_options = naming_the_entity_of(
+        listed_options,
+        connection_type_display_name(entry.connection_type),
+    );
     let connection_options = property_map(listed_options.clone());
     // A connector published as a REST INTEGRATION publishes no configuration of a compute
     // environment's own driver: what reads it is the connector the service ships for the
@@ -1328,6 +1335,34 @@ fn in_entity_name_form(mut option: Property) -> Property {
     option
 }
 
+/// These options, with the ENTITY option's published form described by NAMING the product whose
+/// entity the value is: what the catalog publishes about that value is an entity of THAT source,
+/// so the sentence stating what its form requires names the connector the entities belong to
+/// rather than describing an entity name in general.
+///
+/// A connector whose own row records what the form of its entity names requires keeps that
+/// account ([`ConnectorProfile::connection_options`]): only the sentence every entity option
+/// shares ([`ENTITY_NAME_VALIDATION`]) is the one this names the product in.
+fn naming_the_entity_of(mut options: Vec<Property>, connector: &str) -> Vec<Property> {
+    for option in &mut options {
+        if option.name != ENTITY_NAME_OPTION {
+            continue;
+        }
+        for validation in option.validations.iter_mut().flatten() {
+            if validation.description.as_deref() == Some(ENTITY_NAME_VALIDATION) {
+                validation.description = Some(entity_name_validation(connector));
+            }
+        }
+    }
+    options
+}
+
+/// What the form of an entity name requires of the value, as the catalog publishes it for the
+/// connector whose entities it names: a name that source itself publishes an entity under.
+fn entity_name_validation(connector: &str) -> String {
+    format!("Entity name must be a valid {connector} entity.")
+}
+
 /// The form a size published in whole megabytes is written in: a count of megabytes, which is a
 /// whole number of at least one.
 const WHOLE_MEGABYTES_PATTERN: &str = r"^[1-9]\d*$";
@@ -1434,8 +1469,7 @@ pub fn takes_stored_credentials(authentication_types: &[&str]) -> bool {
 /// `published_by_protocol` is whether the catalog publishes this connector BY THE PROTOCOL it
 /// speaks ([`ConnectionTypeEntry::rest_integration`]) rather than under a vendor id of its own,
 /// which is what decides the label and the form of the stored secret
-/// ([`secret_arn_property`]) and the vocabulary each MECHANISM it admits is published in
-/// ([`authentication_type_description`]).
+/// ([`secret_arn_property`]).
 pub fn authentication_configuration(
     authentication_types: &[&str],
     family: ConnectionFamily,
@@ -1448,19 +1482,6 @@ pub fn authentication_configuration(
     }
     let supports = |kind: &str| authentication_types.contains(&kind);
 
-    // Whether the catalog names a mechanism this type admits by the VALUE that mechanism is
-    // written as rather than by the word the catalog names the mechanism by: the label and the
-    // account of a mechanism are published together, so a connector whose own row records its
-    // account of a mechanism ([`ConnectorProfile::authentication_type_description`]) names that
-    // mechanism as that account spells it, and so does every value of a type published BY THE
-    // PROTOCOL its connector speaks, whose document writes each of them as the value spells it.
-    let named_by_the_value = |kind: &str| {
-        published_by_protocol
-            || profile.is_some_and(|profile| {
-                profile.authentication_type_description(kind).is_some()
-            })
-    };
-
     // The authentication type's own descriptor is the one the service publishes for every
     // connection type, and each type it admits describes itself under the modelled
     // `AllowedValue$Description`.
@@ -1471,20 +1492,7 @@ pub fn authentication_configuration(
         authentication_types
             .iter()
             .map(|kind| {
-                let mut admitted = allowed_value(
-                    kind,
-                    Some(authentication_type_description(
-                        kind,
-                        profile,
-                        named_by_the_value(kind),
-                    )),
-                );
-                // The label the catalog publishes the value under, where it publishes one of
-                // its own rather than the value as written ([`authentication_type_label`]).
-                if let Some(label) = authentication_type_label(kind, named_by_the_value(kind)) {
-                    admitted.display_name = Some(label.to_string());
-                }
-                admitted
+                allowed_value(kind, Some(authentication_type_description(kind, profile)))
             })
             .collect(),
     );
@@ -1667,71 +1675,24 @@ const ROLE_ARN_PATTERN: &str =
 const AUTHENTICATION_TYPE_DESCRIPTION: &str = "Authentication type to connect to data source.";
 
 /// How one admitted authentication type describes itself in the `AllowedValues` of the
-/// `AuthenticationType` property: what the value IS — authentication of that kind — as the
-/// catalog publishes the wording for that value. A CONNECTOR whose own entry records an
-/// account of a mechanism publishes that account
-/// ([`ConnectorProfile::authentication_type_description`]) — the credential its provider
-/// issues names the mechanism, and the provider's own wording of a mechanism is the connector's
-/// to publish; a value no entry records an account of describes itself by the value followed by
-/// what it is, so a value the model adds later is described the same way.
+/// `AuthenticationType` property: what the value IS — authentication of that kind — spelled as
+/// the VALUE itself is written, which is also the label such a value is published under
+/// ([`allowed_value`]). One mechanism is named one way wherever this document names it, so the
+/// account of a value the model adds later reads the same way as the accounts of the values it
+/// is added beside.
 ///
-/// `named_by_the_value` is whether the document this type is published in writes every
-/// mechanism as the VALUE spells it, which is what a connector published BY THE PROTOCOL its
-/// connector speaks does ([`ConnectionTypeEntry::rest_integration`]): so the account of one is
-/// that spelling followed by what it is, where a type published under a vendor id of its own
-/// publishes the word the catalog names the mechanism by ([`BASIC_AUTHENTICATION_LABEL`]).
-fn authentication_type_description(
-    kind: &str,
-    profile: Option<&ConnectorProfile>,
-    named_by_the_value: bool,
-) -> String {
+/// A CONNECTOR whose own entry records an account of a mechanism publishes that account
+/// ([`ConnectorProfile::authentication_type_description`]) — the credential its provider
+/// issues names the mechanism, and the provider's own wording of a mechanism is the
+/// connector's to publish.
+fn authentication_type_description(kind: &str, profile: Option<&ConnectorProfile>) -> String {
     if let Some(published) =
         profile.and_then(|profile| profile.authentication_type_description(kind))
     {
         return published.to_string();
     }
-    if named_by_the_value {
-        return format!("{kind} Authentication");
-    }
-    match kind {
-        AUTHENTICATION_TYPE_CUSTOM => CUSTOM_AUTHENTICATION_DESCRIPTION.to_string(),
-        AUTHENTICATION_TYPE_BASIC => {
-            format!("{BASIC_AUTHENTICATION_LABEL} Authentication")
-        }
-        _ => format!("{kind} Authentication"),
-    }
+    format!("{kind} Authentication")
 }
-
-/// The label the catalog publishes one admitted authentication type under, where it publishes
-/// one of its own: the credentials of an ACCOUNT are published as the WORD the kind is named
-/// by rather than as the value's own spelling ([`BASIC_AUTHENTICATION_LABEL`]). `None` for a
-/// value the catalog publishes under the value as written, which is the only name such a value
-/// has — so a value the model adds later is published the same way, and so is every mechanism a
-/// connector's own row records its account of, since the label and the account of a mechanism
-/// are published together (`named_by_the_value`).
-fn authentication_type_label(kind: &str, named_by_the_value: bool) -> Option<&'static str> {
-    if named_by_the_value {
-        return None;
-    }
-    match kind {
-        AUTHENTICATION_TYPE_BASIC => Some(BASIC_AUTHENTICATION_LABEL),
-        _ => None,
-    }
-}
-
-/// What the BASIC authentication type is called, as the catalog publishes it: an account's own
-/// user name and password, named as a word rather than spelled as the value is written — the
-/// label the value is published under and the word its own account is composed from.
-const BASIC_AUTHENTICATION_LABEL: &str = "Basic";
-
-/// What the CUSTOM authentication type is, as the catalog publishes it for a connector whose
-/// own account of the credentials it defines the catalog records none of: credentials the
-/// connector itself defines the keys of, named as a kind of authentication rather than by the
-/// value's own spelling. A connector whose catalog names the credential it authenticates with
-/// publishes THAT account instead ([`ConnectorProfile::authentication_type_description`]),
-/// because the value stands for the connector's own credential and not for custom credentials
-/// in general.
-const CUSTOM_AUTHENTICATION_DESCRIPTION: &str = "Custom Authentication";
 
 /// What the compute environment named here is, as its configuration describes it.
 fn compute_environment_description(environment: &str) -> &'static str {
@@ -1782,6 +1743,13 @@ fn oauth2_properties(
     profile: Option<&ConnectorProfile>,
     connector: &str,
 ) -> HashMap<String, Property> {
+    // The provider the caller's own connected app is registered WITH, which the descriptors of
+    // that app name: the provider recorded on this connector's own row where the catalog names
+    // it apart from the product the type is listed under ([`ConnectorProfile::provider`]), and
+    // otherwise the product's own published name.
+    let connector = profile
+        .and_then(|profile| profile.provider)
+        .unwrap_or(connector);
     // An address of the provider's own authorization server, as the connector publishes it.
     //
     // Where the connector's catalog publishes ONE address, the SERVICE is what supplies it: the
@@ -1810,7 +1778,12 @@ fn oauth2_properties(
                 due_of_every_create,
                 PROPERTY_TYPE_USER_INPUT,
             );
-            return url_valued(supplied_at(stated, PHASE_CONNECTION_CREATION));
+            // The phase an endpoint is read at is the phase of the EXCHANGE that uses it,
+            // whoever writes the address: a caller that writes the address of the server the
+            // user is sent to still has it read in the authorization exchange, so an endpoint
+            // the catalog publishes no address for is reported at the same phase as one it
+            // does.
+            return url_valued(supplied_at(stated, service_supplied_phase));
         };
         // The one address the catalog publishes for the endpoint is the service's own to
         // supply, and the account the catalog records of it is what the descriptor says the
@@ -1870,27 +1843,28 @@ fn oauth2_properties(
         property.allowed_values = Some(vec![admitted]);
         defaulting(property, grant)
     };
+    // The access the connector's own catalog records its token is asked for, where its row
+    // records any.
+    let published_scope = profile.and_then(|profile| profile.scope);
     // The scopes the token of a connection of this type is asked for: the access an OAuth2
-    // authorization asks the provider for, which the token exchange carries in the BODY of the
-    // request it posts and which a create may state for itself — so the descriptor is published
-    // as a value the CALLER supplies, taking the access the connector's own catalog records when
-    // a create states none. The label is the one the catalog publishes the scopes of an OAuth2
-    // authorization under ([`OAUTH_SCOPES_DISPLAY_NAME`]) and not the words of the member's own
-    // name, because the two name one value wherever this document reports it.
+    // authorization asks the provider for, which the exchange carries in the BODY of the request
+    // it posts, published under the member's own name because that is the name the model binds
+    // the value under. A connector whose catalog PUBLISHES the access its own token is asked for
+    // supplies that access itself and the caller reads it; one that publishes none is authorized
+    // for the access the CALLER states, so for such a type the value is the caller's.
     let mut scope = required_for_grants(
-        labelled(
-            supplied_at(
-                optional_input("Scope", SCOPE_DESCRIPTION),
-                PHASE_AUTHENTICATION,
-            ),
-            OAUTH_SCOPES_DISPLAY_NAME,
+        supplied_at(
+            if published_scope.is_some() {
+                read_only_property("Scope", SCOPE_DESCRIPTION)
+            } else {
+                optional_input("Scope", SCOPE_DESCRIPTION)
+            },
+            PHASE_AUTHENTICATION,
         ),
         &connector_grants,
     );
     scope.property_location = Some(PROPERTY_LOCATION_BODY.to_string());
-    scope.default_value = profile
-        .and_then(|profile| profile.scope)
-        .map(ToString::to_string);
+    scope.default_value = published_scope.map(ToString::to_string);
 
     let shared = property_map(vec![
         grant_type,
@@ -1944,13 +1918,13 @@ fn oauth2_properties(
         // create states none, and the exchange carries the value in the body of the request it
         // posts.
         scope,
-        // The client application the CALLER manages: its id and its secret are due of a
-        // create that states the authorization-code grant and does not authorize through the
-        // client application this service registered, so each states that pair of cases as
-        // its condition rather than being reported required of every create.
+        // The client application the CALLER manages: the service holds no application the
+        // caller registered with the provider, so a create authorizing through one NAMES it —
+        // its id is due of every create that does, which is the case each of the pair states as
+        // its condition rather than being reported required of every create of the type.
         required_for_caller_managed_client_application(
             labelled(
-                optional_input(
+                required_input(
                     "UserManagedClientApplicationClientId",
                     &user_managed_client_id_description(connector),
                 ),
@@ -2039,10 +2013,16 @@ fn oauth2_properties(
             PHASE_AUTHENTICATION,
         ),
         // What the provider's authorization server prompts the user for is published by the
-        // connector and read by the caller, in the same exchange the user is sent through.
+        // connector and read by the caller, in the same exchange the user is sent through. What
+        // an authorization server is asked for unless the connector's own catalog records
+        // another prompt is the user's CONSENT ([`CONSENT_PROMPT`]), which is what the token the
+        // connection is authorized with is issued against.
         required_for_grants(
             supplied_at(
-                read_only_property("Prompt", PROMPT_DESCRIPTION),
+                defaulting(
+                    read_only_property("Prompt", PROMPT_DESCRIPTION),
+                    CONSENT_PROMPT,
+                ),
                 PHASE_AUTHENTICATION,
             ),
             &connector_grants,
@@ -2151,6 +2131,11 @@ const JWT_TOKEN_DESCRIPTION: &str =
 const PROMPT_DESCRIPTION: &str =
     "Prompt provide helpful content to users where they\u{2019}re working.";
 
+/// What the provider's authorization server is asked to show the user unless the connector's
+/// own catalog records another prompt: the user's CONSENT to the access the token is asked
+/// for, which is what the authorization-code leg of an OAuth2 authorization obtains.
+const CONSENT_PROMPT: &str = "consent";
+
 /// What the scopes a CREATE states for the token are, as the catalog publishes the
 /// descriptor: the access the token is asked for, stated by the caller rather than read off
 /// the connector's own published list ([`SCOPE_DESCRIPTION`], which is the same access).
@@ -2158,14 +2143,9 @@ const OAUTH_SCOPES_DESCRIPTION: &str = "The OAuth2 scopes the access token is re
 
 /// The label the catalog publishes the scopes a CREATE states under: what the value IS — the
 /// scopes an OAuth2 authorization asks for — rather than the words of that key's own name. The
-/// scopes of the OAuth2 STRUCTURE are published under the catalog's own label for them too
-/// ([`OAUTH_SCOPES_DISPLAY_NAME`]), because the two keys name one value.
+/// scopes of the OAuth2 STRUCTURE are published under the member's own name instead, because
+/// that is the name the model binds the value under.
 const OAUTH_SCOPES_CREATE_DISPLAY_NAME: &str = "OAuth2 Scopes";
-
-/// The label the catalog publishes the scopes of the OAuth2 STRUCTURE under: the access an
-/// OAuth2 authorization asks the provider for, named as that authorization names it rather than
-/// as the member's own name spells it ([`display_label`] would render the member's name).
-const OAUTH_SCOPES_DISPLAY_NAME: &str = "OAuth Scopes";
 
 /// What the scopes of an OAuth2 connection ARE, as the catalog publishes the descriptor: what
 /// a scope DOES — which protected resources the connected app may reach — and when the app is

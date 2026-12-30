@@ -558,16 +558,18 @@ async fn the_oauth2_members_a_connectors_row_records_are_published_for_it() {
         oauth2["AuthorizationCodeUrl"]
     );
 
-    // A connector whose row records no access type publishes none, and no prompt of its own.
+    // A connector whose row records no access type publishes none, and is prompted for with the
+    // consent every authorization server that records no prompt of its own is asked for.
     let read = describe(&router, "GITLAB").await;
     let oauth2 = &read["AuthenticationConfiguration"]["OAuth2Properties"];
     assert!(
         oauth2.get("AccessType").is_none(),
         "case GITLAB: a row recording no access type publishes none, got {oauth2}"
     );
-    assert!(
-        oauth2["Prompt"].get("DefaultValue").is_none(),
-        "case GITLAB: a row recording no prompt publishes none, got {}",
+    assert_eq!(
+        oauth2["Prompt"].get("DefaultValue").and_then(Value::as_str),
+        Some("consent"),
+        "case GITLAB: a row recording no prompt of its own asks for the user's consent, got {}",
         oauth2["Prompt"]
     );
 }

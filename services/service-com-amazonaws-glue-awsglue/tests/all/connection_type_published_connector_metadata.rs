@@ -554,14 +554,13 @@ async fn an_oauth2_connector_publishes_the_one_grant_its_flow_uses() {
 }
 
 /// One authentication type a connector's row records as admitted, with the label and the
-/// account the catalog publishes that mechanism under: the caller's own identity, which a store
-/// reached through a federated catalog admits beside an account of the store, is published as
-/// the value spells it, while the credentials of an ACCOUNT are published as the word the
-/// catalog names that kind by.
+/// account the catalog publishes that mechanism under: every mechanism is published as the
+/// VALUE spells it, followed by what it is, so one mechanism is named one way wherever this
+/// document names it.
 const ADMITTED_MECHANISMS: &[(&str, &str, &str, &str)] = &[
     ("DOCUMENTDB", "IAM", "IAM", "IAM Authentication"),
-    ("DOCUMENTDB", "BASIC", "Basic", "Basic Authentication"),
-    ("MYSQL", "BASIC", "Basic", "Basic Authentication"),
+    ("DOCUMENTDB", "BASIC", "BASIC", "BASIC Authentication"),
+    ("MYSQL", "BASIC", "BASIC", "BASIC Authentication"),
 ];
 
 /// The authentication a connection of a type may be created with is the set that type's own row

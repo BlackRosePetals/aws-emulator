@@ -247,13 +247,13 @@ async fn every_restated_member_is_published_with_the_shared_account() {
     }
 }
 
-/// One row of the client-application table: an OAuth2 connector, the name the catalog
-/// publishes it under, and the requirements its entry records for the application the CALLER
-/// registered with that provider.
+/// One row of the client-application table: an OAuth2 connector, the PROVIDER the caller's own
+/// connected app is registered with, and the requirements its entry records for that
+/// application.
 struct ClientApplicationRow {
     /// The type read.
     connection_type: &'static str,
-    /// The name the catalog publishes that connector under.
+    /// The provider that application was built with, as the catalog names it.
     connector: &'static str,
     /// Whether a create that presents the caller's own application has to name its id.
     client_id_required: bool,
@@ -261,10 +261,10 @@ struct ClientApplicationRow {
     client_secret_required: bool,
 }
 
-/// One row per requirement the catalog records for the caller's own connected app: a connector
-/// whose entry records the id as due, one that records nothing and leaves the shared
-/// requirements, and one whose entry records the credential as NOT due — spanning one-word and
-/// several-word published names.
+/// One row per requirement the catalog records for the caller's own connected app: connectors
+/// leaving the shared requirements, one whose entry records the credential as NOT due, and one
+/// whose row names the PROVIDER apart from the product the listing publishes the type under —
+/// spanning one-word and several-word published names.
 const CLIENT_APPLICATION_ROWS: &[ClientApplicationRow] = &[
     ClientApplicationRow {
         connection_type: "ADOBEANALYTICS",
@@ -275,19 +275,27 @@ const CLIENT_APPLICATION_ROWS: &[ClientApplicationRow] = &[
     ClientApplicationRow {
         connection_type: "SALESFORCE",
         connector: "Salesforce",
-        client_id_required: false,
+        client_id_required: true,
         client_secret_required: true,
     },
     ClientApplicationRow {
         connection_type: "GOOGLESHEETS",
         connector: "Google Sheets",
-        client_id_required: false,
+        client_id_required: true,
+        client_secret_required: true,
+    },
+    // The fundraising platform, whose connected app is registered with the VENDOR: the listing
+    // publishes the type under the vendor's PRODUCT, and the app is the vendor's own.
+    ClientApplicationRow {
+        connection_type: "BLACKBAUD",
+        connector: "Blackbaud",
+        client_id_required: true,
         client_secret_required: true,
     },
     ClientApplicationRow {
         connection_type: "NETSUITEERP",
         connector: "NetSuite ERP",
-        client_id_required: false,
+        client_id_required: true,
         client_secret_required: false,
     },
     // The warehouse whose row RESTATES the credential of the caller's own application, to
@@ -296,7 +304,7 @@ const CLIENT_APPLICATION_ROWS: &[ClientApplicationRow] = &[
     ClientApplicationRow {
         connection_type: "SNOWFLAKE",
         connector: "Snowflake",
-        client_id_required: false,
+        client_id_required: true,
         client_secret_required: false,
     },
 ];

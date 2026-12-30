@@ -501,6 +501,13 @@ pub struct ConnectorProfile {
     /// What this connector publishes about the compute environments it supports, one row per
     /// environment the catalog records anything of its own for ([`EnvironmentProfile`]).
     pub environments: &'static [EnvironmentProfile],
+    /// The PROVIDER the caller's own connected app is registered with, where the catalog names
+    /// it differently from the product the type is listed under: the descriptors of that app
+    /// name the provider it was built with
+    /// ([`user_managed_client_id_description`](super::user_managed_client_id_description)), and
+    /// a vendor whose product the listing names is still that vendor. `None` where the
+    /// provider is the product's own published name.
+    pub provider: Option<&'static str>,
 }
 
 /// A profile recording nothing yet, which every row below states its own data over.
@@ -524,6 +531,7 @@ pub(super) const fn profile(connection_type: &'static str) -> ConnectorProfile {
         default_port: None,
         oauth2_requirements: &[],
         environments: &[],
+        provider: None,
     }
 }
 
@@ -662,6 +670,12 @@ impl ConnectorProfile {
     /// The same profile, publishing its own configuration of these compute environments.
     const fn in_environments(mut self, environments: &'static [EnvironmentProfile]) -> Self {
         self.environments = environments;
+        self
+    }
+
+    /// The same profile, whose caller-managed connected app is registered with this provider.
+    const fn registered_with(mut self, provider: &'static str) -> Self {
+        self.provider = Some(provider);
         self
     }
 
@@ -1209,11 +1223,11 @@ pub const SANDBOX_ENVIRONMENT: &str = "Sandbox";
 pub(super) const PROPERTY_LOCATION_BODY: &str = "BODY";
 
 /// The form the token endpoint of a LAKEHOUSE WORKSPACE is written in: the address of the
-/// workspace's own identity endpoint, the workspace itself being the part of it the create
-/// writes. See [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a
+/// workspace's own identity endpoint on any of the clouds the vendor serves a workspace on,
+/// the workspace itself being the labels of the host a create writes. See
+/// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a
 /// connector's own published form follows.
-const DATABRICKS_TOKEN_URL_PATTERN: &str =
-    r"^https://[a-zA-Z0-9-]+\.cloud\.databricks\.com/oidc/v1/token/?$";
+const DATABRICKS_TOKEN_URL_PATTERN: &str = r"^https://[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.](cloud[.]databricks[.]com|databricks[.]com|azuredatabricks[.]net|gcp[.]databricks[.]com)/oidc/v1/token$";
 
 /// What that form requires of the value.
 const DATABRICKS_TOKEN_URL_VALIDATION: &str =
@@ -1693,6 +1707,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )
         .required()
         .credential()
+        // The label the provider publishes its own token under, which names the platform the
+        // token is issued by and is not the label the key's own words compose.
+        .labelled("CircleCI Token")
         .located_in(PROPERTY_LOCATION_HEADER)])
         // The one version of the provider's API a job reads this platform through, published
         // with what that version is and as the version a job that names none reads through.
@@ -2159,19 +2176,12 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // address of the tenant's own authorize endpoint on the provider's identity host, the
         // tenant being the part of it a create fills in. Recorded per connector, like every
         // other published form of an address ([`PublishedForm`]).
-        //
-        // The access this connector's token is asked for is the connector's OWN: the caller
-        // reads it rather than stating it, and the catalog publishes it under the name of the
-        // member itself — both recorded on this row, like every other descriptor of it.
-        .oauth2(&[
-            PropertySpec::restating("AuthorizationCodeUrl")
-                .published()
-                .matching(
-                    MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN,
-                    MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION,
-                ),
-            PropertySpec::restating("Scope").published().labelled("Scope"),
-        ])
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl")
+            .published()
+            .matching(
+                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN,
+                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION,
+            )])
         .authorization_urls(&[described_value(
             "https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/authorize",
             "Microsoft Teams Authorization code URL",
@@ -2318,9 +2328,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             // sentence every connector authorized that way publishes, opening on the PHASES the
             // provider's own catalog names them by rather than on the scopes
             // ([`SCOPE_DESCRIPTION`](super::SCOPE_DESCRIPTION) is the shared one). What the
-            // descriptor states nothing of — who supplies the value, the label it is published
-            // under, where in the exchange it travels — stays as the shared one publishes it.
-            PropertySpec::new("Scope", ADOBE_SCOPE_DESCRIPTION),
+            // descriptor states nothing of — the label it is published under, where in the
+            // exchange it travels — stays as the shared one publishes it.
+            PropertySpec::new("Scope", ADOBE_SCOPE_DESCRIPTION).published(),
         ])
         .asking_for(
             "openid,read_organizations,additional_info.projectedProductContext,\
@@ -2334,6 +2344,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // which every create of such a connection names.
         .requiring_the_stored_secret(),
     profile("BLACKBAUD")
+        // The provider the caller's own connected app is registered with is the VENDOR, which
+        // the catalog names without the product the type is listed under.
+        .registered_with("Blackbaud")
         .properties(&[PropertySpec::new(
             "SUBSCRIPTION_KEY",
             "Enter the subscription key of your Blackbaud SKY API subscription.",
@@ -2577,10 +2590,6 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             entity_name("The resource of the WooCommerce REST API a job reads.")
                 .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
         ])
-        .describing_authentication(&[(
-            AUTHENTICATION_TYPE_CUSTOM,
-            "CUSTOM Authentication",
-        )])
         .credentials(&[
             PropertySpec::new(
                 "consumerKey",
@@ -2869,6 +2878,9 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(LAKEHOUSE_WAREHOUSE_PROPERTIES)
         .oauth2(&[PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
             .required()
+            // The label this connector publishes its token endpoint under: the endpoint the
+            // authorization of a workspace is obtained at, named as the vendor names it.
+            .labelled("Authorization Token URL")
             .matching(
                 DATABRICKS_TOKEN_URL_PATTERN,
                 DATABRICKS_TOKEN_URL_VALIDATION,
@@ -3011,10 +3023,6 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // SERVICE ACCOUNT of the project, which is what that provider calls the two halves of an
     // account's own credential, read one version of that API at a time.
     profile("MIXPANEL")
-        // The mechanism this provider's API takes is named in that API's own vocabulary, where
-        // it is spelled as the value spells it rather than as the word the catalog names an
-        // account's credentials by.
-        .describing_authentication(&[(AUTHENTICATION_TYPE_BASIC, "BASIC Authentication")])
         .basic_credentials(&[
             PropertySpec::new(
                 USERNAME_PROPERTY,
