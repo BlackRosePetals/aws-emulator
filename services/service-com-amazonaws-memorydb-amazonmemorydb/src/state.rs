@@ -29,7 +29,23 @@ pub use subnet_placement::{Placement, StoredSubnet, SubnetPlacement, SubnetRefus
 
 /// Which network types a subnet, and a group of subnets, supports.
 pub mod network_types;
-pub use network_types::{group_network_types, reported_network_types, subnet_network_types};
+pub use network_types::{
+    addressed_now, carries_family, group_network_types, reported_network_types,
+    subnet_network_types, NETWORK_TYPE_DUAL_STACK, NETWORK_TYPE_IPV4, NETWORK_TYPE_IPV6,
+};
+
+/// The VALUE rules a cluster write judges its request by, before it resolves anything that
+/// request points at.
+pub mod cluster_input_rules;
+pub use cluster_input_rules::{
+    current_network_types, ip_discovery_rejection, maintenance_window_format_rejection,
+    maintenance_window_span, network_type_families, parameter_group_engine_rejection,
+    parameter_group_family_engine, snapshot_retention_limit_rejection,
+    snapshot_window_format_rejection, snapshot_window_span, sns_topic_arn_rejection,
+    subnet_network_type_rejection, window_overlap_rejection, MAINTENANCE_WINDOW_FORMAT_MESSAGE,
+    MAX_SNAPSHOT_RETENTION_LIMIT, MIN_SNAPSHOT_RETENTION_LIMIT, SNAPSHOT_WINDOW_FORMAT_MESSAGE,
+    SNS_TOPIC_ARN_INVALID_MESSAGE, WINDOWS_OVERLAP_MESSAGE,
+};
 
 /// The snapshots a cluster's copies are kept as, and what one captures of its source.
 pub mod snapshots;
@@ -3386,46 +3402,22 @@ pub fn description_rejection(description: Option<&str>) -> Option<String> {
 /// maintenance window is a 60 minute period."
 pub const MIN_MAINTENANCE_WINDOW_MINUTES: i64 = 60;
 
-/// How many minutes the weekly maintenance window `window` spans, or `None` when it is not a
-/// window at all.
-///
-/// A window is written `ddd:hh24:mi-ddd:hh24:mi` in UTC, the days being the ones the model
-/// lists (`sun mon tue wed thu fri sat`), and it may WRAP the week — `sat:23:00-sun:01:00` is
-/// two hours — so the span is taken modulo the week.
-fn maintenance_window_minutes(window: &str) -> Option<i64> {
-    const DAYS: &[&str] = &["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const MINUTES_PER_WEEK: i64 = 7 * 24 * 60;
-    let minute_of_week = |point: &str| -> Option<i64> {
-        let mut parts = point.split(':');
-        let day = parts.next()?.to_ascii_lowercase();
-        let hour = parts.next()?.parse::<i64>().ok()?;
-        let minute = parts.next()?.parse::<i64>().ok()?;
-        if parts.next().is_some() || !(0..24).contains(&hour) || !(0..60).contains(&minute) {
-            return None;
-        }
-        let day = DAYS.iter().position(|named| *named == day)?;
-        let day = i64::try_from(day).ok()?;
-        Some(day * 24 * 60 + hour * 60 + minute)
-    };
-    let (start, end) = window.split_once('-')?;
-    let (start, end) = (minute_of_week(start)?, minute_of_week(end)?);
-    Some(match end >= start {
-        true => end - start,
-        false => MINUTES_PER_WEEK - start + end,
-    })
-}
-
 /// Why `window` cannot be a cluster's maintenance window, or `None` when it can (and when the
 /// request carried none at all).
 ///
-/// The one rule a window is judged by here is its LENGTH: a window shorter than
-/// [`MIN_MAINTENANCE_WINDOW_MINUTES`] is a value the service does not accept, so neither the
-/// create that sets one nor the update that replaces one may store it — and the cluster keeps
-/// the window it had. The caller maps the sentence onto its modelled
-/// `InvalidParameterValueException` (HTTP 400).
+/// Two rules, in the order the service applies them. FIRST the form: a value that is not a
+/// range of two `ddd:hh24:mi` points names no span at all
+/// ([`maintenance_window_format_rejection`]). THEN the length: a window shorter than
+/// [`MIN_MAINTENANCE_WINDOW_MINUTES`] is a span the service does not accept. Neither the
+/// create that sets a window nor the update that replaces one may store a value either rule
+/// refuses — and the cluster keeps the window it had. The caller maps the sentence onto its
+/// modelled `InvalidParameterValueException` (HTTP 400).
 pub fn maintenance_window_rejection(window: Option<&str>) -> Option<String> {
-    let spans = maintenance_window_minutes(window?)?;
-    (spans < MIN_MAINTENANCE_WINDOW_MINUTES).then(|| {
+    if let Some(message) = maintenance_window_format_rejection(window) {
+        return Some(message);
+    }
+    let span = maintenance_window_span(window?)?;
+    (span.minutes < MIN_MAINTENANCE_WINDOW_MINUTES).then(|| {
         format!("Maintenance window must be at least {MIN_MAINTENANCE_WINDOW_MINUTES} minutes.")
     })
 }

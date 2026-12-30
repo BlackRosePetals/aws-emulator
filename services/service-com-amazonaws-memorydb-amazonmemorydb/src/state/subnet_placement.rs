@@ -174,6 +174,47 @@ async fn described(
     None
 }
 
+/// The network types the subnets `subnet_ids` names are addressed to carry RIGHT NOW, keyed by
+/// identifier, as the service that owns them reports it.
+///
+/// ONE read for every identifier asked about, so an answer carrying many groups costs one call
+/// into that service rather than one per group. An identifier that service holds no subnet for,
+/// or reports no address family of, is absent from the map rather than present with nothing:
+/// the caller keeps what it had stored for it, because a refusal and a reported member alike
+/// are grounded in what the owner answered and never assumed from silence.
+pub async fn current_subnet_network_types(
+    ctx: &::smithy_server_runtime::OperationContext<'_>,
+    region: &str,
+    subnet_ids: &[String],
+) -> ::std::collections::BTreeMap<String, Vec<String>> {
+    let mut current = ::std::collections::BTreeMap::new();
+    if subnet_ids.is_empty() {
+        return current;
+    }
+    if let SubnetPlacement::Resolved(placement) = resolve_subnets(ctx, region, subnet_ids).await {
+        for subnet in placement.subnets {
+            if !subnet.supported_network_types.is_empty() {
+                current.insert(subnet.identifier, subnet.supported_network_types);
+            }
+        }
+    }
+    current
+}
+
+/// Whether a subnet still HOLDS the IPv6 block one of its associations names, from the state
+/// Amazon EC2 reports for that association.
+///
+/// An association record stays in a subnet's set after the block is let go of, reporting the
+/// block and the state it ended in (`SubnetCidrBlockState$State` is one of `associating`,
+/// `associated`, `disassociating`, `disassociated`, `failing`, `failed`), so the BLOCK alone
+/// does not say the subnet is addressed in that family: only an association on its way in or
+/// already in gives a node placed there an address of it. An association EC2 reports no state
+/// for is taken as held, because the family is read off what that service answered and a
+/// missing state says nothing against it.
+fn holds_its_block(state: Option<&str>) -> bool {
+    state.is_none_or(|state| matches!(state, "associating" | "associated"))
+}
+
 /// Resolve the subnets `subnet_ids` names against Amazon EC2, for a request signed for
 /// `region`.
 ///
@@ -236,18 +277,25 @@ pub async fn resolve_subnets(
             identifier: subnet_id.clone(),
             availability_zone: found.availability_zone().map(str::to_string),
             // The address families EC2 reports blocks of for this subnet — its IPv4 block,
-            // and any IPv6 block associated with it — are what say which network types a
+            // and any IPv6 block the subnet still HOLDS — are what say which network types a
             // node placed in it can be reached at (see [`super::network_types`]), so they
             // are read off the owner's record like the zone above.
             supported_network_types: super::network_types::subnet_network_types(
                 found.cidr_block().is_some_and(|cidr| !cidr.is_empty()),
-                found.ipv6_cidr_block_association_set().iter().any(
-                    |association| {
+                found
+                    .ipv6_cidr_block_association_set()
+                    .iter()
+                    .any(|association| {
                         association
                             .ipv6_cidr_block()
                             .is_some_and(|cidr| !cidr.is_empty())
-                    },
-                ),
+                            && holds_its_block(
+                                association
+                                    .ipv6_cidr_block_state()
+                                    .and_then(|state| state.state())
+                                    .map(|state| state.as_str()),
+                            )
+                    }),
             ),
         });
     }

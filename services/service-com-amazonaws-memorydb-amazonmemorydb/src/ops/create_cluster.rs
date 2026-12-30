@@ -392,10 +392,36 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
-        // The `MaintenanceWindow` the cluster would carry is judged before anything is
-        // persisted, through the one rule every write path that takes a window reads.
-        if let Some(message) =
-            crate::state::maintenance_window_rejection(input.maintenance_window.as_deref())
+        // THE VALUES THIS REQUEST CARRIED, every one of them judged before anything the
+        // request NAMES is resolved: a value the service cannot serve is refused whether or
+        // not the ACL, the parameter group or the subnet group it points at exists. Each rule
+        // is the one every write path that takes the member reads, so `UpdateCluster` cannot
+        // accept a value this create refuses. In the order the service applies them:
+        //
+        // * the addressing the cluster is to be discovered through, against the addressing it
+        //   is reachable at — the model says the two "must be compatible";
+        // * the notification target, held to the FORM an Amazon SNS topic ARN takes;
+        // * the weekly maintenance window's form and span, then the daily snapshot window's
+        //   form, then the two together: a cluster cannot be maintained and backed up in the
+        //   same minutes;
+        // * how many days of automatic snapshots the cluster may be asked to keep.
+        if let Some(message) = [
+            crate::state::ip_discovery_rejection(
+                input.network_type.as_deref(),
+                input.ip_discovery.as_deref(),
+            ),
+            crate::state::sns_topic_arn_rejection(input.sns_topic_arn.as_deref()),
+            crate::state::maintenance_window_rejection(input.maintenance_window.as_deref()),
+            crate::state::snapshot_window_format_rejection(input.snapshot_window.as_deref()),
+            crate::state::window_overlap_rejection(
+                input.maintenance_window.as_deref(),
+                input.snapshot_window.as_deref(),
+            ),
+            crate::state::snapshot_retention_limit_rejection(input.snapshot_retention_limit),
+        ]
+        .into_iter()
+        .flatten()
+        .next()
         {
             return Err(CreateClusterErrorModeled::InvalidParameterValueException(
                 InvalidParameterValueException {
@@ -404,6 +430,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
+        // The subnet group this cluster is placed in, folded the way that store is keyed, so a
+        // reference written in mixed case resolves to the one resource.
+        let subnet_group_name = input.subnet_group_name.as_deref().map(crate::state::fold_name);
         // The request's tag keys are refused before the cluster is created: `Tag$Key`
         // may not be null, and the `aws:` prefix is reserved for AWS.
         if let Some(message) = crate::state::tags_rejection(input.tags.as_ref()) {
@@ -414,6 +443,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
+        // WHICH ADDRESS FAMILIES the subnets this cluster would be placed in are addressed in,
+        // asked of the service that owns those subnets — and asked only when the request names
+        // an addressing to check against them, once every value it carried has been judged. A
+        // block can be associated with a subnet, and disassociated again, after the group
+        // naming it was written, so this reads the families as they are NOW rather than the
+        // ones the group was stored with. Read with NO guard held, because the read is a call
+        // into another service of this emulator.
+        let placed_subnets = match input.network_type.as_deref() {
+            Some(_) => subnet_group_name.as_deref().and_then(|group_name| {
+                state
+                    .lock()
+                    .subnet_groups
+                    .get(group_name)
+                    .map(|group| group.subnets.clone())
+            }),
+            None => None,
+        };
+        let placed_network_types = match placed_subnets {
+            Some(subnets) => {
+                Some(crate::state::current_network_types(ctx, &region, &subnets).await)
+            }
+            None => None,
+        };
         let port = input.port.unwrap_or(crate::state::DEFAULT_PORT);
         let created_at = std::time::SystemTime::now();
         let arn = crate::state::cluster_arn(&region, &cluster_name);
@@ -517,7 +569,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // before the ACL as well, folded the way that store is keyed. The refusal for a
         // name no stored group matches is the service's own for this reference — the
         // modelled COMBINATION fault, stating the rule rather than quoting the name.
-        let subnet_group_name = input.subnet_group_name.as_deref().map(crate::state::fold_name);
         if let Some(subnet_group_name) = subnet_group_name.as_deref() {
             if !state.subnet_groups.contains_key(subnet_group_name) {
                 return Err(
@@ -526,6 +577,49 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                             message: Some(
                                 crate::state::SUBNET_GROUP_NOT_FOUND_MESSAGE.to_string(),
                             ),
+                        },
+                    )
+                    .into(),
+                );
+            }
+        }
+        // ... and those subnets have to be addressed in every family the requested
+        // `NetworkType` makes the cluster reachable in: a cluster is given its addresses in
+        // whichever subnet of the group a node lands in, so a family none of them carries a
+        // block of is an address no node could be given. The families are the ones the
+        // service that OWNS the subnets reported for them just above, so this refusal is
+        // grounded in that answer and in nothing assumed here — which is also why a group
+        // nothing was learned about refuses nothing. The modelled fault for a network the
+        // request cannot be served on is `InvalidVPCNetworkStateFault`.
+        if let Some(message) = crate::state::subnet_network_type_rejection(
+            input.network_type.as_deref(),
+            placed_network_types.as_deref(),
+        ) {
+            return Err(CreateClusterErrorModeled::InvalidVPCNetworkStateFault(
+                InvalidVPCNetworkStateFault {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+        // The parameter group the cluster would run with has to hold settings for the engine
+        // it would RUN: a group is compatible with one family, and a family covers one engine
+        // at one major version, so a group of the other engine's family is a COMBINATION of
+        // two values this request carried — judged here, beside the other combinations, and
+        // not where the group's own existence is resolved below (a group that resolves to
+        // nothing is answered by that resolution instead).
+        if let Some(family) = parameter_group_name
+            .as_deref()
+            .and_then(|name| state.parameter_groups.get(name))
+            .map(|group| group.family.clone())
+        {
+            if let Some(message) =
+                crate::state::parameter_group_engine_rejection(&family, engine.as_deref())
+            {
+                return Err(
+                    CreateClusterErrorModeled::InvalidParameterCombinationException(
+                        InvalidParameterCombinationException {
+                            message: Some(message),
                         },
                     )
                     .into(),
