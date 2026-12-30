@@ -382,11 +382,27 @@ pub fn effective_refresh_token_validity(requested: i32) -> i32 {
     }
 }
 
-/// The `AuthSessionValidity` an app client holds when a create or an update
-/// carried `requested`: the value asked for, or the service default every app
-/// client gets.
+/// The `AuthSessionValidity` an app client holds when a CREATE carried
+/// `requested`: the value asked for, or the service default every app client
+/// gets.
 pub fn effective_auth_session_validity(requested: Option<i32>) -> i32 {
     requested.unwrap_or(DEFAULT_AUTH_SESSION_VALIDITY_MINUTES)
+}
+
+/// The `AuthSessionValidity` an app client holds after an UPDATE carried
+/// `requested` over the `held` minutes it was configured with: the value asked
+/// for, or the configured window when the request names none.
+///
+/// The challenge-session window is the one app-client setting an update does not
+/// put back to the service default: a request that names no
+/// `AuthSessionValidity` leaves the app client answering challenges in the window
+/// it was configured with, so the value a read reports after such an update is
+/// the one the last request that named it asked for — and
+/// [`DEFAULT_AUTH_SESSION_VALIDITY_MINUTES`] for an app client no request ever
+/// named it on, which is what the create stores
+/// ([`effective_auth_session_validity`]).
+pub fn updated_auth_session_validity(requested: Option<i32>, held: i32) -> i32 {
+    requested.unwrap_or(held)
 }
 
 /// The `TokenValidityUnits` an app client holds when a create or an update
