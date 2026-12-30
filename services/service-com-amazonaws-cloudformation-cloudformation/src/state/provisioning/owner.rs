@@ -2736,18 +2736,30 @@ impl Owner {
             // the resource to be replaced, and Amazon ECS publishes no call that edits one —
             // so nothing of it can have drifted from its declaration.
             Self::EcsTaskDefinition => return Ok(ActualConfiguration::Unchecked),
+            // A ROUTE TABLE, a ROUTE, an ATTACHMENT and the other VPC-network resources are read
+            // back from Amazon EC2 itself, each by the identifier that service minted for it, so
+            // the live model of one this emulator provisioned is an answer every reader of a
+            // provisioned resource can be given ([`ec2_vpc_network::actual_configuration`],
+            // which states which kinds that service serves no such read for).
+            Self::Ec2VpcNetwork(kind) => {
+                return ec2_vpc_network::actual_configuration(
+                    ctx,
+                    region,
+                    kind,
+                    &resource.physical_resource_id,
+                )
+                .await
+            }
             // No read of these types' configuration is served here, so nothing is asked of
-            // any service for one: the VPC-network types' every property is part of their
-            // identity or of the call that made them, an INSTANCE's were all set by the
+            // any service for one: an INSTANCE's properties were all set by the
             // launch, and a SPOT FLEET's are the configuration its own request carried, so
-            // none has an arm that reports a configuration to compare.
+            // neither has an arm that reports a configuration to compare.
             // Nor of an IPAM, a scope or a pool: an IPAM's members are the ones `ModifyIpam`
             // takes and a scope's and a pool's are create-only, so none has an arm that
             // reports a configuration to compare.
             // Nor of a transit gateway, a route table of one or an attachment: every property
             // of each is a member of the call that made it, so none has one either.
-            Self::Ec2VpcNetwork(_)
-            | Self::Ec2Instance
+            Self::Ec2Instance
             | Self::Ec2SpotFleet
             | Self::Ec2Ipam(_)
             | Self::Ec2TransitGateway(_)

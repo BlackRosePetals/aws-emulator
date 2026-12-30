@@ -1252,6 +1252,54 @@ impl StoredExtension {
         self.original_type_name.is_some() || self.original_type_arn.is_some()
     }
 
+    /// The provisioning behaviour a read of this record REPORTS for `version`, and the one a
+    /// listing narrowed by `ProvisioningType` selects on.
+    ///
+    /// "NON_PROVISIONABLE: the resource type doesn't include all the create, read, and delete
+    /// handlers, and therefore can't actually be provisioned." A public extension's handlers
+    /// live in the handler package its publisher registered, and an account that has not
+    /// ACTIVATED the extension holds none of it — "activating a public extension makes it
+    /// available for use in stack templates in your current account and Region" — so in such an
+    /// account no handler of it can be invoked and the extension cannot be provisioned there,
+    /// whatever behaviour its publisher's package declares. That is the class the registry
+    /// reports for a public third-party extension this account has not activated; the
+    /// activation's own record carries the published behaviour, because activating it is what
+    /// puts those handlers to use here.
+    ///
+    /// One rule, read by the listing that narrows on the class and by the detailed read that
+    /// reports it, so the two cannot disagree about one extension — exactly as
+    /// [`Self::reported_visibility`] is.
+    pub fn reported_provisioning_type<'a>(
+        &'a self,
+        version: &'a StoredTypeVersion,
+    ) -> Option<&'a str> {
+        // Only a record that HAS a provisioning behaviour is in that class: a Hook and a module
+        // carry none at all, and a read reports none for them whoever published them.
+        if version.provisioning_type.is_some()
+            && self.is_public_third_party()
+            && self.is_activated != Some(true)
+        {
+            return Some(provisioning_type::NON_PROVISIONABLE);
+        }
+        version.provisioning_type.as_deref()
+    }
+
+    /// Whether this record is a public extension a THIRD PARTY published, rather than one Amazon
+    /// Web Services published itself.
+    ///
+    /// The registry holds a publisher id for both ([`published_catalog_record`] mints one from
+    /// the publisher's name), so the question is WHICH publisher: "extensions provided by Amazon
+    /// Web Services are not assigned a publisher ID", and the id this registry holds Amazon's
+    /// own publications under is the one derived from that publisher's name.
+    ///
+    /// Asked where a read resolves a public extension BY NAME: an extension of another
+    /// publisher is addressed by that publisher ([`crate::ops::describe_type`]).
+    pub fn published_by_a_third_party(&self) -> bool {
+        self.is_public_third_party()
+            && self.publisher_id.as_deref()
+                != Some(published_publisher_id(AWS_PUBLISHER_NAME).as_str())
+    }
+
     /// Whether this record is a public third-party extension that is ACTIVATED in this
     /// account and Region right now — `IsActivated`, "whether the extension is activated in
     /// the account and Region".

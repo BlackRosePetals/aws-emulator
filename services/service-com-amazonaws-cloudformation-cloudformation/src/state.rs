@@ -2633,6 +2633,12 @@ pub struct ComAmazonawsCloudformationCloudformationState {
     /// stack, so it is neither settled nor reclaimed with one; it is bounded at
     /// [`hook_results::MAX_HOOK_RESULTS`], oldest reclaimed first.
     pub hook_results: Vec<hook_results::StoredHookResult>,
+    /// Every Hook this account holds that NO STACK created, in activation order (see
+    /// [`provisioning::hooks::activations`]): the ones a resource operation on a Hook resource
+    /// type activated. Such a Hook belongs to no stack, so it is neither settled on the stack
+    /// clock nor reclaimed with one; it is bounded at
+    /// [`provisioning::hooks::activations::MAX_ACTIVATED_HOOKS`], oldest reclaimed first.
+    pub hook_activations: Vec<provisioning::hooks::activations::StoredActivatedHook>,
     /// Every generated template, in creation order, so `DescribeGeneratedTemplate` reads
     /// back exactly what `CreateGeneratedTemplate` wrote (see [`generated_template`]). A
     /// generated template is a record of its own rather than a stack's, so it is neither

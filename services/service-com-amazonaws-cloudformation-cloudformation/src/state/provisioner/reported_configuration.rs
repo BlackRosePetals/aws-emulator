@@ -219,7 +219,7 @@ impl Provisioner {
             Self::EmrContainersSecurityConfiguration => {
                 describe_emr_containers_security_configuration(ctx, region, resource).await
             }
-            Self::IamRole => describe_role(ctx, region, physical_resource_id).await,
+            Self::IamRole => describe_role(ctx, region, resource).await,
             Self::IamInstanceProfile => {
                 describe_instance_profile(ctx, region, physical_resource_id).await
             }
