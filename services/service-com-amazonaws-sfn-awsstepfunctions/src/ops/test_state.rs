@@ -334,6 +334,18 @@ const TASK_STATE_TYPE: &str = "Task";
 /// The state type whose own work is a set of state machines run concurrently.
 const PARALLEL_STATE_TYPE: &str = "Parallel";
 
+/// The state type whose own work is an ITERATION over the items its data flow derives.
+const MAP_STATE_TYPE: &str = "Map";
+
+/// What this operation answers a mocked result standing in for a `Map` state's iterations
+/// that is no array at all.
+///
+/// RECORDED text, and a FIXED sentence: a `Map` state's own result is the array of what
+/// its iterations produced, one element each, so a mocked result of any other type stands
+/// in for no iteration of the state — and the sentence states that rule rather than the
+/// type the mock carried.
+const MOCK_RESULT_NOT_AN_ARRAY: &str = "Mocked result must be an array.";
+
 /// The member a `Parallel` state declares the state machines it runs in.
 const PARALLEL_BRANCHES_MEMBER: &str = "Branches";
 
@@ -808,6 +820,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         && mocked_branch_arity_violated(state, result)
                     {
                         return Err(refuse(MOCK_RESULT_PARALLEL_BRANCH_ARITY.to_string()));
+                    }
+                    // A `Map` state's invocation is its ITERATIONS, and what it produces
+                    // is one element per iteration: the mock stands in for THAT array, so
+                    // a result that is no array carries the outcome of no iteration at
+                    // all and is refused before the state is tested against it. How many
+                    // items such an array owes is the state's own items' count, which the
+                    // trial weighs once it has derived them.
+                    if state_type == MAP_STATE_TYPE && !result.is_array() {
+                        return Err(refuse(MOCK_RESULT_NOT_AN_ARRAY.to_string()));
                     }
                     if let Some(refusal) = mock_result_refusal(state, mock, result) {
                         return Err(refuse(refusal));

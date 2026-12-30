@@ -657,8 +657,8 @@ struct MockedErrorCase {
 /// catcher makes it `CAUGHT_ERROR` and carries the error output to its own `Next`,
 /// and a failure neither answers for is `FAILED`.
 ///
-/// Rows vary along the error the mock names — including the one name the catcher's
-/// documented wildcard does not take over — and the number of attempts the request
+/// Rows vary along the error the mock names — including the name the catcher's wildcard
+/// excludes for a closure the service observes — and the number of attempts the request
 /// says have already been taken, which is what crosses the retrier's `MaxAttempts`.
 #[tokio::test]
 async fn a_mocked_error_is_answered_by_the_state_s_own_retry_and_catch() {
@@ -697,13 +697,15 @@ async fn a_mocked_error_is_answered_by_the_state_s_own_retry_and_catch() {
         },
         MockedErrorCase {
             // "States.TaskFailed acts as a wildcard that matches any known error name
-            // except for States.Timeout": the one error this catcher does not take
-            // over, so the state fails with it.
-            case: "the one error the catcher's wildcard excludes",
+            // except for States.Timeout": that exception is a closure of the task's own
+            // CLOCK, which the service observes — a mocked error output names the error
+            // the work reported, nothing having been invoked and no clock having closed,
+            // so the wildcard answers for it under that name too.
+            case: "the name the wildcard excludes for a closure the service observed",
             error: "States.Timeout",
             taken: None,
-            status: "FAILED",
-            next_state: None,
+            status: "CAUGHT_ERROR",
+            next_state: Some("Recover"),
             interval: None,
         },
     ];

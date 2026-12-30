@@ -352,7 +352,10 @@ struct HandledCase {
 }
 
 /// `inspectionData.errorDetails` reports the POSITIONS of the handlers that answered
-/// for the state's failure, and a failure nothing answered for has no such object.
+/// for the state's failure, and a failure nothing answered for has no such object: a
+/// `retryIndex` is reported for the `Retry` entry that MATCHED the error and a
+/// `catchIndex` for the `Catch` entry that took the failure over, so a state that
+/// declares only one of the two reports only that one.
 ///
 /// Rows vary along which `Retry` entry matches the error, whether that entry still
 /// owes an attempt, which `Catch` entry takes the failure over, and the combinations
@@ -388,7 +391,7 @@ async fn a_handled_failure_reports_the_handlers_that_answered_for_it() {
             handlers: CATCH_FIRST,
             taken: 0,
             status: "CAUGHT_ERROR",
-            retry_index: Some(0),
+            retry_index: None,
             catch_index: Some(0),
             backoff: None,
         },
@@ -397,7 +400,7 @@ async fn a_handled_failure_reports_the_handlers_that_answered_for_it() {
             handlers: CATCH_SECOND,
             taken: 0,
             status: "CAUGHT_ERROR",
-            retry_index: Some(0),
+            retry_index: None,
             catch_index: Some(1),
             backoff: None,
         },
@@ -609,68 +612,70 @@ async fn the_state_types_test_state_does_not_test_are_refused_in_its_own_words()
     const PARALLEL: &str = r#"{"Type":"Parallel","Branches":[{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}],"End":true}"#;
     const TASK: &str = r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true}"#;
 
-    // (case, the state under test, whether a mock is sent, the error, the message)
-    let cases: [(&str, &str, bool, &str, &str); 9] = [
+    // (case, the state under test, the mocked result sent (if any), the error, the message)
+    let cases: [(&str, &str, Option<&str>, &str, &str); 9] = [
         (
             "a mock for a Choice state",
             r#"{"Type":"Choice","Choices":[{"Variable":"$.n","NumericEquals":1,"Next":"P"}],"Default":"D"}"#,
-            true,
+            Some("{}"),
             "ValidationException",
             "State type 'Choice' is not supported when a mock is specified",
         ),
         (
             "a mock for a Pass state",
             r#"{"Type":"Pass","End":true}"#,
-            true,
+            Some("{}"),
             "ValidationException",
             "State type 'Pass' is not supported when a mock is specified",
         ),
         (
             "a mock for a Wait state",
             r#"{"Type":"Wait","Seconds":1,"End":true}"#,
-            true,
+            Some("{}"),
             "ValidationException",
             "State type 'Wait' is not supported when a mock is specified",
         ),
         (
             "a mock for a Succeed state",
             r#"{"Type":"Succeed"}"#,
-            true,
+            Some("{}"),
             "ValidationException",
             "State type 'Succeed' is not supported when a mock is specified",
         ),
         (
             "a mock for a Fail state",
             r#"{"Type":"Fail","Error":"Boom"}"#,
-            true,
+            Some("{}"),
             "ValidationException",
             "State type 'Fail' is not supported when a mock is specified",
         ),
         (
             "a Map state with no mock",
             MAP,
-            false,
+            None,
             "InvalidDefinition",
             SUPPORTED_WITHOUT_A_MOCK,
         ),
         (
             "a Parallel state with no mock",
             PARALLEL,
-            false,
+            None,
             "InvalidDefinition",
             SUPPORTED_WITHOUT_A_MOCK,
         ),
         // The two types a mock stands in for ARE tested, so the refusal above is
-        // about the missing mock and not about the type.
-        ("a Map state with a mock", MAP, true, "", ""),
-        ("a Task state with a mock", TASK, true, "", ""),
+        // about the missing mock and not about the type. A `Map` state's mock stands in
+        // for its ITERATIONS, so the result it carries is the array of what they
+        // produced.
+        ("a Map state with a mock", MAP, Some("[]"), "", ""),
+        ("a Task state with a mock", TASK, Some("{}"), "", ""),
     ];
 
     let emulator = Emulator::new();
     for (case, definition, mocked, expected, message) in cases {
         let mut request = traced(definition, "{}");
-        if mocked {
-            request["mock"] = json!({ "result": "{}" });
+        if let Some(result) = mocked {
+            request["mock"] = json!({ "result": result });
         }
         let (status, body) = emulator.call("TestState", &request).await;
         if expected.is_empty() {

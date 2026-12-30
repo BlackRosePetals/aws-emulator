@@ -4333,13 +4333,13 @@ fn looks_like_a_path(text: &str) -> bool {
 /// the definition writes them, and every path is built through [`nested_at`], like every
 /// other walk here.
 ///
-/// WHERE such a diagnostic sits is the object being validated — the payload template or
-/// the assignment block `at_object` names — and not the member inside it: the field whose
-/// value could not be read is named by the MESSAGE, and the place is the node of the state
-/// whose schema failed, which is what the refusal RECORDS for a reference field nested
-/// several members deep. A client that resolves the location against the document it
-/// submitted therefore reaches that node, and the field it names says which member of it
-/// to correct.
+/// WHERE such a diagnostic sits is the object that CARRIES the field — the payload
+/// template or the assignment block itself for a field written at its top level, and the
+/// nested member for a field written inside one — and not the field: the field whose value
+/// could not be read is named by the MESSAGE, and the place is the node of the document
+/// that holds it. A client that resolves the location against the document it submitted
+/// therefore reaches the object to look in, and the field the message names says which
+/// member of that object to correct.
 fn diagnose_reference_fields(declared: &Value, at_object: &str, into: &mut Diagnosis) {
     let mut pending: ::std::collections::VecDeque<(String, &Value)> =
         ::std::collections::VecDeque::from([(at_object.to_string(), declared)]);
@@ -4352,7 +4352,7 @@ fn diagnose_reference_fields(declared: &Value, at_object: &str, into: &mut Diagn
                     if reads_a_path && !value.as_str().is_some_and(reads_as_an_expression) {
                         into.push(error(
                             SCHEMA_VALIDATION_FAILED,
-                            at(at_object, ""),
+                            at(&path, ""),
                             reference_field_message(member),
                         ));
                         continue;

@@ -848,7 +848,7 @@ async fn a_reference_field_holds_a_path_and_a_variable_in_scope() {
                     "End": true,
                 }),
             ),
-            "/States/P/Parameters",
+            "/States/P/Parameters/outer",
             "inner.$",
         ),
         (
@@ -911,10 +911,10 @@ async fn a_reference_field_holds_a_path_and_a_variable_in_scope() {
         located,
         vec![
             "/States/P/Parameters".to_string(),
-            "/States/P/Parameters".to_string(),
+            "/States/P/Parameters/nested".to_string(),
         ],
         "case \"two reference fields of one payload template\": expected one diagnostic per \
-         field, each at the template node, got {validated:?}"
+         field, each at the object that carries it, got {validated:?}"
     );
 
     // What such a member MAY hold: the state's own data, the context object, a
