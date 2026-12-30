@@ -10,6 +10,14 @@ Issue-Commit: ed8ee16c1b9c85064ac97824db71d0c94de45e20
 
 # comprehend__rekognition__textract__translate: 2 net-new causes — DetectDocumentText garbles glyphs on small pixel-font renderings, and TranslateText returns a canned English notice instead of target-language text
 
+> _RESOLUTION: Cause 2 (TranslateText) is fixed — a served translation now writes every word of an
+> ordinary English text in the target language, and Comprehend reads it as that language. Cause 1
+> (Textract DetectDocumentText) is NOT fixed by that change and was SPLIT OUT into its own open
+> report, `issues/things-that-do-not-work/20261226T090000Z-textract-detectdocumenttext-garbles-glyphs-on-a-pixel-face-drawn-with-a-wider-pen.md`,
+> which carries its replay key, what has since been measured about the page (a pixel face drawn
+> with a pen one pixel wider than the face's own stroke), the four approaches already tried and
+> what each cost. Read that file, not this one, for the Textract cause._
+
 > _Note: this issue was identified against the code base at commit `ed8ee16c1b9c85064ac97824db71d0c94de45e20`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
