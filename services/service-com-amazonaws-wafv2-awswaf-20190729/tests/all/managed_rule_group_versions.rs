@@ -407,13 +407,11 @@ async fn every_offered_version_can_be_pinned_by_a_web_acl_rule() {
             let case = format!("{}@{version}", group.name);
             let acl_name = format!("pinned-{index}");
             index += 1;
-            let statement = json!({
-                "ManagedRuleGroupStatement": {
-                    "VendorName": group.vendor_name,
-                    "Name": group.name,
-                    "Version": &version,
-                }
-            });
+            let mut statement = crate::managed_rule_groups::managed_statement(
+                group.vendor_name,
+                group.name,
+            );
+            statement["ManagedRuleGroupStatement"]["Version"] = json!(&version);
             let rules = json!([{
                 "Name": "managed",
                 "Priority": 0,

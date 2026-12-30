@@ -484,7 +484,9 @@ impl EmulatedService<::engine::InMemoryEngine> {
             disassociate_web_acl::DisassociateWebACL => mutates =>
                 |input, _ctx| crate::state::judge_protected_resource_arn(&input.resource_arn),
             get_event::GetEvent => reports =>
-                |input, _ctx| crate::state::judge_resource_arn(&input.web_acl_arn),
+                |input, _ctx| crate::state::judge_optional_resource_arn(
+                    input.web_acl_arn.as_deref(),
+                ),
             get_logging_configuration::GetLoggingConfiguration => reports =>
                 |input, _ctx| crate::state::judge_resource_arn(&input.resource_arn),
             get_permission_policy::GetPermissionPolicy => reports =>
@@ -494,7 +496,9 @@ impl EmulatedService<::engine::InMemoryEngine> {
             get_web_acl_for_resource::GetWebACLForResource => reports =>
                 |input, _ctx| crate::state::judge_protected_resource_arn(&input.resource_arn),
             list_events_by_web_acl::ListEventsByWebACL => reports =>
-                |input, _ctx| crate::state::judge_resource_arn(&input.web_acl_arn),
+                |input, _ctx| crate::state::judge_optional_resource_arn(
+                    input.web_acl_arn.as_deref(),
+                ),
             list_resources_for_web_acl::ListResourcesForWebACL => reports =>
                 |input, _ctx| crate::state::judge_resource_arn(&input.web_acl_arn),
             list_tags_for_resource::ListTagsForResource => reports =>

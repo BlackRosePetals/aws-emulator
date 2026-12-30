@@ -43,7 +43,7 @@ use service_com_amazonaws_wafv2_awswaf_20190729::state::{
 };
 
 use crate::captcha_integration_endpoint::asserted_published_form;
-use crate::managed_rule_groups::managed_statement;
+use crate::managed_rule_groups::{managed_statement, required_group_configs};
 use crate::web_acl_lifecycle::{visibility, Waf};
 
 /// The base an emulator mounted in a test process and served on no port of its own reports
@@ -393,6 +393,13 @@ async fn the_integration_url_follows_the_rule_groups_a_web_acl_runs() {
             ..
         } = group;
         let case = format!("{vendor_name}/{group_name} run with no configuration");
+        // A group whose statement cannot be SAVED without its own configuration is no row
+        // of this table at all: that refusal is pinned by
+        // [`crate::managed_rule_group_required_configuration`], and the configurations such
+        // a group does take are rows of the second table below.
+        if required_group_configs(vendor_name, group_name).is_some() {
+            continue;
+        }
         let name = format!("integration-group-acl-{index}");
         let created = waf
             .ok(
@@ -421,7 +428,8 @@ async fn the_integration_url_follows_the_rule_groups_a_web_acl_runs() {
         );
     }
 
-    // The configurations that DO put a qualifying group in force, each on its own web ACL.
+    // The configurations a group that cannot run without one takes, and the ones that DO
+    // put a qualifying group in force, each on its own web ACL.
     let mut rows: Vec<(String, &str, Value, bool)> = vec![
         (
             "the account-takeover-prevention group".to_string(),
@@ -444,6 +452,18 @@ async fn the_integration_url_follows_the_rule_groups_a_web_acl_runs() {
                 }
             }),
             true,
+        ),
+        (
+            "the anti-DDoS group, which asks no page to load the SDK".to_string(),
+            "AWSManagedRulesAntiDDoSRuleSet",
+            json!({
+                "AWSManagedRulesAntiDDoSRuleSet": {
+                    "ClientSideActionConfig": {
+                        "Challenge": { "UsageOfAction": "DISABLED" }
+                    }
+                }
+            }),
+            false,
         ),
     ];
     for level in INSPECTION_LEVEL_VALUES {

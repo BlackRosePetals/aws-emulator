@@ -58,7 +58,7 @@ mod constraint_clauses;
 /// value its clauses quote.
 mod constraint_envelopes;
 /// Which request components a saved `DataProtectionConfig` may protect, and the refusal a
-/// protection naming no component to protect earns.
+/// protection whose keys are not the ones its own field type takes earns.
 mod data_protection;
 /// The `Description` an entity carries, and the form it has to take.
 mod description;
@@ -93,6 +93,9 @@ mod redacted_fields;
 mod references;
 /// How the refusal of a service WAF called on the caller's behalf reaches the caller.
 mod relayed_refusals;
+/// What the CONFIGURATION a managed-rule-group statement carries has to satisfy, and
+/// which groups cannot be run without one.
+mod managed_rule_group_configs;
 /// What a saved rule list has to satisfy across the whole list.
 mod rule_set;
 /// The `Scope` every resource is namespaced by.
@@ -119,6 +122,7 @@ pub use guardrails_roles::*;
 pub use identifier_refusals::*;
 pub use ip_set_addresses::*;
 pub use managed_products::*;
+pub use managed_rule_group_configs::*;
 pub use monetization::*;
 pub use patterns::*;
 pub use protected_resource_lifecycle::*;
