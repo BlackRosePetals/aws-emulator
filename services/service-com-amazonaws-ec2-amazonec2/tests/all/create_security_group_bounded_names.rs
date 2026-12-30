@@ -15,8 +15,10 @@
 //!    served and one character past it is refused `InvalidParameterValue`, `Value (<value>) for
 //!    parameter <Parameter> is invalid. Length exceeds maximum of 255.`, naming the parameter
 //!    the ec2Query wire carries the member under.
-//! 3. A value carrying a character beyond ASCII is refused with the ONE sentence this API
-//!    words for a parameter whose characters it does not take, naming the same parameter.
+//! 3. A value carrying a character beyond ASCII is refused by the screen this API holds every
+//!    parameter's text to, naming the parameter; a NAME carrying an ASCII character outside the
+//!    set its member publishes is refused by that member's own validator, with the one sentence
+//!    that states the whole valid-name rule and echoes no part of the value.
 //! 4. "Can't start with sg-" (`$GroupName`): a name in the form of a security group ID is
 //!    refused `InvalidParameterValue`, `Value (<name>) for parameter GroupName is invalid. Group
 //!    names may not be in the format sg-*.`, while a name that merely carries that prefix
@@ -247,7 +249,8 @@ fn length_refusal(parameter: &str, value: &str) -> String {
     format!("Value ({value}) for parameter {parameter} is invalid. Length exceeds maximum of {MAX_CHARS}.")
 }
 
-/// The sentence EC2 answers a value whose characters it does not take.
+/// The sentence EC2 answers a NAME whose characters it does not take at all: the screen this API
+/// holds every parameter's text to, which answers ahead of the member's own validator.
 fn beyond_ascii_refusal(parameter: &str, value: &str) -> String {
     format!(
         "Value ({value}) for parameter {parameter} is invalid. Character sets beyond ASCII are \
@@ -255,8 +258,27 @@ fn beyond_ascii_refusal(parameter: &str, value: &str) -> String {
     )
 }
 
+/// The sentence EC2 answers a NAME whose characters fall outside the set its member publishes:
+/// that member's own validator states the whole valid-name rule, with no part of the value in
+/// it.
+fn invalid_name_refusal() -> String {
+    "Invalid security group name. Valid names are non-empty strings less than 256 characters \
+     from the following set:  a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*"
+        .to_string()
+}
+
+/// The sentence EC2 answers a DESCRIPTION whose characters fall outside the same set: the
+/// parameter screen's own, naming the member and the alphabet.
+fn invalid_description_refusal(value: &str) -> String {
+    format!(
+        "Value ({value}) for parameter groupDescription is invalid. Valid characters: a-z, A-Z, \
+         0-9, spaces, and ._-:/()#,@[]+=&;{{}}!$*"
+    )
+}
+
 /// RULES 2 and 3: each of the two members is held to the published length — the bound served,
-/// one past it refused — and to ASCII, each refusal naming the parameter that carries it.
+/// one past it refused — and to the published character set, each refusal carrying the sentence
+/// the screen that answered it words.
 #[tokio::test]
 async fn a_name_or_description_past_its_bounds_is_refused_naming_its_parameter() {
     let (router, _engine) = emulator();
@@ -295,6 +317,12 @@ async fn a_name_or_description_past_its_bounds_is_refused_naming_its_parameter()
             refusal: Some(beyond_ascii_refusal("GroupName", "clé-de-déploiement")),
         },
         TextRow {
+            case: "a name carrying an ASCII character outside the set",
+            parameter: "GroupName",
+            value: "a<b".to_string(),
+            refusal: Some(invalid_name_refusal()),
+        },
+        TextRow {
             case: "a description carrying a letter beyond ASCII",
             parameter: "GroupDescription",
             value: "grüppe für alles".to_string(),
@@ -305,6 +333,12 @@ async fn a_name_or_description_past_its_bounds_is_refused_naming_its_parameter()
             parameter: "GroupDescription",
             value: "安全グループ".to_string(),
             refusal: Some(beyond_ascii_refusal("GroupDescription", "安全グループ")),
+        },
+        TextRow {
+            case: "a description carrying an ASCII character outside the set",
+            parameter: "GroupDescription",
+            value: "a<b".to_string(),
+            refusal: Some(invalid_description_refusal("a<b")),
         },
     ];
 

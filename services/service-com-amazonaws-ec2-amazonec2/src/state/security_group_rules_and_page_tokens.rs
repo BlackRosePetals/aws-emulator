@@ -393,6 +393,34 @@ pub const MAX_SECURITY_GROUP_TEXT_CHARS: usize = 255;
 /// (`CreateSecurityGroupRequest$GroupName` and `$Description`).
 pub const SECURITY_GROUP_PUNCTUATION: &str = "._-:/()#,@[]+=&;{}!$*";
 
+/// That same alphabet as EC2 SPELLS IT OUT when it refuses a security group NAME: the letters
+/// and digits as ranges, then the characters [`SECURITY_GROUP_PUNCTUATION`] names with the space
+/// among them, in the order EC2 writes them in ([`invalid_security_group_name_message`]).
+///
+/// Written as the set rather than assembled from the constant above because the SPELLING is
+/// part of the sentence: EC2 states the space between the period and the underscore, where the
+/// member's own documentation states it as the word "spaces".
+pub const SECURITY_GROUP_TEXT_SET: &str = "a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*";
+
+/// How EC2 states a security group NAME outside the rule its member publishes: `Invalid
+/// security group name. Valid names are non-empty strings less than 256 characters from the
+/// following set:  a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*`
+///
+/// Entirely FIXED text: the sentence states the whole rule a name is held to — non-empty, under
+/// the published ceiling, and from the set above — and echoes no part of the value the request
+/// sent, so a refused name cannot be reflected back into the response.
+///
+/// The ceiling is read off the bound the member publishes ([`MAX_SECURITY_GROUP_TEXT_CHARS`]):
+/// EC2 states it as the first length a name may NOT have, which is one past the longest one it
+/// may, so the number in the sentence cannot drift from the bound the handler enforces.
+pub fn invalid_security_group_name_message() -> String {
+    format!(
+        "Invalid security group name. Valid names are non-empty strings less than \
+         {bound} characters from the following set:  {SECURITY_GROUP_TEXT_SET}",
+        bound = MAX_SECURITY_GROUP_TEXT_CHARS + 1,
+    )
+}
+
 /// The prefix a security group name may NOT start with: "Can't start with sg-"
 /// (`CreateSecurityGroupRequest$GroupName`), because that is the shape of a group id.
 pub const SECURITY_GROUP_ID_PREFIX: &str = "sg-";
@@ -2970,8 +2998,12 @@ pub const ANY_IP_PROTOCOL_KEYWORD: &str = "all";
 /// (`tcp`, `udp`, `icmp`, `icmpv6`) or number" (`IpPermission$IpProtocol`) are two spellings
 /// of one protocol, so a rule authorized under either reads back under the name. A number no
 /// name is modelled for has only one spelling and is kept as it was written.
+///
+/// CASE is the only thing folded: the member names a protocol, and surrounding whitespace is no
+/// part of one, so a token carrying any is left as the request wrote it and names no protocol
+/// ([`ip_protocol_is_known`]) — EC2 answers it as the unknown protocol it is rather than reading
+/// a name out of it.
 pub fn canonical_ip_protocol(protocol: &str) -> String {
-    let protocol = protocol.trim();
     if protocol.eq_ignore_ascii_case(ANY_IP_PROTOCOL_KEYWORD) {
         return ALL_IP_PROTOCOLS.to_string();
     }
@@ -3094,10 +3126,6 @@ pub const PEERING_STATUSES: &[&str] =
 
 /// The protocol `permission` names, in the one form it is stored in
 /// ([`canonical_ip_protocol`]) — refused when it names none or names one no rule may carry.
-/// `member` is the REQUEST PATH the permission arrived on — `ipPermissions.<n>` for an
-/// authorize, `securityGroupRules.<n>.securityGroupRule` for a modify — so a MISSING protocol
-/// names the member of the caller's own request it has to fix rather than a member of another
-/// operation's.
 ///
 /// "The IP protocol name (`tcp`, `udp`, `icmp`, `icmpv6`) or number (see Protocol Numbers).
 /// Use `-1` to specify all protocols" (`IpPermission$IpProtocol`) — so a protocol is one of
@@ -3105,24 +3133,56 @@ pub const PEERING_STATUSES: &[&str] =
 /// ([`ANY_IP_PROTOCOL_KEYWORD`]). Every token is read case-insensitively and answered in its
 /// canonical form, so what the rest of the handler sees never depends on how the request
 /// spelled it.
-pub fn validated_ip_protocol<E>(
-    permission: &IpPermission,
-    member: &str,
-) -> Result<String, Scaffolded<E>> {
-    let protocol = permission
-        .ip_protocol
-        .as_deref()
-        .filter(|protocol| !protocol.trim().is_empty())
-        .ok_or_else(|| {
-            missing_parameter(format!(
-                "The request must contain the parameter {member}.ipProtocol"
-            ))
-        })?;
+///
+/// A rule that states NO protocol states no rule, and EC2 classes that as the VALUE of the
+/// protocol being wrong rather than as a parameter the request left out
+/// ([`unspecified_ip_protocol`]): a rule of a security group has to name its protocol, and the
+/// member carries no default to fall back on. A member that arrived EMPTY states nothing
+/// either, so it is answered the same way and quoted the same way. A member carrying CHARACTERS
+/// states a token, so a token that names no protocol — whitespace among them — is answered as
+/// the unknown protocol it is.
+pub fn validated_ip_protocol<E>(permission: &IpPermission) -> Result<String, Scaffolded<E>> {
+    let stated = permission.ip_protocol.as_deref();
+    let Some(protocol) = stated.filter(|protocol| !protocol.is_empty()) else {
+        return Err(unspecified_ip_protocol(stated));
+    };
     let canonical = canonical_ip_protocol(protocol);
     if !ip_protocol_is_known(&canonical) {
         return Err(unknown_ip_protocol(protocol));
     }
     Ok(canonical)
+}
+
+/// How a refusal of this surface quotes a protocol the request STATED NOTHING for, the way the
+/// refusals that quote an unnamed `Filters` entry do ([`UNNAMED_FILTER`]): the word for the
+/// absent member, so the quotes are never left empty and an operator can see that the request
+/// carried nothing at all. A member the request left out and one it sent empty both state
+/// nothing, so both are quoted this way.
+pub const ABSENT_IP_PROTOCOL: &str = "null";
+
+/// Refuse a security group rule that states no protocol: HTTP 400
+/// [`INVALID_PARAMETER_VALUE`], `Invalid value '<protocol>' for protocol. VPC security group
+/// rules must specify protocols explicitly.`
+///
+/// EC2's own sentence for this class: the fixed text is `Invalid value '`, `' for protocol. VPC
+/// security group rules must specify protocols explicitly.`, and the one variable part is the
+/// protocol the REQUEST stated — [`ABSENT_IP_PROTOCOL`] where it stated nothing, a member it
+/// left out and one it sent empty alike. No member path of the caller's request and no entry
+/// number of ours appears in it: a rule with no protocol has nothing to grant, whichever entry
+/// of whichever member described it.
+///
+/// The code is the parameter-VALUE class rather than the missing-parameter one because the
+/// protocol is what is wrong with the rule: every security group of this API belongs to a VPC,
+/// and a VPC's rules carry no default protocol, so a rule that names none names a protocol EC2
+/// cannot take rather than leaving out a parameter of the operation.
+pub fn unspecified_ip_protocol<E>(stated: Option<&str>) -> Scaffolded<E> {
+    let quoted = stated
+        .filter(|protocol| !protocol.is_empty())
+        .map_or_else(|| ABSENT_IP_PROTOCOL.to_string(), echoed_resource_id);
+    invalid_parameter_value(format!(
+        "Invalid value '{quoted}' for protocol. VPC security group rules must specify \
+         protocols explicitly."
+    ))
 }
 
 /// Refuse a token that names no IP protocol: HTTP 400 [`INVALID_PARAMETER_VALUE`].

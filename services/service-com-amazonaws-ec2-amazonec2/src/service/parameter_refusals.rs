@@ -331,7 +331,10 @@ fn nonexistent_instance_types(
 /// own `InvalidParameter` with the sentence it words for that rule
 /// ([`crate::state::instance_type_name_length_message`]), whose bound is read off the `@length`
 /// the violation reports — the same answer the reader that takes a specification apart gives for
-/// an entry outside the bound at either end.
+/// an entry outside the bound at either end. One of its two LISTS given more entries than the
+/// member admits is the same code over the sentence EC2 words for THAT rule
+/// ([`crate::state::instance_type_list_limit_message`]), whose limit is read off the violation
+/// the same way.
 ///
 /// EVERY OTHER value outside a catalog the model declares is answered for its CLASS rather than
 /// for its parameter: EC2's own `InvalidParameterValue` over AWS's own validation clause for the
@@ -825,6 +828,24 @@ pub(super) fn ec2_value_refusal(violation: &aws_smithy_schema_server::Violation)
             Some(Refused {
                 code: crate::state::INVALID_PARAMETER.to_string(),
                 message: crate::state::invalid_watermark_name_message(),
+            })
+        }
+        ViolationKind::MaxLength(maximum)
+            if crate::state::is_image_instance_type_list(&violation.path) =>
+        {
+            // One LIST of an AMI's instance type specification, given more entries than it
+            // admits: "maximum 100 entries"
+            // (`InstanceTypeSpecificationRequest$SupportedInstanceTypes`). EC2 answers its own
+            // `InvalidParameter` over the sentence it words for that rule
+            // ([`crate::state::instance_type_list_limit_message`], which the reader that takes a
+            // specification apart answers too), whose limit is read off the `@length` this
+            // violation reports rather than written here. Nothing of the request is echoed: the
+            // sentence states the limit, not the count that was sent.
+            Some(Refused {
+                code: crate::state::INVALID_PARAMETER.to_string(),
+                message: crate::state::instance_type_list_limit_message(
+                    usize::try_from(*maximum).unwrap_or(crate::state::MAX_INSTANCE_TYPE_ENTRIES),
+                ),
             })
         }
         ViolationKind::MaxLength(maximum)
