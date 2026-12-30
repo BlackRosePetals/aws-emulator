@@ -11,6 +11,17 @@ use crate::ops::types::*;
 mod channel_playback;
 pub use channel_playback::*;
 
+/// WHERE a playback configuration's ad-insertion planes are announced — the one
+/// statement of the playback, session and manifest endpoint prefixes every
+/// projection of a configuration carries.
+mod configuration_endpoints;
+pub use configuration_endpoints::*;
+
+/// WHAT a playback configuration holds for each configuration container — the
+/// one statement of the service-side value a write that named none leaves.
+mod playback_configuration_defaults;
+pub use playback_configuration_defaults::*;
+
 /// The alerts this service holds AGAINST a resource — the one store every read
 /// of a resource's alerts reports.
 mod alerts;
@@ -520,7 +531,11 @@ pub fn epoch_seconds_from_millis(millis: i64) -> ::aws_smithy_types::DateTime {
 /// `Tags` is deliberately NOT here: tags live once, in
 /// [`ComAmazonawsMediatailorMediatailorState::tags_by_arn`], keyed by this
 /// record's `arn`.
-#[derive(Debug, Clone, Default)]
+/// `Default` is deliberately NOT derived: the configuration containers below are
+/// always held at a value, and the value the SERVICE applies to a container the
+/// write named nothing for is stated in [`playback_configuration_defaults`] —
+/// never the container's own `Default`, which is what an empty one is.
+#[derive(Debug, Clone)]
 pub struct PlaybackConfigurationRecord {
     pub name: String,
     pub arn: String,
@@ -539,21 +554,38 @@ pub struct PlaybackConfigurationRecord {
     /// reason as [`Self::live_ad_buffet_mode`].
     pub vod_ad_buffet_mode: String,
     pub personalization_threshold_seconds: Option<i32>,
-    pub cdn_configuration: Option<CdnConfiguration>,
-    pub dash_configuration: Option<DashConfiguration>,
-    pub hls_configuration: Option<HlsConfiguration>,
-    pub manifest_processing_rules: Option<ManifestProcessingRules>,
-    pub avail_suppression: Option<AvailSuppression>,
-    pub bumper: Option<Bumper>,
+    /// The configuration containers a playback configuration ALWAYS holds, each
+    /// at the value its write named or at the service's own
+    /// ([`playback_configuration_defaults`]) — not an `Option`, because every
+    /// projection of a configuration reports every one of them, so none of them
+    /// can be dropped by a view or left unset by a write.
+    ///
+    /// The DASH and HLS containers carry the manifest endpoint prefixes this
+    /// service derives for the configuration beside the write's own settings, so
+    /// they are held for the same reason.
+    pub cdn_configuration: CdnConfiguration,
+    /// See [`Self::cdn_configuration`].
+    pub dash_configuration: DashConfiguration,
+    /// See [`Self::cdn_configuration`].
+    pub hls_configuration: HlsConfiguration,
+    /// See [`Self::cdn_configuration`].
+    pub manifest_processing_rules: ManifestProcessingRules,
+    /// See [`Self::cdn_configuration`].
+    pub avail_suppression: AvailSuppression,
+    /// See [`Self::cdn_configuration`].
+    pub bumper: Bumper,
     pub configuration_aliases: Option<HashMap<String, HashMap<String, String>>>,
-    pub live_pre_roll_configuration: Option<LivePreRollConfiguration>,
-    pub ad_conditioning_configuration: Option<AdConditioningConfiguration>,
+    /// See [`Self::cdn_configuration`].
+    pub live_pre_roll_configuration: LivePreRollConfiguration,
+    /// See [`Self::cdn_configuration`].
+    pub ad_conditioning_configuration: AdConditioningConfiguration,
     pub ad_decision_server_configuration: Option<AdDecisionServerConfiguration>,
     pub yield_optimization_configuration: Option<YieldOptimizationConfiguration>,
     pub function_mapping: Option<HashMap<String, String>>,
     pub ads_personalization_timeouts: Option<AdsPersonalizationTimeouts>,
     pub ads_personalization_concurrency: Option<AdsPersonalizationConcurrency>,
-    pub beaconing_configuration: Option<BeaconingConfiguration>,
+    /// See [`Self::cdn_configuration`].
+    pub beaconing_configuration: BeaconingConfiguration,
     /// Owned by the logging operations, not by `PutPlaybackConfiguration`: a
     /// later Put over the same name carries it forward unchanged.
     pub log_configuration: LogConfiguration,
@@ -606,15 +638,19 @@ macro_rules! impl_playback_configuration_view {
                     transcode_profile_name: $record.transcode_profile_name.clone(),
                     insertion_mode: $record.insertion_mode.clone(),
                     personalization_threshold_seconds: $record.personalization_threshold_seconds,
-                    cdn_configuration: $record.cdn_configuration.clone(),
-                    dash_configuration: $record.dash_configuration.clone(),
-                    hls_configuration: $record.hls_configuration.clone(),
-                    manifest_processing_rules: $record.manifest_processing_rules.clone(),
-                    avail_suppression: $record.avail_suppression.clone(),
-                    bumper: $record.bumper.clone(),
+                    cdn_configuration: Some($record.cdn_configuration.clone()),
+                    dash_configuration: Some($record.dash_configuration.clone()),
+                    hls_configuration: Some($record.hls_configuration.clone()),
+                    manifest_processing_rules: Some($record.manifest_processing_rules.clone()),
+                    avail_suppression: Some($record.avail_suppression.clone()),
+                    bumper: Some($record.bumper.clone()),
                     configuration_aliases: $record.configuration_aliases.clone(),
-                    live_pre_roll_configuration: $record.live_pre_roll_configuration.clone(),
-                    ad_conditioning_configuration: $record.ad_conditioning_configuration.clone(),
+                    live_pre_roll_configuration: Some(
+                        $record.live_pre_roll_configuration.clone(),
+                    ),
+                    ad_conditioning_configuration: Some(
+                        $record.ad_conditioning_configuration.clone(),
+                    ),
                     ad_decision_server_configuration: $record
                         .ad_decision_server_configuration
                         .clone(),
@@ -626,7 +662,7 @@ macro_rules! impl_playback_configuration_view {
                     ads_personalization_concurrency: $record
                         .ads_personalization_concurrency
                         .clone(),
-                    beaconing_configuration: $record.beaconing_configuration.clone(),
+                    beaconing_configuration: Some($record.beaconing_configuration.clone()),
                     log_configuration: Some($record.log_configuration.clone()),
                     playback_endpoint_prefix: Some($record.playback_endpoint_prefix.clone()),
                     dual_stack_playback_endpoint_prefix: Some(
@@ -650,10 +686,14 @@ macro_rules! impl_playback_configuration_view {
 
 impl_playback_configuration_view!(
     record,
-    PutPlaybackConfigurationOutput,
-    // The read path is the one surface the recorded service reports the two ad
-    // buffet modes on, so it is the one shape that declares them; both come from
-    // the stored record, so a read reports the modes the Put retained.
+    // The write's echo is the same projection as the read: the response of a Put
+    // is the configuration it stored, so the two shapes report the two ad buffet
+    // modes alike and neither can drift from the other. The list item is the one
+    // shape that declares neither.
+    PutPlaybackConfigurationOutput => {
+        live_ad_buffet_mode: Some(record.live_ad_buffet_mode.clone()),
+        vod_ad_buffet_mode: Some(record.vod_ad_buffet_mode.clone()),
+    },
     GetPlaybackConfigurationOutput => {
         live_ad_buffet_mode: Some(record.live_ad_buffet_mode.clone()),
         vod_ad_buffet_mode: Some(record.vod_ad_buffet_mode.clone()),
