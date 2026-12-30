@@ -26,11 +26,15 @@
 //!   — so a value past THAT is stated as the length violation it is, and every constraint of
 //!   the member the service applies as the model declares it (the length floor, the expression)
 //!   keeps the framework's clause ([`StatedCursor`]);
-//! * the ORDER the values of an enumerated type are restated in, for the one type this service
-//!   advertises in an order of its own ([`PROVIDER_TYPE_ADVERTISED_ORDER`]). The CLAUSE those
-//!   values sit in — `Member must satisfy enum value set: [ … ]` — is the framework's own
-//!   sentence, so this service cannot word an enum constraint differently from the rest of the
-//!   tree.
+//! * the REQUIREMENT an enumerated type's clause states, for the one type this service
+//!   ADVERTISES in an order of its own ([`PROVIDER_TYPE_ADVERTISED_ORDER`]): the provider
+//!   CHOICE (`Member must be one of: [ … ]`, [`ENUM_VALUE_CHOICE_REQUIREMENT`]) rather than
+//!   the framework's `Member must satisfy enum value set: [ … ]`, together with the ORDER
+//!   those values are restated in. A type this service pins no sequence of keeps the
+//!   framework's sentence over the model's own declaration order: the recorded refusals of
+//!   this API word the provider choice and the model walk's other enum violations
+//!   differently, and the advertised set is what tells the two apart. The sibling
+//!   `codeconnections` surface of this one service states the provider sentence the same way.
 //!
 //! Nothing here is keyed to an operation or to one request: each rule is applied to whatever
 //! violation the walk produces, so it holds for every member of its class on every operation of
@@ -208,9 +212,58 @@ fn stated(violation: &Violation) -> Violation {
     validation_message::in_stated_enum_order(violation, ADVERTISED_ENUM_VALUE_SETS)
 }
 
+/// The REQUIREMENT this service states for a value outside the enumerated type it ADVERTISES,
+/// up to the bracketed values themselves.
+///
+/// The framework states that class as `Member must satisfy enum value set: [ … ]`, which is
+/// what this service's other enumerated types read; the PROVIDER choice reads the sentence
+/// here instead, over the same set, under both the name this API was published as and the one
+/// it was renamed to — the sibling
+/// `service-com-amazonaws-codeconnections-codeconnections-20231201` crate of this one service
+/// states this very sentence. Only the requirement HALF of the clause is this service's: the
+/// member path, the echoed value and the `failed to satisfy constraint` marker around it stay
+/// the framework's.
+const ENUM_VALUE_CHOICE_REQUIREMENT: &str = "Member must be one of: ";
+
+/// Whether `violation` reports a value outside a set this service ADVERTISES — asked of the
+/// violation as the WALK reported it, before [`stated`] restates the set, because that is
+/// where the service's own sequence is recognised.
+fn states_the_advertised_choice(violation: &Violation) -> bool {
+    let ViolationKind::EnumValue(declared) = &violation.kind else {
+        return false;
+    };
+    validation_message::stated_enum_value_set(declared, ADVERTISED_ENUM_VALUE_SETS).is_some()
+}
+
+/// `violation`'s framework clause with its enumerated requirement restated as
+/// [`ENUM_VALUE_CHOICE_REQUIREMENT`] over the values the violation carries, and `None` for
+/// every other constraint class.
+///
+/// The opening half is lifted off the framework's own clause rather than respelled, so a value
+/// the walk WITHHELD stays withheld and the punctuation keeps coming from the one place that
+/// writes it; `None` as well when that clause does not end in the requirement this would
+/// replace, which leaves the framework's clause whole.
+fn enum_value_choice_clause(violation: &Violation) -> Option<String> {
+    let ViolationKind::EnumValue(advertised) = &violation.kind else {
+        return None;
+    };
+    let framework = validation_message::requirement(violation.kind.clone());
+    let opening = violation.message().strip_suffix(&framework)?.to_string();
+    Some(format!(
+        "{opening}{ENUM_VALUE_CHOICE_REQUIREMENT}[{}]",
+        advertised.join(", ")
+    ))
+}
+
 /// One violation as a clause of the envelope.
 fn clause(violation: &Violation) -> String {
-    stated(violation).message()
+    let stated = stated(violation);
+    if states_the_advertised_choice(violation) {
+        if let Some(choice) = enum_value_choice_clause(&stated) {
+            return choice;
+        }
+    }
+    stated.message()
 }
 
 /// Whether this service states `violation` any differently from the framework — the classes the
@@ -388,12 +441,12 @@ mod tests {
     }
 
     /// The clause for a value outside an enumerated set names the value, the member path the walk
-    /// spelled and the framework's own enum requirement over the values as this service restates
-    /// them; a clause of any other class is the framework's, unchanged. The rows differ in the
+    /// spelled and this service's own enum requirement over the values as it restates them; a
+    /// clause of any other class is the framework's, unchanged. The rows differ in the
     /// constraint class, in whether the value is withheld and in how many clauses the envelope
     /// carries.
     #[test]
-    fn an_enum_clause_states_the_frameworks_requirement_over_the_advertised_values() {
+    fn an_enum_clause_states_this_services_requirement_over_the_advertised_values() {
         let enum_violation = Violation {
             path: "providerType".to_string(),
             kind: ViolationKind::EnumValue(
@@ -411,13 +464,21 @@ mod tests {
             value: Some(String::new()),
             sensitive: false,
         };
-        let rows: [(&str, Vec<Violation>, Option<String>); 4] = [
+        // A type this service pins no sequence of: the one value `SyncConfigurationType`
+        // declares (`smithy_query(query="shape", shape="SyncConfigurationType")`).
+        let unadvertised_violation = Violation {
+            path: "syncType".to_string(),
+            kind: ViolationKind::EnumValue(vec!["CFN_STACK_SYNC".to_string()]),
+            value: Some("NOT_A_SYNC_TYPE".to_string()),
+            sensitive: false,
+        };
+        let rows: [(&str, Vec<Violation>, Option<String>); 6] = [
             (
                 "a provider outside the value set",
                 vec![enum_violation.clone()],
                 Some(
                     "1 validation error detected: Value 'NotARealProvider' at 'providerType' \
-                     failed to satisfy constraint: Member must satisfy enum value set: [GitLab, \
+                     failed to satisfy constraint: Member must be one of: [GitLab, \
                      GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket]"
                         .to_string(),
                 ),
@@ -431,7 +492,7 @@ mod tests {
                 }],
                 Some(
                     "1 validation error detected: Value at 'providerType' failed to satisfy \
-                     constraint: Member must satisfy enum value set: [GitLab, GitHub, \
+                     constraint: Member must be one of: [GitLab, GitHub, \
                      GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket]"
                         .to_string(),
                 ),
@@ -441,8 +502,8 @@ mod tests {
                 vec![length_violation.clone(), enum_violation.clone()],
                 Some(format!(
                     "2 validation errors detected: {}; Value 'NotARealProvider' at \
-                     'providerType' failed to satisfy constraint: Member must satisfy enum value \
-                     set: [GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket]",
+                     'providerType' failed to satisfy constraint: Member must be one of: \
+                     [GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket]",
                     length_violation.message()
                 )),
             ),
@@ -450,6 +511,26 @@ mod tests {
                 "a refusal naming no class of this service's at all, which it does not reword",
                 vec![length_violation.clone()],
                 None,
+            ),
+            (
+                "a value outside a type this service advertises no sequence of, which keeps the \
+                 framework's own enum sentence",
+                vec![unadvertised_violation.clone()],
+                Some(
+                    "1 validation error detected: Value 'NOT_A_SYNC_TYPE' at 'syncType' failed \
+                     to satisfy constraint: Member must satisfy enum value set: [CFN_STACK_SYNC]"
+                        .to_string(),
+                ),
+            ),
+            (
+                "the advertised choice beside a sentence this service does not reword",
+                vec![unadvertised_violation.clone(), enum_violation.clone()],
+                Some(format!(
+                    "2 validation errors detected: {}; Value 'NotARealProvider' at \
+                     'providerType' failed to satisfy constraint: Member must be one of: \
+                     [GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket]",
+                    unadvertised_violation.message()
+                )),
             ),
         ];
         for (case, violations, expected) in rows {

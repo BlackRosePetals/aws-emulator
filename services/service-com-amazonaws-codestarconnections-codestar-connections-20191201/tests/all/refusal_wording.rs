@@ -1132,19 +1132,23 @@ async fn an_unusable_pagination_token_reads_one_fixed_sentence() {
     );
 }
 
-/// RULE: a value outside one of this service's enumerated types is refused with the
-/// framework's own enum requirement — `Member must satisfy enum value set: [ … ]` — over the
-/// values of that type, for every enumerated member of every operation. The rejected value
-/// and the member path are the request's own.
+/// RULE: a value outside one of this service's enumerated types is refused with a clause
+/// naming the rejected value, the member path the request carried it at and the requirement
+/// over the values of that type: the PROVIDER type, whose value set this service advertises
+/// in a sequence of its own, states the choice (`Member must be one of: [ … ]`), and every
+/// other enumerated type the model walk reports states the framework's own enum sentence
+/// (`Member must satisfy enum value set: [ … ]`).
 #[tokio::test]
-async fn a_value_outside_an_enumerated_type_states_the_enum_value_set_requirement() {
+async fn a_value_outside_an_enumerated_type_states_that_types_requirement() {
     let emulator = Emulator::new();
 
-    // The value set each type advertises, as a LITERAL: `ProviderType` is restated in the
-    // order this service states it in, and `SyncConfigurationType` declares the one value
+    // The requirement each type's clause states, as a LITERAL: `ProviderType` is restated in
+    // the order this service states it in, and `SyncConfigurationType` declares the one value
     // (`smithy_query(query="shape", shape="ProviderType,SyncConfigurationType")`).
-    let provider_types = "GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket";
-    let sync_types = "CFN_STACK_SYNC";
+    let provider_types =
+        "Member must be one of: [GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, \
+         Bitbucket]";
+    let sync_types = "Member must satisfy enum value set: [CFN_STACK_SYNC]";
 
     // Every enumerated member a client can carry into this service, with the value it was
     // sent: a value of another vendor's spelling, one differing only in case from a declared
@@ -1205,7 +1209,7 @@ async fn a_value_outside_an_enumerated_type_states_the_enum_value_set_requiremen
         ),
     ];
 
-    for (operation, body, value, member, values) in rows {
+    for (operation, body, value, member, requirement) in rows {
         let case = format!("{operation} / {member} = {value:?}");
         let (status, response) = emulator.call(operation, body).await;
         assert_eq!(
@@ -1216,18 +1220,8 @@ async fn a_value_outside_an_enumerated_type_states_the_enum_value_set_requiremen
         let message = error_message(&response);
         assert_eq!(
             message,
-            one_validation_error(
-                value,
-                member,
-                &format!("Member must satisfy enum value set: [{values}]"),
-            ),
+            one_validation_error(value, member, requirement),
             "case {case:?}: wrong refusal message in {response:?}"
-        );
-        // The wording this clause must NOT carry, asserted on its own so a regression names
-        // what came back: an enum constraint is not stated as a list of alternatives.
-        assert!(
-            !message.contains("Member must be one of"),
-            "case {case:?}: the enum clause must state the value SET, got {message:?}"
         );
     }
 
