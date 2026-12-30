@@ -83,6 +83,9 @@ mod build_network_interface;
 /// The TOOLCHAIN a managed build image carries: the programs a build's commands find because
 /// the image provides them.
 mod image_tools;
+/// The FRAMING of the lines one build's log carries: the runner's own are marked and
+/// stamped, a command's output is not, and every one of them is delivered as a line.
+mod build_log_lines;
 /// WHERE one build's output went: the log group and stream it reports.
 mod build_logs;
 /// The LOG FILE a build's Amazon S3 delivery leaves in a bucket, and how the build
