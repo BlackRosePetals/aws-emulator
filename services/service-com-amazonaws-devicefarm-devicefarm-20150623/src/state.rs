@@ -30,6 +30,13 @@ pub use device_pool_rules::rule_operand_refusal;
 /// `CreateUpload` publishes — and how an upload's reported status is read back off it.
 pub mod upload_content;
 
+/// The device fleet this service publishes: the devices `ListDevices` and `GetDevice`
+/// report, which no operation of the model creates or deletes.
+pub mod device_fleet;
+
+/// The device filter language both of those operations apply to that fleet.
+pub mod device_filters;
+
 /// The execution timeout a project gets when `CreateProject` is called without
 /// `defaultJobTimeoutMinutes`.
 ///
