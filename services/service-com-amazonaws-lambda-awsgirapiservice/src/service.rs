@@ -489,6 +489,40 @@ const PUBLISHED_ENUM_VALUE_SETS: &service_common::validation_message::StatedEnum
     ],
 )];
 
+/// The enum value set this service NAMES at one MEMBER, where the set its refusal lists is
+/// not the values that member admits at all, as `(member path, the set it names)` rows.
+///
+/// [`PUBLISHED_ENUM_VALUE_SETS`] is the other half of the same question and cannot carry
+/// these: that table states the set a TYPE is published with, so it is matched by the
+/// declared values and holds every one of them — the service grew the type and the sentence
+/// lists more than the model declares. A row here states the literal a refusal of ONE MEMBER
+/// was recorded naming, which lists neither more nor fewer of the member's values but other
+/// text entirely, so it is keyed by the member path the clause is stated at and nothing is
+/// derived from it.
+///
+/// Which values the member ADMITS is untouched either way: a value the schema does not
+/// declare is refused by the framework's own check, and one it declares is accepted, whatever
+/// this table lists.
+const STATED_MEMBER_ENUM_VALUE_SETS: &[(&str, &[&str])] = &[(
+    // `TracingConfig$Mode` targets com.amazonaws.lambda#TracingMode (`Active | PassThrough`),
+    // and the refusal of a value outside it names the set below instead — neither mode, and
+    // nothing the model or this service could derive. Source: the answer the corpus unit
+    // `lambda.create-function-tracing-mode-outside-enum-rejected` carries for a
+    // `TracingConfig$Mode` outside the value set. The member is spelled the same by every
+    // operation that nests that structure, so the one row states them all.
+    "tracingConfig.mode",
+    &["event"],
+)];
+
+/// The value set this service states at the member path `member`, or `None` for every member
+/// whose clause lists the values the member admits ([`reported_enum_order`]).
+fn stated_member_enum_value_set(member: &str) -> Option<Vec<String>> {
+    STATED_MEMBER_ENUM_VALUE_SETS
+        .iter()
+        .find(|(path, _)| *path == member)
+        .map(|(_, stated)| stated.iter().map(|value| (*value).to_string()).collect())
+}
+
 /// `allowed` in the order this service reports that enum in, or in the order the model
 /// declares it (the order it arrived in) when there is no recorded order for it — the
 /// only order there is evidence for.
@@ -990,12 +1024,21 @@ fn stated_violations(
         .enumerate()
         .map(|(position, violation)| {
             let stated = match &violation.kind {
-                ViolationKind::EnumValue(allowed) => Violation {
-                    path: grouped_onto_its_collection(&violation.path, position),
-                    kind: ViolationKind::EnumValue(reported_enum_order(allowed)),
-                    value: violation.value.clone(),
-                    sensitive: violation.sensitive,
-                },
+                ViolationKind::EnumValue(allowed) => {
+                    let member = grouped_onto_its_collection(&violation.path, position);
+                    // The set this service NAMES at that member, where its refusal was
+                    // recorded naming one the member's own values do not make up
+                    // ([`STATED_MEMBER_ENUM_VALUE_SETS`]) — and everywhere else the member's
+                    // own values, in the order this service reports that enum in.
+                    let listed = stated_member_enum_value_set(&member)
+                        .unwrap_or_else(|| reported_enum_order(allowed));
+                    Violation {
+                        path: member,
+                        kind: ViolationKind::EnumValue(listed),
+                        value: violation.value.clone(),
+                        sensitive: violation.sensitive,
+                    }
+                }
                 _ => Violation {
                     path: grouped_onto_its_collection(&violation.path, position),
                     ..violation.clone()
@@ -1383,6 +1426,17 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // download object reaches the plane, which decides the method itself: a read is
         // served and anything else is refused as a method, rather than falling through to
         // the router's answer for an unrouted request.
+        //
+        // WHO may fetch it is settled before the plane runs, and not by this claim: the
+        // plane overrides no `auth_schemes`, so the emulator's front door holds the fetch to
+        // the credential the announced URL carries — the location is PRESIGNED
+        // ([`crate::state::download_location`]) and the emulator verifies every request
+        // signature itself, so the signature, its expiry and the method and path it was
+        // minted for are checked there and a fetch carrying none is refused with the object
+        // store's own `<Error>` document ([`download_refusal`]). The address below therefore
+        // decides only WHICH object a verified fetch names, never whether it is served
+        // ([`Downloads`] states the same rule beside the plane itself, and
+        // `tests/all/download_plane_presign_verification.rs` pins it on the wire).
         if addresses_download_object(req) {
             return Some(&self.downloads as &dyn ErasedOperation);
         }
@@ -1723,6 +1777,61 @@ mod tests {
             assert_eq!(
                 reported, expected,
                 "case {declared:?}: expected the published set {expected:?}, got {reported:?}"
+            );
+        }
+    }
+
+    /// RULE applied to [`STATED_MEMBER_ENUM_VALUE_SETS`]: the set a clause lists is the one
+    /// recorded for the MEMBER it is stated at, and every other member's clause lists the
+    /// values that member admits.
+    ///
+    /// Stated over the renderer both refusal paths go through, so what is pinned is the
+    /// sentence a caller reads and not just the table.
+    #[test]
+    fn a_member_with_a_recorded_value_set_states_it_and_no_other_member_does() {
+        // (case, the member path the clause is stated at, the values the schema presented,
+        //  the set the clause must list)
+        let rows: &[(&str, &str, &[&str], &str)] = &[
+            (
+                "the member whose set was recorded",
+                "tracingConfig.mode",
+                &["Active", "PassThrough"],
+                "event",
+            ),
+            (
+                // The same enum at a member no row names keeps the values it admits, so the
+                // row is keyed by the member and not by the type.
+                "another member targeting the same values",
+                "mode",
+                &["Active", "PassThrough"],
+                "Active, PassThrough",
+            ),
+            (
+                // And a member of another enum entirely is untouched.
+                "a member of another enum",
+                "loggingConfig.applicationLogLevel",
+                &["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"],
+                "FATAL, TRACE, WARN, ERROR, INFO, DEBUG",
+            ),
+        ];
+        for (case, member, presented, listed) in rows {
+            let violation = Violation {
+                path: (*member).to_string(),
+                kind: ViolationKind::EnumValue(
+                    presented.iter().map(|value| (*value).to_string()).collect(),
+                ),
+                value: Some("Passthrough".to_string()),
+                sensitive: false,
+            };
+            let refused = stated_request_refusal("CreateFunction", &[violation]);
+            let message = refused.map(|refused| refused.message).unwrap_or_default();
+            let expected = format!(
+                "1 validation error detected: Value 'Passthrough' at '{member}' failed to \
+                 satisfy constraint: Member must satisfy enum value set: [{listed}]"
+            );
+            assert_eq!(
+                message, expected,
+                "case {case:?}: expected {expected:?}, got {message:?}"
             );
         }
     }

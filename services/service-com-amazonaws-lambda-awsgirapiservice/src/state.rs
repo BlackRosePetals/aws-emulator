@@ -517,6 +517,7 @@ pub use event_invoke_config::{
 pub mod dead_letter_target;
 pub use dead_letter_target::{
     dead_letter_targets, invalid_dead_letter_config, invalid_dead_letter_target_message,
+    unreadable_dead_letter_target, unreadable_dead_letter_target_message,
     unwritable_dead_letter_target,
 };
 
@@ -1436,33 +1437,13 @@ pub const EXECUTION_ROLE_PRINCIPAL: &str = "lambda.amazonaws.com";
 pub const ROLE_NOT_ASSUMABLE_MESSAGE: &str =
     "The role defined for the function cannot be assumed by Lambda.";
 
-/// The characters a function's execution `Role` may reach.
-///
-/// AWS publishes this bound for the member itself — the `Role` of `CreateFunction` and
-/// `UpdateFunctionConfiguration` is documented with a 1600-character maximum — which is
-/// NARROWER than the 10000 this model's snapshot carries for `RoleArn`
-/// (`smithy_query(query="operation", operation="CreateFunction")`). So the request walk's
-/// boundary validator lets a longer value through and the handler is the only place that can
-/// refuse it, exactly as it is for the documented 64-character bound on a bare `FunctionName`
-/// and for the published memory and timeout quotas ([`configuration_quota_refusal`]).
-pub const MAX_ROLE_ARN_LEN: usize = 1600;
-
-/// The refusal a `Role` past [`MAX_ROLE_ARN_LEN`] gets, or `None` for a value inside it.
-///
-/// A bound on the VALUE of a member, so it is stated the way the boundary walk states one — the
-/// envelope over the clause, quoting the value and naming the member and the bound — and
-/// answered through the channel that walk answers through (a 400 `ValidationException`,
-/// [`crate::scaffolded::Scaffolded::validation`]). It is a fact of the REQUEST, so every
-/// operation that takes a `Role` asks it before anything is looked up or written.
-#[must_use]
-pub fn role_arn_length_refusal(role_arn: &str) -> Option<String> {
-    (role_arn.chars().count() > MAX_ROLE_ARN_LEN).then(|| {
-        format!(
-            "1 validation error detected: Value '{role_arn}' at 'role' failed to satisfy \
-             constraint: Member must have length less than or equal to {MAX_ROLE_ARN_LEN}"
-        )
-    })
-}
+/// What Lambda's own ARN READER requires of a function's execution `Role` — the ceiling it
+/// constructs an ARN inside, and the refusal a longer value gets, as against the modelled
+/// bound on the member itself — lives in [`role_arn_form`]; see the module's own header. It is
+/// re-exported here because every operation that takes a `Role` asks it as
+/// `crate::state::…`.
+mod role_arn_form;
+pub use role_arn_form::{unreadable_role_arn_refusal, MAX_PARSED_ARN_LEN};
 
 /// The characters an IAM ROLE NAME may reach: IAM's own documented maximum for the name of a
 /// role ("IAM and AWS STS quotas": a role name is at most 64 characters).

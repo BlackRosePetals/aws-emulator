@@ -496,11 +496,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // settled first, under a guard scoped to the read so none is held across the
         // in-process hop to IAM.
         if let Some(role) = input.role.as_deref() {
-            // The published bound on that member is narrower than the one this model's
-            // snapshot carries, so a value past it is refused on the REQUEST, before the role
-            // is resolved at all (`crate::state::role_arn_length_refusal`).
-            if let Some(message) = crate::state::role_arn_length_refusal(role) {
-                return Err(crate::scaffolded::Scaffolded::validation(message));
+            // That role is an ARN Lambda READS, and its reader constructs an ARN only inside
+            // its own ceiling — far narrower than the modelled bound the request walk already
+            // held this member to — so a longer value is refused for the read it makes
+            // impossible, before the role is resolved at all
+            // (`crate::state::unreadable_role_arn_refusal`).
+            if let Some(message) = crate::state::unreadable_role_arn_refusal(role) {
+                return Err(invalid_parameter(message));
             }
             // Handing Lambda a role is an action on the ROLE, decided before anything about
             // the function is resolved: the shared `iam:PassRole` gate this crate holds

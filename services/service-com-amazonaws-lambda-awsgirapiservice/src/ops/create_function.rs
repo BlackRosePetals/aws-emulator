@@ -485,6 +485,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(crate::scaffolded::Scaffolded::validation(message));
         }
 
+        // The one value that member's pattern DOES admit which names no queue or topic at all
+        // — the empty string — is the value a caller sends to take a dead-letter target AWAY,
+        // and this call MINTS the configuration rather than updating one: there is no stored
+        // target to take away, so what the request states is the target the new function would
+        // carry and Lambda READS it as an ARN. A value that is no address at all is refused
+        // with the reader's own sentence, before anything is created (see
+        // [`crate::state::unreadable_dead_letter_target`]).
+        if let Some(message) =
+            crate::state::unreadable_dead_letter_target(input.dead_letter_config.as_ref())
+        {
+            return Err(invalid_parameter(message));
+        }
+
         let mut code = package_code(&package_type, &input)?;
 
         // SnapStart "create[s] a snapshot of the initialized execution environment when
@@ -563,11 +576,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         // "To create a function, you need a deployment package and an execution role."
-        // The published bound on that member is narrower than the one this model's snapshot
-        // carries, so a value past it is refused here, on the REQUEST and before the role is
-        // resolved at all (`crate::state::role_arn_length_refusal`).
-        if let Some(message) = crate::state::role_arn_length_refusal(&input.role) {
-            return Err(crate::scaffolded::Scaffolded::validation(message));
+        // That role is an ARN Lambda READS, and its reader constructs an ARN only inside its
+        // own ceiling — far narrower than the modelled bound the request walk already held
+        // this member to — so a longer value is refused for the read it makes impossible,
+        // before the role is resolved at all (`crate::state::unreadable_role_arn_refusal`).
+        if let Some(message) = crate::state::unreadable_role_arn_refusal(&input.role) {
+            return Err(invalid_parameter(message));
         }
 
         let now = ::std::time::SystemTime::now();
