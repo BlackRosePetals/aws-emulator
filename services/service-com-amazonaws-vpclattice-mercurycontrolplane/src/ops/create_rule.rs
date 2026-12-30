@@ -295,8 +295,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ) {
             return Err(invalid(violation));
         }
-        if let Err(violation) = crate::state::check_tag_count(input.tags.as_ref()) {
-            return Err(invalid(violation));
+        if let Err(exception) = crate::state::check_tag_count(input.tags.as_ref()) {
+            return Err(CreateRuleErrorModeled::ValidationException(exception).into());
         }
         if let Err(violation) = crate::state::check_rule_action(&input.action) {
             return Err(refused_by_rule(&violation));

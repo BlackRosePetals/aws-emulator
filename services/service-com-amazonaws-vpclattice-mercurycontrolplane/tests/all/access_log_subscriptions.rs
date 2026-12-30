@@ -136,6 +136,19 @@ struct Row {
     tags: Option<Value>,
 }
 
+impl Row {
+    /// The `serviceNetworkLogType` the subscription this row creates carries: the one the
+    /// create stated, or the one the monitored resource's KIND indicates where it stated
+    /// none — `SERVICE` for a service network and for a service, whose traffic each value's
+    /// own documentation names
+    /// (`smithy_query(query="shape",shape="ServiceNetworkLogType")`).
+    fn reported_log_type(&self) -> &'static str {
+        self.log_type.unwrap_or(match self.monitored {
+            Monitored::Network | Monitored::Service => "SERVICE",
+        })
+    }
+}
+
 fn rows() -> Vec<Row> {
     vec![
         // The ordinary case: a service network monitored by its ARN, delivering into a log
@@ -247,7 +260,7 @@ async fn a_created_subscription_reads_back_as_it_was_created() {
                 Some(id.as_str()),
                 Some(arn.as_str()),
                 Some(row.destination.as_str()),
-                row.log_type,
+                Some(row.reported_log_type()),
             ),
             "case {case:?}: expected the resolved resource and the declared destination, got {}",
             created.body
@@ -282,7 +295,7 @@ async fn a_created_subscription_reads_back_as_it_was_created() {
                     Some(id.as_str()),
                     Some(arn.as_str()),
                     Some(row.destination.as_str()),
-                    row.log_type,
+                    Some(row.reported_log_type()),
                 ),
                 "case {case:?}: expected the read by {identifier:?} to report what was stored, \
                  got {}",

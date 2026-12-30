@@ -61,6 +61,7 @@
 pub mod data_plane;
 mod data_plane_authorization;
 mod lambda_target;
+mod reported_dynamic_sni;
 pub mod request_validation;
 
 use smithy_server_runtime::{
@@ -144,9 +145,11 @@ pub struct EmulatedService<Eng: Send + Sync + 'static> {
     /// because [`Service::override_protocol`] hands back a borrow of it.
     protocol: ::service_common::date_time_json::DateTimeRestJson,
     /// Serves every modelled operation of this service, stating a refusal of its input in
-    /// the modelled `ValidationException` ([`request_validation`]). Built once here because
+    /// the modelled `ValidationException` ([`request_validation`]) and reporting on a target
+    /// group's own answer the configuration member the live wire carries beside the modelled
+    /// ones ([`reported_dynamic_sni`]). Built once here because
     /// [`Service::override_operation`] hands back a borrow of it.
-    validation: request_validation::RequestValidation,
+    validation: reported_dynamic_sni::ServedResponse,
 }
 
 impl EmulatedService<::engine::InMemoryEngine> {
@@ -159,7 +162,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
             data_plane_unsigned: data_plane::DataPlane::unsigned(Arc::clone(&engine)),
             data_plane_signed: data_plane::DataPlane::signed(Arc::clone(&engine)),
             protocol: ::service_common::date_time_json::DateTimeRestJson::milliseconds(),
-            validation: request_validation::RequestValidation::new::<::engine::InMemoryEngine>(),
+            validation: reported_dynamic_sni::ServedResponse::new::<::engine::InMemoryEngine>(),
             engine,
         }
     }
@@ -226,8 +229,10 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // a refused input in that operation's own `ValidationException` — with the `reason`
         // the model requires and the `fieldList` a client reads the offending member out of —
         // and hands a request it faults nothing in to the generated routing table untouched
-        // ([`request_validation`]). A request that addresses no modelled operation is left to
-        // the framework, which answers it exactly as before.
+        // ([`request_validation`]). Around it sits the one rewrite of a rendered SUCCESS body
+        // this service needs: a target group's answer carries a configuration member this
+        // model snapshot declares nowhere ([`reported_dynamic_sni`]). A request that addresses
+        // no modelled operation is left to the framework, which answers it exactly as before.
         if self.validation.serves(&self.entry, req) {
             return Some(&self.validation as _);
         }

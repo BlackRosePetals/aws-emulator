@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use super::{
     check_tag_set, id_from_identifier, ComAmazonawsVpclatticeMercurycontrolplaneState,
-    FieldViolation, ResourceKind,
+    ResourceKind, ValidationException,
 };
 
 /// The kinds a tag operation's `resourceArn` can name: every resource kind of this
@@ -153,8 +153,9 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
     }
 
     /// ADD `tags` to the resource `kind`/`id`: `None` when this store holds no such
-    /// resource, `Some(Err(..))` when the write would take it past the modelled `TagMap`
-    /// ceiling and nothing is written, `Some(Ok(()))` when the resource carries them.
+    /// resource, `Some(Err(..))` when the write would leave it carrying a tag set AWS
+    /// refuses ([`super::check_tag_set`]) and nothing is written, `Some(Ok(()))` when the
+    /// resource carries them.
     ///
     /// A tag write is a MERGE, not a replace: "Adds the specified tags to the specified
     /// resource", so a key the request sends takes its new value — tag keys are
@@ -163,19 +164,19 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
     /// `lastUpdatedAt` is left where it is: a tag is carried BY the resource, and nothing
     /// about the resource itself changed.
     ///
-    /// The ceiling is the `@length` the model puts on `TagMap`
-    /// ([`super::MAX_TAGS`]), which bounds `ListTagsForResource`'s output as well as one
-    /// request's input, so a resource cannot be made to hold more tags than a read of it
-    /// can report — and no sequence of tag calls can grow this store without bound. It is
-    /// read over the tag set the write would LEAVE on the resource, and refused in the one
-    /// voice a create's own over-long map is refused in ([`super::check_tag_set`]): the same
-    /// member, the same ceiling, and the resultant map quoted the same way.
+    /// The bounds are the `@length` the model puts on `TagMap` ([`super::MAX_TAGS`]) and the
+    /// per-resource user-tag quota ([`super::MAX_USER_TAGS`]), which bound
+    /// `ListTagsForResource`'s output as well as one request's input — so a resource cannot
+    /// be made to hold more tags than a read of it can report, and no sequence of tag calls
+    /// can grow this store without bound. They are read over the tag set the write would
+    /// LEAVE on the resource, and refused in the one voice a create's own tag map is refused
+    /// in ([`super::check_tag_set`]).
     pub fn add_tags(
         &mut self,
         kind: ResourceKind,
         id: &str,
         tags: &HashMap<String, String>,
-    ) -> Option<Result<(), FieldViolation>> {
+    ) -> Option<Result<(), ValidationException>> {
         let held = self.tags_of_mut(kind, id)?;
         // The set the write would leave: the tags the resource carries, with the ones this
         // request sends taking their new values. Built before anything is written, so a

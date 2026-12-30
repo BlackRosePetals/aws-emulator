@@ -54,8 +54,9 @@ mod targets;
 mod vpc_associations;
 
 pub use access_log_subscriptions::{
-    destination_is_absent, destination_not_found_message, subscribed_resource,
-    AccessLogDestination, AccessLogSubscription, KIND_ACCESS_LOG_SUBSCRIPTION,
+    default_log_type, destination_is_absent, destination_not_found_message, subscribed_resource,
+    AccessLogDestination, AccessLogSubscription, DUPLICATE_SUBSCRIPTION_MESSAGE,
+    KIND_ACCESS_LOG_SUBSCRIPTION, LOG_TYPE_RESOURCE, LOG_TYPE_SERVICE,
     MAX_ACCESS_LOG_SUBSCRIPTIONS, PREFIX_ACCESS_LOG_SUBSCRIPTION, UNRESOLVED_SUBSCRIBED_KIND,
 };
 pub use announced_dns::{
@@ -402,6 +403,26 @@ pub const DEFAULT_SHARING_ENABLED: bool = true;
 /// boundary does not refuse for this service's `tags` member, and a caller must not be
 /// able to store more tags than AWS accepts.
 pub const MAX_TAGS: usize = 200;
+
+/// How many USER tags one resource of this service may end up carrying.
+///
+/// Beside the modelled `TagMap` ceiling above, AWS holds the tag set a write would leave on
+/// a resource to the per-resource user-tag quota and refuses a write past it with HTTP 400
+/// and [`RESULTANT_TAG_SET_MESSAGE`] (SOURCE: recorded AWS behaviour for this service). A
+/// user tag is one whose key the caller owns — a key under the `aws:` prefix is applied by
+/// AWS itself ([`AWS_TAG_PREFIX`]) and is not counted against the quota.
+pub const MAX_USER_TAGS: usize = 50;
+
+/// The key prefix AWS reserves for the tags IT applies, which therefore do not count as the
+/// caller's own ([`MAX_USER_TAGS`]).
+pub const AWS_TAG_PREFIX: &str = "aws:";
+
+/// How the service refuses a write that would leave a resource carrying more than
+/// [`MAX_USER_TAGS`] user tags: fixed text over the quota itself, naming neither the
+/// resource nor how many tags were submitted (SOURCE: recorded AWS behaviour, HTTP 400).
+pub fn resultant_tag_set_message() -> String {
+    format!("The resultant tag set must not have more than {MAX_USER_TAGS} user tags.")
+}
 
 /// How many service networks this emulator will hold for the account.
 ///
@@ -1000,9 +1021,33 @@ pub const DEFAULT_LAMBDA_EVENT_STRUCTURE_VERSION: &str = "V1";
 /// protocols are `HTTP` and `HTTPS`. The default is `HTTP`."
 pub const DEFAULT_HEALTH_CHECK_PROTOCOL: &str = "HTTP";
 
-/// The health-check `path` a config gets when it omits the member: "The default path is
-/// `/`."
+/// The health-check `path` a config gets when it states none: "The default path is `/`."
+///
+/// An EMPTY path states none: `HealthCheckPath`'s own `@pattern`
+/// (`(^/[a-zA-Z0-9@:%_+.~#?&/=-]*$|(^$))`) admits the empty string, which names no URI for a
+/// probe to be sent to, so the documented default stands in for it (SOURCE: recorded AWS
+/// behaviour — a health check set with an empty path reads back with `/`).
 pub const DEFAULT_HEALTH_CHECK_PATH: &str = "/";
+
+/// Whether health checking is on for a config that omits `enabled`.
+///
+/// The member's own documentation states no default ("Indicates whether health checking is
+/// enabled."), so this is recorded AWS behaviour: the health check a target group is
+/// created with reports health checking ON.
+pub const DEFAULT_HEALTH_CHECK_ENABLED: bool = true;
+
+/// The health-check `protocolVersion` a config gets when it omits the member: the version
+/// `TargetGroupConfig`'s own `protocolVersion` documents as the default for the traffic the
+/// targets are reached over ("The protocol version. The default is `HTTP1`"), which the
+/// recorded health check of a target group created without one carries too.
+pub const DEFAULT_HEALTH_CHECK_PROTOCOL_VERSION: &str = DEFAULT_TARGET_GROUP_PROTOCOL_VERSION;
+
+/// The `httpCode` of the `matcher` a config gets when it omits the member: the one response
+/// status a target has to answer a health check with to be counted successful.
+///
+/// The member documents no default ("The codes to use when checking for a successful
+/// response from a target"), so this is recorded AWS behaviour.
+pub const DEFAULT_HEALTH_CHECK_MATCHER: &str = "200";
 
 /// The ranges `HealthCheckConfig`'s own documentation states for its numeric members,
 /// each NARROWER than the member's modelled `@range`, as (member, minimum, maximum,
@@ -1355,28 +1400,39 @@ pub fn effective_target_port(group: &TargetGroup, sent: Option<i32>) -> Option<i
     sent.or(group.config.port)
 }
 
-/// The health check as it is PERSISTED: the caller's health check with every value its
-/// documentation defaults filled in (the last column of [`HEALTH_CHECK_RANGES`],
-/// [`DEFAULT_HEALTH_CHECK_PROTOCOL`] and [`DEFAULT_HEALTH_CHECK_PATH`]).
+/// The health check as it is PERSISTED: the caller's health check with every value the
+/// service applies filled in (the last column of [`HEALTH_CHECK_RANGES`],
+/// [`DEFAULT_HEALTH_CHECK_PROTOCOL`], [`DEFAULT_HEALTH_CHECK_PATH`],
+/// [`DEFAULT_HEALTH_CHECK_ENABLED`], [`DEFAULT_HEALTH_CHECK_PROTOCOL_VERSION`] and
+/// [`DEFAULT_HEALTH_CHECK_MATCHER`]).
 ///
-/// A member whose documentation states no default is left exactly as sent: `enabled`,
-/// `protocolVersion`, `matcher`, and `port`, whose documented default is "the port that
-/// a target receives traffic on" — a property of the target, not a value this service
+/// The one member left exactly as sent is `port`, whose documented default is "the port
+/// that a target receives traffic on" — a property of the target, not a value this service
 /// can fix at create time.
 pub fn normalized_health_check(
     health_check: &crate::ops::types::HealthCheckConfig,
 ) -> crate::ops::types::HealthCheckConfig {
     let mut normalized = health_check.clone();
+    normalized.enabled = Some(normalized.enabled.unwrap_or(DEFAULT_HEALTH_CHECK_ENABLED));
     normalized.protocol = Some(
         normalized
             .protocol
             .unwrap_or_else(|| DEFAULT_HEALTH_CHECK_PROTOCOL.to_string()),
     );
+    normalized.protocol_version = Some(
+        normalized
+            .protocol_version
+            .unwrap_or_else(|| DEFAULT_HEALTH_CHECK_PROTOCOL_VERSION.to_string()),
+    );
     normalized.path = Some(
         normalized
             .path
+            .filter(|path| !path.is_empty())
             .unwrap_or_else(|| DEFAULT_HEALTH_CHECK_PATH.to_string()),
     );
+    normalized.matcher = Some(normalized.matcher.unwrap_or_else(|| {
+        crate::ops::types::Matcher::httpCode(DEFAULT_HEALTH_CHECK_MATCHER.to_string())
+    }));
     let defaults = HEALTH_CHECK_RANGES.iter().map(|(_, _, _, default)| *default);
     let mut filled = [0_i32; 4];
     for ((slot, sent), default) in filled
@@ -1393,14 +1449,29 @@ pub fn normalized_health_check(
     normalized
 }
 
-/// The target-group config as it is PERSISTED: the caller's config with every value its
-/// documentation defaults filled in, for the members this `group_type` supports.
+/// The target-group config as it is PERSISTED: the caller's config with every value the
+/// service applies filled in, for the members this `group_type` supports.
 ///
 /// A default is NEVER filled in for a member the type does not support (see
 /// [`CONFIG_MEMBER_SUPPORT`]), so a `LAMBDA` target group reports no protocol version
 /// and an `INSTANCE` one no Lambda event-structure version. `port` takes the default its
 /// member documents for the protocol the targets are reached over
 /// ([`default_port_for`]), which is derivable only once a protocol is known.
+///
+/// Two of those values are the service's answer to a member the create left out ENTIRELY:
+///
+/// * `healthCheck` — a type that health-checks its targets
+///   ([`CONFIG_MEMBER_SUPPORT`]: `IP`, `INSTANCE`) is created with a health check whatever
+///   the request said, so the whole block is materialised from the defaults its members
+///   carry ([`normalized_health_check`]) rather than left absent, and a caller
+///   read-modify-writing the effective settings has them;
+/// * `ipAddressType` — the address family the targets are reached over, which
+///   `TargetGroupSummary`'s own `ipAddressType` documents for a target group generally
+///   ("This is an optional parameter. If not specified, the default is `IPV4`"), so it is
+///   filled in for every type whose targets are reached at an address at all
+///   ([`reaches_targets_over_ip`]). The member may only be SENT for an `IP` target group
+///   ([`check_target_group_config`]), which is a rule about the request, not about what the
+///   resource carries.
 pub fn normalized_target_group_config(
     group_type: &str,
     config: Option<&crate::ops::types::TargetGroupConfig>,
@@ -1413,7 +1484,7 @@ pub fn normalized_target_group_config(
                 .unwrap_or_else(|| DEFAULT_TARGET_GROUP_PROTOCOL_VERSION.to_string()),
         );
     }
-    if config_member_supported(group_type, "ipAddressType") {
+    if reaches_targets_over_ip(group_type) {
         config.ip_address_type = Some(
             config
                 .ip_address_type
@@ -1430,8 +1501,33 @@ pub fn normalized_target_group_config(
     if let Some(protocol) = config.protocol.clone() {
         config.port = config.port.or_else(|| default_port_for(&protocol));
     }
-    config.health_check = config.health_check.as_ref().map(normalized_health_check);
+    if config_supports_health_check(group_type) {
+        config.health_check = Some(normalized_health_check(
+            config.health_check.as_ref().unwrap_or(&Default::default()),
+        ));
+    }
     config
+}
+
+/// Whether a target group of `group_type` reaches its targets at an IP address, which is
+/// what makes an address family (`ipAddressType`) a property of the target group at all.
+///
+/// Every type but `LAMBDA` does: a Lambda target is a function this service INVOKES rather
+/// than an address it dials, which is why no `port`, `protocol` or `vpcIdentifier` is
+/// supported for one either ([`CONFIG_MEMBER_SUPPORT`]).
+pub fn reaches_targets_over_ip(group_type: &str) -> bool {
+    config_member_supported(group_type, "protocol")
+}
+
+/// Whether a target group of `group_type` health-checks its targets at all: "Health check
+/// configurations aren't used for target groups of type `LAMBDA` or `ALB`"
+/// (`HealthCheckConfig`'s own documentation, which [`CONFIG_MEMBER_SUPPORT`] carries).
+///
+/// Both the create's default block and the update's replacement are gated on it, so one
+/// target group cannot be given a health check by one path that the other says it has none
+/// of.
+pub fn config_supports_health_check(group_type: &str) -> bool {
+    config_member_supported(group_type, HEALTH_CHECK_MEMBER)
 }
 
 /// The default port of a listener speaking `protocol`, or `None` where the `port`
@@ -2617,15 +2713,27 @@ pub const TAG_APPLICATION_MEMBER: &str = "addedTags";
 /// (`smithy_query(query="shape",shape="TagMap")`).
 pub const TAG_MEMBER: &str = "tags";
 
-/// Refuse a tag map larger than the modelled `TagMap` ceiling, as AWS reports one: at
-/// [`TAG_APPLICATION_MEMBER`], over the entries the map holds; `Ok(())` when it fits.
+/// Refuse a tag set the resource may not be left carrying, as AWS refuses one; `Ok(())`
+/// when it may.
+///
+/// TWO bounds, in the order AWS applies them, both answered as the modelled
+/// `ValidationException` (HTTP 400) this service states every refused input in:
+///
+/// * the modelled `TagMap` `@length` ceiling ([`MAX_TAGS`]), reported at
+///   [`TAG_APPLICATION_MEMBER`] over the entries the map holds, in the construction the
+///   framework owns for a modelled constraint;
+/// * the per-resource USER-tag quota ([`MAX_USER_TAGS`]), which is not a modelled trait at
+///   all and so is reported with the service rule's own sentence
+///   ([`resultant_tag_set_message`]) over that same member.
 ///
 /// The entries are stated in the order a table keyed on each tag's own key is walked in,
 /// which is the order the layer holding them enumerates them
 /// (`service_common::submitted_collections::hashed_entry_order`) — the same order a refusal
 /// the request boundary found is restated in, so one map reads the same way whichever layer
 /// refused it.
-pub fn check_tag_count(tags: Option<&HashMap<String, String>>) -> Result<(), FieldViolation> {
+pub fn check_tag_count(
+    tags: Option<&HashMap<String, String>>,
+) -> Result<(), ValidationException> {
     let held: Vec<(&str, &str)> = tags
         .map(|tags| {
             tags.iter()
@@ -2640,21 +2748,40 @@ pub fn check_tag_count(tags: Option<&HashMap<String, String>>) -> Result<(), Fie
 /// that holds those entries as borrowed pairs — a tag write, which accumulates onto the tags
 /// the resource already carries.
 ///
-/// The one check and the one clause for both: a create that sends too many tags at once and a
-/// tag call that would accumulate too many are refused over the same member, with the same
-/// modelled ceiling, quoting the same map in the same order — so this service cannot state one
+/// The one check and the one refusal for both: a create that sends too many tags at once and
+/// a tag call that would accumulate too many are refused over the same member, with the same
+/// bounds, quoting the same map in the same order — so this service cannot state one
 /// member's cardinality two ways.
-pub fn check_tag_set(entries: &[(&str, &str)]) -> Result<(), FieldViolation> {
-    if entries.len() <= MAX_TAGS {
+pub fn check_tag_set(entries: &[(&str, &str)]) -> Result<(), ValidationException> {
+    if entries.len() > MAX_TAGS {
+        let stated = ::service_common::submitted_collections::hashed_entry_order(entries);
+        return Err(validation_exception(&[Violation {
+            path: TAG_APPLICATION_MEMBER.to_string(),
+            kind: ViolationKind::MaxLength(MAX_TAGS as i64),
+            value: Some(::service_common::validation::rendered_map(&stated)),
+            sensitive: false,
+        }]));
+    }
+    check_user_tag_quota(entries)
+}
+
+/// Refuse a tag set holding more than [`MAX_USER_TAGS`] of the caller's OWN tags; `Ok(())`
+/// when it holds no more.
+///
+/// The quota counts the tags whose keys the CALLER owns: a key under the reserved
+/// [`AWS_TAG_PREFIX`] is applied by AWS itself and is not one of them.
+pub fn check_user_tag_quota(entries: &[(&str, &str)]) -> Result<(), ValidationException> {
+    let user_tags = entries
+        .iter()
+        .filter(|(key, _)| !key.starts_with(AWS_TAG_PREFIX))
+        .count();
+    if user_tags <= MAX_USER_TAGS {
         return Ok(());
     }
-    let stated = ::service_common::submitted_collections::hashed_entry_order(entries);
-    Err(Violation {
-        path: TAG_APPLICATION_MEMBER.to_string(),
-        kind: ViolationKind::MaxLength(MAX_TAGS as i64),
-        value: Some(::service_common::validation::rendered_map(&stated)),
-        sensitive: false,
-    })
+    Err(service_rule_exception(&ServiceRuleViolation {
+        member: TAG_APPLICATION_MEMBER.to_string(),
+        message: resultant_tag_set_message(),
+    }))
 }
 
 /// Refuse a list of targets longer than the modelled `@length` ceiling of the member it
