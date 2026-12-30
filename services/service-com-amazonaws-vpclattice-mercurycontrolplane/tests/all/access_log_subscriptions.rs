@@ -403,6 +403,16 @@ fn refused() -> Vec<Refused> {
             destination: "arn:aws:dynamodb:us-west-2:000000000000:table/sim2real-als".to_string(),
             expected_message: destination_not_found_message,
         },
+        // The MONITORED resource is settled BEFORE anything is asked of the destination, so a
+        // create naming neither an existing resource nor a supported destination is refused
+        // over the resource it was about — the precedence, which neither row above can see
+        // because each names only one of the two.
+        Refused {
+            case: "a service network nothing created, named with an unsupported destination",
+            resource_identifier: Some(absent_id("sn-", "9f8e7d6c5b")),
+            destination: "arn:aws:sns:us-west-2:000000000000:sim2real-als".to_string(),
+            expected_message: resource_not_found_message,
+        },
     ]
 }
 

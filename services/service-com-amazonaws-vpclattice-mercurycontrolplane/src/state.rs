@@ -89,7 +89,7 @@ pub use vpc_associations::ServiceNetworkVpcAssociation;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use ::aws_smithy_schema_server::constraints::{envelope, Violation, ViolationKind};
+use ::aws_smithy_schema_server::constraints::{Violation, ViolationKind};
 
 use crate::ops::types::{
     ConflictException, ResourceNotFoundException, ValidationException, ValidationExceptionField,
@@ -2381,21 +2381,22 @@ pub const TARGET_GROUP_NAME_PATTERN: &str = r"^(?!tg-)(?![-])(?!.*[-]$)(?!.*[-]{
 pub const RESOURCE_CONFIGURATION_NAME_PATTERN: &str =
     r"^(?!rcfg-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$";
 
-/// The `@pattern`, with the whole-value anchors stripped, as a validation error reports
-/// it.
+/// The `@pattern` as a validation error reports it: the expression the WHOLE VALUE has to
+/// match.
 ///
-/// The recorded vpc-lattice validation messages quote the pattern's BODY —
-/// "Member must satisfy regular expression pattern: (?![-])…[a-z0-9-]+" — so the
-/// anchors are dropped before the clause is built. The whole value is matched either
-/// way, so they carry nothing for the caller.
+/// A Smithy `@pattern` is a FIND, which a model makes total by writing `^`/`$` around it, and
+/// the recorded vpc-lattice validation messages quote the TOTAL expression: an expression the
+/// model anchored is quoted without those anchors — "Member must satisfy regular expression
+/// pattern: vpce-[0-9a-f]{17}" — while one the model left open at both ends is quoted with the
+/// run of characters each open end admits spelled out (`[!-~]+` as `.*[!-~]+.*`).
 ///
 /// The rule itself is the shared one every service renders a `@pattern` requirement
-/// with (`service_common::validation::unanchored`), reached rather than restated here so
-/// a constraint a handler checks by hand quotes its pattern exactly as one the request
+/// with (`service_common::validation::whole_value_expression`), reached rather than restated
+/// here so a constraint a handler checks by hand quotes its pattern exactly as one the request
 /// boundary refuses does ([`crate::service`] renders the boundary's clauses through the
 /// same function).
 fn reported_pattern(pattern: &str) -> String {
-    ::service_common::validation::unanchored(pattern)
+    ::service_common::validation::whole_value_expression(pattern)
 }
 
 /// One member whose submitted value broke a constraint, as this service reports it.
@@ -2409,6 +2410,42 @@ pub type FieldViolation = Violation;
 /// The modelled `ValidationExceptionReason` for a member whose value failed validation
 /// (`smithy_query(query="shape",shape="ValidationExceptionReason")`).
 pub const VALIDATION_REASON_FIELD: &str = "fieldValidationFailed";
+
+/// How much of a refused value a clause of this service QUOTES.
+///
+/// SOURCE: recorded AWS behaviour — a refusal of a 2049-character member quotes the first 49
+/// characters of what was sent and marks the rest ([`QUOTED_VALUE_ELISION`]), rather than
+/// echoing a value as long as the request.
+pub const MAX_QUOTED_VALUE: usize = 49;
+
+/// What a clause of this service writes where the rest of an elided value would stand.
+///
+/// SOURCE: the same recorded refusals. It is NOT the framework's own marker, which names the
+/// submitted byte count (`... [<n> bytes]`); this service's wire states that the value was cut
+/// and nothing about its size.
+pub const QUOTED_VALUE_ELISION: &str = "... (truncated)";
+
+/// `value` as a clause of this service quotes it: itself when short, its first
+/// [`MAX_QUOTED_VALUE`] characters followed by [`QUOTED_VALUE_ELISION`] when not.
+///
+/// The CHECK is always made against the value the caller sent — this is the clause's
+/// rendering alone — and the elision itself is the shared, character-boundary-safe one
+/// (`service_common::validation::echo_elided_with`), so this service states only WHERE it cuts
+/// and WHAT it writes there.
+pub fn quoted_value(value: &str) -> String {
+    ::service_common::validation::echo_elided_with(value, MAX_QUOTED_VALUE, QUOTED_VALUE_ELISION)
+        .into_owned()
+}
+
+/// `violation` with the value its clause quotes held to what this service quotes
+/// ([`quoted_value`]); a violation that carries no value (an absent member, a `@sensitive`
+/// one) is handed back untouched.
+pub fn quoting_held_value(violation: FieldViolation) -> FieldViolation {
+    Violation {
+        value: violation.value.as_deref().map(quoted_value),
+        ..violation
+    }
+}
 
 /// AWS's `ValidationException` for members whose submitted values were refused.
 ///
@@ -2428,19 +2465,42 @@ pub fn validation_exception(violations: &[FieldViolation]) -> ValidationExceptio
         !violations.is_empty(),
         "a ValidationException has to report at least one violated member"
     );
-    ValidationException {
-        message: envelope(violations).unwrap_or_default(),
+    validation_exception_in(violations, ::service_common::validation_message::envelope_over)
+        .unwrap_or_default()
+}
+
+/// [`validation_exception`] with the ENVELOPE the clauses are counted in supplied by the
+/// caller, and `None` for no violation at all.
+///
+/// The one construction both layers that refuse an input member reach — a handler checking a
+/// constraint by hand ([`validation_exception`]) and the layer in front of every operation
+/// that restates what the request boundary refused
+/// ([`crate::service::request_validation`]) — so the `message`, the `reason` and the
+/// `fieldList` of a refusal are built in one place whichever layer found the fault, and each
+/// entry's own `message` IS the clause the envelope states for that violation.
+///
+/// The envelope is the caller's because it is the one part of the construction that differs
+/// between this service's operations; both forms are the shared tree's
+/// (`service_common::validation_message`).
+pub fn validation_exception_in(
+    violations: &[FieldViolation],
+    envelope: fn(&[String]) -> Option<String>,
+) -> Option<ValidationException> {
+    let clauses: Vec<String> = violations.iter().map(FieldViolation::message).collect();
+    Some(ValidationException {
+        message: envelope(&clauses)?,
         reason: VALIDATION_REASON_FIELD.to_string(),
         field_list: Some(
             violations
                 .iter()
-                .map(|violation| ValidationExceptionField {
+                .zip(clauses)
+                .map(|(violation, clause)| ValidationExceptionField {
                     name: violation.path.clone(),
-                    message: violation.message(),
+                    message: clause,
                 })
                 .collect(),
         ),
-    }
+    })
 }
 
 /// One value a documented SERVICE RULE refuses — a rule the model carries no constraint
@@ -2507,12 +2567,12 @@ pub fn check_resource_name(
     if compiled_pattern(kind).is_some_and(|compiled| compiled.is_match(name).unwrap_or(false)) {
         return Ok(());
     }
-    Err(Violation {
+    Err(quoting_held_value(Violation {
         path: member.to_string(),
         kind: ViolationKind::Pattern(reported_pattern(pattern)),
         value: Some(name.to_string()),
         sensitive: false,
-    })
+    }))
 }
 
 /// This kind's modelled name `@pattern`, compiled once per kind; `None` for a kind
@@ -2542,29 +2602,59 @@ fn compiled_pattern(kind: ResourceKind) -> Option<&'static ::fancy_regex::Regex>
     }))
 }
 
-/// Refuse a `tags` map larger than the modelled `TagMap` ceiling, as the violation the
-/// boundary would report for the same trait; `Ok(())` when it fits.
+/// The member a tag map's cardinality is reported at.
 ///
-/// A map's value is rendered as its entry count, the way the framework's own collection
-/// `@length` check renders one.
+/// A request sends the tags as `tags`, but the ceiling `TagMap` declares is applied by the
+/// layer that APPLIES them to the resource, which names its own member — so a refusal of too
+/// many tags names that member rather than the one the request wrote.
+///
+/// SOURCE: recorded AWS behaviour for this service (HTTP 400 over a `tags` map past its
+/// modelled maximum, with the clause stated at `addedTags`).
+pub const TAG_APPLICATION_MEMBER: &str = "addedTags";
+
+/// The input member whose cardinality [`TAG_APPLICATION_MEMBER`] is reported for: the member
+/// every input of this model carries a tag map at
+/// (`smithy_query(query="shape",shape="TagMap")`).
+pub const TAG_MEMBER: &str = "tags";
+
+/// Refuse a tag map larger than the modelled `TagMap` ceiling, as AWS reports one: at
+/// [`TAG_APPLICATION_MEMBER`], over the entries the map holds; `Ok(())` when it fits.
+///
+/// The entries are stated in the order a table keyed on each tag's own key is walked in,
+/// which is the order the layer holding them enumerates them
+/// (`service_common::submitted_collections::hashed_entry_order`) — the same order a refusal
+/// the request boundary found is restated in, so one map reads the same way whichever layer
+/// refused it.
 pub fn check_tag_count(tags: Option<&HashMap<String, String>>) -> Result<(), FieldViolation> {
-    check_tag_total(tags.map_or(0, HashMap::len))
+    let held: Vec<(&str, &str)> = tags
+        .map(|tags| {
+            tags.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    check_tag_set(&held)
 }
 
-/// Refuse `count` tags on one resource, as [`check_tag_count`] refuses an over-long
-/// `tags` map: the same member, the same modelled ceiling and the same rendering, so a
-/// create that sends too many tags at once and a tag call that would accumulate too many
-/// are refused in one voice.
-pub fn check_tag_total(count: usize) -> Result<(), FieldViolation> {
-    if count > MAX_TAGS {
-        return Err(Violation {
-            path: "tags".to_string(),
-            kind: ViolationKind::MaxLength(MAX_TAGS as i64),
-            value: Some(format!("{count} entries")),
-            sensitive: false,
-        });
+/// [`check_tag_count`] over the tag set a write would LEAVE on a resource, for the caller
+/// that holds those entries as borrowed pairs — a tag write, which accumulates onto the tags
+/// the resource already carries.
+///
+/// The one check and the one clause for both: a create that sends too many tags at once and a
+/// tag call that would accumulate too many are refused over the same member, with the same
+/// modelled ceiling, quoting the same map in the same order — so this service cannot state one
+/// member's cardinality two ways.
+pub fn check_tag_set(entries: &[(&str, &str)]) -> Result<(), FieldViolation> {
+    if entries.len() <= MAX_TAGS {
+        return Ok(());
     }
-    Ok(())
+    let stated = ::service_common::submitted_collections::hashed_entry_order(entries);
+    Err(Violation {
+        path: TAG_APPLICATION_MEMBER.to_string(),
+        kind: ViolationKind::MaxLength(MAX_TAGS as i64),
+        value: Some(::service_common::validation::rendered_map(&stated)),
+        sensitive: false,
+    })
 }
 
 /// Refuse a list of targets longer than the modelled `@length` ceiling of the member it

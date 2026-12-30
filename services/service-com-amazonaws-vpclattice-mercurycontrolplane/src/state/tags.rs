@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 
 use super::{
-    check_tag_total, id_from_identifier, ComAmazonawsVpclatticeMercurycontrolplaneState,
+    check_tag_set, id_from_identifier, ComAmazonawsVpclatticeMercurycontrolplaneState,
     FieldViolation, ResourceKind,
 };
 
@@ -166,7 +166,10 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
     /// The ceiling is the `@length` the model puts on `TagMap`
     /// ([`super::MAX_TAGS`]), which bounds `ListTagsForResource`'s output as well as one
     /// request's input, so a resource cannot be made to hold more tags than a read of it
-    /// can report — and no sequence of tag calls can grow this store without bound.
+    /// can report — and no sequence of tag calls can grow this store without bound. It is
+    /// read over the tag set the write would LEAVE on the resource, and refused in the one
+    /// voice a create's own over-long map is refused in ([`super::check_tag_set`]): the same
+    /// member, the same ceiling, and the resultant map quoted the same way.
     pub fn add_tags(
         &mut self,
         kind: ResourceKind,
@@ -174,10 +177,22 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
         tags: &HashMap<String, String>,
     ) -> Option<Result<(), FieldViolation>> {
         let held = self.tags_of_mut(kind, id)?;
-        let fresh = tags.keys().filter(|key| !held.contains_key(*key)).count();
-        if let Err(violation) = check_tag_total(held.len() + fresh) {
+        // The set the write would leave: the tags the resource carries, with the ones this
+        // request sends taking their new values. Built before anything is written, so a
+        // refusal writes nothing.
+        let mut resultant: Vec<(&str, &str)> = held
+            .iter()
+            .filter(|(key, _)| !tags.contains_key(*key))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        resultant.extend(
+            tags.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
+        if let Err(violation) = check_tag_set(&resultant) {
             return Some(Err(violation));
         }
+        drop(resultant);
         for (key, value) in tags {
             held.insert(key.clone(), value.clone());
         }

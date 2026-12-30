@@ -242,7 +242,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The MONITORED resource: `resourceIdentifier` names a service network, a service or
         // a resource configuration, in the bare id or the ARN form, and this service has to
-        // hold it.
+        // hold it. Its existence is settled BEFORE anything is asked of the destination's
+        // service: the resource the call is ABOUT is the first thing a create reports
+        // missing, so a request naming neither an existing resource nor an existing
+        // destination is told about the resource it addressed (SOURCE: recorded AWS
+        // behaviour — a create for an absent service network is refused over that service
+        // network however the `destinationArn` resolves).
         let Some((kind, resource_id)) =
             crate::state::subscribed_resource(&input.resource_identifier)
         else {
@@ -251,6 +256,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 &input.resource_identifier,
             ));
         };
+        // Read under the guard and released again before the await below: the destination's
+        // own service is asked over the in-process transport, with NO state guard held.
+        if !state.lock().holds(kind, &resource_id) {
+            return Err(not_found(kind, &input.resource_identifier));
+        }
 
         // The DESTINATION: a resource of another service, which that service has to hold —
         // asked of it over the in-process transport, with NO state guard held.
