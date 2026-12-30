@@ -3676,9 +3676,20 @@ pub fn concurrent_workflow_runs_exceeded(name: &str) -> String {
 /// (`GetDataQualityRuleRecommendationRun`, `CancelDataQualityRuleRecommendationRun`) for an
 /// id no run in this account has.
 ///
-/// RECORDED template, built through [`data_quality_not_found`]: a recommendation run is one
-/// of the service's DATA QUALITY RUNS, which is the resource class the sentence names.
+/// RECORDED template, built through [`data_quality_run_not_found`]: a recommendation run is
+/// one of the service's DATA QUALITY RUNS, which is the resource class the sentence names.
 pub fn data_quality_rule_recommendation_run_not_found(run_id: &str) -> String {
+    data_quality_run_not_found(run_id)
+}
+
+/// A data quality RUN lookup for an id no run of this account carries, of EITHER kind — what
+/// the two cancels answer, each of which resolves its `RunId` against the account's whole
+/// registry of data quality runs rather than one kind of it
+/// ([`super::ComAmazonawsGlueAwsglueState::cancel_data_quality_run`]).
+///
+/// RECORDED template, built through [`data_quality_not_found`]: one namespace of run ids, so
+/// one sentence for an id nothing in it was minted under.
+pub fn data_quality_run_not_found(run_id: &str) -> String {
     data_quality_not_found(DATA_QUALITY_RUN, run_id)
 }
 
@@ -3969,7 +3980,7 @@ pub fn idempotent_start_with_token(client_token: &str) -> String {
 /// same resource class: both are data quality RUNS of this surface, so one miss cannot be
 /// worded one way by a recommendation run's read and another by an evaluation run's.
 pub fn data_quality_ruleset_evaluation_run_not_found(run_id: &str) -> String {
-    data_quality_not_found(DATA_QUALITY_RUN, run_id)
+    data_quality_run_not_found(run_id)
 }
 
 /// A data quality RESULT lookup (`GetDataQualityResult`) for an id no result in this
@@ -4023,18 +4034,31 @@ pub fn execution_window_out_of_order() -> String {
 }
 
 /// An address the reads of the anomaly-detection model can resolve no MODEL RESULT at: a
-/// `StatisticId` the addressed profile holds no datapoint of, a `ProfileId` no statistics run
-/// of this account minted, and — for `GetDataQualityModelResult`, whose address is the result
-/// of one statistic and which needs both of its ids to name one — every part of that address,
-/// plus a model whose training has produced nothing yet.
+/// `StatisticId` the addressed profile holds no datapoint of, and — for
+/// `GetDataQualityModelResult`, whose address is the result of one statistic and which needs
+/// both of its ids to name one — every part of that address, plus a model whose training has
+/// produced nothing yet.
 ///
-/// RECORDED constant, and the whole message: the model reads state that the result was not
-/// found and echo back neither the profile nor the statistic the request addressed, so one
-/// wording answers every address that resolves to no model result. The refusal is the
-/// operations' modelled `EntityNotFoundException`. A missing profile is a different class only
-/// on the annotation WRITE, which names the profile it could not resolve
-/// ([`data_quality_profile_not_found`]).
+/// RECORDED constant, and the whole message: a read that resolved the PROFILE but no model
+/// result for it states that the result was not found and echoes back neither of the request's
+/// ids, so one wording answers every address that resolves to no model result. The refusal is
+/// the operations' modelled `EntityNotFoundException`. A `ProfileId` no run of this account
+/// issued is a different class — the profile itself is missing, which the training-status read
+/// ([`data_profile_not_found`]) and the annotation WRITE
+/// ([`data_quality_profile_not_found`]) each name in their own recorded sentence.
 pub const DATA_QUALITY_MODEL_RESULT_NOT_FOUND: &str = "Unable to find Model Result";
+
+/// `GetDataQualityModel` for a `ProfileId` no run of this account issued: the training-status
+/// read is addressed BY the profile, so what it could not resolve is the profile itself.
+///
+/// RECORDED template: the fixed text `No data profile found with profileId ` and then the one
+/// variable part, the `ProfileId` the request sent, taken verbatim — so a caller is told which
+/// id failed and can tell a profile that was never issued from a statistic whose model has
+/// produced nothing yet ([`DATA_QUALITY_MODEL_RESULT_NOT_FOUND`], which that address earns).
+/// The refusal is the operation's modelled `EntityNotFoundException`.
+pub fn data_profile_not_found(profile_id: &str) -> String {
+    format!("No data profile found with profileId {profile_id}")
+}
 
 /// `PutDataQualityProfileAnnotation` for a `ProfileId` no statistics run of this account
 /// minted.
