@@ -276,8 +276,8 @@ async fn an_expectation_refusal_is_counted_in_the_preamble() {
     }
 
     // The control: a violated CONSTRAINT the model declares on an input member of the same
-    // request states the count preamble, so the rows above state the expectation's own
-    // sentence bare rather than this operation dropping every preamble.
+    // request states the count preamble over its own clause, so the rows above are about the
+    // SENTENCE each expectation earns and not about which preamble this operation states.
     let stated = refusal(
         &router,
         "a value outside a modelled enum",

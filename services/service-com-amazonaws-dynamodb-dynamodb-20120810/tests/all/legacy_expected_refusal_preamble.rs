@@ -8,8 +8,8 @@
 //! one recorded request:
 //!
 //! * RULE 1 — every refusal a malformed entry of the legacy `Expected` map earns on a
-//!   single-item write carries the fixed `One or more parameter values were invalid: ` frame and
-//!   then the service's own
+//!   single-item write carries the `<N> validation error(s) detected: ` count preamble, then the
+//!   fixed `One or more parameter values were invalid: ` frame and then the service's own
 //!   sentence for the rule the entry broke with the attribute it was keyed by — the one part
 //!   taken from the request. A clause about the COMPARISON the entry names is one violated
 //!   parameter of the member that write states its CONDITION through, and so is a clause about
@@ -148,7 +148,8 @@ async fn every_expected_entry_refusal_opens_with_the_parameter_value_frame() {
     let before = stored(&router).await;
 
     // (case, the entry, the service's sentence for the rule it broke, whether the clause is
-    // counted in the write's envelope). The rows span every
+    // counted in the write's envelope — every one of them is, since each is one violation of the
+    // `Expected` member the write stated its condition through). The rows span every
     // member combination an entry can get wrong: the three about what the entry EXPECTS, and
     // the ones about the comparison it names.
     let entries: Vec<(&str, Value, &str, bool)> = vec![

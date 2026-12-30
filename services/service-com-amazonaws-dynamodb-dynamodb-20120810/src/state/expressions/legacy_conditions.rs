@@ -399,10 +399,7 @@ pub(super) fn expected_entry_satisfied(
         // true — "If you supply a Value all by itself, DynamoDB assumes the attribute
         // exists" — and an expectation that the attribute exists needs the value it is
         // expected to hold. AWS names `Exists` as the member that was left out, and COUNTS
-        // this one in the envelope ([`shape_refusal`]): the entry states no expectation for
-        // the condition code to have read, so what the refusal reports is the `Expected`
-        // member the request sent — one violation of the member a write states its intent
-        // through, like every refusal about the comparison an entry names.
+        // this one in the envelope ([`shape_refusal`]) like the rest of this family.
         (None, None) => Err(shape_refusal(format!(
             "{INVALID_PARAMETER_CLAUSE}: Value must be provided when Exists is null for \
              Attribute: {name}"

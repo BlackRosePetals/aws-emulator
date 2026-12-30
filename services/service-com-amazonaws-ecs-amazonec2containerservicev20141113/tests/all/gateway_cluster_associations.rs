@@ -719,30 +719,55 @@ async fn the_listing_reports_the_stored_associations_filtered_and_paged() {
         );
     }
 
-    // A status filter naming a value the association's own enum does not publish is SERVED by
-    // this listing — it names a status no association is in, so it selects nothing — against the
-    // sibling gateway listings, which refuse theirs: a lower-case spelling of a published status,
-    // and a value that is no association status at all.
-    for (served_case, request) in [
-        ("a lower-case status filter", json!({ "status": ["active"] })),
+    // A status filter naming a value the association's own enum does not publish is REFUSED by
+    // this listing, exactly as the sibling gateway listings refuse theirs, naming the value the
+    // request carried: a lower-case spelling of a published status, and a value that is no
+    // association status at all.
+    for (refused_case, request, named) in [
+        (
+            "a lower-case status filter",
+            json!({ "status": ["active"] }),
+            "active",
+        ),
         (
             "a status filter naming no association status at all",
             json!({ "status": ["RETIRED"] }),
+            "RETIRED",
         ),
     ] {
-        let body = ok(
+        let (answered_code, answered) = refusal(
             &router,
             "ListGatewayClusterAssociations",
             request,
-            served_case,
+            refused_case,
         )
         .await;
         assert_eq!(
-            body["gatewayClusterAssociations"]
-                .as_array()
-                .map(Vec::len),
+            (answered_code.as_str(), answered.as_str()),
+            (
+                CLIENT_EXCEPTION,
+                format!("Invalid status filter value: {named}").as_str()
+            ),
+            "case {refused_case:?}: expected the refusal naming {named:?}, got {answered_code} \
+             with {answered:?}"
+        );
+    }
+
+    // A status filter the enum DOES publish is served, so the rows above are refused for the
+    // value they name and not for naming the member at all.
+    {
+        let body = ok(
+            &router,
+            "ListGatewayClusterAssociations",
+            json!({ "status": ["INACTIVE"] }),
+            "a published status no association is in",
+        )
+        .await;
+        assert_eq!(
+            body["gatewayClusterAssociations"].as_array().map(Vec::len),
             Some(0),
-            "case {served_case:?}: expected a served, empty listing, got {body}"
+            "case {case:?}: expected a served, empty listing for a published status no \
+             association is in, got {body}"
         );
     }
 

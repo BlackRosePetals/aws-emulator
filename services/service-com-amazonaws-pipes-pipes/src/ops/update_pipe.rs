@@ -7,8 +7,10 @@
 //! `SourceParameters` REPLACES the stored one of that member in full
 //! ([`updated_source_parameters`]), so an optional source setting the request says nothing
 //! about returns to its system default, and so does a field an `EnrichmentParameters` or
-//! `TargetParameters` object the request names omits; only the members those objects cannot
-//! carry at all (a stream's starting position, a queue or topic name) are carried over. A value sent EMPTY — an `InputTemplate` that is
+//! `TargetParameters` object the request names omits; the members those objects cannot
+//! carry at all (a stream's starting position, a queue or topic name) and the `BatchSize` the
+//! source is POLLED with — a value in force rather than a setting of the written object — are
+//! carried over. A value sent EMPTY — an `InputTemplate` that is
 //! the empty string, `FilterCriteria` carrying no pattern — clears the member rather than
 //! being stored.
 //! An unknown name is `NotFoundException` (404) — resolved BEFORE any member of the body is
@@ -533,7 +535,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 ///
 /// The members `UpdatePipeSourceParameters` cannot express are exactly those fixed when the
 /// pipe was created — a stream's starting position, a queue or topic name, a consumer group
-/// id — and they alone are carried over, because no request can restate them and the
+/// id — and they are carried over, because no request can restate them and the
 /// override cannot ask the caller for what the shape has no member for; an update that has
 /// no stored object to carry them from is REFUSED, because the source cannot hold the
 /// parameters as sent.

@@ -884,7 +884,7 @@ struct Override {
 /// `SourceParameters` whole — the stored object is rebuilt from the one the request carries,
 /// so every optional member that object leaves out is back at its system-default value and a
 /// read reports it no more — while a member of `SourceParameters` the request does not name
-/// at all is left exactly as the pipe holds it. Only the members
+/// at all is left exactly as the pipe holds it. The members
 /// `UpdatePipeSourceParameters` cannot express (a stream's starting position, a queue or
 /// topic name, a consumer group id) are carried over, because no request can restate them —
 /// and the `BatchSize`, which is no bound a write leaves unset but the size the pipe is
@@ -1000,7 +1000,7 @@ async fn update_pipe_overrides_the_source_parameter_object_it_names_as_one() {
                 },
             }),
             // A nested structure the request says nothing about is dropped like any other
-            // member of the object it writes.
+            // setting of the object it writes.
             sent: json!({"KinesisStreamParameters": {"ParallelizationFactor": 3}}),
             reported: json!({
                 "KinesisStreamParameters": {
@@ -1440,11 +1440,12 @@ struct InForce {
 /// every instant of its life and no write asks for that size to be unset; a pipe no write ever
 /// named a size for is polled under, and reports, the service's own number.
 ///
-/// The rows differ along what the rule generalises over: the source type (a queue, a stream
-/// whose parameters carry members no update can restate), whether a size was ever configured,
-/// how many updates that do not restate it follow (one, two), whether the update's object
-/// carries another member at all, and whether a later update states a new size (including one
-/// at the member's published minimum).
+/// The rows differ along what the rule generalises over: the source type (a queue, both stream
+/// types whose parameters carry members no update can restate, a broker and a Kafka cluster
+/// whose parameters carry credentials), whether a size was ever configured, how many updates
+/// that do not restate it follow (one, two), whether the update's object carries another member
+/// at all, and whether a later update states a new size (including one at the member's
+/// published minimum).
 ///
 /// SOURCE of the bounds: `PipeSourceSqsQueueParameters$BatchSize` targets `LimitMax10000`,
 /// `@range(min: 1, max: 10000)`, in `smithy-model/com-amazonaws-pipes-pipes.json`.
@@ -1517,6 +1518,56 @@ async fn the_batch_size_in_force_is_the_one_the_last_write_to_name_one_named() {
             ],
             member: "KinesisStreamParameters",
             batch_size: 25,
+        },
+        InForce {
+            case: "dynamodb-stream-retry-bound-only-keeps-the-created-size",
+            source: SOURCE_DYNAMODB,
+            created: json!({
+                "DynamoDBStreamParameters": {"StartingPosition": "LATEST", "BatchSize": 3},
+            }),
+            updates: vec![json!({"DynamoDBStreamParameters": {"MaximumRetryAttempts": 2}})],
+            member: "DynamoDBStreamParameters",
+            batch_size: 3,
+        },
+        InForce {
+            case: "active-mq-credentials-only-keep-the-created-size",
+            source: SOURCE_ACTIVE_MQ,
+            created: json!({
+                "ActiveMQBrokerParameters": {
+                    "Credentials": {
+                        "BasicAuth":
+                            "arn:aws:secretsmanager:us-west-2:000000000000:secret:mq-abc",
+                    },
+                    "QueueName": "orders",
+                    "BatchSize": 7,
+                },
+            }),
+            updates: vec![json!({
+                "ActiveMQBrokerParameters": {
+                    "Credentials": {
+                        "BasicAuth":
+                            "arn:aws:secretsmanager:us-west-2:000000000000:secret:mq-def",
+                    },
+                },
+            })],
+            member: "ActiveMQBrokerParameters",
+            batch_size: 7,
+        },
+        InForce {
+            case: "managed-streaming-kafka-window-only-keeps-the-created-size",
+            source: SOURCE_MSK,
+            created: json!({
+                "ManagedStreamingKafkaParameters": {
+                    "TopicName": "orders",
+                    "StartingPosition": "LATEST",
+                    "BatchSize": 500,
+                },
+            }),
+            updates: vec![json!({
+                "ManagedStreamingKafkaParameters": {"MaximumBatchingWindowInSeconds": 5},
+            })],
+            member: "ManagedStreamingKafkaParameters",
+            batch_size: 500,
         },
     ];
 

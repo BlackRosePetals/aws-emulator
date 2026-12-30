@@ -142,10 +142,9 @@ pub const GATEWAY_INVALID_NEXT_TOKEN_MESSAGE: &str = "Invalid nextToken";
 /// status of another resource, a misspelling or a status of a newer or older enum learns which
 /// value the listing could not read rather than being served a page filtered by the rest.
 ///
-/// The GATEWAY and the GATEWAY-ROUTE listings read their filters this way. The gateway-cluster
-/// ASSOCIATION listing is recorded answering such a value with the page the rest of its filter
-/// selects instead (`crate::ops::list_gateway_cluster_associations`), so it holds its filter to
-/// no set at all — which is why the set is handed in rather than read off the operation here.
+/// The GATEWAY, the GATEWAY-ROUTE and the gateway-cluster ASSOCIATION listings all read their
+/// filters this way, each over the set its own member publishes — which is why the set is handed
+/// in rather than read off the operation here.
 pub fn gateway_status_filter_violation<'a>(
     requested: &'a [String],
     published: &[&str],
