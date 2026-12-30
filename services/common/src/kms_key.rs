@@ -585,6 +585,24 @@ pub fn key_state_sentence(key_arn: &str, key_state: &str) -> String {
     format!("{key_arn} is {}.", key_state_prose(key_state))
 }
 
+/// How KMS words a refusal caused by the key's own `KeyUsage`: the key's ARN, the usage the key
+/// carries and the operation that refused it — "the KeyUsage value of the KMS key is incompatible
+/// with the API operation"
+/// (`smithy_query(query="doc",shape="InvalidKeyUsageException",model_path="services/service-com-amazonaws-kms-trentservice/smithy-model/com-amazonaws-kms-trentservice.json")`).
+///
+/// The same sentence the key service words that refusal with over its own record of the key
+/// (`state::wrong_key_usage_message` of `service-com-amazonaws-kms-trentservice`, which takes that
+/// record): stated here for a service that holds only what `DescribeKey` ANSWERED about the key
+/// ([`DescribedKey`]) and relays the key service's reason to its own caller, so the two cannot
+/// word one refusal differently.
+///
+/// The variable parts are the key the request named, the usage KMS reported it under and the
+/// operation asked of it; the rest is fixed for the class.
+#[must_use]
+pub fn key_usage_sentence(key_arn: &str, key_usage: &str, operation: &str) -> String {
+    format!("{key_arn} key usage is {key_usage} which is not valid for {operation}.")
+}
+
 /// A `KeyState` value as prose: its camel-case words, lowercased and separated by spaces, so a
 /// state is worded the same way without a case for it.
 ///
@@ -793,6 +811,35 @@ mod tests {
             assert_eq!(
                 sentence, expected,
                 "case {state:?}: expected {expected:?}, got {sentence:?}"
+            );
+        }
+    }
+
+    /// RULE: the sentence a key-USAGE refusal states is the key's ARN, the usage the key
+    /// carries and the operation that refused it, and a full stop — the wording the key service
+    /// itself states that refusal in, whichever usage and whichever operation are in conflict.
+    ///
+    /// The rows differ along what the rule generalises over: the `KeyUsage` the key holds and
+    /// the operation asked of it.
+    #[test]
+    fn a_key_usage_refusal_names_the_usage_and_the_operation() {
+        let key_arn = "arn:aws:kms:eu-west-1:000000000000:key/a-key";
+        // (the key's own `KeyUsage`, the operation asked of it)
+        // Source: `smithy_query(query="shape",shape="KeyUsageType")` of the key service's
+        // model for the usages, and its own cryptographic operations for the names asked.
+        let rows: [(&str, &str); 4] = [
+            ("SIGN_VERIFY", "GenerateDataKey"),
+            ("ENCRYPT_DECRYPT", "Sign"),
+            ("GENERATE_VERIFY_MAC", "GenerateDataKey"),
+            ("KEY_AGREEMENT", "Encrypt"),
+        ];
+        for (key_usage, operation) in rows {
+            let expected =
+                format!("{key_arn} key usage is {key_usage} which is not valid for {operation}.");
+            let sentence = key_usage_sentence(key_arn, key_usage, operation);
+            assert_eq!(
+                sentence, expected,
+                "case {key_usage:?}/{operation:?}: expected {expected:?}, got {sentence:?}"
             );
         }
     }

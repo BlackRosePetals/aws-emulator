@@ -290,7 +290,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(kms_key_arn) = input.kms_key_arn.as_deref() {
             let payment_manager_arn =
                 crate::state::payment_manager_arn(&region, &payment_manager_id);
-            if let Some(refusal) = crate::state::key_refusal(
+            if let Some(refused) = crate::state::key_fault(
                 &*self.engine,
                 ctx,
                 &region,
@@ -305,15 +305,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             {
                 // WHICH class the payments plane answers a key it cannot use in is its own —
                 // its recorded refusal is the access denial, which is what the replayed check
-                // of an asymmetric key asserts — but the SENTENCE is the one the gate
-                // computed for what actually failed: the class sentence for a key of the
-                // wrong kind or in an unusable state, and the key service's own refusal after
-                // this service's head where an authority withheld the use. Nothing states a
-                // cause that did not occur.
+                // of an asymmetric key asserts — and the SENTENCE is the one this plane words
+                // for what actually failed: the required key spec beside the one the named key
+                // holds for a key of the wrong kind, and the key with the kinds of policy that
+                // withhold it, in this CALL's own wording, where an authority withheld the use
+                // (`crate::state::payment_manager_key_denial`). Nothing states a cause that did
+                // not occur.
                 return Err(CreatePaymentManagerErrorModeled::AccessDeniedException(
-                    AccessDeniedException {
-                        message: Some(refusal.message().to_string()),
-                    },
+                    crate::state::payment_manager_key_denial(
+                        &refused,
+                        crate::state::PaymentManagerKeyUse::Create,
+                    ),
                 )
                 .into());
             }

@@ -107,6 +107,128 @@ impl KeyRefusal {
     }
 }
 
+/// What the key service ANSWERED about the key a request named that withholds the use: the
+/// FACT itself, never a sentence about it.
+///
+/// Each operation that takes a key words its own class and its own sentence for these facts —
+/// this gate's own wording for the families that state none ([`default_key_refusal`]), and the
+/// per-family wordings beside it ([`super::key_refusal_wording`]) — so what a caller is told is
+/// what actually failed rather than one sentence standing in for every way a key can fail.
+#[derive(Debug, Clone)]
+pub enum KeyFault {
+    /// The key service answered that this account and Region hold no key the identifier
+    /// resolves to.
+    Absent,
+    /// No data key can be drawn from the key: its `KeyUsage` is another operation's, or its
+    /// material is a key PAIR. Carries what the key service stated about it, because a
+    /// sentence about the KIND of key names one of those two facts.
+    WrongKind(::service_common::kms_key::DescribedKey),
+    /// The key service holds the key in a `KeyState` that admits no cryptographic use, so
+    /// nothing could be wrapped under it right now. Carries what it stated, that state
+    /// included.
+    UnusableState(::service_common::kms_key::DescribedKey),
+    /// No authority in force reaches the key for this use, as the key service's own sentence
+    /// states it — the sentence naming the principal it refused and the action it refused.
+    UseDenied(String),
+}
+
+/// Why the key ONE request named cannot be used for the resource it named: the member that
+/// carried it, the key a refusal names, and the fact that withholds it.
+#[derive(Debug, Clone)]
+pub struct RefusedKey {
+    /// The member the request carried the key identifier in, which a validation refusal
+    /// blames.
+    pub member: String,
+    /// The key a refusal NAMES: the ARN the key service resolved — the key the caller asked
+    /// for however the identifier named it — or the key the call is reported as being about
+    /// ([`KeyRequest::reported_as`]).
+    pub key_arn: String,
+    /// What the key service answered that withholds the use.
+    pub fault: KeyFault,
+}
+
+impl RefusedKey {
+    /// The `KeyState` the key service reported, for a fault that IS that state, and `None`
+    /// for every other fault.
+    #[must_use]
+    pub fn unusable_key_state(&self) -> Option<&str> {
+        match &self.fault {
+            KeyFault::UnusableState(described) => described.state_that_admits_no_use(),
+            KeyFault::Absent | KeyFault::WrongKind(_) | KeyFault::UseDenied(_) => None,
+        }
+    }
+
+    /// The `KeySpec` the key service reported, for a fault about the KIND of key — and `None`
+    /// where the fault is another one, or where the key service stated no spec, there being
+    /// no spec of the key's to name then.
+    #[must_use]
+    pub fn wrong_key_spec(&self) -> Option<&str> {
+        match &self.fault {
+            KeyFault::WrongKind(described) => described.key_spec.as_deref(),
+            KeyFault::Absent | KeyFault::UnusableState(_) | KeyFault::UseDenied(_) => None,
+        }
+    }
+}
+
+/// The sentence the KEY SERVICE itself states for a fault that is its OWN refusal of the
+/// cryptographic operation this use performs — a key of a kind no data key is drawn from, and
+/// a key in a state that admits no use — and `None` for a fault it words no such sentence for:
+/// a key it does not hold, and an authority that does not reach one.
+///
+/// Both sentences are the key service's own, in the order its data-key operation decides them:
+/// a `KeyUsage` that is another operation's ([`service_common::kms_key::key_usage_sentence`]),
+/// then its fixed text for a key whose material is a key pair
+/// ([`kms_state::NOT_SYMMETRIC_ENCRYPTION_MESSAGE`]); and the state sentence it words a key
+/// state with ([`service_common::kms_key::key_state_sentence`]). An operation whose refusal
+/// carries the key service's REASON rather than a sentence of its own relays this.
+#[must_use]
+pub fn kms_stated_reason(refused: &RefusedKey) -> Option<String> {
+    match &refused.fault {
+        KeyFault::WrongKind(described) => Some(
+            match described
+                .key_usage
+                .as_deref()
+                .filter(|usage| *usage != kms_state::KEY_USAGE_ENCRYPT_DECRYPT)
+            {
+                Some(key_usage) => ::service_common::kms_key::key_usage_sentence(
+                    &refused.key_arn,
+                    key_usage,
+                    GENERATE_DATA_KEY_OPERATION,
+                ),
+                None => kms_state::NOT_SYMMETRIC_ENCRYPTION_MESSAGE.to_string(),
+            },
+        ),
+        KeyFault::UnusableState(described) => described.state_that_admits_no_use().map(|state| {
+            ::service_common::kms_key::key_state_sentence(&refused.key_arn, state)
+        }),
+        KeyFault::Absent | KeyFault::UseDenied(_) => None,
+    }
+}
+
+/// The class and the sentence THIS gate words a key fault with, for every resource family
+/// whose own refusal states no wording of its own: what the key IS fails the member that
+/// carried it, and an authority that does not reach the key is the access denial carrying this
+/// service's head and the key service's sentence after it.
+#[must_use]
+pub fn default_key_refusal(refused: &RefusedKey) -> KeyRefusal {
+    match &refused.fault {
+        KeyFault::Absent => KeyRefusal::Validation(key_validation(
+            &refused.member,
+            &key_not_found_message(&refused.key_arn),
+        )),
+        KeyFault::WrongKind(_) => KeyRefusal::Validation(key_validation(
+            &refused.member,
+            ONLY_SYMMETRIC_KEYS_SUPPORTED,
+        )),
+        KeyFault::UnusableState(_) => {
+            KeyRefusal::Validation(key_validation(&refused.member, KEY_IN_INVALID_STATE))
+        }
+        KeyFault::UseDenied(stated) => KeyRefusal::AccessDenied(AccessDeniedException {
+            message: Some(key_use_denied_message(&refused.key_arn, Some(stated))),
+        }),
+    }
+}
+
 /// How this service states a key identifier this account and Region hold no key for: that
 /// the key was not found, and which key it was.
 ///
@@ -309,37 +431,7 @@ impl<'a> KeyRequest<'a> {
     }
 }
 
-/// Whether the authorities in force on the key a POLICY ENGINE is encrypted under refuse THIS
-/// caller the decryption a full read of that engine — or of a policy it holds — performs, as
-/// the modelled access denial those operations answer with.
-///
-/// `fenced` is what the engine's key fences ([`super::policy_engine_key_fence`]), read off the
-/// stored record and carried out of the store, and `None` for an engine that names no key of
-/// the caller's. One function for the four reads of that plane that report what the key wraps,
-/// so `GetPolicyEngine`, `GetPolicy`, `UpdatePolicy` and `DeletePolicy` cannot disagree about
-/// which caller the key admits.
-pub async fn policy_engine_read_denial<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
-    engine: &Eng,
-    ctx: &smithy_server_runtime::OperationContext<'_>,
-    fenced: Option<(String, String)>,
-) -> Option<AccessDeniedException> {
-    let (encryption_key_arn, policy_engine_arn) = fenced?;
-    read_denial(
-        engine,
-        ctx,
-        &super::request_region(ctx.parts()),
-        &KeyRequest::new(
-            super::policy_engine_key_grants::ENCRYPTION_KEY_ARN_MEMBER,
-            &encryption_key_arn,
-            &policy_engine_arn,
-        )
-        .with_context(POLICY_ENGINE_ARN_CONTEXT_KEY)
-        .for_operations(&[DECRYPT_OPERATION]),
-    )
-    .await
-}
-
-/// The same question for a CONFIGURATION BUNDLE version: whether the key it is wrapped under
+/// The question for a CONFIGURATION BUNDLE version: whether the key it is wrapped under
 /// still admits this caller the decryption reporting its components performs.
 ///
 /// `fenced` is the key the version is wrapped under beside the bundle's own ARN, and `None` for
@@ -388,8 +480,34 @@ pub async fn read_denial<Eng: ::std::marker::Send + ::std::marker::Sync + 'stati
     }
 }
 
-/// Why the key `request` names cannot be used for the resource it names, or `None` where
-/// nothing the key service answered withholds it.
+/// Why the key `request` names cannot be used for the resource it names, as THIS gate's own
+/// wording states it — or `None` where nothing the key service answered withholds it.
+///
+/// The judgement is [`key_fault`]'s; what this adds is the class and the sentence
+/// [`default_key_refusal`] words those facts with, which is what a resource family that states
+/// no wording of its own answers with.
+///
+/// A READ of the key service: it asks and judges, and changes nothing there.
+///
+/// Call it with NO store of this service held: it awaits, and it takes the key service's own
+/// store.
+pub async fn key_refusal<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
+    engine: &Eng,
+    ctx: &smithy_server_runtime::OperationContext<'_>,
+    request_region: &str,
+    request: &KeyRequest<'_>,
+) -> Option<KeyRefusal> {
+    Some(default_key_refusal(
+        &key_fault(engine, ctx, request_region, request).await?,
+    ))
+}
+
+/// What the key service ANSWERED about the key `request` names that withholds the use, or
+/// `None` where nothing it answered withholds it.
+///
+/// The FACTS, so the operation that took the key words its own class and its own sentence for
+/// them ([`default_key_refusal`] and [`super::key_refusal_wording`]); `key_refusal` is this
+/// same judgement under this gate's own wording.
 ///
 /// `request_region` is the Region the call was signed for, which is where a key named by an
 /// identifier carrying no Region of its own lives; a key named by an ARN is resolved in the
@@ -404,12 +522,12 @@ pub async fn read_denial<Eng: ::std::marker::Send + ::std::marker::Sync + 'stati
 ///
 /// Call it with NO store of this service held: it awaits, and it takes the key service's own
 /// store.
-pub async fn key_refusal<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
+pub async fn key_fault<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
     engine: &Eng,
     ctx: &smithy_server_runtime::OperationContext<'_>,
     request_region: &str,
     request: &KeyRequest<'_>,
-) -> Option<KeyRefusal> {
+) -> Option<RefusedKey> {
     if !::service_common::kms_key::could_name_a_key(request.key_arn) {
         return None;
     }
@@ -422,46 +540,50 @@ pub async fn key_refusal<Eng: ::std::marker::Send + ::std::marker::Sync + 'stati
     {
         ::service_common::kms_key::KeyAnswer::Described(described) => Some(described),
         // A key the key service answered is not there could never be unwrapped again, so
-        // the member naming it fails validation with nothing written.
+        // the member naming it fails the request, naming the identifier the request itself
+        // carried: there is no resolved ARN of such a key to name.
         ::service_common::kms_key::KeyAnswer::Absent => {
-            return Some(KeyRefusal::Validation(key_validation(
-                request.member,
-                &key_not_found_message(request.key_arn),
-            )));
+            return Some(RefusedKey {
+                member: request.member.to_string(),
+                key_arn: request.key_arn.to_string(),
+                fault: KeyFault::Absent,
+            });
         }
         ::service_common::kms_key::KeyAnswer::Unknown => None,
+    };
+    // The key a refusal names is the one the key service RESOLVED — the key the caller asked
+    // for however the identifier named it — unless the call is reported as being about
+    // another one ([`KeyRequest::reported_as`]).
+    let refused = |key_arn: &str, fault| RefusedKey {
+        member: request.member.to_string(),
+        key_arn: request.reported_key_arn.unwrap_or(key_arn).to_string(),
+        fault,
     };
     if let Some(described) = &described {
         // What the key IS, in the order a caller repairs it: a key of a kind no data key
         // can be drawn from could never carry the resource's material at all, while a key
         // of the right kind in an unusable state is one its owner can enable again.
         if !described.is_symmetric_encryption() {
-            return Some(KeyRefusal::Validation(key_validation(
-                request.member,
-                ONLY_SYMMETRIC_KEYS_SUPPORTED,
-            )));
+            return Some(refused(
+                &described.key_arn,
+                KeyFault::WrongKind(described.clone()),
+            ));
         }
         if described.state_that_admits_no_use().is_some() {
-            return Some(KeyRefusal::Validation(key_validation(
-                request.member,
-                KEY_IN_INVALID_STATE,
-            )));
+            return Some(refused(
+                &described.key_arn,
+                KeyFault::UnusableState(described.clone()),
+            ));
         }
     }
-    // The key ARN the key service RESOLVED is the one a refusal names and the one the
-    // judgement is taken on, falling back to the identifier the request carried where the
-    // key service stated none.
+    // The key ARN the key service RESOLVED is the one the judgement is taken on, falling back
+    // to the identifier the request carried where the key service stated none.
     let key_arn = described
         .as_ref()
         .map_or(request.key_arn, |described| described.key_arn.as_str());
     let key_region = key_endpoint_region(request_region, key_arn)?;
     let denial = use_denial(engine, ctx, key_region, key_arn, request)?;
-    Some(KeyRefusal::AccessDenied(AccessDeniedException {
-        message: Some(key_use_denied_message(
-            request.reported_key_arn.unwrap_or(key_arn),
-            Some(&denial),
-        )),
-    }))
+    Some(refused(key_arn, KeyFault::UseDenied(denial)))
 }
 
 /// The sentence for the first operation this use needs that the authorities in force on the

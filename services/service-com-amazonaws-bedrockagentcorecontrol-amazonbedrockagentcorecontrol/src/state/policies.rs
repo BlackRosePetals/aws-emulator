@@ -20,7 +20,7 @@ use crate::ops::types::{
     CreatePolicyOutput, CreatePolicyInformationProviderConfiguration, DeletePolicyEngineOutput,
     DeletePolicyOutput, GetPolicyEngineOutput, GetPolicyEngineSummaryOutput, GetPolicyOutput,
     GetPolicySummaryOutput, Policy,
-    PolicyDefinition, PolicyEngine, PolicyInformationProviderConfiguration,
+    PolicyDefinition, PolicyEngine, PolicyEngineSummary, PolicyInformationProviderConfiguration,
     PolicyInformationProviderCredentialProvider, PolicySummary, ResourceNotFoundException,
     UpdatePolicyEngineOutput, UpdatePolicyOutput, UpdatedDescription,
     UpdatedPolicyInformationProviderConfiguration, ValidationException,
@@ -845,6 +845,28 @@ impl PolicyEngineRecord {
             policy_engine_arn: self.policy_engine_arn.clone(),
             status: self.status_at(now).to_string(),
             encryption_key_arn: self.encryption_key_arn.clone(),
+        }
+    }
+
+    /// This engine as a `ListPolicyEngineSummaries` row: the METADATA-ONLY projection of a
+    /// listing, which reports "resource identifiers, status, and timestamps for each policy
+    /// engine, but does not include descriptions or status reasons"
+    /// (`smithy_query doc shape=ListPolicyEngineSummaries`).
+    ///
+    /// `PolicyEngineSummary` declares the same members `GetPolicyEngineSummaryResponse` does
+    /// (`smithy_query shape=PolicyEngineSummary`), so a summary listing's rows are rendered off
+    /// the summary read of the same engine: a row that reported a member differently from the
+    /// summary read of that engine would be a difference no stored state justifies.
+    pub fn summary_entry(&self, now: SystemTime) -> PolicyEngineSummary {
+        let summary = self.summary_output(now);
+        PolicyEngineSummary {
+            policy_engine_id: summary.policy_engine_id,
+            name: summary.name,
+            created_at: summary.created_at,
+            updated_at: summary.updated_at,
+            policy_engine_arn: summary.policy_engine_arn,
+            status: summary.status,
+            encryption_key_arn: summary.encryption_key_arn,
         }
     }
 

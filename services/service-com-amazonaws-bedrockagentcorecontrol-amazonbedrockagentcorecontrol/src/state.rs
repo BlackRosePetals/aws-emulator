@@ -1655,6 +1655,11 @@ pub mod configuration_bundle_encryption;
 /// puts a caller-supplied key through. Re-exported, so a handler names `crate::state::…`
 /// for it exactly as it does for the records themselves.
 pub mod customer_managed_key;
+/// How each resource family of this control plane WORDS a refusal of the customer managed
+/// key a request named: the class it answers in and the sentence it states, one function
+/// per family, over the facts the one gate above answers with. Re-exported, so a handler
+/// names `crate::state::…` for it exactly as it does for the gate itself.
+pub mod key_refusal_wording;
 /// The KMS grant a policy engine encrypted under a customer managed key holds on that
 /// key, and its retirement when the engine goes. Re-exported, so a handler names
 /// `crate::state::…` for it exactly as it does for the engine record it is about.
@@ -1713,6 +1718,7 @@ pub use memories::*;
 pub use component_configurations::*;
 pub use configuration_bundle_encryption::*;
 pub use customer_managed_key::*;
+pub use key_refusal_wording::*;
 pub use policy_engine_key_grants::*;
 pub use gateway_lifecycle::*;
 pub use wire_timestamps::*;

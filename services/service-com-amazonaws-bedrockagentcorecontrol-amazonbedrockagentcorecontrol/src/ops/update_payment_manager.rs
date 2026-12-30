@@ -297,7 +297,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             };
             if let Some((payment_manager_arn, role_arn)) = fenced {
                 let region = crate::state::request_region(ctx.parts());
-                if let Some(refusal) = crate::state::key_refusal(
+                if let Some(refused) = crate::state::key_fault(
                     &*self.engine,
                     ctx,
                     &region,
@@ -311,14 +311,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .await
                 {
                     // WHICH class the payments plane answers a key it cannot use in is its
-                    // own — its recorded refusal is the access denial — but the SENTENCE is
-                    // the one the gate computed for what actually failed, so nothing states a
-                    // cause that did not occur (`CreatePaymentManager` words the same two
-                    // halves the same way).
+                    // own — its recorded refusal is the access denial — and the SENTENCE is
+                    // the one this plane words for what actually failed, in the wording of
+                    // THIS call: the manager is already there, so what an authority withheld
+                    // is the caller's permission on the key it is being pointed at, which is
+                    // a different sentence from the create's
+                    // (`crate::state::payment_manager_key_denial`).
                     return Err(UpdatePaymentManagerErrorModeled::AccessDeniedException(
-                        AccessDeniedException {
-                            message: Some(refusal.message().to_string()),
-                        },
+                        crate::state::payment_manager_key_denial(
+                            &refused,
+                            crate::state::PaymentManagerKeyUse::Update,
+                        ),
                     )
                     .into());
                 }

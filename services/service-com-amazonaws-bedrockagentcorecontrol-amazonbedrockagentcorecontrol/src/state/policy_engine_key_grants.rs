@@ -27,13 +27,10 @@
 //! operations they permit and how many there are — and the class this operation refuses in.
 
 use super::customer_managed_key::{
-    key_use_denied_message, key_validation, AGENTCORE_SERVICE_PRINCIPAL,
-    POLICY_ENGINE_ARN_CONTEXT_KEY,
+    key_validation, AGENTCORE_SERVICE_PRINCIPAL, POLICY_ENGINE_ARN_CONTEXT_KEY,
 };
 use super::memory_encryption_key::{GrantFor, KeyGrantRefusal};
 use super::KeyRefusal;
-
-use crate::ops::types::AccessDeniedException;
 
 /// The member a policy engine names its customer managed key in, as a refusal of the value it
 /// carried names it: the same member a memory names its own key in, so the one spelling of it
@@ -113,7 +110,7 @@ pub async fn take_policy_engine_key_grant<
             },
         )
         .await
-        .map_err(|refusal| engine_refusal(encryption_key_arn.unwrap_or_default(), &refusal))?;
+        .map_err(|refusal| engine_refusal(&refusal))?;
         held.extend(taken);
     }
     Ok(held)
@@ -135,15 +132,14 @@ pub async fn retire_policy_engine_key_grants(
 }
 
 /// What a create refused on `refusal` answers: the access denial for an authorization answer —
-/// this service's own head naming the key, with KMS's sentence after it, exactly as the gate
-/// words a use no authority reaches ([`key_use_denied_message`]) — and the validation refusal
-/// of the member that named the key for everything else KMS said about it, there being no class
-/// of this service's to word that in.
-fn engine_refusal(key_arn: &str, refusal: &KeyGrantRefusal) -> KeyRefusal {
+/// the ONE sentence this plane words a key no authority lets it use with
+/// ([`super::key_refusal_wording::policy_engine_key_denial`]), so a key the caller may not let
+/// this service take a grant on is refused exactly as a key that withholds the data-key draw is
+/// — and the validation refusal of the member that named the key for everything else KMS said
+/// about it, there being no class of this service's to word that in.
+fn engine_refusal(refusal: &KeyGrantRefusal) -> KeyRefusal {
     if refusal.unauthorized() {
-        return KeyRefusal::AccessDenied(AccessDeniedException {
-            message: Some(key_use_denied_message(key_arn, Some(&refusal.stated))),
-        });
+        return KeyRefusal::AccessDenied(super::key_refusal_wording::policy_engine_key_denial());
     }
     KeyRefusal::Validation(key_validation(
         ENCRYPTION_KEY_ARN_MEMBER,
