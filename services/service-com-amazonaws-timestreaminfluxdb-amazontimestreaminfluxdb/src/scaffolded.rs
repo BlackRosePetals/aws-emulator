@@ -177,14 +177,266 @@ impl SerializableStruct for ValidationException {
     }
 }
 
+/// The wire error code of the modelled `ResourceNotFoundException`, the class this service
+/// answers a resource that does not exist under
+/// (`smithy_query(query="shape", shape="ResourceNotFoundException")`).
+pub const RESOURCE_NOT_FOUND_CODE: &str = "ResourceNotFoundException";
+
+/// The HTTP status this service answers that class at.
+///
+/// 400, NOT the `@httpError(404)` the modelled shape carries: `@httpError` is an
+/// HTTP-BINDING trait and `awsJson1_0` binds nothing of an operation to the transport (the
+/// operation travels in `x-amz-target` and every member in the body), so the status an
+/// awsJson front end answers a CLASS at is a fact of that front end rather than of the
+/// shape's trait — and this service's recorded wire answers a resource that does not exist
+/// in the client-error status, which is also what a client's retry layer classifies as the
+/// modelled client error rather than as a routing or endpoint failure.
+pub const RESOURCE_NOT_FOUND_STATUS: u16 = 400;
+
+/// The status this service answers the modelled error `shape_name` at, where
+/// `modeled_status` is the one that error's shape declares.
+///
+/// Only the not-found class differs from its declared status ([`RESOURCE_NOT_FOUND_CODE`]
+/// at [`RESOURCE_NOT_FOUND_STATUS`]): the status is recorded per class rather than folded
+/// per fault, and this service's recorded wire keeps the declared status for the classes
+/// beside it — a name a live resource already holds is answered at the 409 its
+/// `ConflictException` declares. A class whose recording shows another status states it
+/// here, beside this one.
+#[must_use]
+pub fn modeled_error_status(shape_name: &str, modeled_status: u16) -> u16 {
+    if shape_name == RESOURCE_NOT_FOUND_CODE {
+        RESOURCE_NOT_FOUND_STATUS
+    } else {
+        modeled_status
+    }
+}
+
+/// The `message` member of the ARN-addressed surface's not-found error shape.
+static ARN_NOT_FOUND_MESSAGE: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#ArnResourceNotFound$message",
+        "smithy.framework",
+        "message",
+    ),
+    ShapeType::String,
+    "message",
+    0,
+)
+.with_xml_name("Message")
+.with_json_name("message");
+
+/// The `resourceId` member of that shape, which the modelled `ResourceNotFoundException`
+/// marks `@required`: the identifier the refusal is about, which for an ARN-addressed call
+/// is the ARN itself — the only identifier such a call carries.
+static ARN_NOT_FOUND_RESOURCE_ID: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#ArnResourceNotFound$resourceId",
+        "smithy.framework",
+        "resourceId",
+    ),
+    ShapeType::String,
+    "resourceId",
+    1,
+)
+.with_xml_name("ResourceId")
+.with_json_name("resourceId");
+
+/// The `resourceType` member of that shape, the other member the modelled shape marks
+/// `@required`: the kind of resource the ARN addresses.
+static ARN_NOT_FOUND_RESOURCE_TYPE: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#ArnResourceNotFound$resourceType",
+        "smithy.framework",
+        "resourceType",
+    ),
+    ShapeType::String,
+    "resourceType",
+    2,
+)
+.with_xml_name("ResourceType")
+.with_json_name("resourceType");
+
+/// The `resourceArn` member of that shape: the ARN the request named, echoed back so a
+/// client batching ARN-addressed calls can tell WHICH resource was missing. The modelled
+/// `ResourceNotFoundException` declares no such member, which is why this shape is
+/// synthetic.
+static ARN_NOT_FOUND_RESOURCE_ARN: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#ArnResourceNotFound$resourceArn",
+        "smithy.framework",
+        "resourceArn",
+    ),
+    ShapeType::String,
+    "resourceArn",
+    3,
+)
+.with_xml_name("ResourceArn")
+.with_json_name("resourceArn");
+
+/// Schema for the not-found error the ARN-ADDRESSED surface (`TagResource`,
+/// `ListTagsForResource`, `UntagResource` — the operations that name their resource by
+/// `resourceArn`) answers for an ARN that resolves to no resource.
+///
+/// In the `smithy.framework` namespace for the same reason as [`NOT_IMPLEMENTED_SCHEMA`]:
+/// the body those operations answer with is NOT the modelled
+/// `com.amazonaws.timestreaminfluxdb#ResourceNotFoundException` — beside that shape's
+/// three members it carries the `resourceArn` the request named — so the shape has to be
+/// declared here and must not collide with the modelled one. The wire error code
+/// ([`ARN_RESOURCE_NOT_FOUND_CODE`]) travels beside it.
+pub static ARN_RESOURCE_NOT_FOUND_SCHEMA: Schema = Schema::new_struct(
+    ShapeId::from_static(
+        "smithy.framework#ArnResourceNotFound",
+        "smithy.framework",
+        "ArnResourceNotFound",
+    ),
+    ShapeType::Structure,
+    &[
+        &ARN_NOT_FOUND_MESSAGE,
+        &ARN_NOT_FOUND_RESOURCE_ID,
+        &ARN_NOT_FOUND_RESOURCE_TYPE,
+        &ARN_NOT_FOUND_RESOURCE_ARN,
+    ],
+);
+
+/// The wire error code of that refusal — the same code the model binds to those
+/// operations, so a client matching on `__type` is unaffected by the body carrying one
+/// member more.
+pub const ARN_RESOURCE_NOT_FOUND_CODE: &str = RESOURCE_NOT_FOUND_CODE;
+
+/// The sentence that refusal states: one FIXED, resource-agnostic string for every such
+/// refusal, carrying nothing from the request. The ARN the caller asked about travels in
+/// the `resourceArn` and `resourceId` members instead.
+pub const ARN_RESOURCE_NOT_FOUND_MESSAGE: &str = "Resource cannot be found.";
+
+/// The body of that refusal: the fixed sentence, the kind of resource the ARN addresses,
+/// and the ARN itself.
+#[derive(Debug, Clone)]
+pub struct ArnResourceNotFound {
+    /// The `resourceArn` the request named, echoed verbatim — reported in both identifier
+    /// members, which is the only identifier an ARN-addressed call carries.
+    pub resource_arn: String,
+    /// The kind of resource that ARN addresses, as this service spells a `resourceType`.
+    pub resource_type: String,
+}
+
+impl ArnResourceNotFound {
+    /// The refusal for `resource_arn`, an ARN of `resource_type`'s family that this
+    /// service holds no resource for.
+    pub fn new(resource_arn: impl Into<String>, resource_type: impl Into<String>) -> Self {
+        Self {
+            resource_arn: resource_arn.into(),
+            resource_type: resource_type.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ArnResourceNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{ARN_RESOURCE_NOT_FOUND_CODE}: {ARN_RESOURCE_NOT_FOUND_MESSAGE} ({})",
+            self.resource_arn
+        )
+    }
+}
+
+impl std::error::Error for ArnResourceNotFound {}
+
+impl SerializableStruct for ArnResourceNotFound {
+    fn serialize_members(&self, s: &mut dyn ShapeSerializer) -> Result<(), SerdeError> {
+        s.write_string(&ARN_NOT_FOUND_MESSAGE, ARN_RESOURCE_NOT_FOUND_MESSAGE)?;
+        s.write_string(&ARN_NOT_FOUND_RESOURCE_ID, self.resource_arn.as_str())?;
+        s.write_string(&ARN_NOT_FOUND_RESOURCE_TYPE, self.resource_type.as_str())?;
+        s.write_string(&ARN_NOT_FOUND_RESOURCE_ARN, self.resource_arn.as_str())?;
+        Ok(())
+    }
+}
+
+/// The `message` member of the shape a request-validation refusal taken AHEAD of this
+/// service's own model carries.
+static INVALID_RESOURCE_ARN_MESSAGE_MEMBER: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#UnresolvableResourceArn$message",
+        "smithy.framework",
+        "message",
+    ),
+    ShapeType::String,
+    "message",
+    0,
+)
+.with_xml_name("Message")
+.with_json_name("message");
+
+/// Schema for that refusal's body, in the `smithy.framework` namespace for the same reason
+/// as the shapes above: the sentence is the whole body, and the class it is named by is the
+/// request-validation layer's rather than any shape of this model.
+pub static INVALID_RESOURCE_ARN_SCHEMA: Schema = Schema::new_struct(
+    ShapeId::from_static(
+        "smithy.framework#UnresolvableResourceArn",
+        "smithy.framework",
+        "UnresolvableResourceArn",
+    ),
+    ShapeType::Structure,
+    &[&INVALID_RESOURCE_ARN_MESSAGE_MEMBER],
+);
+
+/// The wire error code a `resourceArn` this service cannot resolve to an address of its own
+/// is refused under: the request-validation class, fully qualified in the namespace of the
+/// layer that decides it, which is the id a client classifying by `__type` matches whole.
+///
+/// It is NOT the modelled `ValidationException` this service's own model declares: the
+/// check is taken on the ARN's own form, ahead of the operation, so the class the refusal
+/// carries is that layer's.
+pub const INVALID_RESOURCE_ARN_CODE: &str = "com.amazon.coral.validate#ValidationException";
+
+/// The sentence that refusal states: fixed text, which names neither the ARN, the member
+/// nor any expression — the service discloses only that the value it was handed is not an
+/// ARN it can resolve.
+pub const INVALID_RESOURCE_ARN_MESSAGE: &str = "The provided resource ARN is invalid.";
+
+/// The body of that refusal: the one fixed sentence it states.
+#[derive(Debug, Clone)]
+pub struct InvalidResourceArn;
+
+impl std::fmt::Display for InvalidResourceArn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{INVALID_RESOURCE_ARN_CODE}: {INVALID_RESOURCE_ARN_MESSAGE}")
+    }
+}
+
+impl std::error::Error for InvalidResourceArn {}
+
+impl SerializableStruct for InvalidResourceArn {
+    fn serialize_members(&self, s: &mut dyn ShapeSerializer) -> Result<(), SerdeError> {
+        s.write_string(
+            &INVALID_RESOURCE_ARN_MESSAGE_MEMBER,
+            INVALID_RESOURCE_ARN_MESSAGE,
+        )?;
+        Ok(())
+    }
+}
+
 /// An operation's error channel: either the synthetic scaffold signal, or one of the
 /// operation's own modeled errors.
 #[derive(Debug)]
 pub enum Scaffolded<E> {
     /// The operation is generated but has no implementation. Renders as HTTP 501.
     NotImplemented(NotImplemented),
-    /// A modeled error the operation declares. Renders with the model's own status.
+    /// A modeled error the operation declares. Renders with the status this service
+    /// answers that error's CLASS at — see [`modeled_error_status`].
     Modeled(E),
+    /// An ARN-addressed operation named a `resourceArn` this service holds no resource
+    /// for. Renders with the error code `ResourceNotFoundException` and a body carrying
+    /// the request's `resourceArn` beside the members the modelled shape declares.
+    ///
+    /// It is a variant here rather than the modelled `ResourceNotFoundException` because
+    /// the body of that modelled shape is not what the ARN-addressed surface answers; see
+    /// [`ARN_RESOURCE_NOT_FOUND_SCHEMA`].
+    ArnResourceNotFound(ArnResourceNotFound),
+    /// An ARN-addressed operation named a `resourceArn` that is no address of this
+    /// service at all, so there is no resource for it to resolve to: refused as request
+    /// validation, under [`INVALID_RESOURCE_ARN_CODE`], before any lookup.
+    InvalidResourceArn(InvalidResourceArn),
     /// The request was refused as invalid. Renders as HTTP 400 with the error code
     /// `ValidationException`.
     ///
@@ -221,15 +473,42 @@ impl<E> Scaffolded<E> {
     pub fn validation(message: impl Into<String>) -> Self {
         Self::ValidationException(ValidationException::new(message))
     }
+
+    /// Refuse an ARN-ADDRESSED request whose `resourceArn` resolves to no resource this
+    /// service holds: the error code `ResourceNotFoundException`, the fixed
+    /// resource-agnostic sentence, and the request's ARN in the body's identifier members.
+    ///
+    /// `TagResource` / `ListTagsForResource` / `UntagResource` reach it through
+    /// [`crate::state::ComAmazonawsTimestreaminfluxdbAmazontimestreaminfluxdbState::tagged_resource`]
+    /// (and its mutable form), which joins this refusal to the lookup it answers for, so
+    /// the three cannot drift apart. An operation that resolves a resource by its own
+    /// identifier answers the MODELLED `ResourceNotFoundException` instead: that body
+    /// reports `resourceId`/`resourceType` and no ARN, because no ARN was asked about.
+    pub fn arn_resource_not_found(
+        resource_arn: impl Into<String>,
+        resource_type: impl Into<String>,
+    ) -> Self {
+        Self::ArnResourceNotFound(ArnResourceNotFound::new(resource_arn, resource_type))
+    }
+
+    /// Refuse an ARN-ADDRESSED request whose `resourceArn` is no address of this service,
+    /// so nothing it could hold is named: [`INVALID_RESOURCE_ARN_CODE`] with
+    /// [`INVALID_RESOURCE_ARN_MESSAGE`], answered before any resource is looked up.
+    pub fn invalid_resource_arn() -> Self {
+        Self::InvalidResourceArn(InvalidResourceArn)
+    }
 }
 
 impl<E: std::fmt::Display> std::fmt::Display for Scaffolded<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotImplemented(e) => write!(f, "{e}"),
-            Self::Modeled(e) => write!(f, "{e}"),
-            Self::ValidationException(e) => write!(f, "{e}"),
-        }
+        let shown: &dyn std::fmt::Display = match self {
+            Self::NotImplemented(e) => e,
+            Self::Modeled(e) => e,
+            Self::ArnResourceNotFound(e) => e,
+            Self::InvalidResourceArn(e) => e,
+            Self::ValidationException(e) => e,
+        };
+        write!(f, "{shown}")
     }
 }
 
@@ -240,6 +519,8 @@ impl<E: std::error::Error + 'static> std::error::Error for Scaffolded<E> {
         match self {
             Self::NotImplemented(e) => e.source(),
             Self::Modeled(e) => e.source(),
+            Self::ArnResourceNotFound(e) => e.source(),
+            Self::InvalidResourceArn(e) => e.source(),
             Self::ValidationException(e) => e.source(),
         }
     }
@@ -254,6 +535,8 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
         match self {
             Self::NotImplemented(e) => e,
             Self::Modeled(e) => e.as_serializable(),
+            Self::ArnResourceNotFound(e) => e,
+            Self::InvalidResourceArn(e) => e,
             Self::ValidationException(e) => e,
         }
     }
@@ -262,6 +545,8 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
         match self {
             Self::NotImplemented(_) => &NOT_IMPLEMENTED_SCHEMA,
             Self::Modeled(e) => e.variant_schema(),
+            Self::ArnResourceNotFound(_) => &ARN_RESOURCE_NOT_FOUND_SCHEMA,
+            Self::InvalidResourceArn(_) => &INVALID_RESOURCE_ARN_SCHEMA,
             Self::ValidationException(_) => &VALIDATION_EXCEPTION_SCHEMA,
         }
     }
@@ -274,6 +559,8 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
         match self {
             Self::NotImplemented(_) => "NotImplemented",
             Self::Modeled(e) => e.shape_name(),
+            Self::ArnResourceNotFound(_) => ARN_RESOURCE_NOT_FOUND_CODE,
+            Self::InvalidResourceArn(_) => INVALID_RESOURCE_ARN_CODE,
             Self::ValidationException(_) => "ValidationException",
         }
     }
@@ -282,10 +569,17 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
     ///
     /// Keep it 501 and not a 5xx server fault: SDK retry classifiers treat those as
     /// retryable, so a client would retry an operation that can never succeed.
+    ///
+    /// A modeled error is reported with the status THIS service answers that error's class
+    /// at ([`modeled_error_status`]), which for the not-found class is not the code the
+    /// shape's `@httpError` trait names. The two refusals this module words itself are
+    /// about the request, so each is answered in the client-error status.
     fn http_status(&self) -> u16 {
         match self {
             Self::NotImplemented(_) => 501,
-            Self::Modeled(e) => e.http_status(),
+            Self::Modeled(e) => modeled_error_status(e.shape_name(), e.http_status()),
+            Self::ArnResourceNotFound(_) => RESOURCE_NOT_FOUND_STATUS,
+            Self::InvalidResourceArn(_) => 400,
             Self::ValidationException(_) => 400,
         }
     }
@@ -297,8 +591,45 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
             // envelope carries the signal on the query protocols too.
             Self::NotImplemented(_) => None,
             Self::Modeled(e) => e.query_error_code(),
+            // Same reason: neither synthetic shape carries an `awsQueryError` trait.
+            Self::ArnResourceNotFound(_) => None,
+            Self::InvalidResourceArn(_) => None,
             // Same reason: the synthetic shape carries no `awsQueryError` trait.
             Self::ValidationException(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RULE: the status this service answers a modelled error at is read per CLASS: the
+    /// not-found class is answered in the client-error status rather than at the
+    /// `@httpError(404)` its shape declares, and every other class this model declares keeps
+    /// the status its own shape declares.
+    ///
+    /// The rows are every error shape this service's model declares, each with the
+    /// `@httpError` it carries (`smithy_query(query="shape", shape="<Shape>")`), so the
+    /// table spans the statuses the classification can be asked about rather than the one
+    /// class the change is about.
+    #[test]
+    fn only_the_not_found_class_is_answered_outside_its_declared_status() {
+        for (shape, modeled, expected) in [
+            ("ResourceNotFoundException", 404_u16, 400_u16),
+            ("ConflictException", 409, 409),
+            ("ServiceQuotaExceededException", 402, 402),
+            ("ThrottlingException", 429, 429),
+            ("AccessDeniedException", 403, 403),
+            ("ValidationException", 400, 400),
+            ("InternalServerException", 500, 500),
+        ] {
+            let answered = modeled_error_status(shape, modeled);
+            assert_eq!(
+                answered, expected,
+                "case {shape:?}: a modelled {modeled} must be answered as {expected}, got \
+                 {answered}"
+            );
         }
     }
 }

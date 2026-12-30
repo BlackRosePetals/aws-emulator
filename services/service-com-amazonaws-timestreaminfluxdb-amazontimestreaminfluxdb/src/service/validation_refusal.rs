@@ -19,10 +19,12 @@
 //! 3. a clause names the member and the requirement and states NO value — neither the
 //!    value the request submitted nor the `null` the framework writes for a member that was
 //!    absent. `Value at '<member path>' failed to satisfy constraint: <requirement>` is the
-//!    whole clause, for every constraint class and every member shape.
+//!    whole clause, for every constraint class and every member shape;
+//! 4. two clauses of one message are JOINED by a bare comma with no space after it
+//!    ([`CLAUSE_SEPARATOR`]), where the framework separates them with `; `.
 //!
-//! Nothing else is reworded: the member path, the requirement sentences and the separator
-//! between clauses are the framework's and
+//! Nothing else is reworded: the member path and the requirement sentences are the
+//! framework's and
 //! [`::service_common::validation_message`]'s, so this service cannot drift from the rest
 //! of the tree on any of them. The clause's own value half is dropped through that module's
 //! [`::service_common::validation_message::valueless_clause`], the one spelling of that
@@ -40,8 +42,9 @@ const VALIDATION_EXCEPTION: &str = "ValidationException";
 /// of it and is emitted for one violation as well as for many.
 const ENVELOPE_SUFFIX: &str = " validation error(s) detected: ";
 
-/// What separates two clauses of one message.
-const CLAUSE_SEPARATOR: &str = "; ";
+/// What separates two clauses of one message: a bare comma, with no space after it —
+/// fixed text of this service's envelope, emitted between every pair of clauses.
+const CLAUSE_SEPARATOR: &str = ",";
 
 /// State `refusal` the way this service states it, or `None` to keep the framework's own
 /// wording.
@@ -174,6 +177,44 @@ mod tests {
         ] {
             let refused = constraint_refusal(&Refusal::Invalid(vec![broken]))
                 .unwrap_or_else(|| panic!("case {case:?}: a constraint refusal must be stated"));
+            assert_eq!(
+                refused.message, expected,
+                "case {case:?}: expected {expected:?}, got {:?}",
+                refused.message
+            );
+        }
+    }
+
+    /// RULE: two clauses of one message are joined by [`CLAUSE_SEPARATOR`] — a bare comma,
+    /// with no space after it — so a client splitting the sentence to enumerate the
+    /// failing members reads the same clauses AWS states.
+    ///
+    /// The rows span what the rule generalises over: how MANY clauses the message carries
+    /// (one, which is joined to nothing, and more than one), since the joiner is the only
+    /// text between them.
+    #[test]
+    fn clauses_of_one_message_are_joined_by_a_bare_comma() {
+        let broken = |path: &str| violation(path, ViolationKind::MinLength(1), Some(""));
+        let clause = |path: &str| {
+            format!("Value at '{path}' failed to satisfy constraint: Member must have length greater than or equal to 1")
+        };
+        for (case, paths) in [
+            ("one clause", vec!["resourceArn"]),
+            ("two clauses", vec!["resourceArn", "name"]),
+            ("three clauses", vec!["resourceArn", "name", "identifier"]),
+        ] {
+            let violations = paths.iter().map(|path| broken(path)).collect();
+            let refused = constraint_refusal(&Refusal::Invalid(violations))
+                .unwrap_or_else(|| panic!("case {case:?}: a constraint refusal must be stated"));
+            let expected = format!(
+                "{} validation error(s) detected: {}",
+                paths.len(),
+                paths
+                    .iter()
+                    .map(|path| clause(path))
+                    .collect::<Vec<String>>()
+                    .join(",")
+            );
             assert_eq!(
                 refused.message, expected,
                 "case {case:?}: expected {expected:?}, got {:?}",

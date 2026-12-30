@@ -248,11 +248,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // resource it named: it is refused rather than backed up from nowhere.
         let Some(snapshot) = state.db_resource_snapshot(&input.db_resource_id) else {
             return Err(CreateDbBackupErrorModeled::ResourceNotFoundException(
-                ResourceNotFoundException {
-                    message: format!("DB resource {} not found", input.db_resource_id),
-                    resource_id: input.db_resource_id.clone(),
-                    resource_type: st::RESOURCE_TYPE_DB_RESOURCE.to_string(),
-                },
+                st::db_resource_not_found(&input.db_resource_id),
             )
             .into());
         };
