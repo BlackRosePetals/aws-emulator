@@ -2300,6 +2300,14 @@ impl Loader for RuntimeLoader {
         path: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js>> {
+        // A module whose named imports the runtime can see will not bind is refused with the
+        // error the node runtime words for that failure, raised as the exception the load
+        // fails with — the same way a specifier that resolves to nothing is
+        // ([`import_not_found`]). Raising it HERE is what puts that wording on the error
+        // itself, which is what code that CAUGHT the failed import reads.
+        if let Some(refusal) = module_refusal(ctx, path) {
+            return Err(ctx.throw(refusal));
+        }
         let source: Option<String> = runtime_call(ctx, "moduleSource", (path.to_string(),))
             .map_err(|_| rquickjs::Error::new_loading(path.to_string()))?;
         let Some(source) = source else {
@@ -2307,6 +2315,17 @@ impl Loader for RuntimeLoader {
         };
         Module::declare(ctx.clone(), path.to_string(), source)
     }
+}
+
+/// The error the runtime refuses to declare the module at `path` with, or `None` where it has
+/// no such refusal — which is every module but one whose own named imports it can read and see
+/// are not bound ([`runtime`]'s `moduleRefusal`).
+fn module_refusal<'js>(ctx: &Ctx<'js>, path: &str) -> Option<Value<'js>> {
+    let refusal: Value<'js> = runtime_call(ctx, "moduleRefusal", (path.to_string(),)).ok()?;
+    if refusal.is_null() || refusal.is_undefined() {
+        return None;
+    }
+    Some(refusal)
 }
 
 /// The run's budget, as the engine's interrupt handler spends it.

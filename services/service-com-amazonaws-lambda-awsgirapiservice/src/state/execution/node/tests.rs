@@ -88,6 +88,55 @@ fn ran_against(
     clock: &Clock,
     case: &str,
 ) -> Finished {
+    ran_on_release(
+        DEFAULT_RELEASE,
+        entries,
+        handler,
+        event,
+        environment,
+        budget,
+        clock,
+        case,
+    )
+}
+
+/// The managed release line every row that does not state one of its own runs on.
+const DEFAULT_RELEASE: &str = "nodejs22.x";
+
+/// [`ran_with`] on the managed release line `runtime`, which is what a row about the HANDLER
+/// CONTRACT states: the line decides which of the non-async forms the runtime carries.
+fn ran_on(
+    runtime: &str,
+    entries: &[(&str, &str)],
+    handler: &str,
+    event: Option<&str>,
+    environment: &BTreeMap<String, String>,
+) -> Finished {
+    ran_on_release(
+        runtime,
+        entries,
+        handler,
+        event,
+        environment,
+        budget(),
+        &Clock::still(),
+        "a run against a clock that stands still",
+    )
+}
+
+/// [`ran_against`] with the release line the run names stated.
+#[allow(clippy::too_many_arguments)]
+fn ran_on_release(
+    runtime: &str,
+    entries: &[(&str, &str)],
+    handler: &str,
+    event: Option<&str>,
+    environment: &BTreeMap<String, String>,
+    budget: Budget,
+    clock: &Clock,
+    case: &str,
+) -> Finished {
+    let runtime = runtime.to_string();
     let modules: Vec<PackageModule> = entries
         .iter()
         .map(|(path, source)| PackageModule {
@@ -107,7 +156,7 @@ fn ran_against(
                 &Run {
                     modules: &modules,
                     handler: &handler,
-                    runtime: "nodejs22.x",
+                    runtime: &runtime,
                     architecture: "x86_64",
                     environment: &environment,
                     event: event.as_deref(),
@@ -2425,4 +2474,532 @@ fn a_documented_core_module_binding_is_importable_by_name() {
         "an undocumented binding",
         undocumented.completion
     );
+}
+
+/// What a run came to, as the class and the message it reports — or a panic naming what it
+/// came to instead.
+fn raised_as(finished: &Finished, case: &str) -> (String, String) {
+    match &finished.completion {
+        Completion::Raised {
+            error_type,
+            error_message,
+            ..
+        } => (error_type.clone(), error_message.clone()),
+        other => panic!("case {case:?}: expected a raised error, got {other:?}"),
+    }
+}
+
+/// One row of the handler-signature table: the case, the release line, the package's entries
+/// and the class and message a refusal reports — `None` for a signature the line serves.
+type SignatureCase<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str)],
+    Option<(&'a str, &'a str)>,
+);
+
+/// A release line that has REMOVED the callback contract refuses a handler WRITTEN against it
+/// — one declaring the callback as its third parameter — rather than calling it: the refusal
+/// states that the support is gone and that the handler has to be rewritten, and it is the
+/// same whatever the handler would have done with the callback.
+///
+/// One row per form the signature is written in (CommonJS and ES module, arrow and function,
+/// a handler that declares more parameters still), per release line, and per signature the
+/// line does serve — a handler that returns its answer, and a response-streaming one, whose
+/// third parameter is the context rather than a callback.
+#[test]
+fn a_release_line_that_removed_the_callback_contract_refuses_a_callback_handler() {
+    let refused = Some((
+        "Runtime.CallbackHandlerDeprecated",
+        "ERROR: AWS Lambda has removed support for callback-based function handlers starting \
+         with Node.js 24. You need to modify this function to use a supported handler \
+         signature to use Node.js 24 or later. For more information see \
+         https://docs.aws.amazon.com/lambda/latest/dg/nodejs-handler.html.",
+    ));
+    let cases: &[SignatureCase<'_>] = &[
+        (
+            "an arrow handler declaring the callback, on a line that removed it",
+            "nodejs24.x",
+            &[(
+                "index.js",
+                "exports.handler = (event, context, callback) => \
+                 callback(null, { product: event.x * event.y });",
+            )],
+            refused,
+        ),
+        (
+            "an ES module handler declaring the callback, on a line that removed it",
+            "nodejs24.x",
+            &[(
+                "index.mjs",
+                "export const handler = (event, context, callback) => \
+                 callback(null, { ok: true });\n",
+            )],
+            refused,
+        ),
+        (
+            "a function handler declaring the callback and never calling it",
+            "nodejs24.x",
+            &[(
+                "index.js",
+                "exports.handler = function (event, context, callback) { return; };",
+            )],
+            refused,
+        ),
+        (
+            "a handler declaring a fourth parameter beside the callback",
+            "nodejs24.x",
+            &[(
+                "index.js",
+                "exports.handler = function (event, context, callback, extra) { \
+                 callback(null, {}); };",
+            )],
+            refused,
+        ),
+        (
+            "the same signature on a line that still carries the callback",
+            "nodejs20.x",
+            &[(
+                "index.js",
+                "exports.handler = (event, context, callback) => \
+                 callback(null, { via: 'callback' });",
+            )],
+            None,
+        ),
+        (
+            "a handler that returns its answer, on the line that removed the callback",
+            "nodejs24.x",
+            &[(
+                "index.js",
+                "exports.handler = async (event) => ({ via: 'return' });",
+            )],
+            None,
+        ),
+        (
+            // Such a handler is called with the stream BETWEEN the event and the context, so
+            // its third parameter is the context and the signature is not a callback one.
+            "a response-streaming handler of three parameters",
+            "nodejs24.x",
+            &[(
+                "index.js",
+                "exports.handler = awslambda.streamifyResponse(\
+                 async (event, responseStream, context) => { \
+                 responseStream.write('streamed'); responseStream.end(); });",
+            )],
+            None,
+        ),
+    ];
+    for (case, runtime, entries, refusal) in cases {
+        let finished = ran_on(runtime, entries, "index.handler", None, &BTreeMap::new());
+        let Some((owed_type, owed_message)) = refusal else {
+            assert!(
+                !matches!(finished.completion, Completion::Raised { .. }),
+                "case {case:?}: a signature the line serves must run, got {:?}",
+                finished.completion
+            );
+            continue;
+        };
+        let (error_type, error_message) = raised_as(&finished, case);
+        assert_eq!(
+            (error_type.as_str(), error_message.as_str()),
+            (*owed_type, *owed_message),
+            "case {case:?}: expected the refusal {owed_type}/{owed_message}, got \
+             {error_type}/{error_message}"
+        );
+    }
+}
+
+/// A call of a member an object does not carry names the EXPRESSION the call was written as in
+/// front of the failure, whatever the member and whatever module system the file is in: the
+/// completion methods a release line that dropped the non-async contract no longer puts on the
+/// context are such members, and so is any other.
+///
+/// One row per member called, per module system the caller is written in, and per line of the
+/// file the call is written on.
+#[test]
+fn a_call_of_a_member_that_is_not_there_names_the_expression_it_was_written_as() {
+    // (the case, the handler's file, its source, the message owed)
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "context.succeed from a CommonJS handler",
+            "index.js",
+            "exports.handler = async (event, context) => { context.succeed({ ok: true }); };",
+            "context.succeed is not a function",
+        ),
+        (
+            "context.done from a CommonJS handler",
+            "index.js",
+            "exports.handler = async (event, context) => { context.done(null, {}); };",
+            "context.done is not a function",
+        ),
+        (
+            "context.fail from a CommonJS handler, handed an error it constructs",
+            "index.js",
+            "exports.handler = async (event, context) => { context.fail(new Error('x')); };",
+            "context.fail is not a function",
+        ),
+        (
+            "context.succeed awaited, which is how the engine names the list and not the call",
+            "index.mjs",
+            "export const handler = async (event, context) => {\n    await context.succeed({});\n};\n",
+            "context.succeed is not a function",
+        ),
+        (
+            "context.done handed an object literal, from an ES module handler",
+            "index.mjs",
+            "export const handler = async (event, context) => {\n\
+             \x20   context.done(null, { ok: true, deep: { nested: [1, 2] } });\n};\n",
+            "context.done is not a function",
+        ),
+        (
+            "context.succeed from an ES module handler",
+            "index.mjs",
+            "export const handler = async (event, context) => { context.succeed({}); };\n",
+            "context.succeed is not a function",
+        ),
+        (
+            "context.done from an ES module handler, called on its second line",
+            "index.mjs",
+            "export const handler = async (event, context) => {\n    context.done(null, {});\n};\n",
+            "context.done is not a function",
+        ),
+        (
+            "a member of the event, which no runtime puts there either",
+            "index.mjs",
+            "export const handler = async (event) => event.notThere();\n",
+            "event.notThere is not a function",
+        ),
+    ];
+    for (case, file, source, owed) in cases {
+        let finished = ran_on(
+            "nodejs24.x",
+            &[(file, source)],
+            "index.handler",
+            None,
+            &BTreeMap::new(),
+        );
+        let (error_type, error_message) = raised_as(&finished, case);
+        assert_eq!(
+            (error_type.as_str(), error_message.as_str()),
+            ("TypeError", *owed),
+            "case {case:?}: expected TypeError/{owed}, got {error_type}/{error_message}"
+        );
+    }
+}
+
+/// One row of the named-import table: the case, the entries beside the handler, the specifier
+/// the import writes, the name it asks for, and the refusal owed.
+type ImportCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str, String);
+
+/// A name an imported COMMONJS module does not bind is refused the way a node runtime words
+/// that refusal for a CommonJS module: such a module states no exports, so the names an
+/// `import { name } from` of one binds are read off its source, and a name no reading of the
+/// source can find is reported as the limit it is — naming the module as the import WROTE it
+/// and the default import that always works. A module the loader links as an ES module states
+/// its exports, so a name missing from one is reported as the missing export it is.
+///
+/// One row per way the name is unstated, per form the specifier is written in, and per kind of
+/// module the import names.
+#[test]
+fn a_named_import_a_commonjs_module_does_not_bind_is_refused_as_node_words_it() {
+    /// The refusal a node runtime words for a name a COMMONJS module does not bind.
+    fn commonjs_refusal(name: &str, specifier: &str) -> String {
+        format!(
+            "Named export '{name}' not found. The requested module '{specifier}' is a CommonJS \
+             module, which may not support all module.exports as named exports.\nCommonJS \
+             modules can always be imported via the default export, for example using:\n\n\
+             import pkg from '{specifier}';\nconst {{ {name} }} = pkg;\n"
+        )
+    }
+    /// And the one it words for a module that STATES its exports.
+    fn module_refusal(name: &str, specifier: &str) -> String {
+        format!("The requested module '{specifier}' does not provide an export named '{name}'")
+    }
+    // (the case, the entries beside the handler, the specifier, the name imported, the refusal)
+    let cases: &[ImportCase<'_>] = &[
+        (
+            "a bare dependency whose export is copied from another object",
+            &[(
+                "node_modules/cjs-opaque/index.js",
+                "module.exports = Object.assign({}, { greet: () => 'hi' });\n",
+            )],
+            "cjs-opaque",
+            "greet",
+            commonjs_refusal("greet", "cjs-opaque"),
+        ),
+        (
+            "a bare dependency whose export is a key it computes while it runs",
+            &[(
+                "node_modules/cjs-opaque/index.js",
+                "var name = 'hid' + 'den';\nexports[name] = function () { return 'x'; };\n",
+            )],
+            "cjs-opaque",
+            "hidden",
+            commonjs_refusal("hidden", "cjs-opaque"),
+        ),
+        (
+            "a CommonJS file imported by a relative path",
+            &[(
+                "beside.cjs",
+                "Object.assign(exports, { opaque: function () { return 'x'; } });\n",
+            )],
+            "./beside.cjs",
+            "opaque",
+            commonjs_refusal("opaque", "./beside.cjs"),
+        ),
+        (
+            "a name no CommonJS dependency mentions at all",
+            &[(
+                "node_modules/cjs-opaque/index.js",
+                "exports.present = function () { return 'x'; };\n",
+            )],
+            "cjs-opaque",
+            "absent",
+            commonjs_refusal("absent", "cjs-opaque"),
+        ),
+        (
+            "a core module, whose exports the runtime states",
+            &[],
+            "node:util",
+            "aNameNoCoreModuleExports",
+            module_refusal("aNameNoCoreModuleExports", "node:util"),
+        ),
+    ];
+    for (case, extra, specifier, imported, owed) in cases {
+        let dependent =
+            format!("import {{ {imported} }} from '{specifier}';\nexport const read = {imported};\n");
+        let mut entries: Vec<(&str, &str)> = vec![
+            ("index.mjs", IMPORTING_HANDLER),
+            ("dependent.mjs", dependent.as_str()),
+        ];
+        entries.extend_from_slice(extra);
+        let finished = ran_on(
+            "nodejs22.x",
+            &entries,
+            "index.handler",
+            None,
+            &BTreeMap::new(),
+        );
+        let actual = returned(&finished, case);
+        assert_eq!(
+            actual,
+            ::serde_json::json!({ "name": "SyntaxError", "message": owed }),
+            "case {case:?}: expected the refusal {owed:?}, got {actual}"
+        );
+    }
+
+    // And the control: a module that only MENTIONS such an import — in a comment and in a
+    // template literal, where no statement is stated — binds nothing from it and is linked,
+    // because the names a module binds are the ones its statements bind.
+    const MENTIONING: &str = "// import { greet } from 'cjs-opaque';\n\
+         /*\nimport { greet } from 'cjs-opaque';\n*/\n\
+         export const read = () => `\nimport { greet } from 'cjs-opaque';\n`;\n";
+    let finished = ran_on(
+        "nodejs22.x",
+        &[
+            ("index.mjs", IMPORTING_HANDLER),
+            ("dependent.mjs", MENTIONING),
+            (
+                "node_modules/cjs-opaque/index.js",
+                "module.exports = Object.assign({}, { greet: () => 'hi' });\n",
+            ),
+        ],
+        "index.handler",
+        None,
+        &BTreeMap::new(),
+    );
+    let actual = returned(&finished, "an import named only in a comment and a template");
+    assert_eq!(
+        actual,
+        ::serde_json::json!({ "linked": "function" }),
+        "case {:?}: expected the module to link, got {actual}",
+        "an import named only in a comment and a template"
+    );
+}
+
+/// The handler the named-import rows run: it imports the module whose own import is the one
+/// under test, and reports the class and the message that import failed with — or, where the
+/// import links, that the module's export is there.
+const IMPORTING_HANDLER: &str = "export const handler = async () => {\n\
+     \x20   try {\n\
+     \x20       const held = await import('./dependent.mjs');\n\
+     \x20       return { linked: typeof held.read };\n\
+     \x20   } catch (error) {\n\
+     \x20       return { name: error.name, message: error.message };\n\
+     \x20   }\n\
+     };\n";
+
+/// A `require` of a file the module system states is an ES MODULE loads that module and
+/// answers its NAMESPACE, where the function's own `NODE_OPTIONS` asks for such a require to be
+/// served; a runtime that was not asked refuses the call instead, because a module is not a
+/// script the CommonJS loader compiles.
+///
+/// One row per what makes the file a module (its suffix, the nearest manifest's `type`), per
+/// what the requiring code reads off it (a named export, the default, the namespace itself),
+/// and per whether the option was given.
+#[test]
+fn a_require_of_an_es_module_is_served_where_the_function_asked_for_it() {
+    /// The module the rows require, stating a named export and a default.
+    const SHAPES: &str = "export function perimeter(side) { return 4 * side; }\n\
+         export default { kind: 'shapes' };\n";
+    // (the case, the entries, the answer owed)
+    let cases: &[ModuleCase<'_>] = &[
+        (
+            "a .mjs file required for a named export",
+            &[
+                (
+                    "index.js",
+                    "const shapes = require('./shapes.mjs');\n\
+                     exports.handler = async (event) => ({ perimeter: shapes.perimeter(5) });\n",
+                ),
+                ("shapes.mjs", SHAPES),
+            ],
+            r#"{"perimeter":20}"#,
+        ),
+        (
+            "the namespace a require of one answers with",
+            &[
+                (
+                    "index.js",
+                    "const shapes = require('./shapes.mjs');\n\
+                     exports.handler = async () => ({ kind: shapes.default.kind, \
+                     named: typeof shapes.perimeter });\n",
+                ),
+                ("shapes.mjs", SHAPES),
+            ],
+            r#"{"kind":"shapes","named":"function"}"#,
+        ),
+        (
+            "a .js file a manifest declares to be a module",
+            &[
+                (
+                    "index.cjs",
+                    "const shapes = require('./module/shapes.js');\n\
+                     exports.handler = async () => ({ perimeter: shapes.perimeter(3) });\n",
+                ),
+                ("module/package.json", "{ \"type\": \"module\" }"),
+                ("module/shapes.js", SHAPES),
+            ],
+            r#"{"perimeter":12}"#,
+        ),
+        (
+            "the one module instance, reached by both a require and an import",
+            &[
+                (
+                    "index.js",
+                    "const counter = require('./counter.mjs');\n\
+                     exports.handler = async () => {\n\
+                     counter.bump();\n\
+                     const imported = await import('./counter.mjs');\n\
+                     imported.bump();\n\
+                     return { count: counter.count() };\n\
+                     };\n",
+                ),
+                (
+                    "counter.mjs",
+                    "let seen = 0;\nexport function bump() { seen += 1; }\n\
+                     export function count() { return seen; }\n",
+                ),
+            ],
+            r#"{"count":2}"#,
+        ),
+    ];
+    let mut asked = BTreeMap::new();
+    asked.insert(
+        "NODE_OPTIONS".to_string(),
+        "--experimental-require-module".to_string(),
+    );
+    for (case, entries, expected) in cases {
+        let finished = ran_on("nodejs24.x", entries, "index.handler", None, &asked);
+        let actual = returned(&finished, case);
+        let wanted: ::serde_json::Value =
+            ::serde_json::from_str(expected).expect("the expected JSON");
+        assert_eq!(
+            actual, wanted,
+            "case {case:?}: expected {wanted}, got {actual}"
+        );
+    }
+
+    // And the control: the same package, with the option the function did not give. The call
+    // is refused naming the module, the file it was made in and the import that does load one.
+    let unasked: &[(&str, &str)] = &[
+        (
+            "index.js",
+            "const shapes = require('./shapes.mjs');\n\
+             exports.handler = async () => ({ perimeter: shapes.perimeter(5) });\n",
+        ),
+        ("shapes.mjs", SHAPES),
+    ];
+    let finished = ran_on(
+        "nodejs24.x",
+        unasked,
+        "index.handler",
+        None,
+        &BTreeMap::new(),
+    );
+    let (error_type, error_message) = raised_as(&finished, "no option");
+    assert_eq!(
+        (error_type.as_str(), error_message.as_str()),
+        (
+            "Error",
+            "require() of ES Module /var/task/shapes.mjs from /var/task/index.js not \
+             supported.\nInstead change the require of /var/task/shapes.mjs to a dynamic \
+             import() which is available in all CommonJS modules."
+        ),
+        "case {:?}: expected the refusal node words for a require of a module, got \
+         {error_type}/{error_message}",
+        "a require of an ES module the function did not ask to be served"
+    );
+}
+
+/// The LEGACY `url.resolve` is reference resolution over URI references: a target that states
+/// a path of its own is merged onto the base's DIRECTORY — everything up to the last separator
+/// of the base's path — so a base that states no path at all contributes nothing to merge onto
+/// and the target is the whole of the answer, relative exactly as it was written. Only a base
+/// that states an AUTHORITY roots the path it carries.
+///
+/// The rows differ along what the base states (nothing, a root, a relative path, an absolute
+/// path, an authority) and what the target states (a path, a fragment, a walk out of the
+/// base's directory, an absolute path of its own) — the pairs a handler joining paths writes.
+#[test]
+fn the_legacy_url_resolve_merges_a_relative_reference_onto_the_bases_directory() {
+    // (the base, the target, the reference they resolve to)
+    let pairs: &[(&str, &str, &str)] = &[
+        ("", "x", "x"),
+        ("/", "#/definitions/a", "/#/definitions/a"),
+        ("/schema", "#a", "/schema#a"),
+        ("/a/b", "../c", "/c"),
+        ("a/b", "c", "a/c"),
+        ("a", "b", "b"),
+        ("", "/x", "/x"),
+        ("/one/two/three", "four", "/one/two/four"),
+        ("http://example.com", "x", "http://example.com/x"),
+        ("http://example.com/a/b", "c", "http://example.com/a/c"),
+        ("http://example.com/a/b", "/c", "http://example.com/c"),
+    ];
+    let event = ::serde_json::json!({
+        "pairs": pairs
+            .iter()
+            .map(|(base, target, _)| ::serde_json::json!([base, target]))
+            .collect::<Vec<_>>()
+    })
+    .to_string();
+    let finished = ran(
+        "exports.handler = async (event) => \
+         event.pairs.map(([base, target]) => require('url').resolve(base, target));",
+        "index.handler",
+        Some(&event),
+    );
+    let actual = returned(&finished, "the legacy url.resolve");
+    let resolved = actual
+        .as_array()
+        .unwrap_or_else(|| panic!("expected one answer per pair, got {actual}"));
+    for (index, (base, target, expected)) in pairs.iter().enumerate() {
+        assert_eq!(
+            resolved.get(index),
+            Some(&::serde_json::json!(expected)),
+            "case {base:?} + {target:?}: expected {expected:?}, got {:?}",
+            resolved.get(index)
+        );
+    }
 }
