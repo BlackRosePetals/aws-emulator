@@ -142,6 +142,16 @@ pub use event_integration_target::{
     CLIENT_ASSOCIATION_INSTANCE_ID_KEY,
 };
 
+/// The third target an association's integration ARN points at: the Amazon AppIntegrations
+/// APPLICATION an `APPLICATION` association names, which that service RESOLVES before this one
+/// associates anything. Its own file for the same reason the two above are, and it is
+/// re-exported so a handler reaches it through `crate::state` like everything else here.
+mod application_target;
+pub use application_target::{
+    associate_application, disassociate_application, integration_application,
+    integration_arn_not_validated, ApplicationAnswer, APP_INTEGRATIONS_SERVICE_NAME,
+};
+
 /// The AWS KMS grant an instance's encrypted storage configuration holds on the customer
 /// managed key its data is written under, and the hop into KMS that takes and retires it. Its
 /// own file because it is one concern of its own, and it is re-exported so a handler reaches it

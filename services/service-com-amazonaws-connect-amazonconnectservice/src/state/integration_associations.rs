@@ -101,6 +101,13 @@ pub struct IntegrationAssociationRecord {
     /// association whose target is of any other kind, and for an event integration this
     /// emulator's AppIntegrations holds no record of.
     pub event_integration_association_id: Option<String>,
+    /// The identifier Amazon AppIntegrations minted for the association of the APPLICATION
+    /// this association points at ([`super::associate_application`]) — the handle the delete
+    /// takes that association back out with. `None` for an association whose target is of any
+    /// other kind; an association whose target IS an application and that service holds none
+    /// of is never stored at all, because the ARN is resolved there before anything is minted
+    /// here.
+    pub application_association_id: Option<String>,
     /// The tags the create stored on the association, which the tagging plane reads and
     /// writes through the association's ARN (`super::tagging`).
     pub tags: BTreeMap<String, String>,
@@ -315,6 +322,7 @@ mod tests {
                 source_application_url: row.url.map(ToString::to_string),
                 source_type: row.source_type.map(ToString::to_string),
                 event_integration_association_id: None,
+                application_association_id: None,
                 tags: BTreeMap::new(),
                 last_modified_time: SystemTime::UNIX_EPOCH,
                 last_modified_region: "us-east-1".to_string(),

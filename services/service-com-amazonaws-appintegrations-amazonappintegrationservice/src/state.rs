@@ -14,6 +14,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
 
+/// What a CLIENT SERVICE associating an APPLICATION puts in place: the association this service
+/// holds for it. Its own file, because it is one of the two seams another service reaches this
+/// store through.
+pub mod client_application_associations;
 /// What a CLIENT SERVICE associating an event integration puts in place: the association this
 /// service holds for it and the managed EventBridge rule it runs on. Its own file, because it
 /// is the one seam another service reaches this store through.
@@ -293,6 +297,23 @@ pub fn data_integration_not_found(identifier: &str) -> String {
 /// [`not_found_message`] for the application `identifier` the request named.
 pub fn application_not_found(identifier: &str) -> String {
     not_found_message(APPLICATION_RESOURCE, ADDRESSED_BY_IDENTIFIER, identifier)
+}
+
+/// AppIntegrations' wording for a `DeleteApplication` of an application a client still holds an
+/// association of: "if the application has associations, you must delete them first" (that
+/// operation's own documentation).
+///
+/// ONE template with [`event_integration_still_associated`], because it is one rule — a resource
+/// of this service that clients still hold associations of is not deletable — and AWS words both
+/// alike: what failed, the resource type and the resource's own NAME taken from state, then the
+/// association type that holds it. The resource types are spelled as this API's own shapes spell
+/// them ([`APPLICATION_RESOURCE`] and the `ApplicationAssociationSummary` shape
+/// `ListApplicationAssociations` reports).
+pub fn application_still_associated(name: &str) -> String {
+    format!(
+        "Failed to delete {APPLICATION_RESOURCE} with {ADDRESSED_BY_NAME}: {name}. An \
+         {APPLICATION_RESOURCE} with {APPLICATION_RESOURCE}Associations cannot be deleted."
+    )
 }
 
 /// AppIntegrations' wording for a resource the request addressed by a PAIR of
@@ -1200,13 +1221,15 @@ pub fn requires_auth_type(application_type: &str) -> bool {
     application_type == APPLICATION_TYPE_A2A_SERVER
 }
 
-/// How this service refuses an application whose type demands an authentication type
-/// its authentication setting does not name: the member the caller has to fill in, and
-/// the application type that demands it, read from the request rather than fixed, so
-/// every type [`requires_auth_type`] covers is reported about itself.
-fn auth_type_required(application_type: &str) -> String {
-    format!("AuthConfig.AuthType must be specified when ApplicationType is {application_type}.")
-}
+/// How this service refuses an application whose type demands an authentication type its
+/// authentication setting does not name.
+///
+/// AWS words this one ENTIRELY in fixed text, interpolating nothing from the request or from
+/// state: the requirement is keyed to the one application type that carries it
+/// ([`requires_auth_type`], from `AuthType`'s own documentation — "you must specify an
+/// authentication type for `A2A_SERVER` applications"), so the sentence names that type in
+/// prose rather than quoting a member or a value back.
+pub const AUTH_CONFIG_REQUIRED: &str = "AuthConfig is required for A2A server applications.";
 
 /// Why an application that would be STORED with this `ApplicationType` and this
 /// `AuthConfig` is not one this service can hold, or `None` when it is.
@@ -1228,7 +1251,7 @@ pub fn application_auth_problem(
             .and_then(|config| config.auth_type.as_deref())
             .is_none()
     {
-        return Some(auth_type_required(application_type));
+        return Some(AUTH_CONFIG_REQUIRED.to_string());
     }
     config.and_then(auth_config_problem)
 }

@@ -28,6 +28,14 @@
 //! no record of takes none, and the reference is stored as it stands. That half lives in this
 //! crate's `state::event_integration_target` module.
 //!
+//! An integration whose target is an Amazon AppIntegrations APPLICATION is resolved with that
+//! service BEFORE anything is minted: the application's own service is what knows whether it
+//! holds one, so an `IntegrationArn` it answers no application for is refused 400 as an ARN this
+//! service could not validate, quoting that service's own answer, and nothing is stored; an
+//! application it does hold records this instance's use of it as an application association, so
+//! that service can report which clients hold the application and can refuse a delete of one
+//! that is still held. That half lives in this crate's `state::application_target` module.
+//!
 //! ## Shape of an operation
 //!
 //! Each operation is a struct that owns the shared engine and implements
@@ -271,6 +279,30 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let association_arn =
             crate::state::integration_association_arn(&instance_arn, &association_id);
 
+        // An integration whose target is an Amazon AppIntegrations APPLICATION is resolved with
+        // that service BEFORE anything else is asked or minted: it is that service that knows
+        // whether it holds the application, so an `IntegrationArn` it answers no application for
+        // is an ARN this service could not validate — refused as the invalid request it is, with
+        // that service's own answer quoted, and nothing stored on the instance.
+        let application_arn =
+            crate::state::integration_application(&input.integration_arn).map(ToString::to_string);
+        let mut application_association_id = None;
+        if let Some(application_arn) = application_arn.as_deref() {
+            match crate::state::associate_application(
+                &*self.engine,
+                application_arn,
+                &input.instance_id,
+            ) {
+                crate::state::ApplicationAnswer::Associated(id) => {
+                    application_association_id = Some(id);
+                }
+                crate::state::ApplicationAnswer::NotValidated(message) => {
+                    return Err(integration_arn_not_validated(message))
+                }
+                crate::state::ApplicationAnswer::Unanswered => {}
+            }
+        }
+
         // An integration whose target is a function exists so the instance can invoke that
         // function, so the function has to be there and the instance has to end up able to
         // invoke it. A target of any other kind is stored as the reference it is: no other
@@ -351,6 +383,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             source_application_url: input.source_application_url,
             source_type: input.source_type,
             event_integration_association_id: event_integration_association_id.clone(),
+            application_association_id: application_association_id.clone(),
             tags: crate::state::tags_in(input.tags),
             last_modified_time: now,
             last_modified_region: region.clone(),
@@ -420,6 +453,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 )
                 .await;
             }
+            // And the same for the application: an association that was not stored leaves none
+            // of itself in the service that owns the application either, so the application is
+            // not reported as held by an instance that holds nothing.
+            if let Some(application_association_id) = application_association_id.as_deref() {
+                crate::state::disassociate_application(&*self.engine, application_association_id);
+            }
             return Err(refusal);
         }
 
@@ -448,6 +487,17 @@ fn instance_not_found() -> CreateIntegrationAssociationError {
     CreateIntegrationAssociationErrorModeled::ResourceNotFoundException(
         crate::state::resource_not_found(),
     )
+    .into()
+}
+
+/// The modelled `InvalidRequestException` (HTTP 400) an `IntegrationArn` the owning service
+/// answered no resource for is refused with: the unvalidatable-ARN sentence that wraps that
+/// service's own answer ([`crate::state::integration_arn_not_validated`]).
+fn integration_arn_not_validated(message: String) -> CreateIntegrationAssociationError {
+    CreateIntegrationAssociationErrorModeled::InvalidRequestException(InvalidRequestException {
+        message: Some(message),
+        reason: None,
+    })
     .into()
 }
 

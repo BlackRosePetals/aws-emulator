@@ -224,6 +224,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .await;
         }
 
+        // And an association of an Amazon AppIntegrations APPLICATION existed because this
+        // instance was using that application, so it goes with this one too: the record that
+        // service holds is taken back out through the same seam the create made it with, which
+        // is what makes the application deletable again once no instance holds it.
+        if let Some(application_association_id) = removed.application_association_id.as_deref() {
+            crate::state::disassociate_application(&*self.engine, application_association_id);
+        }
+
         Ok(DeleteIntegrationAssociationOutput)
     }
 }
