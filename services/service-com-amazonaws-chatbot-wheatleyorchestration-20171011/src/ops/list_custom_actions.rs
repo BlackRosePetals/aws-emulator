@@ -8,8 +8,8 @@
 //!
 //! A REPORTING operation: it answers from the store and writes nothing. A custom action is
 //! account-scoped, so its ARN carries no region and the listing answers the WHOLE account's
-//! actions whichever region the request is signed for — unlike the chat-configuration
-//! listings, which are regional.
+//! actions whichever region the request is signed for — as the chat-configuration listings
+//! answer their own account-scoped resources.
 //!
 //! ## Shape of an operation
 //!
