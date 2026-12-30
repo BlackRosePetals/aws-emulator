@@ -3146,6 +3146,11 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// a repeat of the same request answers with that network instead of creating a second
     /// one.
     pub secondary_network_client_tokens: HashMap<String, String>,
+    /// A `DeleteSecondaryNetwork` `ClientToken` and the secondary network id it deleted, so a
+    /// repeat of the same request answers with that network's deletion instead of refusing the
+    /// call for the state its own first delete put the network in — the delete's side of
+    /// [`Self::secondary_network_client_tokens`].
+    pub secondary_network_delete_client_tokens: HashMap<String, String>,
     /// Every BYOIP address range the account holds, by the range itself in canonical form
     /// — see the module docs. Ordered by that key, which is the order a describe of them
     /// reports and pages over.

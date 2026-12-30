@@ -1935,9 +1935,12 @@ impl ComAmazonawsEc2Amazonec2State {
             // "The analysis end date" (`NetworkInsightsAccessScopeAnalysis$EndDate`): the
             // analysis ended when the move fell due, not when somebody next asked about it.
             record.view.end_date = Some(system_time_to_date_time(pending.at));
-            // "The status message": this analysis produced a result, so there is no failure
-            // to report; "the warning message" says so when the report is PARTIAL.
-            record.view.status_message = None;
+            // "The status message": an analysis that ran to its end states that outcome in
+            // this member ([`ACCESS_SCOPE_ANALYSIS_SUCCEEDED_MESSAGE`]) rather than leaving
+            // it out; "the warning message" beside it says so when the report is PARTIAL.
+            record.view.status_message =
+                (pending.to == ANALYSIS_STATUS_SUCCEEDED)
+                    .then(|| ACCESS_SCOPE_ANALYSIS_SUCCEEDED_MESSAGE.to_string());
             record.view.warning_message = outcome
                 .partial
                 .then(|| ACCESS_SCOPE_ANALYSIS_PARTIAL_WARNING.to_string());
@@ -2005,6 +2008,13 @@ impl ComAmazonawsEc2Amazonec2State {
                     // (`crate::state::reachability_trace`, which says which path that is).
                     record.view.network_path_found = trace.network_path_found;
                     record.view.forward_path_components = Some(trace.forward_path_components);
+                    // "The components in the path from destination to source"
+                    // (`$ReturnPathComponents`): the hops the REPLY crosses, which only a
+                    // packet that got through has — an analysis of a path nothing arrived on
+                    // reports no return path rather than an empty one.
+                    record.view.return_path_components =
+                        (!trace.return_path_components.is_empty())
+                            .then_some(trace.return_path_components);
                     record.view.explanations = Some(trace.explanations);
                     // "Potential intermediate components of a feasible path"
                     // (`$AlternatePathHints`): reported only where the trace named one — an

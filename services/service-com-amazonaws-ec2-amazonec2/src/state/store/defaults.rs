@@ -254,6 +254,7 @@ impl Default for ComAmazonawsEc2Amazonec2State {
             volume_modifications: BTreeMap::new(),
             secondary_networks: BTreeMap::new(),
             secondary_network_client_tokens: HashMap::new(),
+            secondary_network_delete_client_tokens: HashMap::new(),
             // A fresh account has brought no address range of its own.
             byoip_cidrs: BTreeMap::new(),
             public_ipv4_pools: BTreeMap::new(),

@@ -846,6 +846,25 @@ pub fn only_one_parameter_may_be_specified<E>(parameters: &[&str]) -> Scaffolded
     ))
 }
 
+/// Refuse two parameters that cannot be given in one request, in the THIRD sentence EC2 words
+/// that rule with: the fixed `Invalid parameter combination: You can't include both "<first>"
+/// and "<second>" in the same call. Remove either "<first>" or "<second>", and try again.`
+///
+/// Beside the two sentences above rather than replacing them, for the reason
+/// [`parameters_may_not_be_specified_together`] gives: WHICH of them an operation answers is a
+/// fact of that operation, recorded per operation. Two things set this one apart — it states
+/// what the caller is to DO about the pair, and the code is EC2's generic
+/// [`INVALID_REQUEST`] rather than the parameter-combination one, because what is refused is
+/// the request's shape rather than one member's value. Each caller names the two parameters as
+/// its own refusal spells them, which for the reports that answer this sentence is the form the
+/// CLI spells them in ([`RECYCLE_BIN_PAGE_SIZE_PARAMETER`] and its sibling).
+pub fn invalid_parameter_combination_of<E>(first: &str, second: &str) -> Scaffolded<E> {
+    crate::state::invalid_request(format!(
+        "Invalid parameter combination: You can't include both \"{first}\" and \"{second}\" \
+         in the same call. Remove either \"{first}\" or \"{second}\", and try again."
+    ))
+}
+
 /// Refuse a create that would take the store past [`MAX_VPCS`]: HTTP 400
 /// `VpcLimitExceeded`.
 pub fn vpc_limit_exceeded<E>() -> Scaffolded<E> {

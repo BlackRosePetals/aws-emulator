@@ -337,6 +337,45 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .as_deref()
             .and_then(|token| store.secondary_network_client_tokens.get(token).cloned());
 
+        // A token identifies ONE request, so a later request that reuses it with different
+        // parameters is not that request: EC2 answers `IdempotentParameterMismatch` for it
+        // rather than a network the caller did not ask for. The comparison is against the
+        // STORED network, which carries every member the first create resolved, so no second
+        // copy of the request is kept anywhere; the tags are compared the way every create of
+        // this crate that honours a `ClientToken` compares them ([`state::same_tags`]), a tag
+        // set being a set. Asked BEFORE the DryRun check below, because a dry run of a request
+        // that would have been refused is refused with that reason.
+        if let Some(secondary_network_id) = replayed.as_deref() {
+            let Some(record) = store.secondary_networks.get(secondary_network_id) else {
+                return Err(state::internal_error(format!(
+                    "a client token names secondary network '{secondary_network_id}', \
+                     which is not stored"
+                )));
+            };
+            let stored = &record.view;
+            let stored_cidr = stored
+                .ipv4_cidr_block_associations
+                .as_deref()
+                .unwrap_or_default()
+                .first()
+                .and_then(|association| association.cidr_block.clone());
+            let same_request = stored.r#type.as_deref() == Some(input.network_type.as_str())
+                && stored_cidr == ipv4_cidr_block
+                && stored.vlan_mode == vlan_mode
+                && stored.availability_zone
+                    == zone.as_ref().map(|(zone_name, _)| zone_name.clone())
+                && stored.availability_zone_id
+                    == zone.as_ref().map(|(_, zone_id)| zone_id.clone())
+                && stored.default_native_vlan == default_native_vlan
+                && state::same_tags(stored.tags.as_deref().unwrap_or_default(), &tags);
+            if !same_request {
+                // The code and the sentence this service answers an idempotency conflict with
+                // ([`state::idempotent_parameter_mismatch`], the one wording site for the
+                // class on the resource creates).
+                return Err(state::idempotent_parameter_mismatch());
+            }
+        }
+
         // A count ceiling first, then the byte budget: a record count on its own admits
         // gigabytes, because each record holds strings the caller chose the length of.
         if replayed.is_none() && !store.has_secondary_network_capacity() {
@@ -363,6 +402,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         if let Some(secondary_network_id) = replayed {
+            // The replay itself: the network the token names, as the store holds it now —
+            // whether this is that request was settled above, before the DryRun probe.
             return store
                 .secondary_networks
                 .get(&secondary_network_id)

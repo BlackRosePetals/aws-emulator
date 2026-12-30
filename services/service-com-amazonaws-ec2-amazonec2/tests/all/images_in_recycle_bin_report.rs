@@ -529,6 +529,91 @@ async fn the_report_refuses_a_request_it_cannot_serve() {
     );
 }
 
+/// RULE 2 and RULE 3 together: a page size and an explicit list of ids ask for two different
+/// reports, so a request that names BOTH is refused as a parameter COMBINATION — before either
+/// value is read, so a request whose ids are unresolvable learns about the pair rather than
+/// about an id.
+///
+/// The rows differ along what the rule generalises over: how many ids the request names,
+/// whether the bin holds them, and which page size it asks for — including the published
+/// bounds of that page size, since the pair is refused whatever size it carries.
+#[tokio::test]
+async fn naming_both_a_page_size_and_image_ids_is_refused_as_a_combination() {
+    let (router, engine) = super::ec2_query::emulator();
+    let case = "two recycled AMIs";
+    let held = [
+        recycled_image(&engine, case, "app-combination-0"),
+        recycled_image(&engine, case, "app-combination-1"),
+    ];
+
+    // The sentence AWS words this class with, which names both members in the spelling the
+    // service states them in and tells the caller what to do about it.
+    let expected_message = "Invalid parameter combination: You can't include both \
+         \"max-results\" and \"image-ids\" in the same call. Remove either \"max-results\" or \
+         \"image-ids\", and try again.";
+
+    // (case, the ids the request names, the page size it asks for)
+    let rows: Vec<(&str, Vec<String>, i32)> = vec![
+        ("one id the bin holds, smallest page", vec![held[0].clone()], SMALLEST_PAGE_SIZE),
+        ("both ids the bin holds, largest page", held.to_vec(), LARGEST_PAGE_SIZE),
+        (
+            "an id the bin does not hold, which is not what is refused",
+            vec!["ami-00000000000000000".to_string()],
+            SMALLEST_PAGE_SIZE,
+        ),
+        (
+            "an id that is no AMI id at all, which is not what is refused either",
+            vec!["not-an-ami-id".to_string()],
+            LARGEST_PAGE_SIZE,
+        ),
+    ];
+
+    for (row_case, ids, page_size) in rows {
+        let mut params = indexed("ImageId", &ids.iter().map(String::as_str).collect::<Vec<_>>());
+        params.push(p("MaxResults", page_size.to_string()));
+        let (status, body) = list_bin(&router, &params).await;
+        assert_eq!(
+            status, REFUSAL_STATUS,
+            "case {row_case:?}: expected HTTP {REFUSAL_STATUS}, got {status} with body {body}"
+        );
+        assert_eq!(
+            error_code(&body),
+            "InvalidRequest",
+            "case {row_case:?}: expected the request itself to be refused, got {body}"
+        );
+        assert_eq!(
+            unescaped(&element(&body, "Message").unwrap_or_default()),
+            expected_message,
+            "case {row_case:?}: expected {expected_message:?}, got {body}"
+        );
+    }
+
+    // Either member ON ITS OWN is served, so what the rows above refuse is the PAIR.
+    let paged = listed_ids(
+        &router,
+        "a page size alone",
+        &[p("MaxResults", LARGEST_PAGE_SIZE.to_string())],
+    )
+    .await;
+    let mut expected = held.to_vec();
+    expected.sort();
+    assert_eq!(
+        paged, expected,
+        "a page size alone: expected the whole bin, got {paged:?}"
+    );
+    let narrowed = listed_ids(
+        &router,
+        "ids alone",
+        &indexed("ImageId", &[held[0].as_str()]),
+    )
+    .await;
+    assert_eq!(
+        narrowed,
+        vec![held[0].clone()],
+        "ids alone: expected the named entry, got {narrowed:?}"
+    );
+}
+
 /// RULE 4: the CLOCK takes an entry out of the report once its retention period has run out,
 /// whether or not anybody called.
 ///

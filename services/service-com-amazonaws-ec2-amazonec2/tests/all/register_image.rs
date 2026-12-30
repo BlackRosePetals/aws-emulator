@@ -31,7 +31,8 @@ use ec2::state::{
     IMAGE_SRIOV_NET_SUPPORT_SIMPLE, IMAGE_STATE_AVAILABLE, IMAGE_TYPE_MACHINE,
     IMAGE_VIRTUALIZATION_TYPE_HVM, IMDS_SUPPORT_V2, INACCESSIBLE_STORAGE_LOCATION,
     INSTANCE_STORE_ROOT_DEVICE_NAME, INVALID_AMI_NAME_DUPLICATE, INVALID_AMI_NAME_MALFORMED,
-    INVALID_SNAPSHOT_ID_MALFORMED, INVALID_SNAPSHOT_IN_USE, LINUX_ROOT_DEVICE_NAME,
+    INVALID_SNAPSHOT_ID_MALFORMED, INVALID_SNAPSHOT_ID_NOT_FOUND, INVALID_SNAPSHOT_IN_USE,
+    LINUX_ROOT_DEVICE_NAME,
     REGISTERED_IMAGE_DEFAULT_ARCHITECTURE, REGISTERED_IMAGE_DEFAULT_VIRTUALIZATION_TYPE,
 };
 use service_com_amazonaws_ec2_amazonec2 as ec2;
@@ -51,12 +52,10 @@ const REFUSAL_STATUS: u16 = 400;
 /// the CALLER set holds, not because anything in it was wrong.
 const DRY_RUN_STATUS: u16 = 412;
 
-/// The code `RegisterImage`'s block-device-mapping validator answers for a well-formed
-/// snapshot id no snapshot of the account has — the id-parser family's not-found code, which
-/// is the one this operation's own recorded refusal carries (it is a different code from the
-/// `InvalidSnapshot.NotFound` the describes and the delete of a snapshot answer, so the wire
-/// string is pinned here rather than read from the crate).
-const INVALID_SNAPSHOT_ID_NOT_FOUND: &str = "InvalidSnapshotID.NotFound";
+// The code EC2 answers for a well-formed snapshot id no snapshot of the account has is ONE
+// code for the whole service — the recorded refusal of this operation carries the same
+// `InvalidSnapshot.NotFound` the describes and the delete of a snapshot answer — so it is
+// imported from the crate (`INVALID_SNAPSHOT_ID_NOT_FOUND`) rather than pinned again here.
 
 /// The code EC2 answers for a block device mapping it cannot use (EC2 API "Error codes",
 /// `InvalidBlockDeviceMapping`).
@@ -586,7 +585,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_SNAPSHOT_ID_NOT_FOUND,
-            format!("The snapshot ID '{absent_long}' does not exist"),
+            format!("The snapshot '{absent_long}' does not exist."),
         ),
         (
             "the all-zero snapshot id, which the mint can never have issued",
@@ -596,7 +595,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_SNAPSHOT_ID_NOT_FOUND,
-            format!("The snapshot ID '{absent_null}' does not exist"),
+            format!("The snapshot '{absent_null}' does not exist."),
         ),
         (
             "a short-form snapshot id no snapshot of this account has",
@@ -606,7 +605,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_SNAPSHOT_ID_NOT_FOUND,
-            format!("The snapshot ID '{absent_short}' does not exist"),
+            format!("The snapshot '{absent_short}' does not exist."),
         ),
         (
             "a value that is no snapshot id at all",

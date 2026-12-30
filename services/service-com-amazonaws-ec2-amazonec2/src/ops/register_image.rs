@@ -503,30 +503,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 }
 
 
-/// The code EC2's block-device-mapping validator answers for a well-formed snapshot id no
-/// snapshot of the account has: `InvalidSnapshotID.NotFound`, which is what AWS answered the
-/// recorded `RegisterImage` call of the corpus unit `ec2.op-contract-register-image`.
-///
-/// EC2's per-operation validators do NOT agree about an id they cannot resolve, and this
-/// crate already keeps that distinction for an AMI id
-/// (`crate::state::unresolvable_image_id` against `crate::state::require_visible_image`).
-/// The describes and the delete of a snapshot answer `InvalidSnapshot.NotFound`
-/// (`crate::state::INVALID_SNAPSHOT_ID_NOT_FOUND`) on their own recorded evidence; THIS
-/// validator answers the code that carries the `ID` of the id-parser family
-/// `InvalidSnapshotID.Malformed` belongs to.
-const INVALID_SNAPSHOT_ID_NOT_FOUND: &str = "InvalidSnapshotID.NotFound";
-
 /// Refuse a snapshot id a block device mapping named that this account holds no snapshot
 /// for: HTTP 400.
 ///
 /// A value that is no snapshot id at all is refused through the crate's one reader of that
 /// id's form ([`crate::state::unresolvable_snapshot_id`]), so "not a snapshot id" never reads
-/// as "no such snapshot"; a well-formed id nothing holds carries this validator's own code
-/// ([`INVALID_SNAPSHOT_ID_NOT_FOUND`]) and the sentence EC2's id-parser family words that
-/// cause with — `The <kind> ID '<id>' does not exist`, the same template its refusals for an
-/// absent subnet, local gateway, capacity reservation and IPAM pool carry, with the id from
-/// the REQUEST bounded the way every echoed id in this crate is
-/// ([`crate::state::echoed_resource_id`]).
+/// as "no such snapshot"; a well-formed id nothing holds carries the ONE code and the ONE
+/// sentence this service answers that cause with, wherever the id was named
+/// (`crate::state::invalid_snapshot_id_not_found` — `InvalidSnapshot.NotFound`, `The snapshot
+/// '<id>' does not exist.`), with the id from the REQUEST bounded the way every echoed id in
+/// this crate is ([`crate::state::echoed_resource_id`]).
 fn unresolvable_mapping_snapshot_id(snapshot_id: &str) -> RegisterImageError {
     // The STRUCTURAL reading of the id — `snap-` and 8 or 17 hexadecimal digits — and not
     // the stricter one the describes of a snapshot keep: the all-zero id every client reaches
@@ -539,14 +525,7 @@ fn unresolvable_mapping_snapshot_id(snapshot_id: &str) -> RegisterImageError {
     ) {
         return crate::state::unresolvable_snapshot_id(snapshot_id);
     }
-    crate::scaffolded::Scaffolded::service_error(
-        INVALID_SNAPSHOT_ID_NOT_FOUND,
-        400,
-        format!(
-            "The snapshot ID '{}' does not exist",
-            crate::state::echoed_resource_id(snapshot_id)
-        ),
-    )
+    crate::state::invalid_snapshot_id_not_found(&crate::state::echoed_resource_id(snapshot_id))
 }
 
 /// Refuse a block device mapping the AMI cannot be registered with: the code and status

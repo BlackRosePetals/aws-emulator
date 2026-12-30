@@ -156,13 +156,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::scaffolded::Scaffolded;
         use crate::state::{
             IMAGE_RECYCLE_BIN_MAX_REQUESTED_IDS, IMAGE_RECYCLE_BIN_PAGE_SIZE_RANGE,
-            decode_page_token, dry_run_operation, encode_page_token, invalid_pagination_token_for,
-            recycled_images, require_recycled_image, require_service_state,
+            RECYCLE_BIN_IMAGE_IDS_PARAMETER, RECYCLE_BIN_PAGE_SIZE_PARAMETER, decode_page_token,
+            dry_run_operation, encode_page_token, invalid_pagination_token_for,
+            invalid_parameter_combination_of, recycled_images, require_recycled_image,
+            require_service_state,
         };
 
         // `ctx` carries request metadata only; this operation reads none of it — an AMI is
         // named by id. The store is reached through the engine held on `self`.
         let _ = ctx;
+
+        // A page size and an explicit list of ids describe two different reports — "omit this
+        // parameter to list all of the AMIs that are in the Recycle Bin" (`ImageIds`) is what a
+        // page size pages over, while a request that NAMES its AMIs asks about exactly those —
+        // so the two cannot be sent together, and the pair is refused as a COMBINATION before
+        // either value is read. Answered first: which member is at fault is the pair itself, so
+        // a request carrying both learns that rather than something about one id's form.
+        if input.max_results.is_some() && input.image_ids.as_deref().is_some_and(|ids| !ids.is_empty())
+        {
+            return Err(invalid_parameter_combination_of(
+                RECYCLE_BIN_PAGE_SIZE_PARAMETER,
+                RECYCLE_BIN_IMAGE_IDS_PARAMETER,
+            ));
+        }
 
         // "You can specify up to 20 IDs in a single request" (`ImageIds`). The model declares
         // no `@length` for the list, so the handler is the only place that sentence can be

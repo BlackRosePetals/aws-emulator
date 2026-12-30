@@ -1215,6 +1215,16 @@ pub const VOLUME_STATE_DELETED: &str = "deleted";
 /// for.
 pub const RECYCLE_BIN_PAGE_SIZE_RANGE: (i32, i32) = (5, 500);
 
+/// The name a Recycle Bin report's PAGE SIZE is stated by in the refusal of the pair it cannot
+/// be sent with (`crate::state::invalid_parameter_combination_of`, which words that sentence
+/// beside its siblings): the form the CLI spells that member in, which is the one AWS's
+/// sentence for these reports states (the same spelling
+/// [`STORE_IMAGE_TASK_PAGE_SIZE_PARAMETER`] carries for the AMI store task).
+pub const RECYCLE_BIN_PAGE_SIZE_PARAMETER: &str = "max-results";
+
+/// The name a Recycle Bin report's AMI ID LIST is stated by, in the same spelling.
+pub const RECYCLE_BIN_IMAGE_IDS_PARAMETER: &str = "image-ids";
+
 /// The bytes one entry of the Recycle Bin holds.
 ///
 /// The ONE definition of that charge, the way [`volume_payload_bytes`] is for a volume: the
