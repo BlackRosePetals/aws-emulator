@@ -354,43 +354,44 @@ use crate::ops::types::{
 /// terminal value.
 ///
 /// CHOSEN, not documented: the real service takes minutes. What the span has to
-/// satisfy is a pair of readings, and both of them are a client's:
+/// satisfy is the reading of a client that is not in this process:
 ///
-/// * the transient value is OBSERVABLE. The call that starts the transition
-///   answers it, the record carries it, and the instant the service owes the
-///   terminal value is STORED — so a caller served inside the span reads the
-///   transient value, and a holder that has to read it for a whole sequence of
-///   calls moves that stored instant ahead rather than racing the span. Never
-///   zero, or there is no transient value on the record at all and every
+/// * the transient value is OBSERVABLE TO THAT CLIENT. The call that starts the
+///   transition answers it, the record carries it, and the instant the service
+///   owes the terminal value is STORED — so a caller that is served, writes down
+///   the identifier it was handed and calls again still reads the transient value
+///   and is refused exactly what that state refuses. The round trip of such a
+///   call is milliseconds to tens of milliseconds over a socket, and a client
+///   that checks the transient phase takes several calls inside it, so the span
+///   has to be whole seconds rather than a fraction of one round trip. Never
+///   zero, and never so short that the phase closes before the next call lands:
+///   either way there is no transient value any client can read, and every
 ///   precondition that exists BECAUSE the resource is still settling becomes
 ///   unreachable;
-/// * the terminal value is on the record by the time the client that started the
-///   transition LOOKS AGAIN. The only thing such a client can do to learn that
-///   the resource is up is read it back, and the read it takes next is the one
-///   that has to find it up. A span above that round trip leaves the resource in
-///   flight at the client's FIRST poll, so the client pays a whole poll interval
-///   — seconds to tens of seconds, at an AWS-sized cadence — for a transition
-///   this service had already finished, and a sequence that crosses several of
-///   them in a row pays one such interval EACH: a cluster's activation, then a
-///   topic's, then both removals. Convergence then depends on how much
-///   wall-clock budget the client's session has left rather than on the calls it
-///   makes, and a client given too little reads the transient value for as long
-///   as it runs.
+/// * the terminal value is on the record WITHOUT ANY WAIT OF THIS SERVICE'S. The
+///   instant is stored and compared, never slept on, so a caller that polls at an
+///   AWS-sized cadence crosses it on its next look again and a caller that drives
+///   the clock crosses it at once.
 ///
-/// Both readings are satisfied by a couple of milliseconds: above zero, and under
-/// the round trip of the next call a client makes. Nothing in this service sleeps
-/// for the span.
+/// Both are satisfied by seconds: this emulator fixes the span at three, far
+/// above the round trip of a client's next call and far below the minutes AWS
+/// itself takes. Nothing in this service sleeps for the span.
 ///
-/// It is the span of the transitions a client crosses to BRING A CLUSTER UP — a
-/// cluster's activation ([`CLUSTER_ACTIVATION_DELAY`]) and a topic's activation
-/// and removal ([`TOPIC_ACTIVATION_DELAY`], [`TOPIC_DELETION_DELAY`]) — the
-/// cluster's own removal ([`CLUSTER_DELETION_DELAY`]) and the span of the
-/// cluster-configuration changes a caller tracks through the cluster operation it
-/// was handed ([`CLUSTER_UPDATE_DELAY`]). A transition a caller polls on its own
-/// and nothing else waits behind — a VPC connection's placement, a channel's, a
-/// replicator's, a configuration's removal, and the rolling restart a
-/// `RebootBroker` has to be observable AS — keeps the span of its own.
-pub const CLOCK_OWED_SPAN: Duration = Duration::from_millis(2);
+/// It is the span of EVERY clock-owed transition of this service: the transitions
+/// a client crosses to BRING A CLUSTER UP — a cluster's activation
+/// ([`CLUSTER_ACTIVATION_DELAY`]) and a topic's activation and removal
+/// ([`TOPIC_ACTIVATION_DELAY`], [`TOPIC_DELETION_DELAY`]) — the cluster's own
+/// removal ([`CLUSTER_DELETION_DELAY`]), the cluster-configuration changes a
+/// caller tracks through the cluster operation it was handed
+/// ([`CLUSTER_UPDATE_DELAY`]), and the placements and teardowns a caller polls on
+/// its own: a VPC connection's ([`VPC_CONNECTION_ACTIVATION_DELAY`],
+/// [`VPC_CONNECTION_REJECTION_DELAY`]), a channel's
+/// ([`CHANNEL_ACTIVATION_DELAY`], [`CHANNEL_UPDATE_DELAY`],
+/// [`CHANNEL_DELETION_DELAY`]) and a replicator's
+/// ([`REPLICATOR_ACTIVATION_DELAY`]). Only the rolling restart a `RebootBroker`
+/// has to be observable AS keeps a span of its own ([`BROKER_REBOOT_DELAY`]),
+/// because what it must be observable as is several samples of one restart.
+pub const CLOCK_OWED_SPAN: Duration = Duration::from_secs(3);
 
 /// How long after a cluster create a new cluster becomes `ACTIVE`:
 /// [`CLOCK_OWED_SPAN`], the one span every clock-owed transition of this service
@@ -721,11 +722,11 @@ pub const MAX_SERVERLESS_VPC_ENTRIES: usize = 16;
 /// `AVAILABLE`.
 ///
 /// CHOSEN, not documented: the real service takes minutes to place the
-/// PrivateLink endpoint. A client polls this one transition on its own, so the
-/// span is the project's 250–750 ms rather than [`CLOCK_OWED_SPAN`]: a caller that
-/// describes the connection immediately still observes `CREATING` while a caller
-/// that waits sees `AVAILABLE`.
-pub const VPC_CONNECTION_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// PrivateLink endpoint. [`CLOCK_OWED_SPAN`], the one span every clock-owed
+/// transition of this service takes: a caller that describes the connection
+/// immediately still observes `CREATING` while a caller that polls sees
+/// `AVAILABLE`.
+pub const VPC_CONNECTION_ACTIVATION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// The `VpcConnectionState` of a connection whose PrivateLink endpoint is still
 /// being placed. One of the model's `VpcConnectionState` values
@@ -749,10 +750,10 @@ pub const VPC_CONNECTION_STATE_REJECTED: &str = "REJECTED";
 ///
 /// CHOSEN, not documented, for the same reason as
 /// [`VPC_CONNECTION_ACTIVATION_DELAY`] and sized the same: the real service
-/// withdraws the PrivateLink endpoint's acceptance, and a caller polls this one
-/// transition on its own, so a caller that reads the connection immediately still
-/// observes `REJECTING` while a caller that waits sees `REJECTED`.
-pub const VPC_CONNECTION_REJECTION_DELAY: Duration = Duration::from_millis(500);
+/// withdraws the PrivateLink endpoint's acceptance, so a caller that reads the
+/// connection immediately still observes `REJECTING` while a caller that polls
+/// sees `REJECTED`.
+pub const VPC_CONNECTION_REJECTION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// Absolute ceiling on the VPC-connection registry.
 ///
@@ -842,11 +843,11 @@ pub const TOPIC_ALREADY_EXISTS_MESSAGE: &str = "Topic already exists.";
 /// How long after `CreateChannel` a new channel becomes `ACTIVE`.
 ///
 /// CHOSEN, not documented: the real service takes a while to stand a channel's
-/// delivery pipeline up. A client polls this one transition on its own, so the
-/// span is the project's 250–750 ms rather than [`CLOCK_OWED_SPAN`]: a caller that
-/// describes the channel immediately still observes `CREATING` while a caller that
-/// waits sees `ACTIVE`.
-pub const CHANNEL_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// delivery pipeline up. [`CLOCK_OWED_SPAN`], the one span every clock-owed
+/// transition of this service takes: a caller that describes the channel
+/// immediately still observes `CREATING` while a caller that polls sees
+/// `ACTIVE`.
+pub const CHANNEL_ACTIVATION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// How long after `DeleteChannel` a channel marked `DELETING` is actually gone.
 ///
@@ -854,7 +855,7 @@ pub const CHANNEL_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
 /// move the channel through the non-terminal `DELETING` status and remove it once
 /// the asynchronous delete completes, so the record must stay readable for a span
 /// before it leaves the registry.
-pub const CHANNEL_DELETION_DELAY: Duration = Duration::from_millis(500);
+pub const CHANNEL_DELETION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// How long after an accepted `UpdateChannel` the channel it changed is `ACTIVE`
 /// again.
@@ -916,11 +917,12 @@ pub const MAX_CHANNELS_IN_REGISTRY: usize = MAX_CHANNELS_PER_CLUSTER * 64;
 /// How long after `CreateReplicator` a new replicator becomes `RUNNING`.
 ///
 /// CHOSEN, not documented: the real service takes minutes to stand a MirrorMaker
-/// fleet up. The project fixes an emulated clock-owed transition at 250–750 ms, so
-/// a caller that describes the replicator immediately still observes `CREATING`
-/// while a caller that waits sees `RUNNING` — the same span, and the same
-/// reasoning, as [`CLUSTER_ACTIVATION_DELAY`].
-pub const REPLICATOR_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// fleet up. [`CLOCK_OWED_SPAN`], the one span every clock-owed transition of
+/// this service takes, so a caller that describes the replicator immediately
+/// still observes `CREATING` while a caller that polls sees `RUNNING` — the same
+/// span, and the same reasoning, as [`CLUSTER_ACTIVATION_DELAY`]. The same span
+/// an accepted `UpdateReplicationInfo` leaves the replicator `UPDATING` for.
+pub const REPLICATOR_ACTIVATION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// Absolute ceiling on the replicator registry.
 ///

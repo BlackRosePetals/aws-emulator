@@ -14,9 +14,9 @@
 //!
 //! A client that has to read the phase across a whole SEQUENCE of its own calls
 //! moves the stored instant ahead, which is the one thing that keeps the phase
-//! observable however fast the host runs — and is why the span itself is under the
-//! round trip of the client's next read rather than longer than a client's call
-//! sequence (`bring_up_spans_settle_on_the_next_read`).
+//! observable however fast the host runs — and the span itself outlasts the round
+//! trip of the client's next call, so a client that simply calls again reads the
+//! phase too (`bring_up_spans_settle_on_the_next_read`).
 //!
 //! The rows span what the rule generalises over — WHICH transition is in flight —
 //! a cluster's activation, the change an accepted cluster update applies, a topic's
@@ -32,28 +32,27 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::kafka_harness::{
-    assert_owed_inside_the_next_read, hold_until, pct, poll_until_active, ClusterRequest, Emulator,
-    Owed, Reply, HELD_WINDOW,
+    assert_owed_past_the_clients_next_call, hold_until, pct, poll_until_active, ClusterRequest,
+    Emulator, Owed, Reply, HELD_WINDOW,
 };
 
 /// RULE: every clock-owed transition of a bring-up stores the instant it comes due
-/// AHEAD of the call that started it, and no further ahead than the next read that
-/// call's client takes.
+/// AHEAD of the call that started it, and far enough ahead that the next call that
+/// call's client makes still reads the transient value.
 ///
 /// Read off the STORED instant (the harness's own [`owed_due`], the read
 /// counterpart of its hold helper), so the row says nothing about how fast the host
-/// runs: the bound is measured from the instant the ASSERTION is taken, which is
-/// after the announcing call has answered — a slower call only leaves the instant
-/// closer, never further.
+/// runs: the bound is a floor two orders of magnitude under the span this service
+/// owes.
 #[tokio::test]
-async fn every_clock_owed_instant_is_stored_inside_the_clients_next_read() {
+async fn every_clock_owed_instant_outlasts_the_clients_next_call() {
     let emulator = Emulator::new();
 
     // ROW 1 — a cluster's activation, owed from the create that minted it.
     let cluster = emulator
         .create_ok(&ClusterRequest::named("owed-instants"))
         .await;
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::ClusterActivation(&cluster),
         "a cluster's activation",
@@ -82,7 +81,7 @@ async fn every_clock_owed_instant_is_stored_inside_the_clients_next_read() {
         "case {:?}: expected UpdateMonitoring to be accepted, got {} {}",
         "a cluster update", updated.status, updated.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::ClusterUpdate(&cluster),
         "a cluster update",
@@ -106,7 +105,7 @@ async fn every_clock_owed_instant_is_stored_inside_the_clients_next_read() {
         "case {:?}: expected CreateTopic to be accepted, got {} {}",
         "a topic's activation", created.status, created.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::TopicActivation(&cluster, "orders"),
         "a topic's activation",
@@ -125,7 +124,7 @@ async fn every_clock_owed_instant_is_stored_inside_the_clients_next_read() {
         "case {:?}: expected DeleteTopic to be accepted, got {} {}",
         "a topic's removal", deleted.status, deleted.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::TopicRemoval(&cluster, "orders"),
         "a topic's removal",

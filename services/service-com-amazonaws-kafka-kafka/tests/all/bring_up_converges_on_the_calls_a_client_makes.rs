@@ -5,15 +5,15 @@
 //! waiting on a lifecycle does.
 //!
 //! RULE under test: the instant this service owes a clock-owed transition is stored
-//! AHEAD of the call that starts it — the announcing call answers the transient value
-//! and the record carries it — and no further ahead than the round trip of the NEXT
-//! call the client that made it takes, so that client reads the terminal value on the
-//! next call it makes rather than paying a whole poll interval for it. A client waiting
-//! on a lifecycle looks again at an AWS-sized cadence (seconds to tens of seconds), so a
-//! transition still in flight at its first look again costs it one whole interval, and a
-//! sequence that crosses several transitions in a row costs it one interval EACH until
-//! the sequence converges on the wall-clock budget its session has left rather than on
-//! the calls it makes.
+//! AHEAD of the call that starts it — the announcing call answers the transient value,
+//! the record carries it, and the next call the client makes with the identifier it was
+//! just handed still reads it, so the phase and the refusals that go with it are
+//! observable to a client that is not in this process — and the whole sequence still
+//! settles on the calls that client makes rather than on the wall-clock budget its
+//! session has left. A client waiting on a lifecycle looks again at an AWS-sized
+//! cadence (seconds to tens of seconds), so every span of the sequence has to be long
+//! enough to be seen at all and short enough that the spans it crosses together stay
+//! far inside the deadline its waiter allows.
 //!
 //! The rows span what the rule generalises over: WHICH transition of the sequence is in
 //! flight (a cluster's activation, a topic's activation, a topic's removal, the
@@ -23,10 +23,10 @@
 //! one of them.
 //!
 //! Nothing here sleeps for a span or asserts on elapsed time. Each bound is read off the
-//! instant the service STORED, measured from after the announcing call answered, so a
-//! slower host only leaves that instant closer; and each transient value is read while
-//! the stored instant is HELD ahead, so the phase is reported however fast the host
-//! runs.
+//! instant the service STORED, against a floor two orders of magnitude under the span
+//! this service owes, so the row says nothing about how fast the host runs; and each
+//! transient value is read while the stored instant is HELD ahead, so the phase is
+//! reported however fast the host runs.
 
 use std::time::Duration;
 
@@ -37,8 +37,8 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use crate::kafka_harness::{
-    assert_owed_inside_the_next_read, hold_until, pct, v2_provisioned_body, ClusterRequest,
-    Emulator, Owed, Reply, HELD_WINDOW,
+    assert_owed_past_the_clients_next_call, hold_until, pct, v2_provisioned_body, ClusterRequest,
+    Emulator, Owed, Reply, CLUSTER_ACTIVE_DEADLINE, HELD_WINDOW,
 };
 
 /// The Apache Kafka version and broker type the v2 provisioned row asks for: the pair a
@@ -48,8 +48,8 @@ const INSTANCE_TYPE: &str = "kafka.m5.large";
 
 /// The shortest cadence a client waiting on an AWS lifecycle looks again at. AWS's own
 /// waiters poll a cluster lifecycle every few seconds to every few tens of seconds, so a
-/// bring-up whose spans together stay under ONE such interval costs that client at most
-/// one look again for the WHOLE sequence instead of one per transition.
+/// span of several seconds is one such client reads the transient phase on its first
+/// look again and the terminal value on its next.
 const CLIENT_POLL_CADENCE: Duration = Duration::from_secs(5);
 
 /// How one row stands its cluster up, and what the create answers with.
@@ -64,8 +64,8 @@ enum Kind {
 
 /// RULE: whichever call starts it, a cluster's activation is announced as `CREATING`,
 /// the record carries that state while the stored instant is ahead, and the first read
-/// taken once that instant is due reports `ACTIVE` — with the instant itself inside the
-/// round trip of the client's next read.
+/// taken once that instant is due reports `ACTIVE` — with the instant itself still ahead
+/// of the client's next call.
 #[tokio::test]
 async fn every_cluster_kind_settles_on_the_next_read_a_client_takes() {
     let emulator = Emulator::new();
@@ -123,9 +123,9 @@ async fn every_cluster_kind_settles_on_the_next_read_a_client_takes() {
             .unwrap_or_else(|| panic!("case {case:?}: the create returned no clusterArn"))
             .to_string();
 
-        // The bound: the activation is owed inside the round trip of the client's next
-        // read, so that read is the one that finds the cluster up.
-        assert_owed_inside_the_next_read(&emulator, Owed::ClusterActivation(&arn), case);
+        // The bound: the activation is still owed when the client's next call lands, so
+        // that call reads the cluster still coming up.
+        assert_owed_past_the_clients_next_call(&emulator, Owed::ClusterActivation(&arn), case);
 
         // The phase is still a phase: held ahead, the record reports it.
         hold_until(&emulator, Owed::ClusterActivation(&arn), HELD_WINDOW);
@@ -183,7 +183,7 @@ async fn the_rest_of_the_sequence_settles_on_the_next_read_a_client_takes() {
         created.status,
         created.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::TopicActivation(&arn, topic),
         "a topic's activation",
@@ -214,7 +214,7 @@ async fn the_rest_of_the_sequence_settles_on_the_next_read_a_client_takes() {
         "case {case:?}: expected DeleteTopic to be accepted, got {} {}",
         deleted.status, deleted.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::TopicRemoval(&arn, topic),
         "a topic's removal",
@@ -248,7 +248,7 @@ async fn the_rest_of_the_sequence_settles_on_the_next_read_a_client_takes() {
         deleted.status,
         deleted.body
     );
-    assert_owed_inside_the_next_read(
+    assert_owed_past_the_clients_next_call(
         &emulator,
         Owed::ClusterRemoval(&arn),
         "a cluster's removal",
@@ -271,23 +271,32 @@ async fn the_rest_of_the_sequence_settles_on_the_next_read_a_client_takes() {
     );
 }
 
-/// RULE: the spans the WHOLE bring-up crosses cost a client that polls at an AWS-sized
-/// cadence at most one look again between them — not one per transition.
+/// RULE: the spans the WHOLE bring-up crosses are each observable to a client polling at
+/// an AWS-sized cadence and together stay far inside the deadline that client's waiter
+/// allows, so the sequence converges on the calls it makes rather than on its session's
+/// wall-clock budget.
 #[test]
-fn the_spans_one_bring_up_crosses_fit_inside_one_poll_of_a_waiting_client() {
+fn the_spans_one_bring_up_crosses_are_each_seen_and_together_converge() {
     let crossed = [
         ("a cluster's activation", CLUSTER_ACTIVATION_DELAY),
         ("a topic's activation", TOPIC_ACTIVATION_DELAY),
         ("a topic's removal", TOPIC_DELETION_DELAY),
         ("a cluster's removal", CLUSTER_DELETION_DELAY),
     ];
+    for (case, span) in crossed {
+        assert!(
+            span <= CLIENT_POLL_CADENCE,
+            "case {case:?}: expected a span of at most one look again of a client polling at an \
+             AWS-sized cadence ({CLIENT_POLL_CADENCE:?}), so that client reads the terminal value \
+             on its next poll, got {span:?}"
+        );
+    }
     let total: Duration = crossed.iter().map(|(_, span)| *span).sum();
     assert!(
-        total <= CLIENT_POLL_CADENCE,
-        "case {:?}: expected the spans one bring-up crosses to total at most \
-         {CLIENT_POLL_CADENCE:?}, so a client polling at an AWS-sized cadence pays one look \
-         again for the whole sequence rather than one per transition, got {total:?} over \
-         {crossed:?}",
+        total <= CLUSTER_ACTIVE_DEADLINE,
+        "case {:?}: expected the spans one bring-up crosses to total far inside the \
+         {CLUSTER_ACTIVE_DEADLINE:?} a client's waiter allows, so the sequence converges on the \
+         calls it makes, got {total:?} over {crossed:?}",
         "the whole bring-up"
     );
 }

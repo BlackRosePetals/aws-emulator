@@ -95,12 +95,11 @@ pub const CONFIGURATION_STATE_DELETING: &str = "DELETING";
 ///
 /// CHOSEN, not documented: Amazon MSK answers the delete with the non-terminal
 /// `DELETING` state and completes the removal on its own, which takes as long as
-/// it takes. A caller crosses this one transition on its own and nothing else
-/// waits behind it, so it keeps its own span rather than taking
-/// [`CLOCK_OWED_SPAN`]: never zero, so a caller that retries its update right
+/// it takes. [`CLOCK_OWED_SPAN`], the one span every clock-owed transition of
+/// this service takes: never zero, so a caller that retries its update right
 /// after the delete still meets the configuration in `DELETING`, and short enough
 /// that a caller polling the deletion sees it leave the registry.
-pub const CONFIGURATION_DELETION_DELAY: Duration = Duration::from_secs(3);
+pub const CONFIGURATION_DELETION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// The description a configuration or one of its revisions stores for the
 /// `Description` a request submitted: the value where the request carried one,

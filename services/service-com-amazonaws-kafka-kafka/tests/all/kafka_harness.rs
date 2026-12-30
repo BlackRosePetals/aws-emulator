@@ -1572,22 +1572,25 @@ pub fn sleep_past_activation() {
     std::thread::sleep(CLUSTER_ACTIVATION_DELAY + Duration::from_millis(250));
 }
 
-/// The longest a span this service owes a clock-owed transition may be: the round
-/// trip of the next call the client that started it makes.
+/// The round trip of the next call the client that started a clock-owed
+/// transition makes.
 ///
-/// The only thing a client of the served emulator can do to learn that a resource
-/// has settled is to read it back, and the read it takes NEXT is the one that has
-/// to find it settled. A span above that round trip is still in flight at that
-/// first read, so the client pays a whole poll interval — seconds to tens of
-/// seconds, at an AWS-sized cadence — for a transition the service had already
-/// finished, and a sequence that crosses several of them in a row pays one such
-/// interval EACH, until the sequence converges on the wall-clock budget the
-/// client's session has left rather than on the calls it makes.
+/// A client of this emulator is not in this process: it is handed an identifier,
+/// and the next call it makes with that identifier reaches the service
+/// milliseconds to tens of milliseconds later. A span SHORTER than that round
+/// trip is a transient value no client can ever read — the announcing call names
+/// a state that is already gone by the time the caller asks about it, and every
+/// precondition that exists BECAUSE the resource is still settling is bypassed.
+/// So this is the FLOOR a span has to clear, not a ceiling.
 ///
-/// Sized as one round trip of a client's request against this emulator, which is a
-/// few milliseconds. Written here rather than taken from the service, so growing a
-/// span back past a client's own next read fails the suites that pin it.
-pub const CLIENT_NEXT_READ_ROUND_TRIP: Duration = Duration::from_millis(5);
+/// Written here rather than taken from the service, so shrinking a span back
+/// under a client's own next call fails the suites that pin it.
+pub const CLIENT_NEXT_CALL_ROUND_TRIP: Duration = Duration::from_millis(50);
+
+/// The longest such a span may be: a resource still has to settle well inside the
+/// deadline a polling suite allows it ([`CLUSTER_ACTIVE_DEADLINE`]), with room for
+/// a sequence that crosses several spans in a row.
+pub const LONGEST_SPAN: Duration = Duration::from_secs(10);
 
 /// The shortest such a span may be: anything above zero.
 ///
@@ -1733,25 +1736,24 @@ pub fn owed_due(emulator: &Emulator, owed: Owed<'_>) -> SystemTime {
     }
 }
 
-/// Assert the instant the service STORED for `owed` is no further ahead than the
-/// round trip of the next call the client that started the transition makes
-/// ([`CLIENT_NEXT_READ_ROUND_TRIP`]), so that client's next read already reports
-/// the terminal value instead of costing it a whole poll interval.
+/// Assert the instant the service STORED for `owed` is still far enough ahead that
+/// the NEXT call the client that started the transition makes still reads the
+/// transient value ([`CLIENT_NEXT_CALL_ROUND_TRIP`]), so the phase is one a client
+/// of the served emulator can observe and be refused by at all.
 ///
 /// Measured from the instant THIS assertion is taken, which is after the announcing
-/// call has answered: a slower call only leaves the stored instant closer, never
-/// further, so the row says nothing about how fast the host runs. An instant that
-/// is already past satisfies the bound outright.
+/// call has answered, against a floor two orders of magnitude under the span this
+/// service owes: the row therefore says nothing about how fast the host runs.
 ///
 /// Shared, so every suite that pins this bound pins the same one.
-pub fn assert_owed_inside_the_next_read(emulator: &Emulator, owed: Owed<'_>, case: &str) {
+pub fn assert_owed_past_the_clients_next_call(emulator: &Emulator, owed: Owed<'_>, case: &str) {
     let due = owed_due(emulator, owed);
     let ahead = due.duration_since(SystemTime::now()).unwrap_or_default();
     assert!(
-        ahead <= CLIENT_NEXT_READ_ROUND_TRIP,
-        "case {case:?}: expected the owed instant at most {CLIENT_NEXT_READ_ROUND_TRIP:?} past \
-         the call that started the transition, so that client's next read already reports the \
-         terminal value, got {ahead:?}"
+        ahead >= CLIENT_NEXT_CALL_ROUND_TRIP,
+        "case {case:?}: expected the owed instant at least {CLIENT_NEXT_CALL_ROUND_TRIP:?} ahead, \
+         so the next call the client that started the transition makes still reads the transient \
+         value, got {ahead:?}"
     );
 }
 
