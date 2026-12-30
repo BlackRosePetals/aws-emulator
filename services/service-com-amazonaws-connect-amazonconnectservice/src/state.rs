@@ -239,6 +239,22 @@ pub use contact_flow_content::{
 /// contact's queue reaches it through that record.
 mod flow_routing;
 
+/// The flow DOCUMENT read as the program a contact runs through — its actions, their
+/// transitions and the references their parameters resolve against: one concern of its own, so
+/// its own file.
+mod contact_flow_program;
+
+/// The Customer Profiles blocks of a flow: the domain the instance is integrated with, and the
+/// calls those blocks make into it. Its own file because it is one concern of its own — one
+/// service's hop — reached by the runtime that walks a flow rather than by a handler.
+mod customer_profiles_blocks;
+
+/// RUNNING a contact through the flow it was started on: one concern of its own, so its own
+/// file, re-exported so the starts that run a contact through a flow reach it through
+/// `crate::state` like everything else here.
+mod contact_flow_execution;
+pub use contact_flow_execution::start_contact_flow_run;
+
 /// A flow's metadata and the one rule both of its mutations follow: one concern of its own,
 /// so its own file, re-exported so a handler reaches it through `crate::state` like
 /// everything else here.
@@ -2795,8 +2811,21 @@ pub fn tags_out(tags: &BTreeMap<String, String>) -> Option<HashMap<String, Strin
 /// while the resources [`tags_out`] serves omit it. Which projection a read uses is a
 /// property of the resource being read, stated once on that resource's own record.
 pub fn tags_present(tags: &BTreeMap<String, String>) -> Option<HashMap<String, String>> {
+    map_present(tags)
+}
+
+/// [`map_out`]'s other half, for a member a read reports WHATEVER the resource carries: the
+/// map as stored, and an empty map when it holds nothing.
+///
+/// Which of the two a read uses follows from what that read's own output says its member is.
+/// A member that IS the set — `GetContactAttributesResponse$Attributes` is the whole of that
+/// operation's output, so the answer for a contact that has no attributes yet is the empty
+/// map rather than a body with no member in it — is reported through this one; a member
+/// standing beside the resource's own facts is reported through [`map_out`].
+pub fn map_present<V: Clone>(stored: &BTreeMap<String, V>) -> Option<HashMap<String, V>> {
     Some(
-        tags.iter()
+        stored
+            .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )

@@ -66,6 +66,11 @@ aws-sdk-lambda = { version = "1", default-features = false, features = ["rt-toki
 # (`state::storage_encryption`). Only the generated client is needed — the emulator supplies
 # the transport.
 aws-sdk-kms = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
+# `aws-sdk-customerprofiles`: a contact flow's Customer Profiles blocks read and write
+# profiles in the Customer Profiles domain the instance is integrated with, over the
+# emulator's in-process callback (`state::customer_profiles_blocks`). Only the generated
+# client is needed — the emulator supplies the transport.
+aws-sdk-customerprofiles = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
 
 [build-dependencies]
 emulator-core-build-support = { workspace = true }

@@ -1844,6 +1844,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-customerprofiles"
+version = "1.144.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a21633d8cf4f8be16ec60c5343424841faea8e97aceff2c1daf6c554a8257d0"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-http",
+ "aws-smithy-json 0.65.2",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema 1.3.1",
+ "aws-smithy-types",
+ "aws-types",
+ "fastrand",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-directconnect"
 version = "1.134.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15576,6 +15599,7 @@ dependencies = [
  "aws-emulator-smithy-macros",
  "aws-emulator-smithy-schema-server",
  "aws-emulator-smithy-server-runtime",
+ "aws-sdk-customerprofiles",
  "aws-sdk-kms",
  "aws-sdk-lambda",
  "aws-sdk-s3",
