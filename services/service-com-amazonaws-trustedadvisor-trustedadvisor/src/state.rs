@@ -2010,9 +2010,18 @@ fn metadata_column<'a>(check: &'a Check, heading: &str) -> Option<&'a str> {
 /// The page size used when a request names no `maxResults`.
 ///
 /// AWS documents no default for these operations, so this is a choice: 100,
-/// which is inside every page-size range the service models (`maxResults` is
-/// `1..200` on `ListChecks`/`ListRecommendations` and `1..5000` on
-/// `ListRecommendationResources`).
+/// which is inside every page-size range the service models. What binds is the
+/// SMALLEST maximum any paginated read declares, because every range starts at
+/// 1 — so a value at or under that smallest maximum is inside all of them. Over
+/// the seven reads that take this default, the model declares three distinct
+/// ranges: `maxResults` is `1..200` on `ListChecks`, `ListRecommendations`,
+/// `ListOrganizationRecommendations`,
+/// `ListOrganizationRecommendationAccounts` and
+/// `ListOrganizationRecommendationResources` (the binding bound), `1..600` on
+/// `ListRecommendationsForResource` and `1..5000` on
+/// `ListRecommendationResources`. Source: each operation's own `maxResults`
+/// member in `smithy-model/`; the bounds are exercised per read in
+/// `tests/all/default_page_size.rs`.
 pub const DEFAULT_PAGE_SIZE: usize = 100;
 
 /// One page of a paginated read.
