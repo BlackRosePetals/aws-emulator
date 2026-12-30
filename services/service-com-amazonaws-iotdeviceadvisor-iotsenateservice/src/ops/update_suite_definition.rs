@@ -195,6 +195,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
+        // The ROLE each device under test is reached under is a property of the SHAPE too,
+        // so an update that would leave the suite running under a role Device Advisor cannot
+        // assume is refused and the stored configuration is left alone. Asked over the
+        // in-process hop to IAM with no store guard held; see `crate::state::device_role`.
+        if let Some(violation) = crate::state::device_role_violation(
+            ctx,
+            &region,
+            &input.suite_definition_configuration,
+        )
+        .await
+        {
+            return Err(trail.refused(
+                UpdateSuiteDefinitionErrorModeled::ValidationException(ValidationException {
+                    message: Some(violation),
+                })
+                .into(),
+            ));
+        }
+
         let mut store = state.lock();
 
         // An update of a definition the store does not hold changes nothing and is refused

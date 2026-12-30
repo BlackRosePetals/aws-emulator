@@ -33,6 +33,18 @@ mod execution_window;
 #[path = "suite_lifecycle/suite_run_refusal_wording.rs"]
 mod suite_run_refusal_wording;
 
+/// What the service ACCEPTS and REFUSES at the documented edges of its published
+/// constraints is its own concern, so it lives in a suite of its own beside this one and
+/// shares its harness, declared the same way [`execution_window`] is.
+#[path = "suite_lifecycle/documented_bound_edges.rs"]
+mod documented_bound_edges;
+
+/// The ROLE a device under test is reached under is resolved against the account's own IAM
+/// records, so that suite mounts IAM beside this service and lives beside this one,
+/// declared the same way [`execution_window`] is.
+#[path = "suite_lifecycle/device_role_resolution.rs"]
+mod device_role_resolution;
+
 /// `SuiteDefinitionConfiguration$devicePermissionRoleArn` is `len 20..2048`; this is the
 /// role every row below points at.
 pub(crate) const ROLE_ARN: &str = "arn:aws:iam::000000000000:role/DeviceAdvisorRole";
@@ -813,9 +825,11 @@ async fn listing_projects_every_definition_and_pages_to_the_end() {
         );
     }
 
-    // One past each published bound: the modelled `range 1..50` refuses both.
+    // One past each published bound: Device Advisor does not judge the page size by the
+    // `range 1..50` the member publishes, so both are SERVED — a size of zero bounds the page
+    // by nothing (the same request as naming none) and a larger one by the set being listed.
     for out_of_range in ["0", "51"] {
-        let refused = emulator
+        let served = emulator
             .call(
                 "GET",
                 &format!("/suiteDefinitions?maxResults={out_of_range}"),
@@ -824,10 +838,23 @@ async fn listing_projects_every_definition_and_pages_to_the_end() {
             )
             .await;
         assert_eq!(
-            refused.status, 400,
-            "case maxResults={out_of_range}: a value outside range 1..50 must be refused, \
+            served.status, 200,
+            "case maxResults={out_of_range}: a page size outside range 1..50 must be served, \
              got {} {}",
-            refused.status, refused.body
+            served.status, served.body
+        );
+        let listed = served
+            .member("suiteDefinitionInformationList")
+            .as_array()
+            .unwrap_or_else(|| {
+                panic!("case maxResults={out_of_range}: no listing in {}", served.body)
+            })
+            .len();
+        assert_eq!(
+            listed,
+            created.len(),
+            "case maxResults={out_of_range}: a page bounded by nothing holds every \
+             definition, got {listed}"
         );
     }
 }

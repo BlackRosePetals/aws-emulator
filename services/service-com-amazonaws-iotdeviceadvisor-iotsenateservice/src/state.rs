@@ -25,6 +25,21 @@ pub mod suite_execution;
 // The FORM a suite definition's root-group document is stored and read back in lives in
 // `state/root_group.rs`.
 pub mod root_group;
+// What a TAG a request names has to satisfy lives in `state/tag_set.rs`.
+pub mod tag_set;
+// Whether the ROLE a device under test names is one Device Advisor can assume lives in
+// `state/device_role.rs`.
+pub mod device_role;
+// How long a value this store KEEPS may be, where the service itself does not bound it,
+// lives in `state/occupancy.rs`.
+pub mod occupancy;
+
+pub use occupancy::{
+    oversized_value_violation, MAX_STORED_CLIENT_TOKEN_LENGTH, MAX_STORED_ROOT_GROUP_LENGTH,
+};
+
+pub use device_role::{device_role_violation, unassumable_role_message};
+pub use tag_set::{tag_quota_message, tag_violation, TAG_MAP_MEMBER};
 
 pub use endpoint_addressing::{announced_endpoint, NO_ENDPOINT_MESSAGE};
 pub use root_group::{normalized_root_group, TEST_BLOCK_MEMBERS};
@@ -1228,7 +1243,13 @@ pub struct PageRequest {
 /// from the beginning (`Token` is `len 0..2000`, and an empty token carries no position, so
 /// it is the same request as naming none), any other token must name a position in the very
 /// set this call is listing, and an absent `maxResults` means one page holds everything, so
-/// it defaults to [`MAX_RESULTS_MAX`].
+/// it defaults to [`MAX_RESULTS_MAX`] — as does a `maxResults` of zero or less, which asks
+/// for a page bounded by nothing and is therefore the same request as naming none.
+///
+/// A `maxResults` OUTSIDE the `range 1..50` its shape publishes is served rather than
+/// refused: Device Advisor does not judge the page size by that range (the member carries
+/// `skip_validation`, see `crate::ops::types`), so a listing asked for a larger page answers
+/// one, bounded only by the set it is listing.
 ///
 /// `positions` is that set: the ids of the entries this call's own filters select, in the
 /// listing's order — exactly the values this listing hands a `nextToken` out for. The token
@@ -1259,11 +1280,16 @@ pub fn page_request<'a>(
         }
     };
 
-    // The boundary validator has already refused a `maxResults` outside `range 1..50`;
-    // `max(1)` only keeps a paging loop terminating if it ever stops doing so.
-    let page_size = usize::try_from(max_results.unwrap_or(MAX_RESULTS_MAX))
-        .unwrap_or(1)
-        .max(1);
+    // A page size the caller named is the size it asked for, whatever the `range 1..50` the
+    // member publishes says: Device Advisor does not refuse a listing for it (the member
+    // carries `skip_validation`, see `crate::ops::types`), so the listing serves the page.
+    // A size of zero or less bounds a page by nothing, which is the same request as naming
+    // no size at all, and it is read as that rather than as a page of nothing — so a paging
+    // loop always makes progress.
+    let page_size = max_results
+        .filter(|named| *named > 0)
+        .unwrap_or(MAX_RESULTS_MAX);
+    let page_size = usize::try_from(page_size).unwrap_or(1).max(1);
 
     Ok(PageRequest {
         resume_at,
@@ -1799,6 +1825,15 @@ pub fn definition_configuration_violation(
     configuration: &SuiteDefinitionConfiguration,
 ) -> Option<String> {
     if let Some(violation) = root_group_violation(configuration) {
+        return Some(violation);
+    }
+    // The document is kept by this store and the service does not bound its length, so the
+    // store's own occupancy ceiling does ([`occupancy`]).
+    if let Some(violation) = oversized_value_violation(
+        "rootGroup",
+        &configuration.root_group,
+        MAX_STORED_ROOT_GROUP_LENGTH,
+    ) {
         return Some(violation);
     }
     if let Some(violation) = arn_member_violation(
