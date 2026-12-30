@@ -8,11 +8,11 @@
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), so a
 //! rate inside the account's range for the limit is an accepted write unless the
-//! account has already PROVISIONED it: writing a read's own report back is
-//! therefore stored while the account has provisioned nothing — the rate the read
-//! reports is then the rate the category includes rather than one the account
-//! holds — and refused `InvalidParameterException` once that rate is the one it
-//! has provisioned, with the limit left exactly where the read found it. The rate
+//! limit ALREADY STANDS AT it: writing a read's own report back is
+//! therefore refused `InvalidParameterException` — on an account that has
+//! provisioned nothing, where the rate the read reports is the rate the category
+//! includes, as much as on one whose adjustment put that rate in force — with the
+//! limit left exactly where the read found it. The rate
 //! beside it MOVES the limit and is stored. The
 //! other refusals are the rates outside the range, among them a rate past
 //! the account's Service Quotas ceiling, a quota excess; a refusal stores
@@ -37,13 +37,12 @@ use super::provisioned_limit_reapply::{
 use super::provisioned_limits::above_ceiling_message;
 
 #[tokio::test]
-async fn the_rate_a_read_reports_is_refused_once_the_account_has_provisioned_it() {
+async fn the_rate_a_read_reports_is_refused_whatever_put_the_limit_at_it() {
     // The apply configuration tooling, retries and reconciliation loops
     // perform: read the limit, then write back exactly the rate the read
-    // reported. Where the account has provisioned that very rate the write
-    // provisions nothing and is refused; where it has provisioned nothing at all
-    // the same write is its first provisioning and is stored, and the write after
-    // it is refused. The rows vary the
+    // reported. The limit already stands at that rate, so the write
+    // provisions nothing and is refused — where an adjustment of this account put
+    // it there and where the category merely includes it alike. The rows vary the
     // limit and
     // the state the rate in force comes from, so the reported rate is the
     // category's included rate in half of them and a rate the account
@@ -91,29 +90,17 @@ async fn the_rate_a_read_reports_is_refused_once_the_account_has_provisioned_it(
             }
 
             // The write the issue is about: the rate the read reported goes back
-            // in. Where an adjustment of this account put that rate in force the
-            // write provisions nothing and is refused; where the category merely
-            // includes it the account has provisioned nothing, so the write stores
-            // it and the write after it is refused.
-            if provisioned_first {
-                assert_refused_as_no_op(&router, &case, category, observed, &reported).await;
-            } else {
-                assert_stored(
-                    &router,
-                    &format!("{case} (the reported rate written back)"),
-                    category,
-                    observed,
-                )
-                .await;
-                assert_refused_as_no_op(
-                    &router,
-                    &format!("{case} (the provisioned rate written back again)"),
-                    category,
-                    observed,
-                    &reported,
-                )
-                .await;
-            }
+            // in, and is refused however the limit came to stand at that rate —
+            // an adjustment of this account, or the rate its category includes.
+            assert_refused_as_no_op(&router, &case, category, observed, &reported).await;
+            assert_refused_as_no_op(
+                &router,
+                &format!("{case} (the reported rate written back again)"),
+                category,
+                observed,
+                &reported,
+            )
+            .await;
 
             // The control: the rate beside it MOVES the limit, and comes back
             // in the required `Limit` structure and out of the next read.

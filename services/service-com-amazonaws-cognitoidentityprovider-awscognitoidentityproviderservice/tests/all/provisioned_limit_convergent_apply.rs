@@ -7,10 +7,10 @@
 //! The rule under test: `UpdateProvisionedLimit` "sets the provisioned limit for
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), so
-//! every rate inside the account's range for the identified limit that the
-//! account has not already provisioned is stored and
+//! every rate inside the account's range for the identified limit that MOVES the
+//! limit is stored and
 //! answered as the limit's `ProvisionedLimitValue`, while a request for the rate
-//! the account HAS provisioned provisions nothing and is refused
+//! the limit ALREADY STANDS AT provisions nothing and is refused
 //! `InvalidParameterException`, leaving the limit where it stands; a rate
 //! above the account's Service Quotas ceiling is the quota refusal, which stores
 //! nothing.
@@ -74,10 +74,6 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
             }
 
             let mut in_force = category.free_rate;
-            // What the ACCOUNT has provisioned for this limit, which is what a repeat of
-            // a rate is measured against: nothing until an apply stores one, whatever
-            // rate the limit is enforced at meanwhile.
-            let mut provisioned: Option<i32> = None;
             for (position, target) in targets {
                 let case = format!(
                     "{} converging on {position} (ceiling {ceiling})",
@@ -97,15 +93,16 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                     "case {case:?}: the read must render the limit at that rate, got {baseline}"
                 );
 
-                // The apply itself, repeated: an apply of a rate the account has not
-                // provisioned is stored, and every apply after it asks for the rate the
-                // account then holds and is refused — so a second apply of the same
-                // configuration reports that there was nothing to do.
+                // The apply itself, repeated: an apply of a rate that moves the limit is
+                // stored, and every apply after it asks for the rate the limit then
+                // stands at and is refused — so a second apply of the same
+                // configuration reports that there was nothing to do, and so does the
+                // FIRST apply of a rate the limit already stood at.
                 let requested = target.unwrap_or(reported);
                 for apply in 1..=APPLIES {
                     let case = format!("{case} (apply {apply} of {APPLIES}, rate {requested})");
                     let (status, answered) = provision(&router, category.name, requested).await;
-                    if provisioned == Some(requested) {
+                    if requested == in_force {
                         assert_eq!(
                             (
                                 status,
@@ -117,7 +114,7 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                                 "InvalidParameterException",
                                 SAME_AS_PROVISIONED_MESSAGE.to_string()
                             ),
-                            "case {case:?}: an apply of the rate the account has provisioned \
+                            "case {case:?}: an apply of the rate the limit already stands at \
                              provisions nothing, got {status} with {answered}"
                         );
                     } else {
@@ -128,7 +125,6 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                              must answer the limit at that rate, got {status} with {answered}"
                         );
                         in_force = requested;
-                        provisioned = Some(requested);
                     }
                     let after = read_back(&router, &case, category.name).await;
                     assert_eq!(
