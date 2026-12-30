@@ -2823,6 +2823,14 @@ pub fn name_scope_properties(resource_type: &str) -> &'static [&'static str] {
         COGNITO_USER_POOL_GROUP | COGNITO_USER_POOL_RESOURCE_SERVER | COGNITO_USER_POOL_USER => {
             &["UserPoolId"]
         }
+        // A CodeDeploy DEPLOYMENT GROUP's name identifies it WITHIN one application: every
+        // CodeDeploy call on a group takes the `applicationName` beside it
+        // (`smithy_query(query="operation",operation="CreateDeploymentGroup,GetDeploymentGroup,\
+        // UpdateDeploymentGroup")`), that pair is what an already-exists report names one by
+        // ([`crate::state::primary_identifier`]), and "Ref returns the deployment group name"
+        // alone — so two applications each holding a group of one name hold two groups, and
+        // CodeDeploy creates both.
+        CODEDEPLOY_DEPLOYMENT_GROUP => &["ApplicationName"],
         _ => &[],
     }
 }
@@ -4184,8 +4192,12 @@ pub(crate) const ECS_SERVICE: &str = "AWS::ECS::Service";
 /// qualifier: a published version's carries the version number, an alias's the alias name.
 /// Both are therefore resolved once the function the declaration names has an identity,
 /// which is what [`identity_depends_on_another_resource`] names them for.
+///
+/// The ALIAS's name is visible to the rest of this service's state because the UPDATE POLICY
+/// that hands its traffic shift to CodeDeploy is read only for that type
+/// ([`crate::state::codedeploy_alias_update`]).
 pub(super) const LAMBDA_VERSION: &str = "AWS::Lambda::Version";
-pub(super) const LAMBDA_ALIAS: &str = "AWS::Lambda::Alias";
+pub const LAMBDA_ALIAS: &str = "AWS::Lambda::Alias";
 
 /// The composite `SnapStartResponse` return value an `AWS::Lambda::Function` publishes and
 /// the two members a template reads off it, named by the module that fills them from AWS

@@ -4568,3 +4568,13 @@ use databrew_resources::{
     create_databrew_resource, delete_databrew_resource, describe_databrew_resource,
     retag_databrew_resource, update_databrew_resource,
 };
+
+/// Applying a CHANGED declaration to a CodeDeploy resource the stack already has, and
+/// reconciling the tags one carries — the in-place half of the three `AWS::CodeDeploy::*`
+/// types whose create, delete and read arms live beside the rest of the certificate and
+/// delivery families ([`network_and_delivery::certificates_and_dns`]).
+mod codedeploy_in_place;
+use codedeploy_in_place::{
+    retag_codedeploy_application, retag_codedeploy_deployment_group,
+    update_codedeploy_application, update_codedeploy_deployment_group,
+};

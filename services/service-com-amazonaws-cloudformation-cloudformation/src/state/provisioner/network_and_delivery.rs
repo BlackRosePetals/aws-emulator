@@ -458,12 +458,18 @@ pub(super) const ALREADY_EXISTS: &str = "AlreadyExists";
 /// arms reach it too: the CloudWatch Logs arms live beside the deployment algorithm
 /// ([`super::super::provisioning::logs_resources`]) and state the same refusal for the same
 /// collision.
+///
+/// The identifier it names the resource by is every part of the identity a client names one
+/// resource of the type by ([`super::super::early_validation::reported_identifier`]) — the
+/// physical id for the majority of types, which one value identifies, and the parts joined for
+/// a resource that lives INSIDE a parent — so this sentence and the VALIDATION RESULT recorded
+/// for the same collision cannot name the resource differently.
 pub(in crate::state) fn already_in_use(resource: &StoredResource) -> Refusal {
     Refusal {
         code: ALREADY_EXISTS.to_string(),
         message: super::super::early_validation::already_exists(
             &resource.resource_type,
-            &resource.physical_resource_id,
+            &super::super::early_validation::reported_identifier(resource),
         ),
     }
 }

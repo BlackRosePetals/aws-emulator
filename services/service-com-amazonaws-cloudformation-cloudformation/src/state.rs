@@ -460,6 +460,10 @@ mod replacing_update;
 /// at a time, and the state one such replacement is carried through in.
 pub mod rolling_update;
 
+/// The `UpdatePolicy` that hands a Lambda alias's traffic shift to a CodeDeploy DEPLOYMENT,
+/// and the AppSpec that deployment is declared with.
+pub mod codedeploy_alias_update;
+
 /// The REPLACEMENT an update cannot carry out: one that targets a resource whose physical
 /// name the template states itself, which CloudFormation refuses rather than attempts.
 pub mod custom_named_replacement;
@@ -2300,6 +2304,13 @@ pub struct PendingDeployment {
     /// [`StoredStack::begin_transition`] is what opens the replacement each one the operation
     /// really has to carry out ([`StoredStack::opening_rolling_updates`]).
     pub rolling_updates: Vec<rolling_update::DeclaredRollingUpdate>,
+    /// The Lambda ALIASES of the template being deployed whose declaration hands their traffic
+    /// shift to CodeDeploy ([`codedeploy_alias_update::declared`]), with what each one's policy
+    /// states. Computed where the template is READ, outside the store lock, beside the rolling
+    /// updates above; which of them an update really creates a deployment for is the walk's to
+    /// say, from the version the declaration now names
+    /// ([`provisioning::codedeploy_alias_deployment`]).
+    pub alias_updates: Vec<codedeploy_alias_update::DeclaredAliasUpdate>,
 
     /// The logical ids this operation has ACTED ON: every resource it planned a transition
     /// for ([`StoredStack::schedule_resource_events`]).

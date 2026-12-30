@@ -2050,6 +2050,23 @@ impl Provisioner {
                 .await
                 .map(Some)
             }
+            // An APPLICATION's only mutable property is its tag set, which reaches CodeDeploy
+            // through that service's own tagging calls rather than through any update of the
+            // application itself, so a change that reaches here states no member of any call
+            // and the application keeps the id that service minted
+            // ([`codedeploy_in_place::update_codedeploy_application`]).
+            Self::CodeDeployApplication => Ok(Some(update_codedeploy_application())),
+            // A DEPLOYMENT GROUP has an `UpdateDeploymentGroup` of its own, which takes the
+            // group's identity beside every member its create takes — so a changed declaration
+            // is applied to the group the stack created rather than replacing it
+            // ([`codedeploy_in_place::update_codedeploy_deployment_group`]).
+            Self::CodeDeployDeploymentGroup => {
+                Box::pin(update_codedeploy_deployment_group(
+                    ctx, region, resource, declared,
+                ))
+                .await
+                .map(Some)
+            }
             _ => Ok(None),
         }
     }
@@ -2242,6 +2259,21 @@ impl Provisioner {
             // group is to end up carrying is reconciled.
             Self::CodeArtifactPackageGroup => {
                 retag_codeartifact_package_group(ctx, region, resource, declared, propagated)
+                    .await
+            }
+            // An APPLICATION's and a DEPLOYMENT GROUP's tags are CodeDeploy's own
+            // `TagResource`/`UntagResource`: each create's `tags` list applies to the resource
+            // that call makes and to none that already exists, `UpdateApplication` takes
+            // nothing but a new name and `UpdateDeploymentGroup` carries no tag member at all —
+            // so this is where the set either is to end up carrying is reconciled, and a key a
+            // later deployment no longer declares comes off the live resource
+            // ([`codedeploy_in_place`]). The DEPLOYMENT CONFIGURATION publishes no `Tags`
+            // property, so nothing is asked of that service about one.
+            Self::CodeDeployApplication => {
+                retag_codedeploy_application(ctx, region, resource, declared, propagated).await
+            }
+            Self::CodeDeployDeploymentGroup => {
+                retag_codedeploy_deployment_group(ctx, region, resource, declared, propagated)
                     .await
             }
             // A portal product's tags are API Gateway v2's own `TagResource`/`UntagResource`:

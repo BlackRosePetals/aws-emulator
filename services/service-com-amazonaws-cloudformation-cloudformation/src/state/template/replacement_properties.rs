@@ -67,6 +67,31 @@ pub fn replacement_deletes_first(resource_type: &str) -> bool {
 /// stating one of them differently asks for a different resource.
 pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
     match resource_type {
+        // A CodeDeploy APPLICATION keeps the COMPUTE PLATFORM it was created for:
+        // `UpdateApplication`'s input carries the application's name and a new name for it and
+        // NOTHING else (`smithy_query(query="operation",operation="UpdateApplication")`), so a
+        // declaration restating the platform asks for an application this stack can only make by
+        // creating it again. Its `Tags` are the one property an application that exists takes a
+        // new value for, through that service's own tagging calls
+        // ([`crate::state::provisioner::codedeploy_in_place`]).
+        CODEDEPLOY_APPLICATION => &["ComputePlatform"],
+        // A DEPLOYMENT GROUP keeps the APPLICATION it belongs to: that pair is what identifies
+        // one, every call of that service on a group takes the application beside the group's
+        // name, and `UpdateDeploymentGroup` takes the application only to ADDRESS the group —
+        // so a declaration naming another application asks for a DIFFERENT group. Every other
+        // property of the type is a member of that call and is applied where the group stands.
+        CODEDEPLOY_DEPLOYMENT_GROUP => &["ApplicationName"],
+        // A DEPLOYMENT CONFIGURATION keeps everything its create fixed: CodeDeploy publishes no
+        // call that edits one at all (`CreateDeploymentConfig` and `DeleteDeploymentConfig` are
+        // the whole of what it offers for one), so a declaration restating its platform, its
+        // host minimum, its traffic routing or its zonal configuration asks for a configuration
+        // this stack can only make by creating it again.
+        CODEDEPLOY_DEPLOYMENT_CONFIG => &[
+            "ComputePlatform",
+            "MinimumHealthyHosts",
+            "TrafficRoutingConfig",
+            "ZonalConfig",
+        ],
         // An IAM Identity Center identity-store GROUP keeps the store it lives in: every call
         // of that API on a group takes the `IdentityStoreId` beside the group's own id, so a
         // declaration naming another store asks for a DIFFERENT group. `UpdateGroup` takes the

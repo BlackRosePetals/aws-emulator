@@ -4066,6 +4066,10 @@ impl StoredStack {
             // where each value of a resolved declaration came from
             // ([`provisioning::StackProvenance::declarations`]).
             declarations: provisioning::declarations_in_flight(self),
+            // ...and which of that deployment's Lambda aliases hand their traffic shift to a
+            // CodeDeploy deployment, which is what says how an alias's update is carried out at
+            // all ([`provisioning::StackProvenance::alias_updates`]).
+            alias_updates: provisioning::alias_updates_in_flight(self),
             // A deployment that puts back what this stack already published withdraws no
             // export, so there is no pre-condition on publishing its exports for the walk to
             // ask; the operation deploying a CHANGED template installs one

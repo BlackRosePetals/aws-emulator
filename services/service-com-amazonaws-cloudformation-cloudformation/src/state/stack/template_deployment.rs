@@ -426,6 +426,12 @@ impl StoredStack {
         // replaced a batch at a time, read from the same parsed template and for the same
         // reason ([`rolling_update::declared`]).
         let rolling_updates = rolling_update::declared(&declared);
+        // ...and the Lambda aliases whose `UpdatePolicy` hands their traffic shift to a
+        // CodeDeploy deployment, read from the same parsed template, evaluated in the same
+        // scope and charged to the same budget
+        // ([`super::codedeploy_alias_update::declared`]).
+        let alias_updates =
+            super::codedeploy_alias_update::declared(&declared, Some(&resolved), &mut budget);
         // Which exports this template really IMPORTS, resolved against the same scope its
         // resources and outputs were: only those names belong on the stack, and they are
         // what makes each exporting stack's export in use.
@@ -491,6 +497,7 @@ impl StoredStack {
             template_error,
             wait_conditions,
             rolling_updates,
+            alias_updates,
             // Nothing has been acted on yet: this deployment has not started.
             attempted: BTreeSet::new(),
             dependencies,

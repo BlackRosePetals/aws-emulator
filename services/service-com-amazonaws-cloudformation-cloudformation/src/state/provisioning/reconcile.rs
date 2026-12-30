@@ -319,6 +319,7 @@ pub async fn reconcile(
                 physical_resource_id: resource.physical_resource_id.clone(),
                 reported_state: reported_state.to_string(),
                 provider_request: None,
+                awaited_operation: None,
             });
             outcome.resources.push(resource);
             continue;
@@ -431,6 +432,7 @@ pub async fn reconcile(
                                 reported_state: crate::state::resource_status::UPDATE_IN_PROGRESS
                                     .to_string(),
                                 provider_request: Some(request),
+                                awaited_operation: None,
                             });
                             // The attributes in force are the `Data` the answer to THIS
                             // request will carry, so nothing that reads one of them is
@@ -540,6 +542,16 @@ pub async fn reconcile(
                     outcome.resources.push(resource);
                     continue;
                 }
+                // Which CodeDeploy DEPLOYMENT, if any, is what carries this change out: an
+                // `AWS::Lambda::Alias` whose declaration hands its traffic shift to CodeDeploy
+                // is moved by a deployment in the group its `UpdatePolicy` names rather than by
+                // CloudFormation ([`codedeploy_alias_deployment::planned`]).
+                let shifted_by_codedeploy =
+                    codedeploy_alias_deployment::planned(stack, &resource, &deployed_properties);
+                // ...and the deployment that was really created for it, which is the operation
+                // this resource's wait asks CodeDeploy about
+                // ([`Stabilising::awaited_operation`]).
+                let mut awaited_operation: Option<String> = None;
                 let applied = match owner_for(&resource.resource_type) {
                     Some(provisioner) => {
                         // A change that hands an IAM ROLE to this service is applied only if
@@ -547,29 +559,53 @@ pub async fn reconcile(
                         // the reason the create's own gate records ([`crate::state::pass_role`]).
                         match crate::state::pass_role::refusal(&deployed_properties) {
                             Some(refused) => Err(refused),
-                            // The call is the stack's, made under its service role and about
-                            // THIS resource ([`crate::state::service_role`]).
-                            // BOXED, for the reason the create's own call below records: the
-                            // call's future is the owning service's whole handler, and holding
-                            // one of those inline in this walk's state machine is what takes a
-                            // deployment of a wide template past the thread's stack.
-                            None => Box::pin(crate::state::service_role::on_resource(
-                                crate::state::service_role::target_of(&resource),
-                                provisioner.update(
-                                    ctx,
-                                    region,
-                                    &resource,
-                                    &deployed_properties,
-                                    &stack.tags_for(&resource.logical_id),
-                                    &stack.capabilities,
-                                    // Whether this deployment is putting a configuration
-                                    // BACK, which decides what is asked of a resource that
-                                    // is itself undoing its own failed operation
-                                    // ([`StackProvenance::putting_back`]).
-                                    stack.putting_back,
-                                ),
-                            ))
-                            .await,
+                            None => match shifted_by_codedeploy.as_ref() {
+                                // A Lambda ALIAS whose declaration hands its traffic shift to
+                                // CodeDeploy is not moved by CloudFormation at all: the change
+                                // is carried out by a DEPLOYMENT in the group its
+                                // `UpdatePolicy` names, and the resource's update is finished
+                                // when CodeDeploy reports that deployment succeeded — which is
+                                // the operation this resource's wait then asks that service
+                                // about ([`codedeploy_alias_deployment`]).
+                                Some(shift) => {
+                                    Box::pin(codedeploy_alias_deployment::start(
+                                        ctx,
+                                        region,
+                                        &resource,
+                                        &deployed_properties,
+                                        shift,
+                                    ))
+                                    .await
+                                    .map(|started| {
+                                        awaited_operation = Some(started.deployment_id);
+                                        Some(started.created)
+                                    })
+                                }
+                                // The call is the stack's, made under its service role and
+                                // about THIS resource ([`crate::state::service_role`]).
+                                // BOXED, for the reason the create's own call below records:
+                                // the call's future is the owning service's whole handler, and
+                                // holding one of those inline in this walk's state machine is
+                                // what takes a deployment of a wide template past the thread's
+                                // stack.
+                                None => Box::pin(crate::state::service_role::on_resource(
+                                    crate::state::service_role::target_of(&resource),
+                                    provisioner.update(
+                                        ctx,
+                                        region,
+                                        &resource,
+                                        &deployed_properties,
+                                        &stack.tags_for(&resource.logical_id),
+                                        &stack.capabilities,
+                                        // Whether this deployment is putting a configuration
+                                        // BACK, which decides what is asked of a resource that
+                                        // is itself undoing its own failed operation
+                                        // ([`StackProvenance::putting_back`]).
+                                        stack.putting_back,
+                                    ),
+                                ))
+                                .await,
+                            },
                         }
                     }
                     // Nothing exists in any owning service for this type, so there is
@@ -648,6 +684,10 @@ pub async fn reconcile(
                                     region,
                                     &resource.physical_resource_id,
                                     Some(&resource.properties),
+                                    // The operation of the owning service this change was
+                                    // carried out as, where it was one
+                                    // ([`Stabilising::awaited_operation`]).
+                                    awaited_operation.as_deref(),
                                     // Whether this deployment is putting a configuration
                                     // BACK, which decides what a resource already resting in
                                     // the state its own rollback left means
@@ -681,6 +721,7 @@ pub async fn reconcile(
                                         .clone(),
                                     reported_state: state,
                                     provider_request: None,
+                                    awaited_operation: awaited_operation.clone(),
                                 });
                                 // The change is NOT in force yet, so this resource has not
                                 // published it: nothing that depends on it is acted on in this
@@ -746,6 +787,7 @@ pub async fn reconcile(
                                     reported_state: crate::state::resource_status::UPDATE_IN_PROGRESS
                                         .to_string(),
                                     provider_request: None,
+                                    awaited_operation: awaited_operation.clone(),
                                 });
                             }
                         }
@@ -1274,6 +1316,7 @@ pub async fn reconcile(
                         physical_resource_id: resource.physical_resource_id.clone(),
                         reported_state: reporting.in_progress.to_string(),
                         provider_request: Some(request),
+                        awaited_operation: None,
                     });
                     // Its attributes are the `Data` that answer will carry, so nothing that
                     // READS one of them can be created yet ([`awaits_a_dependency`]).

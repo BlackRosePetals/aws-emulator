@@ -477,12 +477,21 @@ impl Owner {
     /// ([`super::StackProvenance::putting_back`]): a resource that is itself a STACK is judged
     /// against it, since a child that rolled its own failed update back is already in the
     /// configuration a put-back asks for ([`nested_stack::readiness`]).
+    ///
+    /// `awaited_operation` is the OPERATION of the owning service whose outcome ends this wait,
+    /// where the change was carried out as an operation of that service's own
+    /// ([`super::Stabilising::awaited_operation`]): a Lambda alias whose traffic shift a
+    /// CodeDeploy DEPLOYMENT is carrying out is ready when that deployment has succeeded, which
+    /// is a question about the deployment rather than about the alias
+    /// ([`codedeploy_alias_deployment::readiness`]). `None` for every other resource, and for an
+    /// alias CloudFormation moved itself.
     pub(super) async fn readiness(
         self,
         ctx: &smithy_server_runtime::OperationContext<'_>,
         region: &str,
         physical_resource_id: &str,
         declared: Option<&Value>,
+        awaited_operation: Option<&str>,
         putting_back: bool,
     ) -> Result<Readiness, Refusal> {
         match self {
@@ -508,8 +517,17 @@ impl Owner {
             Self::IamPolicy(_) => Ok(Readiness::Ready),
             // The alias is in force, and the version exists and can be invoked, the moment
             // the call that made it answers: both are snapshots of a function AWS Lambda
-            // already reports settled.
-            Self::LambdaAlias | Self::LambdaVersion => Ok(Readiness::Ready),
+            // already reports settled. An alias whose traffic shift a CodeDeploy DEPLOYMENT is
+            // carrying out is the exception: the change CloudFormation asked for is that
+            // deployment, so the resource is ready when CodeDeploy reports it succeeded
+            // ([`codedeploy_alias_deployment::readiness`]).
+            Self::LambdaAlias => match awaited_operation {
+                Some(deployment_id) => {
+                    codedeploy_alias_deployment::readiness(ctx, region, deployment_id).await
+                }
+                None => Ok(Readiness::Ready),
+            },
+            Self::LambdaVersion => Ok(Readiness::Ready),
             // `CreateEventSourceMapping` answers the mapping `Creating`, in which it reads
             // nothing from its event source, so this arm waits for AWS Lambda to report it in
             // the state its `Enabled` setting settles it in
