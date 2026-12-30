@@ -56,6 +56,11 @@ pub mod data_providers;
 /// `DescribeEndpointSettings` reports, read off the model's own settings structures.
 pub mod endpoint_setting_catalog;
 
+/// The EFFECTIVE engine settings an endpoint runs with — the ones a request supplied with
+/// every default DMS applies filled in — and the `ExtraConnectionAttributes` string DMS
+/// publishes them as.
+pub mod effective_endpoint_settings;
+
 /// Folding the engine settings a `ModifyEndpoint` request supplied onto the ones an
 /// endpoint already holds, which is what `ExactSettings` selects between.
 pub mod endpoint_settings;
@@ -152,6 +157,14 @@ pub use data_providers::{
     data_provider_settings_with_defaults, DataProviderRecord, DATA_PROVIDER_ENGINES,
     DATA_PROVIDER_NOT_FOUND_MESSAGE, DATA_PROVIDER_RESOURCE_TYPE, MAX_DATA_PROVIDERS,
     NO_DATA_PROVIDER_MATCHES_MESSAGE,
+};
+pub use effective_endpoint_settings::{
+    effective_doc_db_settings, effective_mongo_db_settings, effective_s3_settings,
+    rendered_connection_attributes, MONGO_DB_DEFAULT_AUTH_MECHANISM, MONGO_DB_DEFAULT_AUTH_TYPE,
+    MONGO_DB_DEFAULT_EXTRACT_DOC_ID, MONGO_DB_RENDERED_ATTRIBUTES, S3_DEFAULT_COMPRESSION_TYPE,
+    S3_DEFAULT_CSV_DELIMITER, S3_DEFAULT_CSV_ROW_DELIMITER, S3_DEFAULT_DATE_PARTITION_DELIMITER,
+    S3_DEFAULT_DATE_PARTITION_ENABLED, S3_DEFAULT_DATE_PARTITION_SEQUENCE,
+    S3_DEFAULT_ENABLE_STATISTICS, S3_RENDERED_ATTRIBUTES,
 };
 pub use endpoint_setting_catalog::{
     endpoint_setting_catalog, endpoint_setting_page_size, endpoint_settings_schema,
@@ -1163,7 +1176,16 @@ impl EndpointRecord {
             endpoint_arn: Some(self.arn.clone()),
             certificate_arn: self.certificate_arn.clone(),
             ssl_mode: Some(self.ssl_mode.clone()),
-            service_access_role_arn: self.service_access_role_arn.clone(),
+            // The role the endpoint RUNS AS, wherever the request named it: DMS models the
+            // member on the endpoint and on each engine settings structure that needs a role
+            // of its own, and an endpoint has ONE role, so the endpoint's own member reports
+            // the first the request carried ([`service_access_role_arns`]).
+            service_access_role_arn: service_access_role_arns(
+                self.service_access_role_arn.as_deref(),
+                &self.settings,
+            )
+            .into_iter()
+            .next(),
             external_table_definition: self.external_table_definition.clone(),
             // A cross-account external id is minted by a cross-account create, which
             // this emulator does not model.
@@ -1175,6 +1197,12 @@ impl EndpointRecord {
             ..Endpoint::default()
         };
         self.project_engine_settings(&mut endpoint);
+        // The attributes a request wrote are the caller's and are reported as written; an
+        // endpoint that carries none publishes the bag DMS renders from the settings it
+        // resolved, which is where the merged configuration is read as one value.
+        if endpoint.extra_connection_attributes.is_none() {
+            endpoint.extra_connection_attributes = rendered_connection_attributes(&endpoint);
+        }
         endpoint
     }
 
@@ -1229,15 +1257,15 @@ impl EndpointRecord {
                 ));
             }
             "mongodb" => {
-                endpoint.mongo_db_settings = Some(with_connection_parameters!(
-                    self,
-                    settings.mongo_db.clone().unwrap_or_default()
+                endpoint.mongo_db_settings = Some(effective_mongo_db_settings(
+                    with_connection_parameters!(self, settings.mongo_db.clone().unwrap_or_default()),
+                    &self.kms_key_id,
                 ));
             }
             "docdb" | "documentdb" => {
-                endpoint.doc_db_settings = Some(with_connection_parameters!(
-                    self,
-                    settings.doc_db.clone().unwrap_or_default()
+                endpoint.doc_db_settings = Some(effective_doc_db_settings(
+                    with_connection_parameters!(self, settings.doc_db.clone().unwrap_or_default()),
+                    &self.kms_key_id,
                 ));
             }
             "redshift" | "redshift-serverless" => {
@@ -1252,7 +1280,11 @@ impl EndpointRecord {
                     settings.gcp_my_sql.clone().unwrap_or_default()
                 ));
             }
-            "s3" => endpoint.s3_settings = settings.s3.clone(),
+            "s3" => {
+                endpoint.s3_settings = Some(effective_s3_settings(
+                    settings.s3.clone().unwrap_or_default(),
+                ));
+            }
             "dms-transfer" => endpoint.dms_transfer_settings = settings.dms_transfer.clone(),
             "kinesis" => endpoint.kinesis_settings = settings.kinesis.clone(),
             "kafka" => endpoint.kafka_settings = settings.kafka.clone(),
