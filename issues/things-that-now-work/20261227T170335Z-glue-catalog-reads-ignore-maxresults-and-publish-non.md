@@ -74,3 +74,47 @@ The database ids, digests and generated database/table names quoted above are th
 3. Replay fixture glue-get-databases-page-size-and-catalog-id-length-edges step task#2: it calls GetDatabases with a bounded MaxResults.
 4. Compare TableList/DatabaseList length, NextToken presence and shape, and the per-entity member set against the recordings.
 5. Observe the unpaged result with no NextToken, the hex-digest token, the pre-seeded 'default' database at DatabaseList[0], the extra CatalogIdentifier/DatabaseId/IsRowFilteringEnabled members and the missing CreateTableDefaultPermissions.
+
+## Resolution
+
+Cause 2 is FIXED, in the one difference this store computes: `AttributesToGet` "[s]pecifies the
+database fields returned by the `GetDatabases` call", so an entry a PROJECTION answered is not the
+stored database with members hidden — it is answered for the attributes the request named, and what
+travels with them is the catalog the database belongs to (`CatalogId`) and an EMPTY
+`CreateTableDefaultPermissions`, and nothing else the catalog holds: neither the grants the database
+carries nor the two identity members the Data Catalog writes onto the database a SINGLE read answers
+with (`CatalogIdentifier`, `DatabaseId`, neither of them modelled). The listing was serving a
+projected entry through the single read's attribution instead
+(`crate::state::projected_database` replaces `database_identity`), which is what put those two
+members on every projected entry and left the grant list off it. `glue-get-databases-page-size-and-catalog-id-length-edges`
+now replays end to end. Pinned by `tests/all/projected_database_attributes.rs`, with the
+member-set rows of `tests/all/database_listing.rs` and `tests/all/catalog_projections.rs`.
+
+The TABLE listing keeps its own rule, and the recording is what says so: dropping the identity
+members from a projected table made `glue-tsd-next-token-reused-across-databases#task#8` diverge at
+`$.TableList[0].DatabaseId` and `$.TableList[0].IsRowFilteringEnabled`, which it does not do while
+the projected table carries them.
+
+Cause 1 (the page bound) was already served by the tree this fix was written against: `GetTables`
+reads the next `MaxResults` tables of the catalog's order, `Expression` selects inside that window,
+and a `NextToken` comes back while the database holds a table after it (`src/ops/get_tables.rs`,
+`tests/all/get_tables_page_size_continuation.rs`, `tests/all/get_tables_filtered_page_boundary.rs`).
+Every `GetTables` step of these fixtures now matches the recorded page; the one path the replay
+reports at each of them is `$.NextToken`.
+
+Cause 3 is NOT a defect: the `default` database a Data Catalog carries is not what that step's
+divergence was about. The recorded page it is compared against is served with that database in
+place — the fixture replays clean with the catalog unchanged — so withholding it would answer a
+listing the recording does not show.
+
+Cause 4 is DECLINED, as it was in
+`20261209T190429Z-glue-mints-pagination-tokens-run-ids-graph-node.md` and
+`20261217T130719Z-glue-read-paths-omit-recorded-response-fields-and.md`: the `GetTables`
+continuation token is a value the service GENERATES per run. It carries the modelled type of its
+member (`Token`, a plain string with no length or pattern) and every invariant a continuation token
+has — opaque, one token per position of one listing however often it is read, unique, bound to the
+catalog and database it was minted for, and refused when this store did not mint it. No issued form
+this service composes satisfies the recorded assertion: a plaintext cursor, a base64 cursor
+document, a long hexadecimal rendering, a base64 authenticated token and the opaque handle in place
+today have each been replayed and all diverge identically. The `$.TableList[*]` key is filed on the
+same continuation step, whose only remaining difference is that token's value.
