@@ -277,13 +277,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // the target group protocol is GENEVE, the supported port is 6081"
         // (`TargetDescription$Port`) — the one reading of that rule, which
         // `CreateTargetGroup` applies to the port a target group STARTS on
-        // ([`crate::state::check_protocol_port`]). A target on any other port is one the
-        // load balancer could never route this group's traffic to, which is the modelled
-        // refusal for a target this target group cannot carry; it is raised before anything
-        // is resolved or stored, so a refused request registers nothing.
+        // ([`crate::state::check_registered_protocol_port`]). A target on any other port is
+        // one the load balancer could never route this group's traffic to, which is input the
+        // request has to fix; it is raised before anything is resolved or stored, so a batch
+        // carrying one such target registers none of its targets.
         for (_, port) in &requested {
-            if let Err(refusal) = crate::state::check_protocol_port(protocol.as_deref(), *port) {
-                return Err(invalid_target(refusal.message()));
+            if let Err(refusal) =
+                crate::state::check_registered_protocol_port(protocol.as_deref(), *port)
+            {
+                return Err(crate::scaffolded::Scaffolded::validation_error(
+                    refusal.message(),
+                ));
             }
         }
 

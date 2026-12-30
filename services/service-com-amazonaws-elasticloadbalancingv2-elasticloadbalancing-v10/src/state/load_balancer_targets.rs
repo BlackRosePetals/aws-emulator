@@ -41,6 +41,40 @@ pub const LOAD_BALANCER_TARGET_LISTENER_MESSAGE: &str = "If the target type is A
      must have at least one listener that matches the target group port or any specified port \
      overrides";
 
+/// The message a delete of a load balancer some target group still holds a registration of is
+/// refused with.
+///
+/// The ARN is the one the request named — the resource the caller has to act on — and the rest
+/// of the sentence is fixed text stating what has to be done first.
+#[must_use]
+pub fn registered_as_a_target_message(load_balancer_arn: &str) -> String {
+    format!(
+        "You cannot delete '{load_balancer_arn}' since it is registered as a target of one or \
+         more target groups. To delete this target, you must first deregister it from all target \
+         groups."
+    )
+}
+
+/// Whether any target group of this store holds `load_balancer_arn` as a registered target.
+///
+/// A load balancer registered in an `alb` target group is a resource that group's own traffic is
+/// forwarded to, so it cannot be torn down while the registration stands: the delete is refused
+/// until the registration is taken away, which is the safety interlock a client depends on.
+///
+/// A registration the caller has already DEREGISTERED does not count: it is "in the process of
+/// being deregistered" (`TargetHealth$Reason` `Target.DeregistrationInProgress`) and is no target
+/// of the group any more, so the delete the caller makes straight after deregistering succeeds
+/// rather than waiting out the drain.
+#[must_use]
+pub fn registered_as_a_target(store: &ElbState, load_balancer_arn: &str) -> bool {
+    store.target_groups.values().any(|group| {
+        group
+            .targets
+            .values()
+            .any(|target| target.id == load_balancer_arn && target.draining_until.is_none())
+    })
+}
+
 /// Whether `load_balancer` holds a listener on `port`.
 ///
 /// Read through the load balancer's OWN list of listeners, which is how every other reader of
