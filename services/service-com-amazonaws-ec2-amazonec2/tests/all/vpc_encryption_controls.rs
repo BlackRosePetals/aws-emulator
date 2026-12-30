@@ -1058,8 +1058,7 @@ async fn a_bad_request_is_refused_with_ec2s_own_code_and_records_nothing() {
                 param("TagSpecification.1.Tag.1.Value", "wrong"),
             ],
             "InvalidParameterValue",
-            "'vpc' is not a valid resource type for tagging on CreateVpcEncryptionControl"
-                .to_string(),
+            "'vpc' is not a valid taggable resource type for this operation.".to_string(),
         ),
         (
             "a configuration id that is not one",

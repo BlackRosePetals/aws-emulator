@@ -1442,7 +1442,13 @@ fn tags_from_specifications_of<E>(
 fn specified_tags(
     specifications: Option<&[TagSpecification]>,
     resource_type: &str,
-    operation: &str,
+    // The refusals of this walk are FIXED text end to end — EC2 states a resource type a call
+    // cannot tag as being about "this operation" rather than naming it
+    // ([`untaggable_resource_type_message`]) — so the action the caller serves takes no part in
+    // any of them. It stays in the signature because every caller of the readings above names
+    // the action it serves, and a refusal of this family that DOES name one would be worded
+    // here.
+    _operation: &str,
     sets_aws_managed_tags: bool,
 ) -> Result<Vec<Tag>, crate::scaffolded::ServiceError> {
     let refused = |message: String| crate::scaffolded::ServiceError::new(
@@ -1457,9 +1463,13 @@ fn specified_tags(
                 tags.extend(specification.tags.clone().unwrap_or_default());
             }
             Some(other) => {
-                return Err(refused(format!(
-                    "'{other}' is not a valid resource type for tagging on {operation}"
-                )))
+                // WHICH resource types a call may name is a fact of that operation rather than
+                // of a global value set, so EC2 states the refusal about the operation the
+                // request named and names no catalog back — the one sentence this service
+                // answers a resource type it cannot tag for a call with, whether the value is
+                // outside the modelled catalog altogether or simply not what this call creates
+                // ([`untaggable_resource_type_message`]).
+                return Err(refused(untaggable_resource_type_message(other)))
             }
             None => {
                 return Err(crate::scaffolded::ServiceError::new(

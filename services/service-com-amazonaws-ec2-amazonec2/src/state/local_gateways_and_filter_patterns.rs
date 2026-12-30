@@ -1914,6 +1914,27 @@ pub fn invalid_pagination_token_quoting<E>(
     )
 }
 
+/// EC2's OTHER code for a `NextToken` a read cannot resume from: `InvalidNextToken`, naming
+/// the member that carried the token rather than the pagination layer behind it.
+///
+/// Beside [`INVALID_PAGINATION_TOKEN`] rather than replacing it, for the reason the sentences
+/// around it carry: WHICH code a read answers is a fact of that OPERATION, recorded with it.
+pub const INVALID_NEXT_TOKEN: &str = "InvalidNextToken";
+
+/// Refuse a `NextToken` this service did not issue on a read recorded answering
+/// [`INVALID_NEXT_TOKEN`] and QUOTING the token: HTTP 400 [`INVALID_NEXT_TOKEN`] carrying
+/// [`quoted_pagination_token_message`].
+///
+/// The same sentence [`invalid_pagination_token_quoting`] carries under the other code, so the
+/// quoting of the refused value lives in ONE place whichever code a read pairs it with.
+pub fn invalid_next_token_quoting<E>(refused_token: &str) -> crate::scaffolded::Scaffolded<E> {
+    crate::scaffolded::Scaffolded::service_error(
+        INVALID_NEXT_TOKEN,
+        400,
+        quoted_pagination_token_message(refused_token),
+    )
+}
+
 /// The member a `NextToken` refused at the PARAMETER layer is named by, as that layer spells
 /// it for the reads recorded answering it: the request member, as the model declares it.
 pub const NEXT_TOKEN_PARAMETER: &str = "NextToken";

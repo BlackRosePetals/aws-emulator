@@ -34,11 +34,14 @@
 //! 5. ONE `ClientToken` NAMES ONE AMI: "unique, case-sensitive identifier you provide to
 //!    ensure idempotency of the request" (`ClientToken`), so a replay of the same request
 //!    answers the image the first call minted and copies nothing more.
-//! 6. A DESTINATION THIS EMULATOR HAS NONE OF IS REFUSED rather than served as a regional
-//!    copy: `DestinationOutpostArn` names an Outpost and `DestinationAvailabilityZone` /
-//!    `DestinationAvailabilityZoneId` a Local Zone, while every Region here reports only
-//!    Availability Zones ([`crate::state::availability_zones_in_region`]) — the same reason
-//!    `CopySnapshot` refuses its own two destination members.
+//! 6. A DESTINATION ZONE IS A LOCAL ZONE OF THIS REGION, OR THE REQUEST IS REFUSED:
+//!    `DestinationAvailabilityZone` / `DestinationAvailabilityZoneId` place the new AMI "in a
+//!    Local Zone", so each is resolved against the Local Zones the Region publishes
+//!    ([`crate::state::published_local_zones`]) — a standard Availability Zone, a Local Zone
+//!    of another Region and a value that is no zone at all are refused alike, and a copy into
+//!    one of this Region's Local Zones is backed by snapshots in that zone. An Outpost
+//!    destination (`DestinationOutpostArn`) is refused, this emulator having no Outpost in
+//!    any Region.
 //!
 //! The SOURCE is the AMI the request names IN THE REGION it named as the source:
 //! `SourceRegion` is "the name of the Region that contains the AMI to copy", and an AMI is a
@@ -383,25 +386,34 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )));
         }
         // "The Local Zone for the new AMI" / "the ID of the Local Zone for the new AMI"
-        // (`DestinationAvailabilityZone`, `DestinationAvailabilityZoneId`): every Region of
-        // this emulator reports Availability Zones only, so it has no Local Zone to copy
-        // into — the same reason `CopySnapshot` refuses its own Local Zone destination.
-        for (parameter, named) in [
+        // (`DestinationAvailabilityZone`, `DestinationAvailabilityZoneId`): the new AMI is
+        // placed in a LOCAL ZONE of the Region the copy was initiated in ("Region to Local
+        // Zone … copies: Specify the destination using the DestinationAvailabilityZone
+        // parameter"), so the value is resolved against the Local Zones that Region publishes
+        // ([`crate::state::published_local_zones`]) — a standard Availability Zone, a Local
+        // Zone of another Region and a value that is no zone at all each name no Local Zone
+        // of this Region and are refused alike.
+        let published = state::published_local_zones(&region);
+        let mut destination_local_zone: Option<String> = None;
+        for (member, named, zone_of) in [
             (
-                "destinationAvailabilityZone",
+                "DestinationAvailabilityZone",
                 input.destination_availability_zone.as_deref(),
+                (|zone: &state::PublishedLocalZone| zone.zone_name.as_str())
+                    as fn(&state::PublishedLocalZone) -> &str,
             ),
             (
-                "destinationAvailabilityZoneId",
+                "DestinationAvailabilityZoneId",
                 input.destination_availability_zone_id.as_deref(),
+                (|zone: &state::PublishedLocalZone| zone.zone_id.as_str())
+                    as fn(&state::PublishedLocalZone) -> &str,
             ),
         ] {
-            if let Some(zone) = named.filter(|zone| !zone.is_empty()) {
-                return Err(Scaffolded::invalid_parameter_value(format!(
-                    "Invalid value '{zone}' for {parameter}. \
-                     The new AMI is placed in a Local Zone only, \
-                     and this Region has no Local Zone"
-                )));
+            if let Some(value) = named.filter(|zone| !zone.is_empty()) {
+                let Some(zone) = published.iter().find(|zone| zone_of(zone) == value) else {
+                    return Err(state::zone_is_not_a_local_zone(member));
+                };
+                destination_local_zone = Some(zone.zone_name.clone());
             }
         }
 
@@ -798,12 +810,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         .snapshot_copy_completion_duration_minutes
                         .and_then(|duration| i32::try_from(duration).ok()),
                     // The members a regional copy carries nothing for, as `CopySnapshot`
-                    // reads them: no owner alias, no Outpost, no Local Zone, no restore
+                    // reads them: no owner alias, no Outpost, no restore
                     // expiry, no state message and no data encryption key, with the full size
                     // and the age-derived members left to the store.
                     owner_alias: None,
                     outpost_arn: None,
-                    availability_zone: None,
+                    // "The Availability Zone or Local Zone of the snapshot" (`$AvailabilityZone`):
+                    // a copy placed in a Local Zone of this Region is backed by snapshots IN
+                    // that zone, which is the one observable difference between such a copy and
+                    // a regional one; a regional copy carries no zone at all.
+                    availability_zone: destination_local_zone.clone(),
                     restore_expiry_time: None,
                     sse_type: None,
                     state_message: None,

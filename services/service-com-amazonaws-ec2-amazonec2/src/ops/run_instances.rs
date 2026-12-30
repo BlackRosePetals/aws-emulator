@@ -690,10 +690,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         for specification in input.tag_specifications.iter().flatten() {
             if let Some(resource_type) = specification.resource_type.as_deref() {
                 if !RUN_INSTANCES_TAGGABLE_RESOURCES.contains(&resource_type) {
-                    return Err(Scaffolded::invalid_parameter_value(format!(
-                        "'{resource_type}' is not a valid resource type for a \
-                         RunInstances tag specification"
-                    )));
+                    return Err(Scaffolded::invalid_parameter_value(
+                        crate::state::untaggable_resource_type_message(resource_type),
+                    ));
                 }
             }
             for tag in specification.tags.iter().flatten() {

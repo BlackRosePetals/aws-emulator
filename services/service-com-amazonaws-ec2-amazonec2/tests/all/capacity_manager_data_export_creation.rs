@@ -502,9 +502,7 @@ fn refusal_rows() -> Vec<RefusalRow<'static>> {
                 &tag_fields("instance", &[("team", "capacity")]),
             ),
             INVALID_PARAMETER_VALUE,
-            "'instance' is not a valid resource type for tagging on \
-             CreateCapacityManagerDataExport"
-                .to_string(),
+            "'instance' is not a valid taggable resource type for this operation.".to_string(),
         ),
         (
             "a tag specification naming no resource type",

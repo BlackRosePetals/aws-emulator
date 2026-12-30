@@ -628,7 +628,7 @@ pub fn tags_for_image_or_snapshot<E>(
             Some(named) if IMAGE_TAGGABLE_RESOURCES.contains(&named) => {}
             Some(other) => {
                 return Err(crate::scaffolded::Scaffolded::invalid_parameter_value(
-                    format!("'{other}' is not a valid resource type for tagging on {operation}"),
+                    super::untaggable_resource_type_message(other),
                 ));
             }
             None => {

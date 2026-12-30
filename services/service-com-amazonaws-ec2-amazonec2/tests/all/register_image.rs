@@ -308,11 +308,12 @@ async fn a_register_mints_the_ami_the_request_describes() {
                     IMAGE_DEREGISTRATION_PROTECTION_DISABLED.to_string(),
                 ),
             ],
-            // Nothing enabled enhanced networking, NitroTPM, a boot mode, IMDSv2, a kernel
-            // or a RAM disk for this AMI, and no instance was created from one.
+            // Nothing enabled NitroTPM, a boot mode, IMDSv2, a kernel or a RAM disk for this
+            // AMI, and no instance was created from one. Enhanced networking with ENA is not
+            // enabled either; the Intel VF interface the `sriovNetSupport` member reports is a
+            // facility of the HVM virtualization this register defaults to, so it IS reported.
             absent: vec![
                 "enaSupport",
-                "sriovNetSupport",
                 "tpmSupport",
                 "bootMode",
                 "imdsSupport",
@@ -439,7 +440,7 @@ async fn a_register_mints_the_ami_the_request_describes() {
                 ),
                 ("imageState", IMAGE_STATE_AVAILABLE.to_string()),
             ],
-            absent: vec!["enaSupport", "sriovNetSupport"],
+            absent: vec!["enaSupport"],
             mappings: Vec::new(),
         },
     ];
@@ -699,9 +700,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_PARAMETER_VALUE,
-            "Value (nitro) for parameter virtualizationType is invalid. Valid values: hvm | \
-             paravirtual"
-                .to_string(),
+            "Invalid value 'nitro' for virtualizationType.".to_string(),
         ),
         (
             "an enhanced-networking flag that is not the one value it takes",
@@ -715,10 +714,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_PARAMETER_VALUE,
-            format!(
-                "Value (complex) for parameter sriovNetSupport is invalid. Valid value: \
-                 {IMAGE_SRIOV_NET_SUPPORT_SIMPLE}"
-            ),
+            "Invalid value 'complex' for sriovNetSupport.".to_string(),
         ),
         (
             "tags for a resource type this register does not create",
@@ -734,7 +730,7 @@ async fn a_register_refuses_a_description_this_account_cannot_back() {
                 .collect(),
             REFUSAL_STATUS,
             INVALID_PARAMETER_VALUE,
-            "'snapshot' is not a valid resource type for tagging on RegisterImage".to_string(),
+            "'snapshot' is not a valid taggable resource type for this operation.".to_string(),
         ),
         (
             "neither the manifest of an instance store-backed AMI nor a root device",

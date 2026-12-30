@@ -1158,7 +1158,7 @@ async fn a_create_refuses_a_value_outside_what_it_publishes_and_writes_nothing()
                 param("TagSpecification.1.Tag.1.Value", "misdirected"),
             ],
             INVALID_PARAMETER_VALUE,
-            format!("'vpc' is not a valid resource type for tagging on {CREATE}"),
+            "'vpc' is not a valid taggable resource type for this operation.".to_string(),
         ),
     ];
 

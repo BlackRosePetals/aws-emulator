@@ -842,7 +842,7 @@ async fn the_create_refuses_a_parent_it_cannot_attach() {
             param("TagSpecifications.1.Tag.1.Value", "attachment"),
         ],
         code: INVALID_PARAMETER_VALUE.to_string(),
-        message: format!("'vpc' is not a valid resource type for tagging on {ACTION}"),
+        message: "'vpc' is not a valid taggable resource type for this operation.".to_string(),
     });
 
     let before = fixture.stored_attachments();
