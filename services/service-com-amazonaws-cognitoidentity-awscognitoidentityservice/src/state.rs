@@ -2571,11 +2571,9 @@ pub const MAX_OUTSTANDING_OPEN_ID_TOKENS: usize = 10_000;
 /// under, that trust policy's principal, the condition-key prefix it is written against, and
 /// the `Provider` the Security Token Service reports — so the whole value is fixed text and no
 /// part of it comes from the request, the pool, the Region or the address the mint was reached
-/// at. What a minted token announces in `iss` is a different thing: the authority its holder
-/// DEREFERENCES to find the signing key, which is an address this emulator answers on
-/// ([`minting_issuer`]), and this documented issuer only where this process is served on no
-/// address at all. This emulator serves the two documents a verifier dereferences an issuer for
-/// under this documented host and under any address of this emulator a client dialled
+/// at. What a minted token announces in `iss` is this same documented issuer
+/// ([`minting_issuer`]): this emulator serves the two documents a verifier dereferences an
+/// issuer for under this documented host and under any address of this emulator a client dialled
 /// ([`issuer_addressed_at`]); a value naming either spelling is read as this service's own
 /// ([`is_published_token_issuer`]).
 pub const OIDC_TOKEN_ISSUER: &str = "https://cognito-identity.amazonaws.com";
@@ -3871,9 +3869,10 @@ pub fn decode_pagination_token(scope: &str, token: &str) -> Option<String> {
 ///
 /// The claims are the OIDC registered ones (RFC 7519 §4.1) an Amazon Cognito Identity token
 /// carries, and the ONE non-registered claim such a token states — the principal tags of its
-/// issue — and NOTHING ELSE: as `iss` the issuer this mint is dereferenced at
-/// ([`minting_issuer`], an authority this emulator answers on, because a holder of the token
-/// resolves that claim to find the key set its signature is checked against) — the identity
+/// issue — and NOTHING ELSE: as `iss` the issuer every mint of this service announces
+/// ([`minting_issuer`], the issuer AWS documents for it, whose two documents this emulator
+/// serves so a holder of the token can resolve that claim to the key set its signature is
+/// checked against) — the identity
 /// pool as the audience, the identity as the subject, the `amr` authentication-methods
 /// reference ([`authentication_methods`]) and the validity window (`iat`, `exp`).
 ///
@@ -4892,8 +4891,8 @@ pub fn record_issued_web_identity<Eng: Send + Sync + 'static>(
             // service principal a role's trust policy grants the assume to and the prefix of
             // the condition keys it is written against) — a name rather than an address, so it
             // is the same value in every environment, however the mint that issued the token
-            // was reached and whatever authority that token's own `iss` points its verifier at
-            // ([`minting_issuer`]).
+            // was reached, and it is the host of the very issuer that token's own `iss`
+            // announces ([`minting_issuer`]).
             issuer: OIDC_TOKEN_ISSUER.to_string(),
             audience: issued.identity_pool_id.clone(),
             subject: issued.identity_id.clone(),

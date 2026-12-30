@@ -1811,20 +1811,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
                 checksum_type: reported.checksum_type,
             }),
             // "Version ID of the source object that was copied"
-            // (`CopyObjectOutput$CopySourceVersionId`) — ALWAYS named by a served copy, read
-            // off the stored version the copy was taken from through the one addressing every
-            // copy of this service names its source version by
-            // ([`crate::state::Bucket::copied_source_version_id`], which the part copy shares):
-            // the id the source bucket minted for that version, and the literal `null` where it
-            // minted none — a version held by a bucket that carries a versioning status without
-            // minting one, and every object of a bucket whose versioning state has never been
-            // set, which has no version ids at all (recorded behaviour: the 200 of a copy out of
-            // such a bucket carries `x-amz-copy-source-version-id: null`). The DESTINATION
-            // member below is a READ of the version this copy created instead, which names no
-            // version at all for a bucket that has none.
+            // (`CopyObjectOutput$CopySourceVersionId`) — the id the SOURCE bucket addresses the
+            // version this copy read by, read through the one addressing every answer of this
+            // service names a stored version by ([`crate::state::Bucket::reported_version_id`]):
+            // the unique id a versioning-enabled bucket minted for it, the literal `null` for a
+            // version held by a bucket that carries a versioning status without minting one
+            // (recorded behaviour: a copy out of a suspended bucket answers
+            // `x-amz-copy-source-version-id: null`), and NO member at all for an object of a
+            // bucket whose versioning state has never been set, which has no version ids for
+            // this optional member to name (recorded behaviour: the 200 of a copy between such
+            // buckets carries neither copy-source nor destination version id). The DESTINATION
+            // member below is the same reading of the version this copy created.
             copy_source_version_id: store
                 .bucket(&source.bucket)
-                .map(|bucket| bucket.copied_source_version_id(source_object.version_id.as_deref())),
+                .and_then(|bucket| bucket.reported_version_id(source_object.version_id.as_deref())),
             // "Version ID of the newly created copy": the id the DESTINATION bucket addresses
             // the version this copy created by, which is the unique id a versioning-enabled
             // bucket mints for it and the literal `null` version id in a bucket that carries a
