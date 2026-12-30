@@ -264,7 +264,7 @@ impl From<CalculateRoutesErrorModeled> for CalculateRoutesError {
 fn invalid(member: &str, message: String) -> CalculateRoutesError {
     CalculateRoutesErrorModeled::ValidationException(ValidationException {
         message: message.clone(),
-        reason: "FieldValidationFailed".to_string(),
+        reason: crate::state::REASON_FIELD_VALIDATION_FAILED.to_string(),
         field_list: vec![ValidationExceptionField {
             name: member.to_string(),
             message,

@@ -479,7 +479,7 @@ fn refused(code: &str) -> RouteMatrixEntry {
 fn invalid(member: &str, message: String) -> CalculateRouteMatrixError {
     CalculateRouteMatrixErrorModeled::ValidationException(ValidationException {
         message: message.clone(),
-        reason: "FieldValidationFailed".to_string(),
+        reason: crate::state::REASON_FIELD_VALIDATION_FAILED.to_string(),
         field_list: vec![ValidationExceptionField {
             name: member.to_string(),
             message,
@@ -561,6 +561,15 @@ fn stated_traveller(
 /// Documented upper bound on the radius of a routing boundary circle and on the
 /// `AutoCircle` margin plus maximum radius, in metres.
 const MAX_BOUNDARY_RADIUS_M: f64 = 200_000.0;
+
+/// The range each `AutoCircle` member declares for ITSELF — `@range 0..200000` on both
+/// `Margin` and `MaxRadius`
+/// (`smithy_query(query="shape", shape="com.amazonaws.georoutes#RouteMatrixAutoCircle")`).
+///
+/// A rule of its own, stated by its own literal: that it shares a number with the composite
+/// ceiling above is a coincidence of today's model, and a change to either rule must not move
+/// the other.
+const AUTO_CIRCLE_BOUNDS_M: (f64, f64) = (0.0, 200_000.0);
 
 /// Documented matrix limits: `RoutingBoundary.Geometry` allows 500 origins, 500
 /// destinations and 160,000 pairs; `RoutingBoundary.Unbounded` allows 15 origins, 100
@@ -714,6 +723,21 @@ fn resolve_geometry(
     }
 
     if let Some(auto) = &geometry.auto_circle {
+        // Each of the two members carries its OWN `@range 0..200000`
+        // (`smithy_query(query="shape", shape="com.amazonaws.georoutes#RouteMatrixAutoCircle")`),
+        // narrower than the range of the `DistanceMeters` shape they target, so the
+        // generated schema the boundary walk validates against does not carry it: a value
+        // past the member's own maximum reaches this handler and is refused HERE, by the
+        // member the model declares that bound on, exactly as the boundary states a bound it
+        // does carry. The composite rule below is a different rule and is checked after.
+        for (member, value) in [
+            ("Margin", auto.margin),
+            ("MaxRadius", auto.max_radius),
+        ] {
+            let member = format!("RoutingBoundary.Geometry.AutoCircle.{member}");
+            state::check_range(&member, AUTO_CIRCLE_BOUNDS_M, value as f64)
+                .map_err(|message| invalid(&member, message))?;
+        }
         let (margin, max_radius) = (auto.margin.max(0) as f64, auto.max_radius.max(0) as f64);
         if margin + max_radius > MAX_BOUNDARY_RADIUS_M {
             return Err(invalid(

@@ -1629,7 +1629,7 @@ fn ids_must_be_unique() -> String {
 fn invalid(member: &str, message: String) -> OptimizeWaypointsError {
     OptimizeWaypointsErrorModeled::ValidationException(ValidationException {
         message: message.clone(),
-        reason: "FieldValidationFailed".to_string(),
+        reason: crate::state::REASON_FIELD_VALIDATION_FAILED.to_string(),
         field_list: vec![ValidationExceptionField {
             name: member.to_string(),
             message,
@@ -1649,7 +1649,7 @@ fn invalid_fields(fields: &[(String, String)]) -> OptimizeWaypointsError {
             .first()
             .map(|(_, message)| message.clone())
             .unwrap_or_default(),
-        reason: "FieldValidationFailed".to_string(),
+        reason: crate::state::REASON_FIELD_VALIDATION_FAILED.to_string(),
         field_list: fields
             .iter()
             .map(|(name, message)| ValidationExceptionField {

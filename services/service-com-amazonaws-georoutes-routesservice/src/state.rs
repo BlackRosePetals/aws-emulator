@@ -2588,17 +2588,29 @@ pub fn violation_message(violation: &::smithy_server_runtime::Violation) -> Stri
     }
 }
 
-/// This service's wording for every modelled constraint one refused request violated.
-///
-/// Each violation is stated in full and the sentences joined, rather than summarised behind
-/// a count: a request that broke two rules has broken both, and a caller fixing it needs
-/// each member named.
-pub fn violations_message(violations: &[::smithy_server_runtime::Violation]) -> String {
-    violations
-        .iter()
-        .map(violation_message)
-        .collect::<Vec<_>>()
-        .join("; ")
+/// `Reason` for an absent `@required` member: the request left a field out, which is the
+/// class the model's `ValidationExceptionReason` enum names `Missing`
+/// (`smithy_query(query="shape", shape="com.amazonaws.georoutes#ValidationExceptionReason")`,
+/// whose members are `UnknownOperation`, `Missing`, `CannotParse`, `FieldValidationFailed`,
+/// `Other` and `UnknownField`).
+pub const REASON_MISSING: &str = "Missing";
+
+/// `Reason` for a value that broke a rule its member declares: the input fails to satisfy the
+/// constraints, which is the class that enum names `FieldValidationFailed`. See
+/// [`REASON_MISSING`] for where the set comes from.
+pub const REASON_FIELD_VALIDATION_FAILED: &str = "FieldValidationFailed";
+
+/// `Reason` for a refusal that names no member of the request at all, which is the class that
+/// enum names `Other`. See [`REASON_MISSING`] for where the set comes from.
+pub const REASON_OTHER: &str = "Other";
+
+/// Which class of refusal ONE violation is: a field the request left out, or a value that
+/// broke a rule the member declares.
+pub fn violation_reason(violation: &::smithy_server_runtime::Violation) -> &'static str {
+    match violation.kind {
+        ::smithy_server_runtime::ViolationKind::MissingRequiredMember => REASON_MISSING,
+        _ => REASON_FIELD_VALIDATION_FAILED,
+    }
 }
 
 /// Which of a `TravelModeOptions` structure's per-mode option blocks the request set.
