@@ -30,6 +30,27 @@ Fix: the TagResource handler's input validation (services/service-com-amazonaws-
 
 Traces: observabilityadmin.telemetry-pipeline-reserved-aws-tag-prefix-rejected.
 
+## Resolution
+
+FIXED. The tag-key namespace AWS keeps for the tags it sets itself is closed to a caller's
+WRITES: `src/state/tagging.rs` now carries that rule once (`RESERVED_TAG_KEY_PREFIX`,
+`is_reserved_tag_key`, `reserved_tag_key_message`, `reserved_tag_key_rejection` /
+`reserved_tag_map_rejection`), and every caller-facing tag write of this service asks it before
+touching the store — `TagResource`'s `Tags`, `UntagResource`'s `TagKeys`, and the `Tags` of
+`CreateTelemetryRule`, `CreateTelemetryPipeline`, `CreateCentralizationRuleForOrganization`,
+`CreateS3TableIntegration`, `CreateDatasetIntegration`, `CreateConnector` and
+`StartThirdPartyTelemetryEnrichment`. One such key anywhere in a request refuses the WHOLE request
+with the modelled `ValidationException` (HTTP 400) and the fixed sentence naming the prefix, so no
+tag of it is applied and a refused create stores nothing.
+
+The READ half is unchanged and pinned: a key of that namespace a resource HOLDS is still reported
+verbatim by every reader, the rule being about who may write such a key rather than about which keys
+a resource may hold (see 20261229T015010Z-observabilityadmin-listtagsforresource-omits-the-aws-prefixed-tag-a-telemetry.md).
+Rows of `tests/all/success_response_projection.rs` that previously asserted a caller write of such a
+key was ACCEPTED now use keys that stop short of the prefix, which is what those rows were about
+(colon-rich keys surviving verbatim); the namespace itself has its own end-to-end suite row per
+tagged resource kind and a state unit test over the prefix's spellings and near misses.
+
 ## Evidence
 Behavioral suite replay (simparity-behavioral-aws-v1): 21/24 passed; observabilityadmin 19/20 (95%), 1 failed.
 
