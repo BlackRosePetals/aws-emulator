@@ -2,7 +2,7 @@
 
 //! Engine state for the com-amazonaws-mediatailor-mediatailor service.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ops::types::*;
 
@@ -25,6 +25,11 @@ pub use functions::*;
 /// fetched through — and the one rendering every read of one reports.
 mod source_locations;
 pub use source_locations::*;
+
+/// The sources a source location CONTAINS — its VOD sources and its live sources
+/// — and the one rendering every read of one reports.
+mod sources;
+pub use sources::*;
 
 /// The continuation token every paginated read of this service issues.
 mod page_token;
@@ -266,6 +271,22 @@ pub struct ComAmazonawsMediatailorMediatailorState {
     /// `ListSourceLocations` walks the source locations in one stable order and
     /// a continuation token can name the page boundary.
     pub source_locations: BTreeMap<String, SourceLocationRecord>,
+    /// Every VOD source this emulator holds, keyed by the `SourceLocationName`
+    /// of the source location that contains it and then by its own
+    /// `VodSourceName` — the two identifiers
+    /// `POST /sourceLocation/{SourceLocationName}/vodSource/{VodSourceName}`
+    /// mints it under and every other VOD-source route addresses it by.
+    ///
+    /// A source belongs to ONE source location, so the outer key is that
+    /// container and nothing under it outlives it: the source location cannot be
+    /// deleted while it holds a source (see
+    /// [`Self::source_location_delete_violation`]). The inner `BTreeMap` walks
+    /// one container's sources in one stable order, which is what lets a read
+    /// name a page boundary.
+    pub vod_sources: BTreeMap<String, BTreeMap<String, SourceRecord>>,
+    /// Every live source this emulator holds, keyed the same way and for the
+    /// same reasons as [`Self::vod_sources`].
+    pub live_sources: BTreeMap<String, BTreeMap<String, SourceRecord>>,
 }
 
 impl ComAmazonawsMediatailorMediatailorState {
@@ -329,6 +350,16 @@ impl ComAmazonawsMediatailorMediatailorState {
                 .source_locations
                 .get(name)
                 .map(|record| record.arn.as_str()),
+            // A source is addressed through the source location that contains
+            // it, so the resource path of its ARN carries both identifiers.
+            Some(("vodSource", path)) => path.split_once('/').and_then(|(container, name)| {
+                self.source(SourceKind::Vod, container, name)
+                    .map(|record| record.arn.as_str())
+            }),
+            Some(("liveSource", path)) => path.split_once('/').and_then(|(container, name)| {
+                self.source(SourceKind::Live, container, name)
+                    .map(|record| record.arn.as_str())
+            }),
             _ => None,
         };
         stored_arn == Some(arn)
@@ -425,6 +456,60 @@ pub fn request_region(ctx: &smithy_server_runtime::OperationContext<'_>) -> Stri
     ::emulator_server::sigv4_credential_scope(&ctx.parts().headers)
         .map(|scope| scope.region)
         .unwrap_or_else(|| "us-east-1".to_string())
+}
+
+/// The instant this service stamps a resource it is writing NOW with.
+///
+/// Every instant MediaTailor reports — `CreationTime`, `LastModifiedTime`, a
+/// schedule entry's `ApproximateStartTime` — is modelled `__timestampUnix` with
+/// `@timestampFormat("epoch-seconds")`
+/// (`smithy_query(query="operation",operation="CreateSourceLocation")`), so the
+/// instant a response carries is a count of SECONDS: the resolution of the
+/// member is one second, and a stamp read off a finer-grained clock is held to
+/// it here rather than reported with a sub-second fraction the member cannot
+/// express.
+pub fn now() -> ::aws_smithy_types::DateTime {
+    epoch_seconds(::aws_smithy_types::DateTime::from(
+        ::std::time::SystemTime::now(),
+    ))
+}
+
+/// `at` at the resolution an epoch-seconds member carries: the whole second it
+/// falls in. See [`now`] for why every instant this service reports goes through
+/// it.
+pub fn epoch_seconds(at: ::aws_smithy_types::DateTime) -> ::aws_smithy_types::DateTime {
+    ::aws_smithy_types::DateTime::from_secs(at.secs())
+}
+
+/// The instant a MODIFICATION of a resource last modified at `previous` is
+/// stamped with.
+///
+/// `LastModifiedTime` is "the timestamp that indicates when the resource was last
+/// modified", so each modification of a resource is reported at a LATER instant
+/// than the modification before it: that is what lets a client tell a resource it
+/// has re-read from one that changed under it. The member carries whole seconds
+/// ([`now`]), so two modifications inside one second would otherwise report the
+/// same instant; the second of them is stamped at the next second the member can
+/// express instead.
+pub fn modified_now(previous: Option<::aws_smithy_types::DateTime>) -> ::aws_smithy_types::DateTime {
+    let now = now();
+    match previous {
+        Some(previous) if previous.secs() >= now.secs() => {
+            ::aws_smithy_types::DateTime::from_secs(previous.secs() + 1)
+        }
+        _ => now,
+    }
+}
+
+/// The instant `millis` epoch milliseconds names, at the resolution an
+/// epoch-seconds member carries.
+///
+/// A program's position in the schedule is held in epoch MILLISECONDS, the way
+/// `Transition$ScheduledStartTimeMillis` carries it, while the schedule reports
+/// that position through an epoch-seconds member — so the reported instant is the
+/// whole second the stored millisecond falls in.
+pub fn epoch_seconds_from_millis(millis: i64) -> ::aws_smithy_types::DateTime {
+    ::aws_smithy_types::DateTime::from_secs(millis.div_euclid(1_000))
 }
 
 /// One persisted playback configuration: the members the request carried, plus
@@ -617,11 +702,12 @@ impl ChannelRecord {
     /// change to apply, so the call is idempotent: one made against a channel
     /// already in that state leaves the stored record exactly as it was,
     /// `LastModifiedTime` included — that instant says when the channel was
-    /// last modified, so it moves only when the channel itself did.
-    pub fn set_channel_state(&mut self, state: &str, at: ::aws_smithy_types::DateTime) {
+    /// last modified, so it moves only when the channel itself did, and then to
+    /// the instant of this modification ([`modified_now`]).
+    pub fn set_channel_state(&mut self, state: &str) {
         if self.channel_state != state {
             self.channel_state = state.to_string();
-            self.last_modified_time = at;
+            self.last_modified_time = modified_now(Some(self.last_modified_time));
         }
     }
 
@@ -692,7 +778,165 @@ impl ChannelRecord {
             audiences,
         }
     }
+
+    /// The stored channel as the update reports it.
+    ///
+    /// `UpdateChannelResponse` declares the create response's member set, so the
+    /// update answers with the same rendering of the stored record: what a caller
+    /// reads back from the update is what the following read reports.
+    pub fn update_output(&self, tags: HashMap<String, String>) -> UpdateChannelOutput {
+        let CreateChannelOutput {
+            arn,
+            channel_name,
+            channel_state,
+            creation_time,
+            filler_slate,
+            last_modified_time,
+            outputs,
+            playback_mode,
+            tags,
+            tier,
+            time_shift_configuration,
+            audiences,
+        } = self.create_output(tags);
+        UpdateChannelOutput {
+            arn,
+            channel_name,
+            channel_state,
+            creation_time,
+            filler_slate,
+            last_modified_time,
+            outputs,
+            playback_mode,
+            tags,
+            tier,
+            time_shift_configuration,
+            audiences,
+        }
+    }
 }
+
+/// Each request output as the channel STORES it: the members the request carried,
+/// plus the playback URLs this service derives for that output on the hosts the
+/// channel is announced on.
+///
+/// The create and the update both store the outputs a request carried, so both
+/// derive them here: an output's reported playback URLs are a function of the
+/// channel's announced hosts, its name and the output's own manifest, never of
+/// which call stored it.
+pub fn stored_channel_outputs(
+    hosts: &PlaybackHosts,
+    channel_name: &str,
+    outputs: &[RequestOutputItem],
+) -> Vec<ResponseOutputItem> {
+    outputs
+        .iter()
+        .map(|output| {
+            let (playback_url, dual_stack_playback_url) = hosts.output_urls(channel_name, output);
+            ResponseOutputItem {
+                dash_playlist_settings: output.dash_playlist_settings.clone(),
+                // An HLS output advertises an ad-markup type whether or not the
+                // request named one.
+                hls_playlist_settings: stored_hls_playlist_settings(
+                    output.hls_playlist_settings.as_ref(),
+                ),
+                manifest_name: output.manifest_name.clone(),
+                playback_url,
+                dual_stack_playback_url: Some(dual_stack_playback_url),
+                source_group: output.source_group.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Why the channel a request would store cannot be held, or `None` when it can.
+///
+/// One stored channel must not be unbounded in the size a caller chooses for it,
+/// so the caller-sized lists are held to the bounds in this module; the member
+/// that carries documented bounds is held to those; and a manifest name, which is
+/// bound into every playback URL the channel reports, has to address one output
+/// of one channel. Members the model constrains itself (the `PlaybackMode` and
+/// `Tier` enums, the required members) are already refused by the boundary
+/// validator before a handler runs.
+///
+/// Both channel writes are held to it: `CreateChannel` checks the channel it
+/// would mint and `UpdateChannel` the channel it would leave behind — the same
+/// rule, since what either one stores is one channel record. `playback_mode` is
+/// the mode that channel plays in: the request's on the create path, the stored
+/// channel's on the update path, which carries no such member.
+pub fn stored_channel_violation(
+    outputs: &[RequestOutputItem],
+    audiences: Option<&Vec<String>>,
+    time_shift_configuration: Option<&TimeShiftConfiguration>,
+    playback_mode: &str,
+    filler_slate: Option<&SlateSource>,
+) -> Option<String> {
+    if outputs.len() > MAX_OUTPUTS_PER_CHANNEL {
+        return Some(format!(
+            "a channel carries at most {MAX_OUTPUTS_PER_CHANNEL} outputs, and this request \
+             carries {}",
+            outputs.len()
+        ));
+    }
+    let mut manifest_names: BTreeSet<&str> = BTreeSet::new();
+    for output in outputs {
+        if output.manifest_name.is_empty() || output.manifest_name.contains('/') {
+            return Some(format!(
+                "ManifestName must be a non-empty name that contains no '/': {}",
+                output.manifest_name
+            ));
+        }
+        if !manifest_names.insert(output.manifest_name.as_str()) {
+            return Some(format!(
+                "each output of a channel has its own ManifestName, and {} names more than one",
+                output.manifest_name
+            ));
+        }
+        let markup_types = output
+            .hls_playlist_settings
+            .as_ref()
+            .and_then(|settings| settings.ad_markup_type.as_ref())
+            .map_or(0, Vec::len);
+        if markup_types > MAX_AD_MARKUP_TYPES_PER_PLAYLIST {
+            return Some(format!(
+                "an HLS playlist names at most {MAX_AD_MARKUP_TYPES_PER_PLAYLIST} ad-markup \
+                 types, and the one of output {} names {markup_types}",
+                output.manifest_name
+            ));
+        }
+    }
+    if let Some(audiences) = audiences {
+        if audiences.len() > MAX_AUDIENCES_PER_CHANNEL {
+            return Some(format!(
+                "a channel carries at most {MAX_AUDIENCES_PER_CHANNEL} audiences, and this \
+                 request carries {}",
+                audiences.len()
+            ));
+        }
+    }
+    if let Some(time_shift) = time_shift_configuration {
+        let delay = time_shift.max_time_delay_seconds;
+        if !(MIN_TIME_SHIFT_DELAY_SECONDS..=MAX_TIME_SHIFT_DELAY_SECONDS).contains(&delay) {
+            return Some(format!(
+                "MaxTimeDelaySeconds is between {MIN_TIME_SHIFT_DELAY_SECONDS} and \
+                 {MAX_TIME_SHIFT_DELAY_SECONDS} seconds: {delay}"
+            ));
+        }
+    }
+    if playback_mode == PLAYBACK_MODE_LINEAR && filler_slate.is_none() {
+        return Some(format!(
+            "FillerSlate is required for a channel using the {PLAYBACK_MODE_LINEAR} PlaybackMode"
+        ));
+    }
+    None
+}
+
+/// The playback mode whose schedule plays its programs once, back to back.
+///
+/// `FillerSlate` is the slate that fills the gaps between those programs, and
+/// both channel writes document it as required for this mode: "You must configure
+/// filler slate if your channel uses the LINEAR PlaybackMode."
+pub const PLAYBACK_MODE_LINEAR: &str = "LINEAR";
 
 /// One program scheduled on a channel: the resource a program write mints, and
 /// what a read of that channel's schedule reports an entry from.

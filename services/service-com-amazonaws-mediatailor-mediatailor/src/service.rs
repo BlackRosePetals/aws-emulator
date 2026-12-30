@@ -136,6 +136,32 @@ impl EmulatedService<::engine::InMemoryEngine> {
     }
 }
 
+/// How this service states that ONE member carried a value outside the set the
+/// model declares for it, or `None` for any other refusal.
+///
+/// MediaTailor words that refusal itself rather than in the boundary validator's
+/// envelope: it names the member's path, the values the member accepts and the
+/// value the request sent. Every other refusal keeps the framework's clause (see
+/// [`EmulatedService::override_refusal`]), which is the sentence AWS's own
+/// boundary validator states for it.
+fn refused_enum_value_message(
+    violations: &[aws_smithy_schema_server::constraints::Violation],
+) -> Option<String> {
+    let [violation] = violations else {
+        return None;
+    };
+    let aws_smithy_schema_server::constraints::ViolationKind::EnumValue(allowed) = &violation.kind
+    else {
+        return None;
+    };
+    let value = violation.value.as_deref()?;
+    Some(format!(
+        "{} must be one of [{}], got '{value}'",
+        violation.path,
+        allowed.join(", ")
+    ))
+}
+
 impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
     fn definition(&self) -> &dyn smithy_server_runtime::ErasedServiceDefinition {
         // The model-derived half of this service — identity, protocol, routing
@@ -187,7 +213,8 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
             // null, which bound it broke) and the model fixes the code, not the words.
             Refusal::Invalid(violations) => Some(Refused {
                 code: BAD_REQUEST_EXCEPTION.to_string(),
-                message: aws_smithy_schema_server::constraints::envelope(violations)
+                message: refused_enum_value_message(violations)
+                    .or_else(|| aws_smithy_schema_server::constraints::envelope(violations))
                     // Unreachable: a refusal carries at least one violation. A refusal
                     // with no clause to state still names what it is, in the error
                     // shape's own words.
