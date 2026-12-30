@@ -10,15 +10,22 @@
 //! and reports both; the stored record is what every reader of it projects, and the tags it
 //! was created with are the ones the tagging plane reports for that ARN. A request the
 //! service cannot read is refused 400 before anything is resolved (a path label outside the
-//! identifier's modelled bound, a value in neither enum's catalog, a member the
-//! `IntegrationType` requires left out), an `InstanceId` the account does not hold is 404,
-//! and the same pair associated twice is 409 — and after any refusal the instance holds
-//! exactly the associations it held before.
+//! identifier's modelled bound, a value in neither enum's catalog), an `InstanceId` the
+//! account does not hold is 404, and the same pair associated twice is 409 — and after any
+//! refusal the instance holds exactly the associations it held before.
+//!
+//! What is NOT refused is an OPTIONAL member left out, whichever `IntegrationType` the
+//! request names: `SourceApplicationUrl`, `SourceApplicationName` and `SourceType` are each
+//! optional in the model, and the "only required for the EVENT integration type" in their
+//! documentation says where a member applies rather than stating a constraint — so an
+//! `EVENT` association naming its source by `SourceType` alone, or naming none of the three,
+//! is served and stores exactly what it carried.
 //!
 //! The rows span what the rule generalises over: the integration TYPE (every modelled
 //! value is covered by the catalog row, and the table itself crosses the kinds of target an
-//! association points at — a Lambda function, a domain of another service, an external
-//! application), whether the optional members are present, and the size of the tag map.
+//! association points at — a Lambda function, a domain of another service, an event
+//! integration, an external application), which of the optional members are present, and the
+//! size of the tag map.
 //!
 //! What this suite does NOT assert is the hop into Lambda an integration whose target is a
 //! function takes: that needs Lambda mounted beside this service, so it is pinned in
@@ -131,6 +138,36 @@ fn cases() -> Vec<Case> {
             source_application_name: Some("Order Desk"),
             source_application_url: Some("https://orders.example.com/app"),
             source_type: Some("SALESFORCE"),
+            tags: None,
+        },
+        Case {
+            name: "an event integration named by SourceType alone, no external application",
+            integration_type: "EVENT",
+            integration_arn:
+                "arn:aws:app-integrations:us-east-1:000000000000:event-integration/cases-events",
+            source_application_name: None,
+            source_application_url: None,
+            source_type: Some("CASES"),
+            tags: Some(json!({ "domain": "cases" })),
+        },
+        Case {
+            name: "an event integration naming none of the optional members",
+            integration_type: "EVENT",
+            integration_arn:
+                "arn:aws:app-integrations:us-east-1:000000000000:event-integration/bare-events",
+            source_application_name: None,
+            source_application_url: None,
+            source_type: None,
+            tags: None,
+        },
+        Case {
+            name: "an event integration with the external application's URL alone",
+            integration_type: "EVENT",
+            integration_arn:
+                "arn:aws:app-integrations:us-east-1:000000000000:event-integration/url-only",
+            source_application_name: None,
+            source_application_url: Some("https://orders.example.com/app"),
+            source_type: None,
             tags: None,
         },
         Case {
@@ -494,24 +531,14 @@ async fn the_same_pair_is_associated_once() {
 /// `InstanceId` the account does not hold is 404 — and nothing is stored either way.
 ///
 /// The rows span the classes: a path label past the identifier's modelled `@length`
-/// maximum, a value in neither enum catalog, each member the `EVENT` type requires left
-/// out, and an identifier of the minted form that names no instance.
+/// maximum, a value in neither enum catalog, and an identifier of the minted form that names
+/// no instance. An OPTIONAL member left out is in none of those classes, so the rows below
+/// carry no such case; `a_created_association_is_stored_as_the_request_described_it` drives
+/// those requests instead, where they are served.
 #[tokio::test]
 async fn a_request_the_service_cannot_serve_stores_nothing() {
     let connect = Connect::new();
     let (instance_id, _) = connect.create_instance(connect_managed("integration-refusals")).await;
-
-    let event_body = |without: &str| {
-        let mut body = json!({
-            "IntegrationType": "EVENT",
-            "IntegrationArn": "arn:aws:app-integrations:us-east-1:000000000000:event-integration/orders",
-            "SourceApplicationName": "Order Desk",
-            "SourceApplicationUrl": "https://orders.example.com/app",
-            "SourceType": "SALESFORCE",
-        });
-        body.as_object_mut().expect("an object").remove(without);
-        body
-    };
 
     // Each row: the instance label the request addresses, the body, and the status, error
     // code and message the service answers with.
@@ -554,30 +581,6 @@ async fn a_request_the_service_cannot_serve_stores_nothing() {
             status: 400,
             code: "InvalidRequestException",
             message: "Invalid SourceType".to_string(),
-        },
-        Refusal {
-            case: "the EVENT type with no SourceApplicationUrl",
-            label: instance_id.clone(),
-            body: event_body("SourceApplicationUrl"),
-            status: 400,
-            code: "InvalidRequestException",
-            message: "SourceApplicationUrl is required for the EVENT integration type".to_string(),
-        },
-        Refusal {
-            case: "the EVENT type with no SourceApplicationName",
-            label: instance_id.clone(),
-            body: event_body("SourceApplicationName"),
-            status: 400,
-            code: "InvalidRequestException",
-            message: "SourceApplicationName is required for the EVENT integration type".to_string(),
-        },
-        Refusal {
-            case: "the EVENT type with no SourceType",
-            label: instance_id.clone(),
-            body: event_body("SourceType"),
-            status: 400,
-            code: "InvalidRequestException",
-            message: "SourceType is required for the EVENT integration type".to_string(),
         },
         Refusal {
             case: "an identifier of the minted form that names no instance",

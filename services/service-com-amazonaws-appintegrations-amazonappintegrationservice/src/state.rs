@@ -14,6 +14,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
 
+/// What a CLIENT SERVICE associating an event integration puts in place: the association this
+/// service holds for it and the managed EventBridge rule it runs on. Its own file, because it
+/// is the one seam another service reaches this store through.
+pub mod client_event_associations;
+/// The identity this service's own cross-service calls present, which is what makes the rule
+/// above a MANAGED one.
+pub mod service_principal_call;
+
 /// The secret one store's page cursors are authenticated under, from the shared
 /// continuation-token module every service of this workspace tells an issued token from a
 /// caller-assembled one with.
@@ -259,6 +267,22 @@ pub fn not_found_message(resource_type: &str, addressed_by: &str, value: &str) -
 /// [`not_found_message`] for the event integration `name` the request named.
 pub fn event_integration_not_found(name: &str) -> String {
     not_found_message(EVENT_INTEGRATION_RESOURCE, ADDRESSED_BY_NAME, name)
+}
+
+/// AppIntegrations' wording for a `DeleteEventIntegration` of an integration a client still
+/// holds an association of: "if the event integration is associated with clients, the request
+/// is rejected" (that operation's own documentation).
+///
+/// The sentence names what failed and why, with the integration's own name — the only variable
+/// part — taken from the request; the resource type is spelled as this API's own shapes spell
+/// it ([`EVENT_INTEGRATION_RESOURCE`] and the `EventIntegrationAssociation` shape
+/// `ListEventIntegrationAssociations` reports).
+pub fn event_integration_still_associated(name: &str) -> String {
+    format!(
+        "Failed to delete {EVENT_INTEGRATION_RESOURCE} with {ADDRESSED_BY_NAME}: {name}. An \
+         {EVENT_INTEGRATION_RESOURCE} with {EVENT_INTEGRATION_RESOURCE}Associations cannot be \
+         deleted."
+    )
 }
 
 /// [`not_found_message`] for the data integration `identifier` the request named.
@@ -883,8 +907,10 @@ impl ApplicationAssociationRecord {
 /// integration association (`smithy_query(query="digest")` binds a create for every
 /// other resource of this service and none for this one). The association comes into
 /// being on the side of the client that associates the event integration, which is why
-/// the record's `client_id` and `event_bridge_rule_name` are that client's values rather
-/// than anything this service mints.
+/// the record's `client_id` is that client's own identifier rather than anything this
+/// service mints — it is written through the seam such a client reaches
+/// ([`client_event_associations`]), which is also where the EventBridge rule the
+/// association runs on is put in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventIntegrationAssociationRecord {
     /// The identity of the association, and the last segment of
@@ -1353,11 +1379,13 @@ pub struct ComAmazonawsAppintegrationsAmazonappintegrationserviceState {
     /// is the one way to find the ones a given integration has. A `BTreeMap` so list
     /// order, and therefore pagination, is deterministic.
     ///
-    /// No operation of this API writes it — see [`EventIntegrationAssociationRecord`] —
-    /// so no request path grows it and it needs no stored-resource ceiling of its own: an
+    /// No operation of this API writes it — see [`EventIntegrationAssociationRecord`]: an
     /// event integration this service created has no associations until the client side
     /// associates it, and `ListEventIntegrationAssociations` reports whatever is stored
-    /// here.
+    /// here. What a client's associate writes it through is
+    /// [`client_event_associations::associate_event_integration`], which bounds it at
+    /// [`client_event_associations::MAX_STORED_EVENT_INTEGRATION_ASSOCIATIONS`] entries
+    /// so that path cannot grow it without end either.
     pub event_integration_associations: BTreeMap<String, EventIntegrationAssociationRecord>,
     /// The secret the six listings of this service authenticate their page cursors under,
     /// drawn from the system's randomness when the store is created ([`PageTokenKey`]):

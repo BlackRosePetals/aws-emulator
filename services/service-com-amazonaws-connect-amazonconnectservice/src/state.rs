@@ -115,11 +115,10 @@ pub use media_processing::{
 /// everything else here.
 mod integration_associations;
 pub use integration_associations::{
-    integration_association_arn, member_required_for_integration_type, missing_event_member,
-    IntegrationAssociationFilters, IntegrationAssociationRecord, EVENT_INTEGRATION_TYPE,
-    INTEGRATION_ASSOCIATIONS_PER_INSTANCE_QUOTA, INTEGRATION_TYPE_PARAMETER,
-    LIST_INTEGRATION_ASSOCIATIONS_DEFAULT_PAGE_SIZE, SOURCE_APPLICATION_NAME_PARAMETER,
-    SOURCE_APPLICATION_URL_PARAMETER, SOURCE_TYPE_PARAMETER,
+    integration_association_arn, IntegrationAssociationFilters, IntegrationAssociationRecord,
+    EVENT_INTEGRATION_TYPE, INTEGRATION_ASSOCIATIONS_PER_INSTANCE_QUOTA,
+    INTEGRATION_TYPE_PARAMETER, LIST_INTEGRATION_ASSOCIATIONS_DEFAULT_PAGE_SIZE,
+    SOURCE_APPLICATION_NAME_PARAMETER, SOURCE_APPLICATION_URL_PARAMETER, SOURCE_TYPE_PARAMETER,
 };
 
 /// What an association's integration ARN points AT, and what associating it takes in the
@@ -131,6 +130,16 @@ pub use integration_target::{
     function_answer, function_region, grant_instance_invoke, integration_function,
     revoke_instance_invoke, FunctionAnswer, CONNECT_SERVICE_PRINCIPAL,
     GET_FUNCTION_CONFIGURATION_ACTION, INTEGRATION_FUNCTION_ACTIONS, INVOKE_FUNCTION_ACTION,
+};
+
+/// The other target an association's integration ARN points at: the Amazon AppIntegrations
+/// event integration an `EVENT` association names, and the association of it this instance's
+/// use is in that service. Its own file for the same reason the one above is, and it is
+/// re-exported so a handler reaches it through `crate::state` like everything else here.
+mod event_integration_target;
+pub use event_integration_target::{
+    associate_event_integration, disassociate_event_integration, integration_event_integration,
+    CLIENT_ASSOCIATION_INSTANCE_ID_KEY,
 };
 
 /// The AWS KMS grant an instance's encrypted storage configuration holds on the customer
