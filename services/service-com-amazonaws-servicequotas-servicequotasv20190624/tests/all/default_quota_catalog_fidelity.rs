@@ -341,6 +341,11 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     ("elasticache", "ElastiCache"),
     ("elasticfilesystem", "EFS"),
     ("elasticloadbalancing", "Elastic Load Balancing"),
+    // `AWS/Usage` publishes Amazon EMR's API call counts under the service's FULL display
+    // name, `Amazon` prefix and all, which is the dimension value the recorded default-quota
+    // listing of `elasticmapreduce` carries on its rate rows — unlike the EKS and serverless
+    // planes of the same product below, whose counts carry the prefixless form.
+    ("elasticmapreduce", "Amazon EMR"),
     // `AWS/Usage` publishes Amazon EMR on EKS's API call counts under the service's two
     // words without the `Amazon` prefix, which is the dimension value the recorded
     // default-quota listing of `emr-containers` carries on its throttle rows.
