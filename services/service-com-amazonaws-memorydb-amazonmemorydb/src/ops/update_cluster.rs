@@ -265,6 +265,38 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .into());
             }
         }
+        // THE IDENTIFIERS' RULE FIRST: every name this request carries is held to the
+        // rule every name of its kind is held to, before any of them is resolved — the
+        // cluster this call acts on, the ACL it would attach and the parameter group it
+        // would repoint to. A parameter group is read through the rule that also admits
+        // the service's own `default.<family>` groups, which are legal values here.
+        if let Some(message) = crate::state::resource_name_rejection(
+            crate::state::ResourceKind::Cluster,
+            &input.cluster_name,
+        )
+        .or_else(|| {
+            input.acl_name.as_deref().and_then(|acl_name| {
+                crate::state::resource_name_rejection(crate::state::ResourceKind::Acl, acl_name)
+            })
+        })
+        .or_else(|| {
+            input
+                .parameter_group_name
+                .as_deref()
+                .and_then(|group_name| {
+                    crate::state::parameter_group_name_rejection(
+                        crate::state::ResourceKind::ParameterGroup,
+                        group_name,
+                    )
+                })
+        }) {
+            return Err(UpdateClusterErrorModeled::InvalidParameterValueException(
+                InvalidParameterValueException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
         // Every name this request carries is folded the way the stores are keyed, so a
         // reference written in mixed case resolves to the one resource.
         let cluster_name = crate::state::fold_name(&input.cluster_name);

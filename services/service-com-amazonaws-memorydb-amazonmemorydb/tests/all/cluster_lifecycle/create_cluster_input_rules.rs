@@ -14,7 +14,10 @@
 //! * `SnapshotRetentionLimit` lies between the published bounds, each bound and one past it
 //!   being a row below;
 //! * a parameter group carries one family's settings and a family covers one engine, so a
-//!   group of the other engine's family is not applicable to the cluster's engine.
+//!   group of the other engine's family is not applicable to the cluster's engine;
+//! * a member the create leaves out takes the value the service gives it — in-transit
+//!   encryption on, the engine's default release, and that release's `default.<family>`
+//!   parameter group — and every answer about the cluster reports it.
 //!
 //! EVERY row is sent with an `ACLName` no ACL of the store uses, because WHERE these rules are
 //! applied is half of each one: a value the service cannot serve is refused whether or not the
@@ -418,6 +421,138 @@ async fn a_create_is_judged_by_its_values_before_it_resolves_what_it_names() {
             (400, "ClusterNotFoundFault"),
             "case {case:?}: a refused create must persist no cluster, got {status} with \
              {described}"
+        );
+    }
+}
+
+/// RULE: a member a create leaves out takes the value the service gives it, and the create
+/// reports it: in-transit encryption is on unless the request turns it off
+/// (`CreateCluster$TLSEnabled` — "If you don't specify a value, the default is true"), a
+/// cluster runs the DEFAULT release of its engine (the one
+/// `DescribeEngineVersions$DefaultOnly` reports) and the `default.<family>` parameter group
+/// of that release's family — never an absent member — and a later describe answers the
+/// same.
+///
+/// The rows differ in which of the three members the request supplies and which it leaves
+/// to the service.
+#[tokio::test]
+async fn a_create_reports_the_defaults_it_was_not_given() {
+    let router = router();
+
+    // The default release of each engine, read from the catalog itself rather than pinned
+    // here: `DefaultOnly` names exactly one version per engine.
+    let engines: &[&str] = &["redis", "valkey"];
+    let mut defaults: Vec<(String, String, String)> = Vec::new();
+    for engine in engines {
+        let case = format!("the default version of {engine}");
+        let body = ok(
+            &router,
+            "DescribeEngineVersions",
+            &json!({ "Engine": engine, "DefaultOnly": true }),
+            &case,
+        )
+        .await;
+        let reported = body["EngineVersions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            reported.len(),
+            1,
+            "case {case:?}: an engine has exactly one default version, got {body}"
+        );
+        let version = reported[0]["EngineVersion"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let family = reported[0]["ParameterGroupFamily"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        defaults.push((
+            (*engine).to_string(),
+            version,
+            format!("default.{}", family.replace('_', "-")),
+        ));
+    }
+
+    // (case, the members the create supplies beside the required ones, the engine the
+    // cluster must report)
+    let mut rows: Vec<(String, Value, String)> = vec![(
+        "neither TLSEnabled nor Engine nor EngineVersion".to_string(),
+        json!({}),
+        // A create that names no engine runs the newest line the catalog publishes, which
+        // is the last engine the catalog reports.
+        defaults
+            .last()
+            .map(|(engine, _, _)| engine.clone())
+            .unwrap_or_default(),
+    )];
+    for (engine, _, _) in &defaults {
+        rows.push((
+            format!("{engine} named, with no version and no group"),
+            json!({ "Engine": engine }),
+            engine.clone(),
+        ));
+        rows.push((
+            format!("{engine} named with TLS turned on explicitly"),
+            json!({ "Engine": engine, "TLSEnabled": true }),
+            engine.clone(),
+        ));
+    }
+
+    for (index, (case, members, engine)) in rows.iter().enumerate() {
+        let name = format!("defaulted-{index}");
+        let mut request = json!({
+            "ClusterName": name,
+            "NodeType": NODE_TYPE,
+            "ACLName": "open-access",
+        });
+        for (member, value) in members.as_object().cloned().unwrap_or_default() {
+            request[member] = value;
+        }
+        let created = ok(&router, "CreateCluster", &request, case).await;
+        let (_, version, group) = defaults
+            .iter()
+            .find(|(candidate, _, _)| candidate == engine)
+            .unwrap_or_else(|| panic!("case {case:?}: {engine} must be in the catalog"));
+        let expected = json!({
+            "Engine": engine,
+            "EngineVersion": version,
+            "ParameterGroupName": group,
+            "TLSEnabled": true,
+        });
+        for (member, want) in expected.as_object().cloned().unwrap_or_default() {
+            assert_eq!(
+                created["Cluster"][&member], want,
+                "case {case:?}: expected {member} {want}, got {created}"
+            );
+            let described = ok(
+                &router,
+                "DescribeClusters",
+                &json!({ "ClusterName": name }),
+                case,
+            )
+            .await;
+            assert_eq!(
+                described["Clusters"][0][&member], want,
+                "case {case:?}: the describe must report the same {member}, got {described}"
+            );
+        }
+        // The group the cluster reports is a group this service really holds: the read of
+        // it answers for the family the cluster's release belongs to.
+        let group_body = ok(
+            &router,
+            "DescribeParameterGroups",
+            &json!({ "ParameterGroupName": group }),
+            case,
+        )
+        .await;
+        assert_eq!(
+            group_body["ParameterGroups"][0]["Name"],
+            json!(group),
+            "case {case:?}: the reported group must be one the service holds, got \
+             {group_body}"
         );
     }
 }

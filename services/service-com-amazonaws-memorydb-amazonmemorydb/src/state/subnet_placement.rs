@@ -88,26 +88,28 @@ pub enum SubnetPlacement {
 }
 
 /// Why a subnet list cannot be stored, in the two classes this service answers differently:
-/// identifiers that name no subnet of the account ([`SubnetRefusal::Absent`]), and subnets
-/// this service will not place one group across ([`SubnetNotAllowedFault`]).
-///
-/// [`SubnetNotAllowedFault`]: crate::ops::types::SubnetNotAllowedFault
+/// identifiers that name no subnet of the account ([`SubnetRefusal::Absent`]), and a list
+/// whose subnets are not all in one VPC ([`SubnetRefusal::DifferentVpcs`]).
 #[derive(Debug, Clone)]
 pub enum SubnetRefusal {
     /// The identifiers Amazon EC2 holds no subnet for, in the order the request listed
     /// them. Answered with the modelled `InvalidParameterValueException` carrying
     /// [`super::absent_subnet_ids_message`].
     Absent(Vec<String>),
-    /// The sentence the modelled `SubnetNotAllowedFault` carries.
-    NotAllowed(String),
+    /// Two subnets of the request that Amazon EC2 reports in DIFFERENT VPCs. Answered with
+    /// the modelled `InvalidSubnet` carrying [`different_vpcs_message`].
+    DifferentVpcs(String, String),
 }
 
-/// The sentence this service states for subnets that are not all in one VPC: a subnet group
-/// designates subnets "for your clusters running in an Amazon Virtual Private Cloud (VPC)
-/// environment" — one VPC — so a list spanning two is a placement no cluster can be made
-/// in, which is what `SubnetNotAllowedFault` is modelled for.
-fn mixed_vpc_message() -> String {
-    "The requested subnets are not all in a common VPC.".to_string()
+/// The sentence this service states for two subnets that are not in one VPC.
+///
+/// A subnet group designates subnets "for your clusters running in an Amazon Virtual Private
+/// Cloud (VPC) environment" — ONE VPC — so a list spanning two names a placement no cluster
+/// can be made in, and the refusal names the two subnets that disagree so a caller can tell
+/// which member of the set is the offender. Fixed text around the two identifiers, which come
+/// from the request.
+pub fn different_vpcs_message(first: &str, other: &str) -> String {
+    format!("Subnets {first} and {other} are not in the same VPC.")
 }
 
 /// The `DescribeSubnets` filter that selects subnets BY ID (`subnet-id`, listed by that
@@ -261,7 +263,9 @@ pub async fn resolve_subnets(
         return SubnetPlacement::Refused(SubnetRefusal::Absent(absent));
     }
     let mut subnets = Vec::with_capacity(subnet_ids.len());
-    let mut vpc_ids: Vec<String> = Vec::new();
+    // The VPC each resolved subnet is in, beside the identifier it was named by, so a list
+    // spanning two VPCs can name the two subnets that disagree.
+    let mut vpc_ids: Vec<(String, String)> = Vec::new();
     for subnet_id in subnet_ids {
         // Every identifier resolved: the ones EC2 reported no subnet for were refused just
         // above, so this skips nothing a group would have been stored without.
@@ -269,8 +273,8 @@ pub async fn resolve_subnets(
             continue;
         };
         if let Some(vpc_id) = found.vpc_id() {
-            if !vpc_ids.iter().any(|held| held == vpc_id) {
-                vpc_ids.push(vpc_id.to_string());
+            if !vpc_ids.iter().any(|(held, _)| held == vpc_id) {
+                vpc_ids.push((vpc_id.to_string(), subnet_id.clone()));
             }
         }
         subnets.push(StoredSubnet {
@@ -299,11 +303,16 @@ pub async fn resolve_subnets(
             ),
         });
     }
-    if vpc_ids.len() > 1 {
-        return SubnetPlacement::Refused(SubnetRefusal::NotAllowed(mixed_vpc_message()));
+    // The FIRST pair that disagrees: the first subnet of the request, and the first one EC2
+    // reports in another VPC than it — the two values the refusal names.
+    if let [(_, first), (_, other), ..] = vpc_ids.as_slice() {
+        return SubnetPlacement::Refused(SubnetRefusal::DifferentVpcs(
+            first.clone(),
+            other.clone(),
+        ));
     }
     SubnetPlacement::Resolved(Placement {
-        vpc_id: vpc_ids.into_iter().next(),
+        vpc_id: vpc_ids.into_iter().next().map(|(vpc_id, _)| vpc_id),
         subnets,
     })
 }

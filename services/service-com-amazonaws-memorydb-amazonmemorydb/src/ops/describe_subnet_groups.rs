@@ -183,6 +183,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .into(),
             );
         }
+        // THE IDENTIFIER'S RULE FIRST, when the request named a group at all: a value no
+        // subnet-group name can ever be is refused as the parameter VALUE it is, in the
+        // one sentence every name of this kind is refused by, rather than reported as a
+        // group that happens to be missing.
+        if let Some(message) = input.subnet_group_name.as_deref().and_then(|name| {
+            crate::state::resource_name_rejection(crate::state::ResourceKind::SubnetGroup, name)
+        }) {
+            return Err(
+                DescribeSubnetGroupsErrorModeled::InvalidParameterValueException(
+                    InvalidParameterValueException {
+                        message: Some(message),
+                    },
+                )
+                .into(),
+            );
+        }
         // A subnet-group name is a case-insensitive identifier, so the name this request
         // asks about is folded exactly as the store is keyed.
         let subnet_group_name = input.subnet_group_name.as_deref().map(crate::state::fold_name);

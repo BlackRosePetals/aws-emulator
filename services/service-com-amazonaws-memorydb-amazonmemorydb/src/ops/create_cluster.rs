@@ -295,6 +295,44 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
+        // The OTHER resources this request points at are held to the same rule, each
+        // before it is resolved: the subnet group the cluster is placed in, the snapshot
+        // it would be restored from, and the parameter group it runs with — the last
+        // through the rule that also admits the service's own `default.<family>` groups,
+        // which are legal values here.
+        if let Some(message) = input
+            .subnet_group_name
+            .as_deref()
+            .and_then(|name| {
+                crate::state::resource_name_rejection(
+                    crate::state::ResourceKind::SubnetGroup,
+                    name,
+                )
+            })
+            .or_else(|| {
+                input.snapshot_name.as_deref().and_then(|name| {
+                    crate::state::resource_name_rejection(
+                        crate::state::ResourceKind::Snapshot,
+                        name,
+                    )
+                })
+            })
+            .or_else(|| {
+                input.parameter_group_name.as_deref().and_then(|name| {
+                    crate::state::parameter_group_name_rejection(
+                        crate::state::ResourceKind::ParameterGroup,
+                        name,
+                    )
+                })
+            })
+        {
+            return Err(CreateClusterErrorModeled::InvalidParameterValueException(
+                InvalidParameterValueException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
         // The engine the cluster runs, checked against the catalog this service
         // publishes. `Engine` is an enum-like VALUE rather than a resource name, so it
         // is compared exactly as the request spelled it: an engine this service does not
@@ -438,6 +476,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(message) = crate::state::tags_rejection(input.tags.as_ref()) {
             return Err(CreateClusterErrorModeled::InvalidParameterValueException(
                 InvalidParameterValueException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+        // And the COUNT the request would leave on the cluster: the per-resource tag quota
+        // is this service's rather than the model's, so it is enforced here, before
+        // anything is created.
+        if let Some(message) = crate::state::created_tags_quota_rejection(input.tags.as_ref()) {
+            return Err(CreateClusterErrorModeled::TagQuotaPerResourceExceeded(
+                TagQuotaPerResourceExceeded {
                     message: Some(message),
                 },
             )
@@ -608,13 +657,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // two values this request carried — judged here, beside the other combinations, and
         // not where the group's own existence is resolved below (a group that resolves to
         // nothing is answered by that resolution instead).
-        if let Some(family) = parameter_group_name
+        let parameter_group_family = parameter_group_name
             .as_deref()
             .and_then(|name| state.parameter_groups.get(name))
-            .map(|group| group.family.clone())
-        {
+            .map(|group| group.family.clone());
+        if let Some(family) = parameter_group_family.as_deref() {
             if let Some(message) =
-                crate::state::parameter_group_engine_rejection(&family, engine.as_deref())
+                crate::state::parameter_group_engine_rejection(family, engine.as_deref())
             {
                 return Err(
                     CreateClusterErrorModeled::InvalidParameterCombinationException(
@@ -671,6 +720,27 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         }
 
+        // WHAT THIS CLUSTER RUNS, resolved against the one catalog this service publishes,
+        // once every value and reference the request carried has been judged: a create that
+        // names no `Engine` runs the engine of the parameter group it was given — a family
+        // covers one engine — and otherwise the newest engine line; a create that names no
+        // `EngineVersion` runs that engine's DEFAULT release, the version
+        // `DescribeEngineVersions$DefaultOnly` reports for it. Both are STORED, so every
+        // answer about the cluster reports the engine and release it really runs rather
+        // than an absent member, and its own data plane announces the same two.
+        let engine = engine
+            .or_else(|| {
+                parameter_group_family
+                    .as_deref()
+                    .and_then(crate::state::parameter_group_family_engine)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| crate::state::default_engine().to_string());
+        let engine_version = input
+            .engine_version
+            .clone()
+            .or_else(|| crate::state::default_engine_line(&engine).map(|line| line.version()));
+
         let cluster = crate::state::StoredCluster {
             name: cluster_name.clone(),
             region: region.clone(),
@@ -701,10 +771,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .sns_topic_arn
                 .as_ref()
                 .map(|_| crate::state::SNS_TOPIC_ACTIVE.to_string()),
-            tls_enabled: input.tls_enabled,
+            // `CreateCluster$TLSEnabled` — "A flag to enable in-transit encryption on the
+            // cluster. … If you don't specify a value, the default is true", which is
+            // also the value the ACL rule above judges a create that omits it by, so the
+            // cluster reports the encryption it is really served with.
+            tls_enabled: Some(input.tls_enabled.unwrap_or(true)),
             kms_key_id: input.kms_key_id,
-            engine,
-            engine_version: input.engine_version,
+            engine: Some(engine),
+            engine_version,
             auto_minor_version_upgrade: input.auto_minor_version_upgrade,
             data_tiering: input.data_tiering,
             network_type: input.network_type,

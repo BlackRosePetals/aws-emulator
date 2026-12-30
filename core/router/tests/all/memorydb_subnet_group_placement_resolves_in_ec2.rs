@@ -19,7 +19,10 @@
 //!   after the group naming it was written.
 //! * an identifier EC2 holds no subnet for is refused with the modelled
 //!   `InvalidParameterValueException` (HTTP 400) naming the offending identifiers, and the
-//!   request writes nothing.
+//!   request writes nothing;
+//! * a group places a cluster in ONE VPC, so a list whose subnets EC2 reports in different
+//!   VPCs is refused with the modelled `InvalidSubnet` (HTTP 400) naming the two subnets
+//!   that disagree, and writes nothing either.
 //!
 //! The suite lives beside the router because the network is EC2's: the VPCs and subnets below
 //! are minted by the real EC2 operations on the SAME engine that serves MemoryDB, so every
@@ -486,6 +489,161 @@ async fn a_subnet_group_reports_the_network_types_ec2_holds_for_its_subnets() {
             "case {name:?}: the listing must report the group's own network types, got {group}"
         );
     }
+}
+
+/// The error a subnet group is refused with when the subnets it names are not all in one
+/// VPC, and the sentence that refusal carries — the service's own wording, spelled out here
+/// rather than read from the crate under test.
+const INVALID_SUBNET: &str = "InvalidSubnet";
+
+/// The sentence MemoryDB refuses two subnets of different VPCs with: fixed text around the
+/// two identifiers the request carried.
+fn different_vpcs_message(first: &str, other: &str) -> String {
+    format!("Subnets {first} and {other} are not in the same VPC.")
+}
+
+/// RULE: a subnet group places a cluster in ONE VPC, so a `SubnetIds` list whose subnets
+/// Amazon EC2 reports in different VPCs is refused with the modelled `InvalidSubnet` (HTTP
+/// 400) naming the two subnets that disagree — on the create and on the update alike —
+/// nothing is created, and a group that already exists keeps its own subnets.
+///
+/// The rows differ along what the rule generalises over: how many subnets the request
+/// names, which VPC each belongs to, where in the list the offending one sits, and whether
+/// the list spans two VPCs or three.
+#[tokio::test]
+async fn subnets_from_two_vpcs_are_refused_and_write_nothing() {
+    let router = emulator();
+    let (vpc_a, subnets_a) = ec2_network(&router, 76, &["us-west-2a", "us-west-2b"], 0).await;
+    let (_, subnets_b) = ec2_network(&router, 77, &["us-west-2a"], 0).await;
+    let (_, subnets_c) = ec2_network(&router, 78, &["us-west-2b"], 0).await;
+
+    // A group inside ONE VPC, so the refusals below can be checked against state an
+    // accepted request really left.
+    let case = "a group inside one VPC";
+    let held: Vec<&str> = subnets_a.iter().map(|subnet| subnet.id.as_str()).collect();
+    let created = served(
+        &router,
+        "CreateSubnetGroup",
+        &json!({ "SubnetGroupName": "one-vpc", "SubnetIds": held }),
+        case,
+    )
+    .await;
+    assert_placement(
+        &created["SubnetGroup"],
+        &subnets_a.iter().collect::<Vec<&Subnet>>(),
+        &vpc_a,
+        case,
+    );
+
+    // (case, the SubnetIds the request sends, the two identifiers the refusal must name)
+    let rows: Vec<(&str, Vec<&str>, (&str, &str))> = vec![
+        (
+            "one subnet from each of two VPCs",
+            vec![&subnets_a[0].id, &subnets_b[0].id],
+            (&subnets_a[0].id, &subnets_b[0].id),
+        ),
+        (
+            "the same pair in the other order",
+            vec![&subnets_b[0].id, &subnets_a[0].id],
+            (&subnets_b[0].id, &subnets_a[0].id),
+        ),
+        (
+            "two subnets of one VPC and then one of another",
+            vec![&subnets_a[0].id, &subnets_a[1].id, &subnets_b[0].id],
+            (&subnets_a[0].id, &subnets_b[0].id),
+        ),
+        (
+            "the offending subnet named first of three",
+            vec![&subnets_b[0].id, &subnets_a[0].id, &subnets_a[1].id],
+            (&subnets_b[0].id, &subnets_a[0].id),
+        ),
+        (
+            "subnets from three VPCs",
+            vec![&subnets_a[0].id, &subnets_b[0].id, &subnets_c[0].id],
+            (&subnets_a[0].id, &subnets_b[0].id),
+        ),
+    ];
+
+    for (index, (case, subnet_ids, (first, other))) in rows.iter().enumerate() {
+        let name = format!("two-vpcs-{index}");
+        let (status, refused) = memorydb(
+            &router,
+            "CreateSubnetGroup",
+            &json!({ "SubnetGroupName": name, "SubnetIds": subnet_ids }),
+        )
+        .await;
+        assert_eq!(
+            (status, error_code(&refused).as_str()),
+            (400, INVALID_SUBNET),
+            "case {case:?}: expected the modelled subnet refusal, got {status} with {refused}"
+        );
+        let message = error_message(&refused, case);
+        assert!(
+            message == different_vpcs_message(first, other)
+                || message == different_vpcs_message(other, first),
+            "case {case:?}: expected the sentence naming {first} and {other} in either \
+             order, got {message:?}"
+        );
+        // Nothing was created: the group the request named is in no listing, and the read
+        // of it is the modelled not-found fault.
+        let names = listed_names(&router, case).await;
+        assert_eq!(
+            names,
+            vec!["one-vpc".to_string()],
+            "case {case:?}: a refused create must leave the listing as it was"
+        );
+
+        // THE UPDATE follows the same rule, and leaves the group it names exactly as it
+        // was.
+        let (status, refused) = memorydb(
+            &router,
+            "UpdateSubnetGroup",
+            &json!({ "SubnetGroupName": "one-vpc", "SubnetIds": subnet_ids }),
+        )
+        .await;
+        assert_eq!(
+            (status, error_code(&refused).as_str()),
+            (400, INVALID_SUBNET),
+            "case {case:?}: an update spanning two VPCs must be refused the same way, got \
+             {status} with {refused}"
+        );
+        let message = error_message(&refused, case);
+        assert!(
+            message == different_vpcs_message(first, other)
+                || message == different_vpcs_message(other, first),
+            "case {case:?}: expected the same sentence from the update, got {message:?}"
+        );
+        let described = served(
+            &router,
+            "DescribeSubnetGroups",
+            &json!({ "SubnetGroupName": "one-vpc" }),
+            case,
+        )
+        .await;
+        assert_eq!(
+            described["SubnetGroups"][0], created["SubnetGroup"],
+            "case {case:?}: a refused update must leave the group's placement alone, got \
+             {described}"
+        );
+    }
+
+    // A list of subnets that ARE all in one VPC is still served, so the rule refuses the
+    // mixture and not the shape of the request.
+    let case = "an update inside the one VPC";
+    let inside: Vec<&str> = vec![&subnets_a[1].id];
+    let updated = served(
+        &router,
+        "UpdateSubnetGroup",
+        &json!({ "SubnetGroupName": "one-vpc", "SubnetIds": inside }),
+        case,
+    )
+    .await;
+    assert_placement(
+        &updated["SubnetGroup"],
+        &[&subnets_a[1]],
+        &vpc_a,
+        case,
+    );
 }
 
 /// A `SubnetIds` entry EC2 holds no subnet for is refused with the modelled invalid-value
