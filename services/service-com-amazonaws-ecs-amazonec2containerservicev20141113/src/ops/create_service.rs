@@ -633,6 +633,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         }
 
+        // And a strategy that SHIFTS traffic needs those settings to be there at all: it
+        // moves production traffic from one target group to another, so an entry carrying no
+        // `advancedConfiguration` states neither the group it would move to nor the role it
+        // would move under
+        // ([`crate::state::missing_advanced_configuration_violation`]).
+        if let Some(message) = crate::state::missing_advanced_configuration_violation(
+            &crate::state::deployment_configuration(
+                input.deployment_configuration.clone(),
+                daemon,
+                scheduler_owned,
+            ),
+            &load_balancers,
+        ) {
+            return Err(CreateServiceErrorModeled::ClientException(ClientException {
+                message: Some(message),
+            })
+            .into());
+        }
+
         // "The period of time, in seconds, that the Amazon ECS service scheduler ignores
         // unhealthy ... health checks after a task has first started": a period the
         // scheduler waits out is never negative, so a service naming one is refused and

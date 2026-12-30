@@ -1119,10 +1119,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if guard.task_definitions.len() >= crate::state::MAX_TASK_DEFINITIONS {
             return Err(RegisterTaskDefinitionErrorModeled::LimitExceededException(
                 LimitExceededException {
-                    message: Some(format!(
-                        "this emulator holds at most {} task-definition revisions",
-                        crate::state::MAX_TASK_DEFINITIONS
-                    )),
+                    message: Some(crate::state::task_definition_ceiling_message()),
                 },
             )
             .into());

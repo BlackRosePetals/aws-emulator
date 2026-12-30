@@ -302,12 +302,52 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         let current = stored.target_configuration().cloned();
 
+        // The same rule the create holds a caller-managed revision to: an update that moves
+        // the service onto one may only name a revision that publishes the service port
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::express_task_definition_refusal`]).
+        if let Some(message) = input
+            .task_definition_arn
+            .as_deref()
+            .and_then(|reference| guard.express_task_definition_refusal(&region, reference))
+        {
+            return Err(
+                UpdateExpressGatewayServiceErrorModeled::InvalidParameterException(
+                    InvalidParameterException {
+                        message: Some(message),
+                    },
+                )
+                .into(),
+            );
+        }
+
         let updated_at = crate::state::now();
         // The deployment this update starts, and the revision it rolls out, are minted
         // with the call that starts it.
         let current_deployment = guard.next_deployment_id();
         let service_revision_arn = guard.next_service_revision_arn(&region, &key.0, &key.1);
-        let configuration = requested.resolve(current.as_ref(), service_revision_arn, updated_at);
+        // The configuration the deployment rolls out, with the task definition it runs
+        // named: the caller's own, or the revision Amazon ECS registers for the container
+        // this update describes — held, like the create's, to the store's own ceiling on
+        // registered revisions, so repeated updates cannot grow the revision map without
+        // end.
+        let configuration = match guard.express_configuration(
+            &region,
+            &key.1,
+            &requested,
+            current.as_ref(),
+            service_revision_arn,
+            updated_at,
+        ) {
+            Ok(configuration) => configuration,
+            Err(message) => {
+                return Err(UpdateExpressGatewayServiceErrorModeled::ClientException(
+                    ClientException {
+                        message: Some(message),
+                    },
+                )
+                .into())
+            }
+        };
 
         let Some(stored) = guard.express_gateway_services.get_mut(&key) else {
             return Err(unresolved().into());

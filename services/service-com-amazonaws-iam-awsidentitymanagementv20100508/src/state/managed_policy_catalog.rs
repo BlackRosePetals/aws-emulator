@@ -13,6 +13,7 @@ use super::*;
 mod published_descriptions;
 mod published_document_layout;
 mod published_policies;
+mod published_root_policies;
 mod published_service_role_policies;
 // Crate-visible, not public: [`AWS_MANAGED_POLICIES`] is the one catalog a caller outside this
 // crate reads, because a single table is only ever PART of it.
@@ -27,7 +28,8 @@ pub use published_document_layout::published_document_layout;
 /// rather than in [`ComAmazonawsIamAwsidentitymanagementv20100508State::policies`], the
 /// account's own policy store. What each entry carries, where its data comes from, and what
 /// it means for the namespace to be short of AWS's full list are documented on the tables
-/// this is assembled from ([`PUBLISHED_POLICIES`] and
+/// this is assembled from ([`PUBLISHED_POLICIES`],
+/// [`published_root_policies::PUBLISHED_ROOT_POLICIES`] and
 /// [`published_service_role_policies::PUBLISHED_SERVICE_ROLE_POLICIES`]).
 ///
 /// It is assembled from those tables rather than written out once because the catalog is far
@@ -37,41 +39,51 @@ pub use published_document_layout::published_document_layout;
 /// table for the path AWS publishes it under, in its ARN's place in that table.
 pub static AWS_MANAGED_POLICIES: &[AwsManagedPolicy] = &MERGED_CATALOG;
 
+/// The tables the catalog is assembled from, each ordered by ARN.
+const CATALOG_TABLES: [&[AwsManagedPolicy]; 3] = [
+    PUBLISHED_POLICIES,
+    published_root_policies::PUBLISHED_ROOT_POLICIES,
+    published_service_role_policies::PUBLISHED_SERVICE_ROLE_POLICIES,
+];
+
 /// How many entries the merge of the catalog's tables holds — every entry of each, since the
 /// tables are disjoint and nothing is dropped.
-const MERGED_CATALOG_LEN: usize =
-    PUBLISHED_POLICIES.len() + published_service_role_policies::PUBLISHED_SERVICE_ROLE_POLICIES.len();
+const MERGED_CATALOG_LEN: usize = PUBLISHED_POLICIES.len()
+    + published_root_policies::PUBLISHED_ROOT_POLICIES.len()
+    + published_service_role_policies::PUBLISHED_SERVICE_ROLE_POLICIES.len();
 
 /// The catalog's tables merged into one ascending run of ARNs.
 ///
 /// A merge rather than a concatenation because ARN order runs ACROSS the tables: a policy
-/// filed in one table sorts between two policies of the other whenever their paths and names
-/// put it there. Both inputs are ordered by ARN, so taking the smaller head at each step
+/// filed in one table sorts between two policies of another whenever their paths and names
+/// put it there. Every input is ordered by ARN, so taking the smallest head at each step
 /// yields the whole catalog in that order ([`arn_precedes`] is the comparison). A `static`
 /// rather than a `const` because the catalog is far too long to be copied into each use of it.
 static MERGED_CATALOG: [AwsManagedPolicy; MERGED_CATALOG_LEN] = {
-    let carried = PUBLISHED_POLICIES;
-    let service_role = published_service_role_policies::PUBLISHED_SERVICE_ROLE_POLICIES;
     // Every slot below is overwritten by the merge; the array is initialised with a real
     // entry because an `AwsManagedPolicy` has no empty value to initialise it with.
-    let mut merged = [carried[0]; MERGED_CATALOG_LEN];
+    let mut merged = [CATALOG_TABLES[0][0]; MERGED_CATALOG_LEN];
+    // How many entries of each table the merge has already taken.
+    let mut taken = [0usize; CATALOG_TABLES.len()];
     let mut at = 0;
-    let mut from_carried = 0;
-    let mut from_service_role = 0;
     while at < MERGED_CATALOG_LEN {
-        let take_service_role = from_carried >= carried.len()
-            || (from_service_role < service_role.len()
-                && arn_precedes(
-                    &service_role[from_service_role],
-                    &carried[from_carried],
-                ));
-        if take_service_role {
-            merged[at] = service_role[from_service_role];
-            from_service_role += 1;
-        } else {
-            merged[at] = carried[from_carried];
-            from_carried += 1;
+        // The table whose next entry sorts first among the tables that still have one.
+        let mut next = CATALOG_TABLES.len();
+        let mut from = 0;
+        while from < CATALOG_TABLES.len() {
+            if taken[from] < CATALOG_TABLES[from].len()
+                && (next == CATALOG_TABLES.len()
+                    || arn_precedes(
+                        &CATALOG_TABLES[from][taken[from]],
+                        &CATALOG_TABLES[next][taken[next]],
+                    ))
+            {
+                next = from;
+            }
+            from += 1;
         }
+        merged[at] = CATALOG_TABLES[next][taken[next]];
+        taken[next] += 1;
         at += 1;
     }
     merged

@@ -1212,6 +1212,33 @@ impl From<ServiceFields> for TaskSetFields {
     }
 }
 
+/// The `TaskSet` the answers of the calls that act on a SERVICE's own task-set composition
+/// report: the projection every task-set surface builds, with the service named by the
+/// service's OWN ARN ([`service_arn`]) rather than the cluster-less form a caller-created
+/// record stores ([`unqualified_service_arn`]).
+///
+/// `CreateTaskSet`, `UpdateServicePrimaryTaskSet` and `DescribeServices`' projection of a
+/// service's task sets are those answers; the reads that report a task set APART from its
+/// service carry the stored form. Applied in one function, so the three cannot drift apart.
+pub fn task_set_named_by_its_service(mut view: TaskSet, service_arn: &str) -> TaskSet {
+    name_task_set_by_its_service(&mut view, service_arn);
+    view
+}
+
+/// The same, for the task sets reported INSIDE a `Service`: each of them names that service
+/// by the ARN the SERVICE carries ([`task_set_named_by_its_service`]).
+pub fn described_service_task_sets(mut view: Service, service_arn: &str) -> Service {
+    for task_set in view.task_sets.iter_mut().flatten() {
+        name_task_set_by_its_service(task_set, service_arn);
+    }
+    view
+}
+
+/// The one WRITE both of those make, in place: the member they name the service by.
+fn name_task_set_by_its_service(view: &mut TaskSet, service_arn: &str) {
+    view.service_arn = Some(service_arn.to_string());
+}
+
 /// A set of tasks of ONE service, as `CreateTaskSet` created it.
 ///
 /// The record holds the task set's CONFIGURATION only. `computedDesiredCount` is derived
@@ -1227,8 +1254,8 @@ pub struct TaskSetRecord {
     pub cluster_name: String,
     pub cluster_arn: String,
     pub service_name: String,
-    /// `TaskSet$serviceArn`, as the task set stores it ([`task_set_service_arn`] for one a
-    /// caller created, the service's own ARN for one Amazon ECS minted).
+    /// `TaskSet$serviceArn`, as the task set stores it ([`unqualified_service_arn`] for one
+    /// a caller created, the service's own ARN for one Amazon ECS minted).
     pub service_arn: String,
     pub external_id: Option<String>,
     pub status: String,
@@ -1441,6 +1468,12 @@ pub const DEFAULT_EXPRESS_CONTAINER_PORT: i32 = 80;
 /// value for an Express service is 60."
 pub const DEFAULT_EXPRESS_SCALING_TARGET_VALUE: i32 = 60;
 
+/// The metric the auto-scaling of an Express service tracks when the request names none —
+/// `ExpressGatewayScalingTarget$autoScalingMetric`: "The default metric used for an Express
+/// service is CPUUtilization", which `ExpressGatewayServiceScalingMetric` publishes as the
+/// AVERAGE of that utilization across the service's tasks.
+pub const DEFAULT_EXPRESS_SCALING_METRIC: &str = "AVERAGE_CPU";
+
 /// The refusal for a `healthCheckPath` that is not a path —
 /// `CreateExpressGatewayService$healthCheckPath`: "The health check path must start with
 /// a forward slash and can include query parameters."
@@ -1472,6 +1505,23 @@ pub const EXPRESS_TASK_DEFINITION_EXCLUSIVE_MEMBERS: [&str; 6] = [
     "memory",
     "cpuArchitecture",
 ];
+
+/// The refusal a request naming `taskDefinitionArn` beside any of those members earns:
+/// every member of the set, in that order, as the sentence AWS answers the condition with.
+///
+/// Built from [`EXPRESS_TASK_DEFINITION_EXCLUSIVE_MEMBERS`] so the members named here and
+/// the members the rule is read from are one list; the prose around them is fixed text and
+/// carries nothing from the request. RECORDED wording.
+pub fn express_task_definition_exclusive_message() -> String {
+    let members = EXPRESS_TASK_DEFINITION_EXCLUSIVE_MEMBERS;
+    let (last, leading) = members
+        .split_last()
+        .expect("the exclusive-member list is not empty");
+    format!(
+        "{}, and {last} cannot be specified when taskDefinitionArn is provided.",
+        leading.join(", ")
+    )
+}
 
 /// The configuration members a `CreateExpressGatewayService` or
 /// `UpdateExpressGatewayService` request carries, as the two operations share them.
@@ -1513,19 +1563,21 @@ impl ExpressGatewayConfigurationRequest {
     }
 
     /// The refusal for a request that names `taskDefinitionArn` beside a member the task
-    /// definition itself carries, naming the ones it did: "If you provide a task
-    /// definition ARN, you cannot also specify primaryContainer, executionRoleArn,
-    /// taskRoleArn, cpu, memory, or cpuArchitecture."
+    /// definition itself carries: "If you provide a task definition ARN, you cannot also
+    /// specify primaryContainer, executionRoleArn, taskRoleArn, cpu, memory, or
+    /// cpuArchitecture."
+    ///
+    /// ONE fixed sentence naming EVERY member of the exclusive set
+    /// ([`EXPRESS_TASK_DEFINITION_EXCLUSIVE_MEMBERS`]) rather than only the ones this
+    /// request named: the rule is about the set as a whole, and a client reading the
+    /// refusal has to learn which other members it may not pair with
+    /// `taskDefinitionArn`. RECORDED wording.
     pub fn task_definition_conflict(&self) -> Option<String> {
         self.task_definition_arn.as_ref()?;
-        let named = self.named_exclusive_members();
-        if named.is_empty() {
+        if self.named_exclusive_members().is_empty() {
             return None;
         }
-        Some(format!(
-            "taskDefinitionArn can not be specified with {}",
-            named.join(", ")
-        ))
+        Some(express_task_definition_exclusive_message())
     }
 
     /// The configuration of the revision this request produces, given the configuration
@@ -1562,10 +1614,17 @@ impl ExpressGatewayConfigurationRequest {
 
         // The request's own `taskDefinitionArn` puts the revision on a caller-managed
         // task definition; naming any container member moves it OFF one, and naming
-        // neither keeps whichever the service already ran.
+        // neither keeps whichever the service already ran — which is a caller-managed
+        // revision exactly where the configuration it runs now describes no container of
+        // its own, since a container-rendered configuration carries the task definition
+        // AMAZON ECS registered for that container
+        // ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::express_configuration`])
+        // and each update of one registers the next revision for the container it renders.
         let task_definition_arn = match (&self.task_definition_arn, self.named_exclusive_members()) {
             (Some(arn), _) => Some(arn.clone()),
-            (None, named) if named.is_empty() => kept(|held| held.task_definition_arn.clone()),
+            (None, named) if named.is_empty() => current
+                .filter(|held| held.primary_container.is_none())
+                .and_then(|held| held.task_definition_arn.clone()),
             (None, _) => None,
         };
         if let Some(task_definition_arn) = task_definition_arn {
@@ -1638,13 +1697,18 @@ pub fn express_primary_container(
 }
 
 /// The auto-scaling configuration a revision runs: the one the request named, else the
-/// one the service already ran, with the target value defaulted
-/// ([`DEFAULT_EXPRESS_SCALING_TARGET_VALUE`]).
+/// one the service already ran, with the metric and the target value defaulted
+/// ([`DEFAULT_EXPRESS_SCALING_METRIC`], [`DEFAULT_EXPRESS_SCALING_TARGET_VALUE`]).
 pub fn express_scaling_target(
     requested: Option<&ExpressGatewayScalingTarget>,
     current: Option<&ExpressGatewayScalingTarget>,
 ) -> ExpressGatewayScalingTarget {
     let mut target = requested.or(current).cloned().unwrap_or_default();
+    target.auto_scaling_metric = Some(
+        target
+            .auto_scaling_metric
+            .unwrap_or_else(|| DEFAULT_EXPRESS_SCALING_METRIC.to_string()),
+    );
     target.auto_scaling_target_value = Some(
         target
             .auto_scaling_target_value

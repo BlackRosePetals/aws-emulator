@@ -237,6 +237,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             );
         }
 
+        // The ARN of the SERVICE this call acts on, captured while its record is in hand:
+        // the promotion answers with the task set as that service names it
+        // ([`crate::state::task_set_named_by_its_service`]).
+        let service_arn = service.arn.clone();
+
         // A service whose own scheduler places its tasks (`ECS`) holds no task set at all, so
         // there is none for this call to make primary: the one sentence the task-set surface
         // publishes for that condition
@@ -294,8 +299,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         // This operation carries no `include` member, and `DescribeTaskSets$include` is
         // what asks for a task set's tags ("If this field is omitted, tags aren't
-        // included"), so the promoted task set is reported without them.
-        let view = guard.task_set_view(&promoted, crate::state::TaskSetFields::default());
+        // included"), so the promoted task set is reported without them — naming the service
+        // whose composition this call changed as THAT SERVICE carries it, the same ARN
+        // `CreateTaskSet` and `DescribeServices` report it under, so a client comparing the
+        // promotion with the service's own read of its primary task set reads one service.
+        let view = crate::state::task_set_named_by_its_service(
+            guard.task_set_view(&promoted, crate::state::TaskSetFields::default()),
+            &service_arn,
+        );
         Ok(UpdateServicePrimaryTaskSetOutput {
             task_set: Some(view),
         })

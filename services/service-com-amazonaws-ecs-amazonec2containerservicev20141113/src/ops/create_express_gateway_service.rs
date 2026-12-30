@@ -386,6 +386,27 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         let cluster_arn = cluster.arn.clone();
 
+        // "The task definition must have a container named Main with a single TCP port
+        // mapping that includes a container port and port name. The task definition must
+        // also have FARGATE compatibility." A revision that publishes no service port is
+        // one this service would have nothing to route the load balancer's traffic to, so
+        // nothing is created for it
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::express_task_definition_refusal`]).
+        if let Some(message) = input
+            .task_definition_arn
+            .as_deref()
+            .and_then(|reference| guard.express_task_definition_refusal(&region, reference))
+        {
+            return Err(
+                CreateExpressGatewayServiceErrorModeled::InvalidParameterException(
+                    InvalidParameterException {
+                        message: Some(message),
+                    },
+                )
+                .into(),
+            );
+        }
+
         // "If you don't specify a service name, Amazon ECS generates a unique name for
         // the service."
         let name = match input.service_name.clone() {
@@ -432,6 +453,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // out, are minted with the service.
         let current_deployment = guard.next_deployment_id();
         let service_revision_arn = guard.next_service_revision_arn(&region, &cluster_name, &name);
+        // The configuration this create rolls out, with the task definition it runs named:
+        // the caller's own, or the revision Amazon ECS registers for the container the
+        // request described — which is held to the store's own ceiling on registered
+        // revisions
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::express_configuration`]).
+        let configuration = match guard.express_configuration(
+            &region,
+            &name,
+            &requested,
+            None,
+            service_revision_arn,
+            created_at,
+        ) {
+            Ok(configuration) => configuration,
+            Err(message) => {
+                return Err(CreateExpressGatewayServiceErrorModeled::ClientException(
+                    ClientException {
+                        message: Some(message),
+                    },
+                )
+                .into())
+            }
+        };
         let record = crate::state::ExpressGatewayServiceRecord {
             arn: crate::state::service_arn(&region, &cluster_name, &name),
             name: name.clone(),
@@ -439,7 +483,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             cluster_arn,
             infrastructure_role_arn: input.infrastructure_role_arn.clone(),
             status_code: crate::state::EXPRESS_GATEWAY_ACTIVE.to_string(),
-            configurations: vec![requested.resolve(None, service_revision_arn, created_at)],
+            configurations: vec![configuration],
             current_deployment,
             tags: input.tags.clone().unwrap_or_default(),
             created_at,

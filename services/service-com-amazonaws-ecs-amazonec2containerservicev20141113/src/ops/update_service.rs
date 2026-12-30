@@ -1243,6 +1243,30 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         }
 
+        // And a strategy that SHIFTS traffic needs the blue/green settings to be there at
+        // all, weighed — like the room above — on the configuration and the load-balancer
+        // list this update LEAVES the service with
+        // ([`crate::state::missing_advanced_configuration_violation`]).
+        let left_with = match input.deployment_configuration.clone() {
+            Some(configuration) => crate::state::merged_deployment_configuration(
+                &snapshot.deployment_configuration,
+                configuration,
+            ),
+            None => snapshot.deployment_configuration.clone(),
+        };
+        if let Some(message) = crate::state::missing_advanced_configuration_violation(
+            &left_with,
+            input
+                .load_balancers
+                .as_deref()
+                .unwrap_or(&snapshot.load_balancers),
+        ) {
+            return Err(UpdateServiceErrorModeled::ClientException(ClientException {
+                message: Some(message),
+            })
+            .into());
+        }
+
         // And the platform version the service is left with has to be one published for
         // the operating system the revision it runs declares: the version the request
         // names, else the one the service already holds

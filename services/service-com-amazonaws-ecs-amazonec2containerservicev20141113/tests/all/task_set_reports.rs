@@ -196,11 +196,10 @@ async fn every_task_set_response_projects_the_stored_task_set() {
             service_arn,
             "case {case:?}: the service's own reads must carry one ARN, got {described_service}"
         );
-        // The ARN a STORED task set reports for the service it exists in: recorded
-        // behavior only — the task sets of the real service name the service WITHOUT the
-        // cluster qualification their sibling `taskSetArn` and `clusterArn` carry, and the
-        // create is the one answer carrying the service's own ARN instead. Either way it
-        // is stored once, so every read below is asserted against the same value.
+        // The ARN a task set names its service by in the two reads that report a task set
+        // APART from its service — `DescribeTaskSets` here: recorded behaviour, the
+        // cluster-less form, against the service's own ARN that the create, the scale, the
+        // promotion and `DescribeServices` all carry.
         let stored_service_arn =
             format!("arn:aws:ecs:{SIGNED_REGION}:{ACCOUNT}:service/{service_name}");
 
@@ -333,11 +332,15 @@ async fn every_task_set_response_projects_the_stored_task_set() {
         )
         .await;
         let promoted = promoted["taskSet"].clone();
+        // The PROMOTION acts on the service's own task-set composition, so — like the
+        // create and `DescribeServices` — it names the service by the ARN that service
+        // carries, which is what lets a client compare the two reads of its primary task
+        // set.
         assert_projection(
             &promoted,
             "the promotion",
             case,
-            &stored_service_arn,
+            &service_arn,
             &[],
             test.updated_scale,
         );

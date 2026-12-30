@@ -2932,21 +2932,22 @@ pub fn service_arn(region: &str, cluster_name: &str, service_name: &str) -> Stri
     )
 }
 
-/// The ARN a task set STORES for the service it exists in:
-/// `arn:aws:ecs:<region>:<account>:service/<name>`.
+/// The ARN a task set a CALLER created STORES for the service it exists in:
+/// `arn:aws:ecs:<region>:<account>:service/<name>`, the cluster-less form.
 ///
 /// Recorded behavior only. `TaskSet$serviceArn` is documented as nothing more than "The
 /// Amazon Resource Name (ARN) of the service the task set exists in", and the recorded reads
 /// that report a task set a CALLER created on its own (`DescribeTaskSets`, and the task sets
 /// a service's own `DeleteService` answer projects) carry the service ARN WITHOUT the cluster
-/// qualification their sibling `taskSetArn` and `clusterArn` carry — while the create's own
-/// answer and `DescribeServices`' projection carry the service's own ARN ([`service_arn`],
-/// applied where each of those is built), as does the task set Amazon ECS mints for a service
-/// itself
+/// qualification their sibling `taskSetArn` and `clusterArn` carry — while the answers of the
+/// calls that act on the SERVICE's own task-set composition (the create, and the promotion
+/// `UpdateServicePrimaryTaskSet` makes) and `DescribeServices`' projection carry the
+/// service's own ARN ([`service_arn`], applied where each of those is built), as does the
+/// task set Amazon ECS mints for a service itself
 /// ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::add_controller_task_set`]).
 /// That is why a task set stores the ARN it reports rather than deriving it from the
 /// service's own.
-pub fn task_set_service_arn(region: &str, service_name: &str) -> String {
+pub fn unqualified_service_arn(region: &str, service_name: &str) -> String {
     ::engine::emulator_arn(ARN_NAMESPACE, region, &format!("service/{service_name}"))
 }
 

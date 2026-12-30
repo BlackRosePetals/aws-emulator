@@ -337,6 +337,12 @@ pub use request_arn::{
 mod service_records;
 pub use service_records::*;
 
+/// The task definition one configuration of an EXPRESS service runs: the revision Amazon ECS
+/// registers for a configuration that states a container, and what a revision the caller
+/// manages has to say for itself.
+mod express_task_definitions;
+pub use express_task_definitions::*;
+
 /// What a REQUEST is refused for, and the wording of each refusal: the cross-field rules
 /// no model can express, the resource-not-found sentences, and the derived counters a
 /// refusal is weighed against.
