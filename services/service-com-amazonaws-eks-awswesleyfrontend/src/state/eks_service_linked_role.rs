@@ -86,6 +86,10 @@ pub fn eks_service_linked_role_access_entry(
         )]
         .into_iter()
         .collect(),
+        // Amazon EKS files this entry for its own service-linked role, not for a
+        // capability of the cluster
+        // ([`AccessEntryRecord::capability_owner`]).
+        capability_owner: None,
         principal_arn,
     })
 }

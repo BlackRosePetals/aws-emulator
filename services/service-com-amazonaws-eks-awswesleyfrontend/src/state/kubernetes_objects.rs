@@ -1418,6 +1418,59 @@ impl ClusterObjects {
         );
     }
 
+    /// Bind the service account `name` of `namespace` to the IAM role `role_arn`,
+    /// the way Amazon EKS binds the account of an add-on installed with a
+    /// `serviceAccountRoleArn`: the account carries the role in the annotation
+    /// Amazon EKS keys that binding with
+    /// ([`super::kubernetes_pod_identity::role_arn_annotation`]), which is what makes
+    /// a pod of the account assume that role for IAM roles for service accounts.
+    ///
+    /// "The ARN of an existing IAM role to bind to the add-on's service account"
+    /// (`CreateAddonRequest$serviceAccountRoleArn`) is a binding the add-on carries,
+    /// so it is reapplied wherever the add-on's software is reconciled
+    /// ([`Self::materialize_managed_workloads`]) rather than written once: an add-on
+    /// whose role changes moves the binding with it. Quiet where the account already
+    /// carries that role, so converging again changes nothing a client reads.
+    pub(super) fn bind_service_account_role(
+        &mut self,
+        namespace: &str,
+        name: &str,
+        role_arn: &str,
+    ) {
+        let annotation = super::kubernetes_pod_identity::role_arn_annotation();
+        // Asked BEFORE a revision is taken, so the quiet path — an account that already
+        // carries this role, and a namespace that holds no such account — leaves the
+        // cluster's revision sequence exactly where it stood.
+        let bound = self
+            .namespaces
+            .get(namespace)
+            .and_then(|held| held.service_accounts.get(name))
+            .map(|account| {
+                account
+                    .metadata
+                    .annotations
+                    .get(&annotation)
+                    .map(String::as_str)
+                    == Some(role_arn)
+            });
+        if bound.is_none_or(|bound| bound) {
+            return;
+        }
+        let resource_version = self.versions.next();
+        let Some(account) = self
+            .namespaces
+            .get_mut(namespace)
+            .and_then(|held| held.service_accounts.get_mut(name))
+        else {
+            return;
+        };
+        account
+            .metadata
+            .annotations
+            .insert(annotation, role_arn.to_string());
+        account.resource_version = resource_version;
+    }
+
     /// `GET /api/v1/namespaces/{namespace}/serviceaccounts/{name}`.
     pub fn service_account_json(
         &self,

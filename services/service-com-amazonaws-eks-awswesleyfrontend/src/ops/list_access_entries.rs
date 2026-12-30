@@ -87,6 +87,7 @@
 #[allow(unused_imports)]
 use super::types::*;
 use crate::state::{self, ACCESS_ENTRIES_LISTING, DEFAULT_LIST_PAGE_SIZE};
+use std::time::SystemTime;
 
 // `#[operation_error]` below expands to an invocation of the LOCAL declarative
 // `smithy!` macro, which this line is what emits into the module. Without it the
@@ -208,7 +209,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let page_size = usize::try_from(input.max_results.unwrap_or(DEFAULT_LIST_PAGE_SIZE))
             .unwrap_or(DEFAULT_LIST_PAGE_SIZE as usize);
 
-        let guard = store.lock();
+        let mut guard = store.lock();
+        // The entries this enumerates include the ones the clock already owes the
+        // cluster — the grant an asynchronous `UpdateCapability` moves to another role
+        // among them — so the moves that were due at this instant are materialised
+        // before the listing is read, exactly as `DescribeAccessEntry` and
+        // `ListAssociatedAccessPolicies` materialise them.
+        guard.materialize_due_transitions(SystemTime::now());
         // A cluster name identifies a cluster only within one region, so the entries
         // this lists are those of the cluster in the region the request is signed for
         // — and a cluster this store does not hold has no listing at all.
