@@ -15,7 +15,11 @@
 //!
 //! * its `eventSource` ([`EVENT_SOURCE`]);
 //! * the Region the call was signed for and the account it was served for;
-//! * the request members whose values its records WITHHOLD ([`SENSITIVE_MEMBERS`]); and
+//! * the request members whose values its records WITHHOLD ([`SENSITIVE_MEMBERS`]);
+//! * how a refusal is REPORTED to CloudTrail (`crate::scaffolded::recorded_fault`: a Query
+//!   API's fault has two spellings — the shape's name, which a record carries, and the legacy
+//!   `awsQueryError` code, which its envelope carries — and a fault of the shared request
+//!   framework, being no shape of this API, carries no message of its own into a record); and
 //! * which operations REPORT state and which CHANGE it — the one fact a record cannot read
 //!   off a request, so it is stated per operation in [`audited_table`].
 //!
@@ -56,7 +60,7 @@
 
 use std::sync::Arc;
 
-use service_common::audited_operation::{AuditedService, AuditedTable, CallKind};
+use service_common::audited_operation::{AuditedRefusal, AuditedService, AuditedTable, CallKind};
 use service_common::management_events::{ManagementEventLog, RecordedSession, ServedApiCall};
 use smithy_server_runtime::{OperationContext, OperationRoutingTable, PreDispatchProtocol};
 
@@ -146,6 +150,16 @@ impl<Eng: Send + Sync + 'static> AuditedService for ElasticBeanstalkAudit<Eng> {
 
     fn sensitive_members(&self) -> &'static [&'static str] {
         SENSITIVE_MEMBERS
+    }
+
+    // `recorded_refusal` reports the refusal the way this control plane reports one to
+    // CloudTrail: the FAULT it raised, which for a fault of the shared request framework is
+    // neither the legacy query code its envelope carried nor the sentence the caller read
+    // (`crate::scaffolded::recorded_fault`, where both are stated beside the codes).
+    fn recorded_refusal(&self, refusal: AuditedRefusal<'_>) -> (String, String) {
+        let (fault, message) =
+            crate::scaffolded::recorded_fault(refusal.error_code, refusal.error_message);
+        (fault.to_string(), message.to_string())
     }
 
     fn recorded_session(&self, access_key_id: &str) -> Option<RecordedSession> {

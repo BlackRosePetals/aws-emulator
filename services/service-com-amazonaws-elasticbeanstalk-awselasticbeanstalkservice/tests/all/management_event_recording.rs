@@ -11,7 +11,9 @@
 //! the call was signed for, the account it was served for, the operation's own `readOnly`,
 //! the parameters it was dispatched with under CloudTrail's lower-first-letter spelling of
 //! the model, what a mutating call answered, the id the CALLER was answered under, and, for
-//! a refusal, the error code and the sentence the caller was answered with. That record is
+//! a refusal, the name of the fault it was answered with and that refusal's own sentence.
+//! WHICH name a record carries for each class of refusal is the
+//! `recorded_refusal_fault_names` suite's rule; the rows here carry it per case. That record is
 //! the `detail` of the event the fan-out publishes, so what a rule written over this
 //! service's control plane receives is exactly what a lookup reports.
 //!
@@ -180,8 +182,8 @@ fn owned(params: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
 /// management event of `elasticbeanstalk.amazonaws.com` in the account's event history,
 /// carrying the operation's name, the Region and the account the call was served for, the
 /// operation's own `readOnly`, the parameters it was dispatched with, what a mutating call
-/// answered, the id the caller was answered under and, for a refusal, the code and sentence
-/// the caller was answered with.
+/// answered, the id the caller was answered under and, for a refusal, the name of the fault it
+/// was answered with and that refusal's own sentence.
 #[tokio::test]
 async fn every_control_plane_call_is_recorded_as_a_management_event() {
     let aws = Emulator::new();
@@ -209,7 +211,7 @@ async fn every_control_plane_call_is_recorded_as_a_management_event() {
             params: owned(&[("ApplicationName", APPLICATION)]),
             status: 400,
             read_only: false,
-            error_code: Some("InvalidParameterValue"),
+            error_code: Some("InvalidParameterValueException"),
             parameters: vec![("/applicationName", json!(APPLICATION))],
             response: Vec::new(),
         },
@@ -258,7 +260,7 @@ async fn every_control_plane_call_is_recorded_as_a_management_event() {
             ]),
             status: 400,
             read_only: false,
-            error_code: Some("InvalidParameterValue"),
+            error_code: Some("InvalidParameterValueException"),
             parameters: vec![
                 ("/environmentName", json!(GHOST_ENVIRONMENT)),
                 ("/infoType", json!("logs")),
@@ -274,7 +276,7 @@ async fn every_control_plane_call_is_recorded_as_a_management_event() {
             ]),
             status: 400,
             read_only: true,
-            error_code: Some("InvalidParameterValue"),
+            error_code: Some("InvalidParameterValueException"),
             parameters: vec![("/environmentName", json!(GHOST_ENVIRONMENT))],
             response: Vec::new(),
         },
@@ -296,8 +298,10 @@ async fn every_control_plane_call_is_recorded_as_a_management_event() {
     }
 }
 
-/// RULE: a refusal's record carries the very sentence the caller was answered with, so a
-/// reader of event history and the client that made the call see one failure.
+/// RULE: a refusal of a fault this service's MODEL declares records the very sentence the caller
+/// was answered with, so a reader of event history and the client that made the call see one
+/// failure. (A fault of the shared request framework, which is no shape of this API, records the
+/// fixed text instead; both halves are the `recorded_refusal_fault_names` suite's rule.)
 #[tokio::test]
 async fn a_refused_call_records_the_sentence_the_caller_was_answered_with() {
     let aws = Emulator::new();
@@ -309,12 +313,23 @@ async fn a_refused_call_records_the_sentence_the_caller_was_answered_with() {
         "setup: the create must succeed, got {} with {}",
         created.status, created.body
     );
+    // A tag read of an application ARN this account holds nothing for, which is refused with
+    // this model's own `ResourceNotFoundException`.
     let refused = aws
-        .call("CreateApplication", &[("ApplicationName", APPLICATION)])
+        .call(
+            "ListTagsForResource",
+            &[(
+                "ResourceArn",
+                &format!(
+                    "arn:aws:elasticbeanstalk:{TEST_REGION}:{}:application/never-created",
+                    account()
+                ),
+            )],
+        )
         .await;
     assert_eq!(
         refused.status, 400,
-        "setup: the second create must be refused, got {} with {}",
+        "setup: the tag read must be refused, got {} with {}",
         refused.status, refused.body
     );
 
