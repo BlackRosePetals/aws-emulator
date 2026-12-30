@@ -328,8 +328,8 @@ async fn an_unknown_resource_arn_is_refused_as_absent_behind_every_prefix_form()
             assert_eq!(
                 error_message(&body),
                 // The literal a client reads, written out here rather than read back
-                // out of the constant the handler writes.
-                "No connection exists with the ARN",
+                // out of the formatter the handler writes.
+                format!("Connection with ARN {arn} was not found"),
                 "case {form:?}/{case:?}: the refusal must be the service's absent-resource \
                  wording, got {body}"
             );

@@ -200,9 +200,10 @@ pub(crate) fn error_message(response: &Value) -> String {
 
 /// The wording an ARN that resolves to no CONNECTION reads, as a LITERAL: the point of
 /// asserting it is to pin what a client reads, so it must not be read back out of the
-/// constant the handler writes. It is a FIXED sentence — the recorded wire does not echo
-/// the ARN back here, unlike the host and repository-link refusals.
-const NO_SUCH_CONNECTION_MESSAGE: &str = "No connection exists with the ARN";
+/// formatter the handlers write. The ARN the request supplied is the only variable part.
+fn connection_not_found_message(connection_arn: &str) -> String {
+    format!("Connection with ARN {connection_arn} was not found")
+}
 
 /// The wording an ARN that resolves to no resource reads, worded for the KIND the ARN
 /// names: a tag operation's `ResourceArn` may address a host or a repository link as well
@@ -217,7 +218,7 @@ fn absent_resource_message(resource_arn: &str) -> String {
         Some("repository-link") => {
             format!("No repository link exists with the ARN: {resource_arn}")
         }
-        _ => NO_SUCH_CONNECTION_MESSAGE.to_string(),
+        _ => connection_not_found_message(resource_arn),
     }
 }
 
@@ -784,8 +785,8 @@ async fn delete_removes_the_connection_and_its_tags() {
     // Every reader of the deleted ARN now answers the modelled absence, including a
     // second delete: `ResourceNotFoundException`, at the status the live service answers
     // an absent resource with (`state::RESOURCE_NOT_FOUND_STATUS`, 400, not the shape's
-    // `@httpError(404)`) and in the service's own fixed wording, which does not echo the
-    // ARN back.
+    // `@httpError(404)`) and in the service's own template, which names the ARN that
+    // resolved to nothing.
     let readers: Vec<(&str, Value)> = vec![
         ("GetConnection", json!({ "ConnectionArn": doomed })),
         ("DeleteConnection", json!({ "ConnectionArn": doomed })),
@@ -812,7 +813,7 @@ async fn delete_removes_the_connection_and_its_tags() {
         );
         assert_eq!(
             error_message(&response),
-            NO_SUCH_CONNECTION_MESSAGE,
+            connection_not_found_message(&doomed),
             "case {operation:?}: wrong message in {response:?}"
         );
     }
@@ -859,12 +860,12 @@ async fn an_arn_naming_no_connection_is_refused_as_not_found() {
             (
                 "GetConnection",
                 json!({ "ConnectionArn": arn }),
-                NO_SUCH_CONNECTION_MESSAGE.to_string(),
+                connection_not_found_message(arn),
             ),
             (
                 "DeleteConnection",
                 json!({ "ConnectionArn": arn }),
-                NO_SUCH_CONNECTION_MESSAGE.to_string(),
+                connection_not_found_message(arn),
             ),
             (
                 "ListTagsForResource",

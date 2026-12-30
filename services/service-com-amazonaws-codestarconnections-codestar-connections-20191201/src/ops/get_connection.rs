@@ -162,7 +162,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // repository-link readers of this crate answer at too.
             return Err(crate::scaffolded::Scaffolded::modeled_with_status(
                 GetConnectionErrorModeled::ResourceNotFoundException(ResourceNotFoundException {
-                    message: Some(crate::state::NO_SUCH_CONNECTION_MESSAGE.to_string()),
+                    message: Some(crate::state::connection_not_found_message(
+                        &input.connection_arn,
+                    )),
                 }),
                 crate::state::RESOURCE_NOT_FOUND_STATUS,
             ));

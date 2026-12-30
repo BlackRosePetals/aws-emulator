@@ -1141,8 +1141,8 @@ async fn a_declared_legacy_connection_round_trips_and_is_deleted_with_the_stack(
             );
             assert_eq!(
                 error_message(&answered),
-                "No connection exists with the ARN",
-                "case {:?}: expected the sentence that endpoint answers for an absent \
+                format!("Connection with ARN {connection_arn} was not found"),
+                "case {:?}: expected the template that endpoint answers for an absent \
                  connection, got {answered}",
                 row.case
             );
@@ -1250,8 +1250,8 @@ async fn a_refused_provider_type_fails_the_connection_and_rolls_the_stack_back()
         let reason = &failures[0];
         let opening = format!(
             "Resource handler returned message: \"1 validation error detected: Value '{provider}' \
-             at 'providerType' failed to satisfy constraint: Member must be one of: [GitLab, \
-             GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket] (Service: \
+             at 'providerType' failed to satisfy constraint: Member must satisfy enum value set: \
+             [GitLab, GitHub, GitLabSelfManaged, GitHubEnterpriseServer, Bitbucket] (Service: \
              CodeStarConnections, Status Code: 400, Request ID: "
         );
         assert!(

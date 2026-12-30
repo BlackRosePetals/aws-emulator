@@ -957,18 +957,34 @@ pub const CREATE_CONNECTION_PROVIDER_REQUIRED_MESSAGE: &str =
 
 /// How this service reports a CONNECTION ARN that resolves to no connection it holds.
 ///
-/// A FIXED sentence: the recorded wire answers a connection ARN that names nothing with
-/// this text and does NOT echo the ARN back (corpus `simparity-wire-aws-v1`, fixture
-/// `codestar-connections-connection-error-paths#task#2` and `#task#3`), unlike the host
-/// and repository-link wordings beside it, which name the value they were handed. One
-/// constant, so `GetConnection`, `DeleteConnection` and a tag operation addressing a
-/// connection word the refusal the same way.
-pub const NO_SUCH_CONNECTION_MESSAGE: &str = "No connection exists with the ARN";
+/// The FIXED template the recorded wire answers such an ARN with — `Connection with ARN `,
+/// the ARN the request supplied, then ` was not found` (corpus `simparity-wire-aws-v1`,
+/// fixtures `codestar-connections-delete-connection-arn-account-field-pattern#task#3` and
+/// `#task#5` and `codestar-connections-delete-connection-arn-length#task#3` and `#task#4`).
+/// The ARN is the only variable part and is copied verbatim from the request, so the
+/// refusal says WHICH connection the lookup missed, as the host and repository-link
+/// wordings beside it do. One function, so `GetConnection`, `DeleteConnection` and a tag
+/// operation addressing a connection word the refusal the same way.
+pub fn connection_not_found_message(connection_arn: &str) -> String {
+    format!("Connection with ARN {connection_arn} was not found")
+}
+
+/// How this service refuses a pagination cursor it cannot interpret.
+///
+/// Entirely FIXED text with NO variable part: a token is the service's own opaque cursor
+/// rather than a value the caller authored, so the refusal neither names the member it
+/// arrived in nor echoes the token back — a client reads this one sentence and restarts its
+/// paging. One constant, so a token refused by the boundary walk for breaking the modelled
+/// bounds of the member it arrived in ([`crate::service::validation`]) and one a handler
+/// finds it did not issue ([`decode_next_token`]) read the same way, on every paginated
+/// listing of this service.
+pub const INVALID_PAGINATION_TOKEN_MESSAGE: &str =
+    "The provided token is not valid. Make sure the value is a valid token.";
 
 /// How the repository-link surface reports a `ConnectionArn` the request asks it to
 /// ASSOCIATE a link with that resolves to no connection this account holds.
 ///
-/// A different refusal from the connection readers' own ([`NO_SUCH_CONNECTION_MESSAGE`]):
+/// A different refusal from the connection readers' own ([`connection_not_found_message`]):
 /// here the dangling reference is a value of the request being validated, so it is
 /// refused as invalid input, with this FIXED template — `Connection `, the ARN the
 /// request supplied, then ` does not exist`. It carries neither the
@@ -1005,7 +1021,7 @@ pub fn absent_resource_message(resource_arn: &str) -> String {
     match ::service_common::arn::resource_type(resource_arn) {
         Some("host") => host_not_found_message(resource_arn),
         Some("repository-link") => no_such_repository_link_message(resource_arn),
-        _ => NO_SUCH_CONNECTION_MESSAGE.to_string(),
+        _ => connection_not_found_message(resource_arn),
     }
 }
 
@@ -1052,7 +1068,8 @@ pub fn encode_next_token(sequence: u64) -> String {
     format!("{sequence:016x}")
 }
 
-/// Decode a cursor produced by [`encode_next_token`]; `None` when it was not.
+/// Decode a cursor produced by [`encode_next_token`]; `None` when it was not — which a
+/// handler answers with [`INVALID_PAGINATION_TOKEN_MESSAGE`].
 pub fn decode_next_token(token: &str) -> Option<u64> {
     if token.len() != 16 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
