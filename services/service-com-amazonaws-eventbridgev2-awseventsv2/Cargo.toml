@@ -79,6 +79,13 @@ aws-sdk-secretsmanager = { version = "1", default-features = false }
 # authorization decision is taken over exactly what those two services wrote.
 service-com-amazonaws-iam-awsidentitymanagementv20100508 = { workspace = true }
 service-com-amazonaws-sts-awssecuritytokenservicev20110615 = { workspace = true }
+# The KMS store holds the customer managed key an event bus is encrypted under:
+# whether the CALLER may put that key to the use a request makes of it is KMS's
+# own decision over the key's policy, the caller's identity-based policies and
+# the grants in force, and the data key a bus seals its events with is sealed in
+# that service's OWN store — so neither is a second copy of a key's state
+# (`state::event_bus_key_access`).
+service-com-amazonaws-kms-trentservice = { workspace = true }
 
 [dev-dependencies]
 # Declares one module per `tests/all/<name>.rs`, so a new suite is picked up by
@@ -88,10 +95,6 @@ automod = { workspace = true }
 # because a delivery is asserted where a client sees it: on the queue the
 # subscriber's target names.
 service-com-amazonaws-sqs-amazonsqs = { workspace = true }
-# AWS KMS, mounted beside this service on one engine in the encryption-key
-# suite: whether a bus's `KmsKeyIdentifier` names a key that exists is KMS's
-# answer, so the rule can only be asserted with a KMS to ask.
-service-com-amazonaws-kms-trentservice = { workspace = true }
 # Amazon SNS, mounted beside this service in the topic-target suite: a delivery
 # to a topic is asserted where a client sees it, on a queue subscribed to that
 # topic.
