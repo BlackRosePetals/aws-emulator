@@ -86,6 +86,20 @@ impl Provisioner {
             Self::KinesisStream => {
                 kinesis_stream_readiness(ctx, region, physical_resource_id).await
             }
+            // "This operation is asynchronous. The response returns the snapshot ARN with the
+            // CREATING status" (`CreateSnapshot`), and the snapshot holds no state until it is
+            // `READY` — "the value is 0 until the snapshot status is READY"
+            // (`SnapshotInfoDetails$SnapshotSizeInBytes`) — so the resource's creation is
+            // finished once that service reports it there. A created APPLICATION is returned
+            // `READY`, so its own creation is finished where the create answered.
+            Self::KinesisAnalyticsV2Resource(kinesisanalyticsv2_applications::Resource::Snapshot) => {
+                Box::pin(kinesisanalyticsv2_snapshot_readiness(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // "Upon receiving the request, Amazon Kinesis Data Streams returns immediately with
             // the channel in the CREATING state" (`CreateChannel`), in which the channel
             // delivers nothing, so the resource's creation is finished once that service
@@ -1503,6 +1517,19 @@ impl Provisioner {
             // deletion is finished once that service no longer holds it.
             Self::KinesisStream => {
                 kinesis_stream_removal(ctx, region, physical_resource_id).await
+            }
+            // `DeleteApplication` "halts application execution and deletes the application" and
+            // `DeleteSnapshot` leaves the snapshot `DELETING`, so either resource can still be
+            // there when its delete answers and the deletion is finished once that service no
+            // longer holds it.
+            Self::KinesisAnalyticsV2Resource(kind) => {
+                Box::pin(kinesisanalyticsv2_removal(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
             }
             // `DeleteKnowledgeBase` answers 202 with the knowledge base `DELETING` — "the
             // knowledge base is being deleted" — so it is still there when the delete

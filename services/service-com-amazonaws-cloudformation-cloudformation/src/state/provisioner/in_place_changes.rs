@@ -1250,6 +1250,23 @@ impl Provisioner {
                     .await
                     .map(Some)
             }
+            // `UpdateApplication` is the one call that changes a Managed Service for Apache Flink
+            // application that already exists — "Managed Service for Apache Flink updates the
+            // ApplicationVersionId each time you update your application" — and it takes each
+            // configuration member at the member its own `*Update` structure spells it with, so a
+            // changed declaration of one is applied to the application the stack created, which
+            // keeps the ARN and the `CreateTimestamp` it was created with. Boxed, as the arms
+            // that reach a service through another of this emulator's own are. A SNAPSHOT has no
+            // update at all: it is the state of one run, so a changed declaration of one is
+            // reported as not applied.
+            Self::KinesisAnalyticsV2Resource(
+                kinesisanalyticsv2_applications::Resource::Application,
+            ) => {
+                Box::pin(update_kinesisanalyticsv2_application(
+                    ctx, region, resource, declared,
+                ))
+                .await
+            }
             // The single sign-on flag is the one property of either Directory Service
             // directory type a call of that service changes in place (`EnableSso` /
             // `DisableSso`); every other property is create-only, so a changed declaration of
@@ -2335,6 +2352,18 @@ impl Provisioner {
             // set an application is to end up carrying is reconciled.
             Self::EmrServerlessApplication => {
                 retag_emr_serverless_application(ctx, region, resource, declared, propagated).await
+            }
+            // An application's and an enhanced snapshot's tags are Managed Service for Apache
+            // Flink's own `TagResource` and `UntagResource`, addressed by the ARN it minted:
+            // `CreateApplication`'s and `CreateSnapshot`'s `Tags` lists apply to the resource
+            // that call creates, and `UpdateApplication` carries no tags at all, so this is where
+            // the set the resource is to end up carrying is reconciled. Boxed, as the arms that
+            // reach a service through another of this emulator's own are.
+            Self::KinesisAnalyticsV2Resource(kind) => {
+                Box::pin(retag_kinesisanalyticsv2_resource(
+                    ctx, region, kind, resource, declared, propagated,
+                ))
+                .await
             }
             // A virtual cluster's tags are Amazon EMR on EKS' own `TagResource` and
             // `UntagResource`: `CreateVirtualCluster`'s `tags` map applies to the virtual cluster

@@ -2668,6 +2668,18 @@ pub(super) enum Provisioner {
     /// deletion, so the removal is held open the same way. Which resource it is travels with the
     /// variant ([`kinesis_video::Resource`]).
     KinesisVideoResource(kinesis_video::Resource),
+    /// `AWS::KinesisAnalyticsV2::Application` and `AWS::KinesisAnalyticsV2::Snapshot`: the
+    /// Managed Service for Apache Flink application `CreateApplication` makes under the name the
+    /// template states, `UpdateApplication` reconfigures and `DeleteApplication` removes, and
+    /// the enhanced snapshot of one that `CreateSnapshot` makes and `DeleteSnapshot` removes.
+    /// Each name IS the handle every call of that service on the resource takes, so it stays the
+    /// physical id the naming rules compute for the type, and neither type publishes an
+    /// attribute of its own. A created application is `READY`, so its creation is finished where
+    /// the create answers; a created snapshot is `CREATING` and carries no state until that
+    /// service reports it `READY`, so its creation is held open on that service's own report of
+    /// it. Which resource it is travels with the variant
+    /// ([`kinesisanalyticsv2_applications::Resource`]).
+    KinesisAnalyticsV2Resource(kinesisanalyticsv2_applications::Resource),
     /// `AWS::DLM::LifecyclePolicy`: the Amazon Data Lifecycle Manager lifecycle policy
     /// `CreateLifecyclePolicy` makes out of the configuration the declaration states,
     /// `UpdateLifecyclePolicy` reconfigures and `DeleteLifecyclePolicy` removes. That service
@@ -3279,6 +3291,13 @@ pub(in crate::state) mod rbin_rules;
 /// rest of this service's state because the type names and the dispatch they key live beside
 /// the arms that provision the resources.
 pub(in crate::state) mod kinesis_video;
+/// The Managed Service for Apache Flink arms: the application an
+/// `AWS::KinesisAnalyticsV2::Application` declares and the enhanced snapshot an
+/// `AWS::KinesisAnalyticsV2::Snapshot` declares, each created in the service that owns it so a
+/// client's own `DescribeApplication`, `StartApplication`, `CreateSnapshot` and
+/// `DescribeSnapshot` resolve the name the stack publishes. Visible to the rest of this
+/// service's state because the type names live beside the arms that provision the resources.
+pub(in crate::state) mod kinesisanalyticsv2_applications;
 /// The other Amazon Kinesis Data Streams arms: the delivery channel an `AWS::Kinesis::Channel`
 /// declares, the consumer an `AWS::Kinesis::StreamConsumer` registers and the resource-based
 /// policy an `AWS::Kinesis::ResourcePolicy` attaches, each created in the service that owns it so
@@ -4139,6 +4158,16 @@ use kinesis_video::{
     update_kinesis_video_resource,
 };
 use kinesis_resources::*;
+// Selectively, so the module's own `Resource` discriminant stays spelled
+// `kinesisanalyticsv2_applications::Resource` at every use site rather than entering this
+// namespace.
+use kinesisanalyticsv2_applications::{
+    create_kinesisanalyticsv2_application, create_kinesisanalyticsv2_snapshot,
+    delete_kinesisanalyticsv2_application, delete_kinesisanalyticsv2_snapshot,
+    describe_kinesisanalyticsv2_resource, kinesisanalyticsv2_removal,
+    kinesisanalyticsv2_snapshot_readiness, retag_kinesisanalyticsv2_resource,
+    update_kinesisanalyticsv2_application,
+};
 use dlm_lifecycle_policies::*;
 use omics_run_groups::*;
 // Selectively, so the module's own `Resource` discriminant stays spelled

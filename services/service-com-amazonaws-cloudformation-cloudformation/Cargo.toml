@@ -545,6 +545,13 @@ service-com-amazonaws-kinesisvideo-kinesisvideo-20170930 = { workspace = true }
 # served on: that service's registry is where `CreateSignalingChannel` puts the channel it made,
 # so it is mounted beside the control plane exactly as `core/router/src/lib.rs` mounts them.
 service-com-amazonaws-kinesisvideosignaling-awsacuitysignalingservice = { workspace = true }
+# Managed Service for Apache Flink, for the `AWS::KinesisAnalyticsV2::Application` and the
+# `AWS::KinesisAnalyticsV2::Snapshot` a stack really creates there
+# (`state::provisioner::kinesisanalyticsv2_applications`): a suite that deploys one must have its
+# owning service mounted beside CloudFormation, or the create is refused and the stack fails —
+# and the application the stack published is read back, started and snapshotted through that
+# service's own wire.
+service-com-amazonaws-kinesisanalyticsv2-kinesisanalytics-20180523 = { workspace = true }
 # IAM Access Analyzer, for the `AWS::AccessAnalyzer::Analyzer` and the
 # `AWS::AccessAnalyzer::ArchiveRule` of one a stack really creates there
 # (`state::provisioner::access_analyzer`): a suite that deploys one must have its owning service
