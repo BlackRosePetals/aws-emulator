@@ -8,29 +8,25 @@
 //! asserted is the HTTP behaviour and not a direct call into a handler.
 //!
 //! RULE: a refusal the catalog behind this API's front end answers reaches a client as the
-//! whole error DOCUMENT that catalog wrote — `{"Message":"<sentence>"}` around the sentence it
-//! states ([`crate::wire::catalog_refusal_document`]) — because an SDK reads a JSON error's
+//! SENTENCE that catalog stated, with nothing wrapping it — because an SDK reads a JSON error's
 //! text out of the lowercase `message` member FIRST (botocore fills `Error.Message` from
 //! `body.get("message", body.get("Message", ""))`) and that is what the front end serving the
-//! catalog carries there, whichever of the two forms the operation's own modelled `Message`
-//! holds ([`crate::wire::catalog_refusal_message`]). Both members state the one sentence, so
-//! the two cannot tell a client two different things.
+//! catalog carries there, beside the modelled `Message` that states the same sentence. Both
+//! members state the one sentence, so the two cannot tell a client two different things.
 //!
 //! The sibling suites `catalog_refusal_as_a_client_reads_it` and
 //! `metadata_front_door_refusal_documents` hold that rule over identifiers the catalog NEVER
 //! issued and over the boundary the front end answers itself. The rows here differ from theirs
 //! along what the rule generalises over: the record EXISTED and was removed, so the refusal is
 //! about an identifier this catalog itself minted; the kind of record (a glossary, a glossary
-//! term, a metadata form type); the class of refusal (an identifier that resolves to nothing, a
-//! name already held, a name outside the expression the surface admits); and which of the two
-//! forms the operation's modelled member carries — the document for the reads and creates, the
-//! sentence alone for the glossary-term update.
+//! term, a metadata form type); and the class of refusal (an identifier that resolves to
+//! nothing, a name already held, a name outside the expression the surface admits).
 
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::wire::{
-    as_an_sdk_reports_it, call, catalog_refusal_document, emulator, error_code, error_message, ok,
+    as_an_sdk_reports_it, call, emulator, error_code, error_message, ok,
 };
 
 /// The schema every form type below is registered with: a definition the surface stores as
@@ -72,23 +68,10 @@ async fn removed(router: &MultiServiceRouter, operation: &str, identifier: &str)
     );
 }
 
-/// The SENTENCE a refusal's modelled `Message` states: the text under that document's own
-/// member where the operation's answer carries the catalog's document, and the text itself
-/// where it carries the sentence alone.
-fn sentence_stated_by(modelled: &str) -> String {
-    serde_json::from_str::<Value>(modelled)
-        .ok()
-        .as_ref()
-        .and_then(|document| document.get("Message"))
-        .and_then(Value::as_str)
-        .unwrap_or(modelled)
-        .to_string()
-}
-
 /// RULE: every refusal of this catalog about a record it minted, or about a name it holds,
-/// tells a client the DOCUMENT that catalog wrote around the refusal's sentence.
+/// tells a client the SENTENCE that catalog stated.
 #[tokio::test]
-async fn a_refusal_about_a_catalog_record_tells_a_client_the_answered_document() {
+async fn a_refusal_about_a_catalog_record_tells_a_client_the_stated_sentence() {
     let router = emulator();
 
     // A glossary the catalog minted an identifier for and then dropped.
@@ -149,8 +132,6 @@ async fn a_refusal_about_a_catalog_record_tells_a_client_the_answered_document()
             sentence: format!("Business glossary term {gone_term} not found."),
         },
         Row {
-            // The one operation here whose modelled member carries the sentence ALONE, so this
-            // row is what shows the client is told the document either way.
             case: "an update addressing the glossary term identifier the catalog dropped",
             operation: "UpdateGlossaryTerm",
             request: json!({ "Identifier": &gone_term, "Name": "RenamedTerm" }),
@@ -207,35 +188,29 @@ async fn a_refusal_about_a_catalog_record_tells_a_client_the_answered_document()
             row.error,
             error_code(&body)
         );
-        // What every SDK reports as the error's message: the catalog's whole document.
+        // What every SDK reports as the error's message: the sentence the catalog stated.
         let told = as_an_sdk_reports_it(&body);
-        let document = catalog_refusal_document(&row.sentence);
         assert_eq!(
-            told, document,
-            "case {:?}: expected the client to be told {document:?}, got {told:?} in {body}",
-            row.case
+            told, row.sentence,
+            "case {:?}: expected the client to be told {:?}, got {told:?} in {body}",
+            row.case, row.sentence
         );
-        // It is a JSON document, so a client that decodes it reads the sentence out of it.
-        assert_eq!(
+        // It is prose and not a document a client would have to decode.
+        assert!(
             serde_json::from_str::<Value>(&told)
                 .ok()
-                .as_ref()
-                .and_then(|decoded| decoded.get("Message"))
-                .and_then(Value::as_str),
-            Some(row.sentence.as_str()),
-            "case {:?}: the document a client is told must state {:?}, got {told:?}",
-            row.case,
-            row.sentence
+                .filter(Value::is_object)
+                .is_none(),
+            "case {:?}: the text a client is told must be the sentence itself, got {told:?}",
+            row.case
         );
-        // The modelled member states that same one sentence, in whichever of the two forms
-        // this operation's own answer carries, so the two members cannot disagree.
+        // The modelled member states that same one sentence, so the two members cannot
+        // disagree.
         let modelled = error_message(&body);
         assert_eq!(
-            sentence_stated_by(&modelled),
-            row.sentence,
+            modelled, row.sentence,
             "case {:?}: the modelled Message must state {:?}, got {body}",
-            row.case,
-            row.sentence
+            row.case, row.sentence
         );
     }
 

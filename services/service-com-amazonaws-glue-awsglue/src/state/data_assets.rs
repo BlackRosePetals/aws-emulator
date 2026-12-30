@@ -30,72 +30,24 @@ pub fn workflow_update_names_a_change(input: &UpdateWorkflowInput) -> bool {
     description.is_some() || default_run_properties.is_some() || max_concurrent_runs.is_some()
 }
 
-/// The member the metadata catalog behind this API's front end names the SENTENCE of its own
-/// refusal in, which is also the modelled member that catalog's answer is carried out to a
-/// client in ([`catalog_refusal_document`]).
-const CATALOG_REFUSAL_SENTENCE_MEMBER: &str = "Message";
-
-/// The refusal BODY the metadata catalog behind this API's front end writes for `sentence`:
-/// the JSON document `{"Message":"<sentence>"}`.
-///
-/// The business glossaries, glossary terms, metadata form types, assets, asset types and
-/// attachments of this API are served by a catalog behind its front end, and the MODELLED
-/// `Message` of such a refusal carries that catalog's own document rather than the sentence
-/// inside it — RECORDED: the 400 a refusal of one of those resources is answered with carries
-/// `$.Message` = `{"Message":"<sentence>"}`. What the front end then carries out to a client is
-/// the sentence that document states ([`crate::service::metadata_front_door`]), in the member
-/// an SDK reads an error's text from.
-///
-/// WHICH form the MODELLED `Message` of one of those answers carries is RECORDED per operation
-/// and is a property of the operation rather than of the resource or of the wording: the
-/// catalog's reads and creates (`GetAsset`, `GetAssetType`, `GetFormType`, `PutAttachment`,
-/// `DeleteAttachment`, `GetGlossary`, `GetGlossaryTerm`, `CreateGlossary`,
-/// `CreateGlossaryTerm`) carry this document, while `UpdateGlossary`, `UpdateGlossaryTerm` and
-/// `DisassociateGlossaryTerms` carry the SENTENCE alone — so each wording below is written
-/// once as a sentence (`*_sentence`) and once inside this body (`*_message`), and the handler
-/// of an operation states the one its own answer is recorded in.
-///
-/// One copy, shared by every refusal of that catalog worded below, so no two of them disagree
-/// about the form the catalog answers in; [`sentence_of_catalog_refusal`] is its inverse.
-pub fn catalog_refusal_document(sentence: &str) -> String {
-    ::serde_json::json!({ CATALOG_REFUSAL_SENTENCE_MEMBER: sentence }).to_string()
-}
-
-/// The refusal BODY that catalog writes for a refusal whose class is the WHOLE statement: the
-/// same document with no member at all, `{}`, which states that the refusal states no sentence
-/// — RECORDED: the attachment delete of a name the asset holds nothing under reaches an SDK as
-/// that document rather than as no text at all.
-///
-/// Written beside [`catalog_refusal_document`], the same body around a sentence, so the two
-/// forms of the one answer cannot disagree about the document they are forms of.
+/// The refusal BODY the metadata catalog behind this API's front end writes for a refusal whose
+/// class is the WHOLE statement: the document with no member at all, `{}`, which states that
+/// the refusal states no sentence — RECORDED: the attachment delete of a name the asset holds
+/// nothing under reaches an SDK as that document rather than as no text at all. A refusal that
+/// DOES state a sentence states the sentence itself, with nothing wrapping it
+/// ([`form_type_not_found_message`] and every other wording below).
 pub fn empty_catalog_refusal_document() -> String {
     ::serde_json::json!({}).to_string()
-}
-
-/// The SENTENCE a metadata-catalog refusal body states: the text under the document's own
-/// member where `stated` is one of those documents ([`catalog_refusal_document`]), and `stated`
-/// itself where it is a sentence already — which is what a refusal the front end words itself
-/// carries.
-///
-/// The inverse of [`catalog_refusal_document`], written beside it so the two cannot disagree
-/// about which member the sentence is read from.
-pub fn sentence_of_catalog_refusal(stated: &str) -> String {
-    ::serde_json::from_str::<::serde_json::Value>(stated)
-        .ok()
-        .as_ref()
-        .and_then(|document| document.get(CATALOG_REFUSAL_SENTENCE_MEMBER))
-        .and_then(::serde_json::Value::as_str)
-        .unwrap_or(stated)
-        .to_string()
 }
 
 /// The message the catalog's metadata form type surface refuses an identifier it holds no
 /// form type under with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
-/// The member's value is the catalog's own refusal BODY around the sentence
-/// ([`catalog_refusal_document`]), which is the form every refusal of this surface about an
-/// entity is carried out in; the sentence itself is reported beside it, in the member an SDK
-/// reads an error's text from.
+/// The member's value is the SENTENCE itself, as the model declares it — every error shape
+/// these operations raise declares one `Message` member targeting a plain string, and RECORDED:
+/// the 400 a refusal of one of these resources is answered with carries that sentence in
+/// `$.Message`, which is the text every SDK surfaces verbatim. Nothing re-serializes it into a
+/// document of its own.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///
@@ -103,34 +55,23 @@ pub fn sentence_of_catalog_refusal(stated: &str) -> String {
 /// ([`ComAmazonawsGlueAwsglueState::form_type_by_reference`]), so two of them cannot
 /// disagree about how the one miss is worded.
 pub fn form_type_not_found_message(identifier: &str) -> String {
-    catalog_refusal_document(&format!("Metadata form type {identifier} not found."))
+    format!("Metadata form type {identifier} not found.")
 }
 
 /// The message the catalog's business glossary surface refuses an identifier it holds no
 /// glossary under with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
 /// Worded the way this surface words a miss, exactly as the form type one above does
-/// ([`form_type_not_found_message`]): the member carries the catalog's own refusal body
-/// around the sentence, and the resource is named as the service names it, a business
-/// glossary.
+/// ([`form_type_not_found_message`]): the member carries the sentence itself, and the resource
+/// is named as the service names it, a business glossary.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///
 /// One copy, shared by every operation that resolves a `GlossaryId`
-/// ([`ComAmazonawsGlueAwsglueState::glossary`]) — the glossary's own reader and the term
-/// create that puts a term inside one — so two of them cannot disagree about how the one
-/// miss is worded.
+/// ([`ComAmazonawsGlueAwsglueState::glossary`]) — the glossary's own reader, the update that
+/// renames one and the term create that puts a term inside one — so none of them can disagree
+/// about how the one miss is worded.
 pub fn glossary_not_found_message(identifier: &str) -> String {
-    catalog_refusal_document(&glossary_not_found_sentence(identifier))
-}
-
-/// The SENTENCE a refusal of a glossary identifier this catalog holds nothing under states,
-/// which is the whole of the modelled `Message` for the operations whose recordings show the
-/// text alone ([`catalog_refusal_document`] names them).
-///
-/// One wording, shared with [`glossary_not_found_message`], so the two forms of the one refusal
-/// cannot state different sentences.
-pub fn glossary_not_found_sentence(identifier: &str) -> String {
     format!("Business glossary {identifier} not found.")
 }
 
@@ -139,14 +80,14 @@ pub fn glossary_not_found_sentence(identifier: &str) -> String {
 ///
 /// Worded the way this surface words every refusal about an entity
 /// ([`glossary_not_found_message`], [`form_type_not_found_message`]): the member carries the
-/// catalog's own refusal body around the sentence. It names the glossary the write asked for,
-/// in single quotes, which is its one variable part.
+/// sentence itself. It names the glossary the write asked for, in single quotes, which is its
+/// one variable part.
 ///
 /// One copy, shared by the create that would mint a second glossary under a stored name
 /// and the update that would rename one onto it, so the two cannot disagree about how the
 /// one collision is worded.
 pub fn glossary_already_exists_message(name: &str) -> String {
-    catalog_refusal_document(&format!("A glossary with name '{name}' already exists."))
+    format!("A glossary with name '{name}' already exists.")
 }
 
 /// The message every refusal of a glossary TERM name the addressed glossary already holds
@@ -158,9 +99,7 @@ pub fn glossary_already_exists_message(name: &str) -> String {
 /// it in, because a term's name identifies it within one glossary and is free in every
 /// other. Both variable parts come from the request.
 pub fn glossary_term_already_exists_message(glossary: &str, name: &str) -> String {
-    catalog_refusal_document(&format!(
-        "A glossary term with name '{name}' already exists in glossary '{glossary}'."
-    ))
+    format!("A glossary term with name '{name}' already exists in glossary '{glossary}'.")
 }
 
 /// A stored form type: the schema for structured metadata `PutFormType` registers in the
@@ -484,8 +423,7 @@ pub static BUILT_IN_ASSET_TYPES: ::std::sync::LazyLock<BTreeMap<String, AssetTyp
 /// type under with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
 /// Worded the way this surface words a miss, exactly as the form type, asset and business
-/// glossary ones do ([`form_type_not_found_message`]): the member carries the catalog's own
-/// refusal body around the sentence.
+/// glossary ones do ([`form_type_not_found_message`]): the member carries the sentence itself.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///
@@ -493,7 +431,7 @@ pub static BUILT_IN_ASSET_TYPES: ::std::sync::LazyLock<BTreeMap<String, AssetTyp
 /// ([`ComAmazonawsGlueAwsglueState::asset_type_by_reference`]), so two of them cannot
 /// disagree about how the one miss is worded.
 pub fn asset_type_not_found_message(identifier: &str) -> String {
-    catalog_refusal_document(&format!("Asset type {identifier} not found."))
+    format!("Asset type {identifier} not found.")
 }
 
 /// The message the catalog refuses a `DeleteFormType` of a form type an ASSET TYPE still
@@ -502,11 +440,10 @@ pub fn asset_type_not_found_message(identifier: &str) -> String {
 /// "A form type cannot be deleted if it is still referenced by an asset type" (the
 /// operation's own documentation), so the refusal states exactly that about the form type
 /// the delete addressed and names the asset type whose form list holds the reference. The
-/// member's value is the SENTENCE itself: no recording shows this class carried in the
-/// catalog's own refusal body the way the classes about an ENTITY are
-/// ([`catalog_refusal_document`]), so nothing here renders that body around it. Its two
-/// variable parts are taken from the request and from this store: the identifier the delete
-/// addressed, and the name of the referencing asset type.
+/// member's value is the SENTENCE itself, as it is for every other refusal of this surface
+/// ([`form_type_not_found_message`]). Its two variable parts are taken from the request and
+/// from this store: the identifier the delete addressed, and the name of the referencing asset
+/// type.
 pub fn form_type_referenced_by_asset_type_message(identifier: &str, asset_type: &str) -> String {
     format!(
         "Metadata form type {identifier} cannot be deleted because it is referenced by asset \
@@ -518,28 +455,19 @@ pub fn form_type_referenced_by_asset_type_message(identifier: &str, asset_type: 
 /// with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
 /// Worded the way this surface words a miss, exactly as the form type and business
-/// glossary ones above do ([`form_type_not_found_message`]): the member carries the
-/// catalog's own refusal body around the sentence. This surface words the sentence the other
-/// way round from those two, naming the resource kind and then the identifier that resolved
-/// to nothing.
+/// glossary ones above do ([`form_type_not_found_message`]): the member carries the sentence
+/// itself. This surface words the sentence the other way round from those two, naming the
+/// resource kind and then the identifier that resolved to nothing — so an identifier as long
+/// as the one its `@length` admits makes a message exactly that much longer, nothing else
+/// being added to it.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///
 /// One copy, shared by every operation that resolves an `AssetId`
-/// ([`ComAmazonawsGlueAwsglueState::asset`]) — the asset's own reader and the glossary
-/// term association that addresses one — so two of them cannot disagree about how the one
-/// miss is worded.
+/// ([`ComAmazonawsGlueAwsglueState::asset`]) — the asset's own reader, its attachments, its
+/// iterable forms and the glossary term association and disassociation that address one — so
+/// none of them can disagree about how the one miss is worded.
 pub fn asset_not_found_message(identifier: &str) -> String {
-    catalog_refusal_document(&asset_not_found_sentence(identifier))
-}
-
-/// The SENTENCE a refusal of an asset identifier this catalog holds nothing under states,
-/// which is the whole of the modelled `Message` for the operations whose recordings show the
-/// text alone ([`catalog_refusal_document`] names them).
-///
-/// One wording, shared with [`asset_not_found_message`], so the two forms of the one refusal
-/// cannot state different sentences.
-pub fn asset_not_found_sentence(identifier: &str) -> String {
     format!("Asset not found: {identifier}")
 }
 
@@ -589,8 +517,8 @@ pub fn asset_identifier_required_refusal(member: &str, identifier: &str) -> Opti
 /// `EntityNotFoundException$Message`.
 ///
 /// Worded the way the glossary itself words a miss ([`glossary_not_found_message`]) — the
-/// member carries the catalog's own refusal body around the sentence — with the resource
-/// named as the service names it, a business glossary term.
+/// member carries the sentence itself — with the resource named as the service names it, a
+/// business glossary term.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///
@@ -598,16 +526,6 @@ pub fn asset_identifier_required_refusal(member: &str, identifier: &str) -> Opti
 /// ([`ComAmazonawsGlueAwsglueState::glossary_term`]), so two of them cannot disagree about
 /// how the one miss is worded.
 pub fn glossary_term_not_found_message(identifier: &str) -> String {
-    catalog_refusal_document(&glossary_term_not_found_sentence(identifier))
-}
-
-/// The SENTENCE a refusal of a glossary term identifier this catalog holds nothing under
-/// states, which is the whole of the modelled `Message` for the operations whose recordings
-/// show the text alone ([`catalog_refusal_document`] names them).
-///
-/// One wording, shared with [`glossary_term_not_found_message`], so the two forms of the one
-/// refusal cannot state different sentences.
-pub fn glossary_term_not_found_sentence(identifier: &str) -> String {
     format!("Business glossary term {identifier} not found.")
 }
 
@@ -2120,19 +2038,17 @@ mod tests {
     use super::*;
 
     /// RULE: every refusal of this metadata catalog ABOUT AN ENTITY — one an identifier resolves
-    /// to nothing for, one whose name is already held — states its sentence inside the catalog's
-    /// own refusal body ([`catalog_refusal_document`]), the document `{"Message":"<sentence>"}`,
-    /// which is what the modelled `Message` of such a refusal carries; and that same sentence
-    /// reads back out of it ([`sentence_of_catalog_refusal`]), which is what the front end in
-    /// front of the catalog reports to a client.
+    /// to nothing for, one whose name is already held — states its sentence WHOLE in the one
+    /// `Message` member the model declares for it: the text itself, with nothing wrapping it and
+    /// nothing re-serializing it, which is the text every SDK surfaces verbatim.
     ///
     /// The rows are every wording of that class this surface has, over identifiers that differ
     /// along what the rule generalises over: which resource kind the refusal is about, which
     /// class it is (absent, already held), how many variable parts the sentence has, and what the
     /// identifier carries — plain text, a quote, a backslash, a brace, a newline and non-ASCII
-    /// text, the characters a JSON string has to escape.
+    /// text, the characters a JSON string would have to escape.
     #[test]
-    fn every_entity_refusal_of_the_catalog_states_its_sentence_in_a_document() {
+    fn every_entity_refusal_of_the_catalog_states_its_sentence_whole() {
         // (case, the sentence's variable part)
         let identifiers: [(&str, &str); 6] = [
             ("plain text", "abc"),
@@ -2190,40 +2106,52 @@ mod tests {
             for (refusal, stated, sentence) in worded {
                 let case = format!("{refusal} ({case})");
                 assert_eq!(
-                    stated,
-                    catalog_refusal_document(&sentence),
-                    "case {case:?}: expected the catalog's own refusal body around the sentence \
-                     {sentence:?}, got {stated:?}"
+                    stated, sentence,
+                    "case {case:?}: expected the sentence {sentence:?} whole, got {stated:?}"
                 );
-                // The document is JSON, whatever the sentence carries, and states that sentence
-                // under the member the catalog words it in.
-                let document: ::serde_json::Value = ::serde_json::from_str(&stated)
-                    .unwrap_or_else(|error| panic!("case {case:?}: {stated:?} is not JSON: {error}"));
+                // Nothing is added around it: the member is exactly as long as the sentence,
+                // whatever the identifier carries.
                 assert_eq!(
-                    document.get(CATALOG_REFUSAL_SENTENCE_MEMBER).and_then(::serde_json::Value::as_str),
-                    Some(sentence.as_str()),
-                    "case {case:?}: expected the document to state {sentence:?}, got {document}"
-                );
-                // And the sentence reads back out of it, which is what the front end reports.
-                assert_eq!(
-                    sentence_of_catalog_refusal(&stated),
-                    sentence,
-                    "case {case:?}: expected the sentence {sentence:?} to read back out of \
-                     {stated:?}"
+                    stated.len(),
+                    sentence.len(),
+                    "case {case:?}: expected a member of {} characters, got {stated:?}",
+                    sentence.len()
                 );
             }
         }
     }
 
-    /// RULE: a wording that is NOT the catalog's refusal body — a sentence the front end itself
-    /// worded, which is what a refusal outside the entity classes carries — reads back as itself,
-    /// so the one reader serves both forms.
+    /// RULE: no wording of this surface is a JSON document: whichever class a refusal is, the
+    /// text it states is a sentence, so what an SDK surfaces for it is prose and not a document
+    /// a client would have to decode.
     ///
-    /// The rows differ along what the value is: this surface's own non-entity sentences, a
-    /// constraint clause, text that is JSON but no refusal body, and text that is no JSON at all.
+    /// The rows differ along what the rule generalises over: which class the refusal is (an
+    /// entity that resolves to nothing, a name already held, a limit, a malformed request, a
+    /// target the request names half of), how many variable parts the sentence has, and whether
+    /// the variable part a caller supplies is itself a JSON document.
     #[test]
-    fn a_sentence_that_is_no_refusal_body_reads_back_as_itself() {
+    fn no_wording_of_this_surface_is_a_json_document() {
         let rows: Vec<(&str, String)> = vec![
+            (
+                "an asset the catalog holds nothing under, named by a document",
+                asset_not_found_message(r#"{"Message":"nested"}"#),
+            ),
+            (
+                "a business glossary that does not exist",
+                glossary_not_found_message("abc"),
+            ),
+            (
+                "a glossary name this account already holds",
+                glossary_already_exists_message("g"),
+            ),
+            (
+                "a metadata form type that is not registered",
+                form_type_not_found_message("FormOne"),
+            ),
+            (
+                "an asset type the catalog does not define",
+                asset_type_not_found_message("amazon.glue::Absent"),
+            ),
             (
                 "the clause an unresolvable glossary term reference carries",
                 unassociable_glossary_term_message("t-1"),
@@ -2233,78 +2161,48 @@ mod tests {
                 form_type_referenced_by_asset_type_message("FormOne", "AssetTypeOne"),
             ),
             (
-                "a constraint clause",
-                "1 validation error detected: Value at 'name' failed to satisfy constraint: \
-                 Member must satisfy regular expression pattern: ^[A-Z]\\w*$"
-                    .to_string(),
+                "the ceiling an asset's glossary term associations are held to",
+                asset_glossary_term_limit_message(),
             ),
             (
-                "text that is JSON but no refusal body",
-                r#"{"Detail":"something else"}"#.to_string(),
+                "an iterable form this catalog does not serve",
+                unknown_iterable_form_message("columnz"),
             ),
-            ("text that is no JSON at all", "Asset not found: abc".to_string()),
+            (
+                "a target named by one half of the iterable-form pair",
+                iterable_form_name_required_message(),
+            ),
+            (
+                "an item identifier repeated in one batch read",
+                duplicate_item_identifier_message(),
+            ),
+            (
+                "a form type the account has not registered",
+                unknown_form_type_message("Absent"),
+            ),
         ];
 
         for (case, stated) in rows {
-            assert_eq!(
-                sentence_of_catalog_refusal(&stated),
-                stated,
-                "case {case:?}: expected {stated:?} to read back as itself"
+            assert!(
+                ::serde_json::from_str::<::serde_json::Value>(&stated)
+                    .ok()
+                    .filter(::serde_json::Value::is_object)
+                    .is_none(),
+                "case {case:?}: expected a sentence, got the document {stated:?}"
             );
         }
     }
 
-    /// RULE: each wording of a refusal about an entity exists in BOTH forms the catalog's
-    /// answer is carried out in — the SENTENCE alone, which is what the operations whose
-    /// recordings show the text answer, and that same sentence inside the catalog's own
-    /// refusal body, which is what the rest of the surface answers — and the two forms state
-    /// one sentence, so an operation picking either states the same text.
-    ///
-    /// The rows are every wording that has both forms, over identifiers that differ along what
-    /// the rule generalises over: the resource kind the refusal is about, where the identifier
-    /// sits in the sentence, and what the identifier carries — plain text, a quote, a brace and
-    /// non-ASCII text, the characters a JSON string has to escape.
+    /// RULE: the refusal whose class is the WHOLE statement — the one the catalog answers with
+    /// no sentence at all — states the document stating nothing, `{}`, rather than a stand-in
+    /// for a sentence it does not have.
     #[test]
-    fn every_wording_with_two_forms_states_one_sentence() {
-        for (case, identifier) in [
-            ("plain text", "abc"),
-            ("a quote", "a'b\"c"),
-            ("braces", "{\"Message\":\"nested\"}"),
-            ("non-ASCII text", "ümlaut-名前"),
-        ] {
-            // (which refusal, the sentence alone, the same refusal carried as the document)
-            let worded: Vec<(&str, String, String)> = vec![
-                (
-                    "a business glossary that does not exist",
-                    glossary_not_found_sentence(identifier),
-                    glossary_not_found_message(identifier),
-                ),
-                (
-                    "a glossary term that does not exist",
-                    glossary_term_not_found_sentence(identifier),
-                    glossary_term_not_found_message(identifier),
-                ),
-                (
-                    "an asset the catalog holds nothing under",
-                    asset_not_found_sentence(identifier),
-                    asset_not_found_message(identifier),
-                ),
-            ];
-            for (refusal, sentence, document) in worded {
-                let case = format!("{refusal} ({case})");
-                assert_eq!(
-                    document,
-                    catalog_refusal_document(&sentence),
-                    "case {case:?}: expected the document form to carry the sentence \
-                     {sentence:?}, got {document:?}"
-                );
-                assert_eq!(
-                    sentence_of_catalog_refusal(&document),
-                    sentence,
-                    "case {case:?}: expected the sentence {sentence:?} to read back out of \
-                     {document:?}"
-                );
-            }
-        }
+    fn the_refusal_that_states_no_sentence_states_the_document_stating_nothing() {
+        assert_eq!(
+            empty_catalog_refusal_document(),
+            "{}",
+            "case \"a refusal whose class is the whole statement\": expected the document \
+             stating nothing"
+        );
     }
 }

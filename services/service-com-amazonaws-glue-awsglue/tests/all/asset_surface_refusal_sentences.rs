@@ -8,13 +8,12 @@
 //!
 //! RULE: the assets, asset types, metadata form types, glossaries and glossary terms of this
 //! API are served by ONE catalog behind the API's front end, so every refusal of that catalog
-//! is carried out the one way: the modelled `Message` holds the body the catalog wrote — for
-//! a refusal about an ENTITY the document `{"Message":"<sentence>"}`
-//! ([`crate::wire::catalog_refusal_document`]) — and the lowercase `message` the front end
-//! adds beside it holds that same DOCUMENT. That lowercase member is the one an
+//! is carried out the one way: the modelled `Message` holds the SENTENCE that refusal states,
+//! with nothing wrapping it, and the lowercase `message` the front end adds beside it holds
+//! that same sentence. That lowercase member is the one an
 //! SDK reports as the error's message (botocore fills `Error.Message` from
-//! `body.get("message", body.get("Message", ""))`), so what a client is told is the catalog's
-//! document stating the refusal's sentence.
+//! `body.get("message", body.get("Message", ""))`), so what a client is told is the refusal's
+//! own sentence and not a document re-encoding it.
 //! The sibling suite `metadata_front_door_refusal_documents` asserts the same rule over
 //! the glossary and form-type half of that catalog; this one covers the asset half, which is
 //! served by the same front end.
@@ -27,11 +26,9 @@
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
-use crate::wire::{
-    call, catalog_refusal_document, constraint_message, emulator, error_code, error_message, ok,
-};
+use crate::wire::{call, constraint_message, emulator, error_code, error_message, ok};
 
-/// The member the front end carries the document the catalog wrote in.
+/// The member the front end carries the text the catalog stated in.
 const CARRIED_DETAIL_MEMBER: &str = "message";
 
 /// The modelled member the catalog's own answer is carried out in.
@@ -67,11 +64,11 @@ async fn put_asset(router: &MultiServiceRouter, identifier: &str) {
     .await;
 }
 
-/// RULE: every refusal of the catalog's asset surface is carried out as the DOCUMENT that
-/// catalog wrote, in the lowercase `message` the front end adds, while the modelled `Message`
-/// keeps the document that catalog wrote.
+/// RULE: every refusal of the catalog's asset surface is carried out as the SENTENCE that
+/// catalog stated, in the lowercase `message` the front end adds, while the modelled `Message`
+/// keeps that same sentence.
 #[tokio::test]
-async fn every_asset_surface_refusal_is_carried_out_as_its_document() {
+async fn every_asset_surface_refusal_is_carried_out_as_its_sentence() {
     let router = emulator();
     put_asset(&router, "stored-asset").await;
 
@@ -155,28 +152,30 @@ async fn every_asset_surface_refusal_is_carried_out_as_its_document() {
         // The catalog's own answer, kept exactly as it wrote it.
         assert_eq!(
             error_message(&body),
-            catalog_refusal_document(&row.sentence),
-            "case {}: expected the modelled {MODELLED_DETAIL_MEMBER} to carry the catalog's \
-             document around {:?}, got {body}",
-            row.case,
-            row.sentence
-        );
-        // What every client is told: the document that catalog wrote.
-        assert_eq!(
-            constraint_message(&body),
-            catalog_refusal_document(&row.sentence),
-            "case {}: expected {CARRIED_DETAIL_MEMBER} to carry the document stating \
+            row.sentence,
+            "case {}: expected the modelled {MODELLED_DETAIL_MEMBER} to carry the sentence \
              {:?}, got {body}",
             row.case,
             row.sentence
         );
-        // It is the document and not the bare sentence, so the text a client reads decodes to
-        // the sentence the refusal states.
-        assert_ne!(
+        // What every client is told: that same sentence.
+        assert_eq!(
             constraint_message(&body),
             row.sentence,
-            "case {}: the reported message is the document around the sentence, not the \
-             sentence itself, got {body}",
+            "case {}: expected {CARRIED_DETAIL_MEMBER} to carry the sentence \
+             {:?}, got {body}",
+            row.case,
+            row.sentence
+        );
+        // It is the sentence and not a document around it, so a client reading the text reads
+        // prose rather than JSON it would have to decode.
+        assert!(
+            serde_json::from_str::<Value>(&constraint_message(&body))
+                .ok()
+                .filter(Value::is_object)
+                .is_none(),
+            "case {}: the reported message is the sentence itself, not a document around it, \
+             got {body}",
             row.case
         );
     }
