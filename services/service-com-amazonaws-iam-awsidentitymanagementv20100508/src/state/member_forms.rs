@@ -36,6 +36,16 @@ const ENTITY_NAME_REFUSAL: &str = "The specified value for {member} is invalid. 
 /// model spells it.
 const ENTITY_PATH_PATTERN: &str = r"^(\u002F)|(\u002F[\u0021-\u007E]+\u002F)$";
 
+/// The pattern IAM publishes for the path a MANAGED POLICY is filed under, which the model
+/// declares as its own expression rather than as `pathType`'s (`policyPathType`,
+/// `smithy_query(query="shape", shape="policyPathType")`), spelled as the model spells it.
+///
+/// A separate expression for the same published FORM: both state a value delimited by `/` at
+/// both ends over an alphabet of ordinary characters, which is why both answer the one
+/// sentence below — the sentence names the member and the form, and the member is the same
+/// `path` whichever shape the operation's own member targets.
+const POLICY_PATH_PATTERN: &str = r"^((/[A-Za-z0-9\.,\+@=_-]+)*)/$";
+
 /// AWS's sentence for a value outside [`ENTITY_PATH_PATTERN`]. A path is delimited at BOTH
 /// ends, where a path PREFIX only has to open with the delimiter
 /// (`super::INVALID_PATH_PREFIX`) — two published forms, so two sentences. Shared with
@@ -120,6 +130,7 @@ const AUTHENTICATION_CODE_REFUSAL: &str = "The specified value for authenticatio
 const PATTERN_REFUSALS: &[(&str, &str)] = &[
     (ENTITY_NAME_CHARACTER_CLASS, ENTITY_NAME_REFUSAL),
     (ENTITY_PATH_PATTERN, ENTITY_PATH_REFUSAL),
+    (POLICY_PATH_PATTERN, ENTITY_PATH_REFUSAL),
     (
         WORKLOAD_IDENTITY_TEMPLATE_PATH_PATTERN,
         WORKLOAD_IDENTITY_TEMPLATE_PATH_PATTERN_REFUSAL,
@@ -151,14 +162,20 @@ const PATTERN_REFUSALS: &[(&str, &str)] = &[
 /// this one).
 const WALK_TAKEN_MEMBERS: &[&str] = &[
     "instanceProfileName",
-    // The PASSWORD members, which target `passwordType` — the same printable-text class a
-    // certificate body and a policy document declare, so the form alone cannot split them: a
-    // `ChangePassword` whose `OldPassword` carries a character outside that class is recorded
-    // refused with the walk's own clause, while a certificate body is recorded refused with
-    // the sentence above.
+    // The password members of a PASSWORD CHANGE, which target `passwordType` — the same
+    // printable-text class a certificate body and a policy document declare, so the form alone
+    // cannot split them: a `ChangePassword` whose `OldPassword` carries a character outside
+    // that class is recorded refused with the walk's own clause, while a certificate body —
+    // and the `Password` a login profile is created with — are recorded refused with the
+    // sentence above. The member is what splits them, which is what this list is keyed by.
     "oldPassword",
     "newPassword",
-    "password",
+    // The service a SERVICE-LINKED ROLE is created for, which targets the same entity-name
+    // class every name member of this model declares: a `CreateServiceLinkedRole` whose
+    // `AWSServiceName` is outside that class is recorded refused inside the model-level
+    // walk's envelope rather than with the name sentence above, so the sentence is not this
+    // member's.
+    "aWSServiceName",
     // An ACCESS KEY's id, which targets the same minted-identifier class a signing
     // certificate's id does: an `AccessKeyId` off that pattern is recorded refused with the
     // walk's clause, quoting the expression without the pair of anchors the model writes

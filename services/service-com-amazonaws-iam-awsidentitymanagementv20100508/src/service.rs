@@ -265,6 +265,45 @@ fn self_taken_sentence(violation: &Violation) -> Option<String> {
     }
 }
 
+/// Whether `violation` is about the BOUND its member declares — a value outside its
+/// `@length` or its `@range` — rather than about the FORM the value takes.
+fn states_a_bound(violation: &Violation) -> bool {
+    matches!(
+        violation.kind,
+        ViolationKind::MinLength(_)
+            | ViolationKind::MaxLength(_)
+            | ViolationKind::MinValue(_)
+            | ViolationKind::MaxValue(_)
+    )
+}
+
+/// `violations` with every clause about the FORM of a value whose member's BOUND the same
+/// request broke dropped: IAM takes a member's bound BEFORE the form its value has to take,
+/// so a value outside both is stated as the bound alone.
+///
+/// The recorded refusal of a zero-length value for a member whose shape declares both a
+/// minimum length and a character class is the LENGTH clause by itself — the envelope counts
+/// one validation error, not the two constraints the value broke — because a value with no
+/// characters is refused before anything is asked about which characters it may carry. The
+/// rule is per MEMBER: a clause about another member of the same request states a
+/// requirement this one says nothing about, so it is left where it is.
+///
+/// This orders the clauses the model-level WALK states. Which layer takes a member at all is
+/// the question before it ([`self_taken_sentence`]): a member IAM takes ITSELF answers that
+/// member's one fixed sentence for its whole published form, a form every such expression
+/// requires at least one character to satisfy, so no bound is stated beside it.
+fn states_the_bound_before_the_form(violations: Vec<Violation>) -> Vec<Violation> {
+    let bounded: Vec<String> = violations
+        .iter()
+        .filter(|violation| states_a_bound(violation))
+        .map(|violation| violation.path.clone())
+        .collect();
+    violations
+        .into_iter()
+        .filter(|violation| states_a_bound(violation) || !bounded.contains(&violation.path))
+        .collect()
+}
+
 /// A refusal stated as IAM states it, or `None` when there was nothing to state.
 ///
 /// IAM takes a request's values in TWO layers, and the recorded refusals show both: the
@@ -280,6 +319,10 @@ fn self_taken_sentence(violation: &Violation) -> Option<String> {
 ///   are never stated as a clause in any refusal;
 /// - a request that broke none of them is answered by that same walk over all of its
 ///   violations.
+///
+/// Within that walk the clauses are ordered as IAM takes the constraints: a member's BOUND
+/// before the FORM its value has to take ([`states_the_bound_before_the_form`]), so a value
+/// outside both is stated as the bound alone.
 ///
 /// The envelope is the framework's, rendered over the clauses this service states for the
 /// walk's violations ([`refusal_clauses::stated_clause`]) through the shared reader of that
@@ -304,6 +347,7 @@ pub(crate) fn stated_refusal(violations: &[Violation]) -> Option<Refused> {
                 .any(|stated| stated.path == violation.path)
         })
         .collect();
+    let modeled = states_the_bound_before_the_form(modeled);
     if modeled.is_empty() {
         // One sentence, so a request that broke two self-taken members is answered with
         // the first of them in the order the walk reported them.

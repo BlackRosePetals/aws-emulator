@@ -435,12 +435,13 @@ async fn an_absent_provider_is_not_found_and_a_non_arn_is_invalid() {
             "NoSuchEntity",
             "case {what:?}: expected NoSuchEntity, got {body}"
         );
-        // The refusal names the ARN the request asked for: what IAM holds for a provider
-        // is the metadata manifest its create uploaded, so an ARN it holds none for is
-        // reported as that manifest not being found for THAT ARN.
+        // The refusal names the ARN the request asked for: the delete words the absence as
+        // the provider itself not being found under THAT ARN, which is the wording recorded
+        // for this operation (the reads and the tag writes word the same absence as the
+        // metadata manifest not being found for the ARN).
         assert_eq!(
             element(&body, "Message"),
-            format!("Manifest not found for arn {arn}"),
+            format!("Provider with ARN {arn} could not be found"),
             "case {what:?}: the refusal must name the ARN, got {body}"
         );
     }
