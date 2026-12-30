@@ -667,9 +667,13 @@ pub fn validate_anomaly_monitor(monitor: &AnomalyMonitor) -> Result<(), String> 
             };
             if SELF_SUFFICIENT_MONITOR_DIMENSIONS.contains(&dimension) {
                 if specification.is_some() {
+                    // ONE sentence for both dimensions, the mirror of the one a TAG or
+                    // COST_CATEGORY monitor missing its specification earns below: Cost
+                    // Explorer names the member, the condition on it and the dimensions it
+                    // holds for, and nothing from the request.
                     return Err(format!(
-                        "MonitorSpecification must not be specified when MonitorDimension is \
-                         {dimension}"
+                        "MonitorSpecification must be null for {} dimensional monitors",
+                        SELF_SUFFICIENT_MONITOR_DIMENSIONS.join(" and ")
                     ));
                 }
                 return Ok(());

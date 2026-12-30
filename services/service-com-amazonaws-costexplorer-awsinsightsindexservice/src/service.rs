@@ -83,6 +83,12 @@ mod refusal_wording;
 /// violations the boundary walk found.
 pub mod dimension_keys;
 
+/// The modelled `@pattern` the boundary walk declares and cannot apply, applied. Kept beside
+/// [`dimension_keys`] because it is the other judgement that runs over the request's own
+/// leaves rather than over the violations that walk found, and for the same reason: the
+/// member it is about sits at any depth of a filter expression.
+mod unapplied_patterns;
+
 /// The request-DESERIALIZATION layer `override_operation` runs in front of every
 /// operation: a value the modelled member it is bound to cannot be READ from is the
 /// protocol's serialization failure rather than a constraint refusal, so it is answered
@@ -95,9 +101,9 @@ mod unreadable_values;
 mod served_operation;
 
 pub use refusal_wording::{
-    missing_time_period_end_refusal, BILLING_VIEW_ARN_REFUSAL, GRANULARITY_REFUSAL,
-    GROUP_DEFINITION_TYPE_REFUSAL, MISSING_METRICS_REFUSAL, MISSING_TIME_PERIOD_REFUSAL,
-    TAG_CHARACTER_SET_REFUSAL,
+    missing_time_period_end_refusal, BILLING_VIEW_ARN_REFUSAL, EMPTY_TAG_KEY_REFUSAL,
+    GRANULARITY_REFUSAL, GROUP_DEFINITION_TYPE_REFUSAL, MISSING_METRICS_REFUSAL,
+    MISSING_TIME_PERIOD_REFUSAL, TAG_CHARACTER_SET_REFUSAL,
 };
 
 /// The `com-amazonaws-costexplorer-awsinsightsindexservice` emulated service: the generated [`ServiceDefinition`] plus
@@ -285,6 +291,12 @@ fn stated_from_the_request(
     // states no more clauses than the walk itself stops at.
     let room = ::service_common::validation::MAX_VIOLATIONS.saturating_sub(echoed.len());
     echoed.extend(dimension_keys::violations_in(leaves, room));
+    // The other judgement over those same leaves: the one modelled `@pattern` of this model
+    // the boundary walk DECLARES and cannot compile, so a value outside it would otherwise
+    // reach a handler and be refused there in another error class
+    // ([`unapplied_patterns`]). Held to the room the refusal has left for the same reason.
+    let room = ::service_common::validation::MAX_VIOLATIONS.saturating_sub(echoed.len());
+    echoed.extend(unapplied_patterns::violations_in(leaves, room));
     let violations: Vec<Violation> = echoed
         .iter()
         .map(|(violation, _)| violation.clone())
