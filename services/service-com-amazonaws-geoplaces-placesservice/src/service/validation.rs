@@ -107,11 +107,13 @@ pub fn enumerated_shape(operation: &str, member: &str) -> Option<&'static str> {
 /// The modelled `ValidationException` for the constraints the framework found
 /// `operation`'s request violated.
 ///
-/// Every violation contributes one `FieldList` entry naming the request element
-/// at fault — [`crate::state::field_path`], so a constraint broken by one element
-/// of a list names that element by its position — and stating its own rule: that
-/// list is the machine-readable half of the refusal, and a caller fixing its
-/// request needs each rule it broke named.
+/// Every violation the refusal REPORTS ([`crate::state::reported_violations`],
+/// which leaves out a rule the service does not evaluate on the value at fault)
+/// contributes one `FieldList` entry naming the request element at fault —
+/// [`crate::state::field_path`], so a constraint broken by one element of a list
+/// names that element by its position — and stating its own rule: that list is
+/// the machine-readable half of the refusal, and a caller fixing its request
+/// needs each rule it broke named.
 ///
 /// The top-level `Message` states ONE of them, the rule the refusal is about
 /// ([`crate::state::stated_message`]), so the prose half stays a sentence about a
@@ -133,7 +135,8 @@ pub fn boundary_exception(
     if violations.is_empty() {
         return None;
     }
-    let field_list: Vec<ValidationExceptionField> = violations
+    let reported = crate::state::reported_violations(violations);
+    let field_list: Vec<ValidationExceptionField> = reported
         .iter()
         .map(|violation| ValidationExceptionField {
             name: crate::state::field_path(&violation.path),
@@ -146,11 +149,12 @@ pub fn boundary_exception(
             ),
         })
         .collect();
-    let message = crate::state::stated_message(violations, |violation| {
+    let message = crate::state::stated_message(&reported, |violation| {
         enumerated_shape(operation, &crate::state::member_of_path(&violation.path))
     })?;
-    let reason = violations
+    let reason = reported
         .iter()
+        .copied()
         .map(crate::state::violation_reason)
         .reduce(|held, next| {
             if held == next {

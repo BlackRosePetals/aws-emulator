@@ -575,7 +575,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             page_size,
         );
 
-        let pricing_bucket = state.pricing_bucket(Self::NAME, input.intended_use.as_deref());
+        let features = crate::state::RequestedFeatures::new(input.additional_features.as_deref());
+        let pricing_bucket =
+            state.pricing_bucket(Self::NAME, input.intended_use.as_deref(), features);
 
         // Composing the items is the part of this handler driven by the LENGTH of
         // the caller's query — splitting its text into the tokens the result
@@ -587,7 +589,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             crate::state::page_records(state, &page.items)
         });
 
-        let features = crate::state::RequestedFeatures::new(input.additional_features.as_deref());
         // The query is tokenized ONCE for the whole response, and the language a
         // result's text is rendered in is resolved against it: "a list of BCP 47
         // compliant language codes for the results to be rendered in. If there is

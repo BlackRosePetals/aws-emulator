@@ -438,7 +438,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .collect();
 
         Ok(SearchNearbyOutput {
-            pricing_bucket: state.pricing_bucket(Self::NAME, input.intended_use.as_deref()),
+            pricing_bucket: state.pricing_bucket(
+                Self::NAME,
+                input.intended_use.as_deref(),
+                features,
+            ),
             result_items: Some(result_items),
             next_token: page.next_token,
         })

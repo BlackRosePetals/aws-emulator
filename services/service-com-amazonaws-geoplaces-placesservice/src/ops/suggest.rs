@@ -25,7 +25,7 @@
 //!   holds no road network, so no mode of mobility reaches a record the others do
 //!   not, and every mode reports the same suggestions.
 //! * `IntendedUse` models only `SingleUse` ("currently, Suggest does not support
-//!   storage of results"), so every call is charged in the default pricing tier.
+//!   storage of results"), so no call of it falls in the storage pricing tier.
 //!
 //! `AdditionalFeatures` (Core | TimeZone | Phonemes | Access | CrossReferences)
 //! asks for the members a place suggestion gates behind it, each reported only
@@ -37,6 +37,11 @@
 //! ([`crate::state::pronunciation`]), and `CrossReferences` the third-party
 //! suppliers' identifiers for the place
 //! ([`crate::state::CrossReferenceRecord`]).
+//!
+//! A request that asks for any value but `Core` is answered with data beside the
+//! core fields, so it is charged in the feature pricing tier the `PricingBucket`
+//! header announces, rather than in this operation's own tier
+//! ([`crate::state::ComAmazonawsGeoplacesPlacesserviceState::pricing_bucket`]).
 //!
 //! ## Shape of an operation
 //!
@@ -333,7 +338,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         state.order_by_relevance(&mut candidates);
 
-        let pricing_bucket = state.pricing_bucket(Self::NAME, input.intended_use.as_deref());
+        let features = crate::state::RequestedFeatures::new(input.additional_features.as_deref());
+        let pricing_bucket =
+            state.pricing_bucket(Self::NAME, input.intended_use.as_deref(), features);
 
         // "An optional limit for the number of results returned in a single call.
         // Default value: 20" (`SuggestRequest$MaxResults`), bounded by the modeled
@@ -374,7 +381,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
         });
 
-        let features = crate::state::RequestedFeatures::new(input.additional_features.as_deref());
         // The query is tokenized ONCE for the whole response, not once per item,
         // and the language a suggestion's text is rendered in is resolved against
         // it: "a list of BCP 47 compliant language codes for the results to be

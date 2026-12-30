@@ -1200,6 +1200,7 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_alternate_names(&["PDX"])
         .with_categories(&[("airport", "Airport"), ("transit_station", "Transit Station")])
         .with_contacts(&["+1 503-460-4234"], &["https://www.flypdx.com"])
+        .with_cross_references(&[("Yelp", "portland-international-airport-portland")])
         .with_access_points(&[[-122.596_00, 45.588_00]])
         .in_time_zone(pacific),
     ]);
@@ -1366,6 +1367,8 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         ])
         .with_contacts(&["+1 503-223-1613"], &["https://thesquarepdx.org"])
         .with_opening_hours(&["Mon-Sun: 06:00 - 23:00"])
+        .with_cross_references(&[("TripAdvisor", "g52024-d144151")])
+        .with_access_points(&[[-122.678_70, 45.519_10]])
         .in_time_zone(pacific),
         PlaceRecord::new(
             "Powell's City of Books",
@@ -1376,6 +1379,8 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_categories(&[("bookstore", "Bookstore"), ("tourist_attraction", "Tourist Attraction")])
         .with_contacts(&["+1 800-878-7323"], &["https://www.powells.com"])
         .with_opening_hours(&["Mon-Sun: 10:00 - 21:00"])
+        .with_cross_references(&[("Yelp", "powells-city-of-books-portland")])
+        .with_access_points(&[[-122.681_10, 45.523_30]])
         .in_time_zone(pacific),
         PlaceRecord::new(
             "Portland Art Museum",
@@ -1386,6 +1391,8 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_categories(&[("museum", "Museum"), ("tourist_attraction", "Tourist Attraction")])
         .with_contacts(&["+1 503-226-2811"], &["https://portlandartmuseum.org"])
         .with_opening_hours(&["Wed-Sun: 10:00 - 17:00"])
+        .with_cross_references(&[("TripAdvisor", "g52024-d144154")])
+        .with_access_points(&[[-122.682_90, 45.516_40]])
         .in_time_zone(pacific),
         // The fuel chain's stations around the city centre, each titled with the
         // brand name as the place data writes it.
@@ -1519,6 +1526,10 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         )
         .with_categories(&[("stadium", "Stadium"), ("tourist_attraction", "Tourist Attraction")])
         .with_contacts(&["+1 303-292-0200"], &["https://www.mlb.com/rockies/ballpark"])
+        .with_cross_references(&[
+            ("TripAdvisor", "g33388-d105871"),
+            ("Yelp", "coors-field-denver"),
+        ])
         .with_access_points(&[[-104.994_90, 39.756_60]])
         .in_time_zone(mountain),
         PlaceRecord::new(
@@ -1530,6 +1541,13 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_alternate_names(&["Union Station"])
         .with_categories(&[("train_station", "Train Station"), ("transit_station", "Transit Station")])
         .with_opening_hours(&["Mon-Sun: 05:00 - 23:00"])
+        .with_cross_references(&[
+            ("TripAdvisor", "g33388-d2308447"),
+            ("Yelp", "denver-union-station-denver"),
+        ])
+        // The passenger entrance on the station's front, where the concourse is
+        // reached from the street.
+        .with_access_points(&[[-105.000_60, 39.753_60]])
         .in_time_zone(mountain),
         PlaceRecord::new(
             "The Brown Palace Hotel",
@@ -1540,6 +1558,11 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_categories(&[("hotel", "Hotel"), ("restaurant", "Restaurant")])
         .with_contacts(&["+1 303-297-3111"], &["https://www.brownpalace.com"])
         .with_opening_hours(&["Mon-Sun: 00:00 - 24:00"])
+        .with_cross_references(&[
+            ("TripAdvisor", "g33388-d84054"),
+            ("Yelp", "the-brown-palace-hotel-and-spa-denver"),
+        ])
+        .with_access_points(&[[-104.987_60, 39.744_90]])
         .in_time_zone(mountain),
         // The addresses of the block itself, each a record of its own at its own
         // point, the way the place data carries a position for every address.
@@ -1586,6 +1609,11 @@ pub(super) fn seed_catalog() -> ComAmazonawsGeoplacesPlacesserviceState {
         .with_categories(&[("museum", "Museum"), ("tourist_attraction", "Tourist Attraction")])
         .with_contacts(&["+1 720-865-5000"], &["https://www.denverartmuseum.org"])
         .with_opening_hours(&["Tue-Sun: 10:00 - 17:00"])
+        .with_cross_references(&[
+            ("TripAdvisor", "g33388-d103991"),
+            ("Yelp", "denver-art-museum-denver"),
+        ])
+        .with_access_points(&[[-104.989_00, 39.737_60]])
         .in_time_zone(mountain),
     ]);
 

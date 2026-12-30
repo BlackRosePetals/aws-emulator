@@ -176,7 +176,10 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         match refusal {
             Refusal::Invalid(violations) if !violations.is_empty() => Some(Refused {
                 code: "ValidationException".to_string(),
-                message: crate::state::stated_message(violations, |_| None)?,
+                message: crate::state::stated_message(
+                    &crate::state::reported_violations(violations),
+                    |_| None,
+                )?,
             }),
             // An unauthenticated caller is not an input-validation failure, and a
             // refusal this crate cannot describe structurally keeps the

@@ -122,6 +122,16 @@ pub const PRICING_BUCKET_LABEL: &str = "Label";
 /// they are a tier of their own rather than the operation's default tier.
 pub const PRICING_BUCKET_STORAGE: &str = "Storage";
 
+/// The tier a query that asks for ADDITIONAL FEATURES is charged in.
+///
+/// `AdditionalFeatures` names "optional additional parameters such as time zone
+/// that can be requested for each result" (`GetPlaceRequest$AdditionalFeatures`):
+/// a request that asks for them is answered with data beyond the core fields, and
+/// recorded behavior is that it is charged in this higher tier rather than in the
+/// tier the same operation's core query falls in ([`PRICING_BUCKET_CORE`],
+/// [`PRICING_BUCKET_LABEL`]).
+pub const PRICING_BUCKET_ADVANCED: &str = "Advanced";
+
 /// `ParsedQueryComponent$QueryComponent` for a span of a FREE-FORM query: the text
 /// was recognized inside `QueryText` rather than supplied under a named
 /// `QueryComponents` member.
@@ -265,6 +275,11 @@ pub const FEATURE_SECONDARY_ADDRESSES: &str = "SecondaryAddresses";
 /// See [`FEATURE_ACCESS`]. The feature that asks for the street crossings near a
 /// result ([`NearbyIntersections`]).
 pub const FEATURE_INTERSECTIONS: &str = "Intersections";
+/// See [`FEATURE_ACCESS`]. The value that names the CORE fields a response
+/// carries anyway (`SuggestAdditionalFeature`, `AutocompleteAdditionalFeature`):
+/// it gates no member of its own, so a request that asks for it alone asked for
+/// nothing beyond the core result.
+pub const FEATURE_CORE: &str = "Core";
 
 /// The `AdditionalFeatures` ONE request asked for.
 ///
@@ -298,6 +313,17 @@ impl<'a> RequestedFeatures<'a> {
     /// taken anywhere but here.
     fn wants(&self, feature: &str) -> bool {
         self.asked.iter().any(|asked| asked == feature)
+    }
+
+    /// Did the request ask for anything BEYOND the core result — the question the
+    /// pricing tier is resolved on ([`ComAmazonawsGeoplacesPlacesserviceState::pricing_bucket`])?
+    ///
+    /// Every value of these enums but [`FEATURE_CORE`] names data reported beside
+    /// the core fields, so asking for any of them is asking for an additional
+    /// feature; asking for the core fields alone, which an operation whose enum
+    /// declares that value admits, asks for nothing extra.
+    pub fn beyond_core(&self) -> bool {
+        self.asked.iter().any(|asked| asked != FEATURE_CORE)
     }
 
     /// `Contacts` of `place`, reported only when the request asked for
@@ -3524,6 +3550,45 @@ pub fn violation_message(
     }
 }
 
+/// The violations a refusal REPORTS, out of every one the constraint walk
+/// recorded: the walk's own order, with the rules this service does not evaluate
+/// on the value at fault left out.
+///
+/// A collection's `@length` bounds how many entries it may carry and its
+/// `@uniqueItems` whether two of them may be equal. A collection outside its
+/// length bound is refused on that bound ALONE: its size is already not one the
+/// member admits, so the entries it holds are not examined for equality, and the
+/// refusal states the one rule the request broke rather than a second rule about
+/// a list the service never read that far. Both halves of the refusal — the
+/// `FieldList` entries and the stated `Message` — are built from what this
+/// returns, so they cannot disagree about which rules were broken.
+///
+/// Every other violation is kept, including two broken by the SAME element: an
+/// element outside both a `@length` and a `@pattern` broke two rules of its own,
+/// and a caller fixing its request needs each of them named.
+pub fn reported_violations(
+    violations: &[::smithy_server_runtime::Violation],
+) -> Vec<&::smithy_server_runtime::Violation> {
+    use ::smithy_server_runtime::ViolationKind;
+
+    let outside_its_length = |path: &str| {
+        violations.iter().any(|violation| {
+            violation.path == path
+                && matches!(
+                    violation.kind,
+                    ViolationKind::MinLength(_) | ViolationKind::MaxLength(_)
+                )
+        })
+    };
+    violations
+        .iter()
+        .filter(|violation| match violation.kind {
+            ViolationKind::UniqueItems => !outside_its_length(&violation.path),
+            _ => true,
+        })
+        .collect()
+}
+
 /// The rule a refusal's top-level `Message` STATES, out of every violation the
 /// constraint walk recorded: the FIRST one.
 ///
@@ -3535,7 +3600,7 @@ pub fn violation_message(
 /// make the `Message` a list and leave it disagreeing with the entry a caller reads
 /// it beside.
 pub fn stated_message(
-    violations: &[::smithy_server_runtime::Violation],
+    violations: &[&::smithy_server_runtime::Violation],
     enumeration: impl Fn(&::smithy_server_runtime::Violation) -> Option<&'static str>,
 ) -> Option<String> {
     violations
@@ -4043,30 +4108,43 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
         Some((place, handle.political_view.as_deref()))
     }
 
-    /// The `PricingBucket` for one call: the tier THIS operation's requests are
-    /// charged in, as [`PRICED_OPERATIONS`] records it.
+    /// The `PricingBucket` for one call: the tier THIS request is charged in.
     ///
     /// The bucket is a pricing TIER, not the operation that served the request,
-    /// but the tier is resolved PER OPERATION: operations priced alike share a
-    /// tier token while an operation priced on its own carries its own, so the
-    /// header a client reads differs between operations exactly where their
-    /// pricing does. A request that declares `IntendedUse: Storage` falls in the
-    /// storage tier instead, because the model documents such requests as
-    /// "charged at a higher rate".
-    pub fn pricing_bucket(&self, operation: &str, intended_use: Option<&str>) -> String {
+    /// and the tier follows WHAT the request asked for before it follows which
+    /// operation answered it:
+    ///
+    /// * a request that declares `IntendedUse: Storage` falls in the storage tier,
+    ///   because the model documents such requests as "charged at a higher rate";
+    /// * a request that asks for `AdditionalFeatures` beyond the core result is
+    ///   answered with data beside the core fields, so it falls in the feature
+    ///   tier ([`PRICING_BUCKET_ADVANCED`]) whichever operation served it;
+    /// * every other request falls in its operation's own tier, as
+    ///   [`PRICED_OPERATIONS`] records it: operations priced alike share a tier
+    ///   token while an operation priced on its own carries its own, so the header
+    ///   a client reads differs between operations exactly where their pricing
+    ///   does.
+    pub fn pricing_bucket(
+        &self,
+        operation: &str,
+        intended_use: Option<&str>,
+        features: RequestedFeatures<'_>,
+    ) -> String {
         let storage = intended_use.is_some_and(|value| value == INTENDED_USE_STORAGE);
-        let key = if storage {
-            format!("{operation}/{INTENDED_USE_STORAGE}")
-        } else {
-            operation.to_string()
-        };
-        self.pricing_buckets.get(&key).cloned().unwrap_or_else(|| {
-            if storage {
-                PRICING_BUCKET_STORAGE.to_string()
-            } else {
-                PRICING_BUCKET_CORE.to_string()
-            }
-        })
+        if storage {
+            return self
+                .pricing_buckets
+                .get(&format!("{operation}/{INTENDED_USE_STORAGE}"))
+                .cloned()
+                .unwrap_or_else(|| PRICING_BUCKET_STORAGE.to_string());
+        }
+        if features.beyond_core() {
+            return PRICING_BUCKET_ADVANCED.to_string();
+        }
+        self.pricing_buckets
+            .get(operation)
+            .cloned()
+            .unwrap_or_else(|| PRICING_BUCKET_CORE.to_string())
     }
 
     /// Every record a free-form query matches, in no particular order.
