@@ -29,7 +29,7 @@
 
 use serde_json::{json, Value};
 
-use crate::harness::{build_router, ok, wait_for_evaluation};
+use crate::harness::{build_router, ok, wait_for_evaluation, wait_for_period_room};
 
 /// The namespace and metric every row of the table watches.
 const NAMESPACE: &str = "Custom/RegularResolutionSubMinuteAlarm";
@@ -53,6 +53,16 @@ const EVALUATION_PERIODS: i64 = 3;
 
 /// A minute, in seconds: the granularity every reading below is spaced by.
 const MINUTE_SECS: f64 = 60.0;
+
+/// How much of the minute the readings are placed relative to this suite needs left when it
+/// starts publishing.
+///
+/// The window an evaluation counts its periods back FROM is the one that evaluation runs in, so a
+/// reading stamped a fixed number of minutes back is one minute further back once the clock
+/// crosses a minute boundary ([`wait_for_period_room`]). The publishes, the wait past the first
+/// evaluation of each alarm and the reads that grade them therefore all have to fall in the
+/// minute the newest reading was placed relative to, and this is the room they take.
+const MINUTE_ROOM_SECS: f64 = 15.0;
 
 /// One row of the table.
 struct Row {
@@ -162,6 +172,11 @@ fn newest_closed_minute() -> f64 {
 #[tokio::test]
 async fn a_sub_minute_alarm_grades_the_regular_resolution_datapoints_the_series_holds() {
     let router = build_router();
+    // Every reading below is stamped relative to the minute the clock is in, and the evaluations
+    // that grade them count their windows back from the minute they themselves run in — so the
+    // publishes and the reads are kept inside one minute rather than straddling a boundary that
+    // would leave the whole series a minute further back than each row placed it.
+    wait_for_period_room(MINUTE_SECS, MINUTE_ROOM_SECS).await;
     let newest = newest_closed_minute();
     for row in ROWS {
         // The series: one reading per minute, published with NO `StorageResolution`, which is
