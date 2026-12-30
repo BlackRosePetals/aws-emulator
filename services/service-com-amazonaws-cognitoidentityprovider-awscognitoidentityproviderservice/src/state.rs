@@ -1867,8 +1867,8 @@ pub const MAX_DEVICES_PER_USER: usize = 200;
 pub const MAX_PASSWORD_HISTORY_PER_USER: usize = 24;
 
 /// The most resource servers one user pool holds: Amazon Cognito's published quota
-/// "Resource servers per user pool", whose AWS default value is this number and which an
-/// account can ask to have raised (Service Quotas' `cognito-idp` catalog, quota code
+/// "Resource servers per user pool", whose published default value is this number and which
+/// an account can ask to have raised (Service Quotas' `cognito-idp` catalog, quota code
 /// `L-7CDAF993`). It is the limit this service ENFORCES, so the value a caller discovers
 /// before provisioning is the one a create past it is refused against.
 ///
@@ -1876,7 +1876,7 @@ pub const MAX_PASSWORD_HISTORY_PER_USER: usize = 24;
 /// catalog publishes for that quota code in
 /// `services/service-com-amazonaws-servicequotas-servicequotasv20190624/src/state/quota_rows/cognito_idp.rs`
 /// (each side has a test pinning it).
-pub const MAX_RESOURCE_SERVERS_PER_POOL: usize = 25;
+pub const MAX_RESOURCE_SERVERS_PER_POOL: usize = 100;
 
 /// The most identity providers one user pool holds.
 pub const MAX_IDENTITY_PROVIDERS_PER_POOL: usize = 1_000;

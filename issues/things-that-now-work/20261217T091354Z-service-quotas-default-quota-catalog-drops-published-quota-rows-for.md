@@ -304,3 +304,47 @@ Replay of simparity-wire-aws-v1, ListAWSDefaultServiceQuotas, all 200 -> 200:
 1. Boot the emulator from this checkout and replay the corpus.
 2. Call ListAWSDefaultServiceQuotas with {"ServiceCode":"<code>"} for chime, cloudwatch, cognito-idp, comprehend, comprehendmedical, dynamodb, ebs, ec2-ipam, grafana, greengrass (fixture step task#1).
 3. Diff the returned Quotas array against the recorded response by QuotaCode: the codes listed in the evidence are absent, and the named members differ.
+
+## Resolution
+
+RESOLVED IN PART, and the rest DECLINED for want of registry data — the same kind of outcome as
+`issues/things-that-now-work/20261208T000000Z-service-quotas-default-quota-catalog-group-w-residue-unsourced-codes.md`.
+
+Every quota this report NAMES is now published under the code it names it under, with the members
+the report states and the members of its own published class where the service's sourced rows
+establish that class:
+
+* `cloudwatch` (cause 2) — `L-1ACFCDBB` "Alerts per space" (500, counted on the
+  `AWS::CloudWatch::Space` plane), `L-8D3A55F3` "Rate of UpdateOmniDashboard requests" (5),
+  `L-911ED6CB` "Rate of ListExperiments requests" (20) and `L-B41DDB9A` "Concurrent SQL queries
+  per account per region" (400).
+* `cognito-idp` (cause 3) — the category rates `L-A01C9633` ("Rate of UserPoolResourceRead requests
+  per account", 20) and `L-F21F8BB4` ("Rate of UserToken requests", provisionable), and
+  `L-7CDAF993` is published at 100 rather than 25. Amazon Cognito User Pools enforces that count,
+  so its `MAX_RESOURCE_SERVERS_PER_POOL` moved with it.
+* `comprehend` (cause 4) — `L-471B41D6` and `L-7AC96081` (the events-detection and
+  dominant-language-detection active-job planes, 10 each) and `L-7B91C94D`
+  (`StartSentimentDetectionJob` throttle, 1).
+* `dynamodb` (cause 6) — the BulkPutItems planes `L-B0A68893` (50000), `L-B32F4AF0` (100
+  Gigabytes) and `L-FBBCE3E7` (5).
+* `ebs` (cause 7) — `L-95BCD4B6`, `L-E75B9D67` (100000 IOPS each) and `L-ABC759C2` (50 TiB).
+* `grafana` (cause 9) — `L-0F096599` (10), `L-B3CBC037` (1), `L-C1661D81` (5) and `L-5420120D`
+  at the per-second allowance this service publishes the class at.
+* `greengrass` (cause 10) — `L-1F85CE8B` (2 Gigabytes), `L-7B8C20A0` (5 per second) and
+  `L-FC3754BD` (5000).
+* `ec2-ipam` (cause 8) — already served; its unit replays clean.
+
+The rule is pinned by
+`services/service-com-amazonaws-servicequotas-servicequotasv20190624/tests/all/sourced_rows_cloudwatch_through_greengrass.rs`
+and, for the `cognito-idp` rows, by that catalog's own suite.
+
+DECLINED: the remaining `Issue-Key` codes of these ten listings, and the `Description`/`Value`
+members this report reports as differing without stating the text or the figure
+(`cloudwatch` `L-111E0C2D.Value`, `comprehend` `L-70EC2949.Description`, the `ebs` residue rows
+`L-750405C3`, `L-835364B2`, `L-8656991D`, `L-915A3DBB`, `L-9F6E7C4E`, `L-D0291BE3`, `L-D8F37C68`,
+`L-DB70D580`, `L-35B31D98`, `L-631ECBD3`, and `grafana` `L-5420120D.Value`). Which quota a service
+publishes under a code — and the sentence or figure published under a code already served — is
+registry data: no Smithy model states it, this report names no quota behind those codes, and the
+replay withholds the recorded values. Publishing a row for such a code would resolve it to a quota
+AWS never published there, the misbinding fault `src/state/quota_rows.rs` exists to avoid, so those
+rows are left to the default-quota-set gap until the recorded listing itself is available.
