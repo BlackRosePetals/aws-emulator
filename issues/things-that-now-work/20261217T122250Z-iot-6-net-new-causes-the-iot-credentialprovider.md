@@ -1,11 +1,8 @@
 Issue-Severity: HIGH
 Issue-Corpus: simparity-behavioral-aws-v1
 Issue-Corpus-Kind: behavioral
-Issue-Trace-Ids: iot.role-alias-duration-above-role-max-session-rejected iot.role-alias-duration-sets-vended-credential-expiry iot.register-thing-over-mqtt-serves-cbor-and-rejects-an-unknown-payload-format iot.snapshot-group-job-withholds-a-thing-added-later-while-a-continuous-twin-reaches-it iot.list-jobs-summary-agrees-with-describe-job-once-completed iot.deleted-thing-leaves-its-groups-and-recreated-name-joins-none iot.create-thing-conflicting-type-fails iot.create-thing-unknown-billing-group-rejected-known-group-read-back iot.list-thing-types-item-agrees-with-describe-through-deprecation iot.list-things-item-agrees-with-describe-thing iot.thing-type-create-properties-read-back-member-by-member iot.thing-type-create-response-identifies-the-type iot.thing-type-mqtt5-configuration-update-preserves-other-properties iot.update-thing-type-unknown-name-rejected
+Issue-Trace-Ids: iot.snapshot-group-job-withholds-a-thing-added-later-while-a-continuous-twin-reaches-it iot.list-jobs-summary-agrees-with-describe-job-once-completed iot.deleted-thing-leaves-its-groups-and-recreated-name-joins-none iot.create-thing-conflicting-type-fails iot.create-thing-unknown-billing-group-rejected-known-group-read-back iot.list-thing-types-item-agrees-with-describe-through-deprecation iot.list-things-item-agrees-with-describe-thing iot.thing-type-create-properties-read-back-member-by-member iot.thing-type-create-response-identifies-the-type iot.thing-type-mqtt5-configuration-update-preserves-other-properties iot.update-thing-type-unknown-name-rejected
 Issue-Shape-Id: com.amazonaws.iot#AWSIotService
-Issue-Key: iot.role-alias-duration-above-role-max-session-rejected|run#27|AssertionError|assert control.status_code == 200, (
-Issue-Key: iot.role-alias-duration-sets-vended-credential-expiry|_lifetime_near#31|AssertionError|raise AssertionError(
-Issue-Key: iot.register-thing-over-mqtt-serves-cbor-and-rejects-an-unknown-payload-format|request#37|AssertionError|raise AssertionError(f"no reply to {topic!r} within {budget_s}s") from None
 Issue-Key: iot.snapshot-group-job-withholds-a-thing-added-later-while-a-continuous-twin-reaches-it|_latency#13|Timeout|time.sleep(poll_s)
 Issue-Key: iot.list-jobs-summary-agrees-with-describe-job-once-completed|run#9|Timeout|time.sleep(2)
 Issue-Key: iot.deleted-thing-leaves-its-groups-and-recreated-name-joins-none|_converge#18|Timeout|time.sleep(2)
@@ -14,6 +11,18 @@ Issue-Trace-Services: com.amazonaws.iot#AWSIotService
 Issue-Commit: 8d6f761c2c5f4ef419d0f48181a9990a8c596336
 
 # iot: 6 net-new causes — the iot:CredentialProvider endpoint answers 404 UnknownService, fleet provisioning over MQTT never replies on $aws/certificates/create/cbor, and four job/thing-group scenarios never converge
+
+> _RESOLUTION: four of the six causes are closed — Cause 3 (a CONTINUOUS group job reaching a thing added
+> later), Cause 4 (a SNAPSHOT job over an empty thing group never completing), Cause 5 (DeleteThing leaving a
+> thing in its groups) and Cause 6 (the conflicting-thing-type create) — and their replay keys pass. Cause 1
+> (the iot:CredentialProvider credential exchange) and Cause 2 (the CBOR half of the reserved
+> fleet-provisioning topics) are NOT closed: both need the X.509 client certificate of a device's connection,
+> which no handler in this emulator can be given while the core's one rustls server configuration is built
+> `with_no_client_auth()` (`vendor/server/src/tls_certificate_authority.rs:92-100`) and the in-band upgrader
+> drops the connection that would carry it (`vendor/server/src/listeners.rs:264-279`). Those two are SPLIT OUT
+> and kept open, with this report's three still-failing replay keys, in
+> `issues/things-that-do-not-work/20261217T122250Z-iot-the-credential-provider-exchange-and-the-cbor-fleet-provisioning-half-are-blocked.md`;
+> nothing here claims them as fixed._
 
 > _Note: this issue was identified against the code base at commit `8d6f761c2c5f4ef419d0f48181a9990a8c596336`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
