@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use smithy_server_runtime::{EmbeddedEmulator, MultiServiceRouter};
 
 /// The region every request is signed for, and every minted ARN is scoped to.
@@ -539,6 +539,258 @@ async fn an_expression_no_report_can_be_computed_from_is_refused() {
                 .any(|entry| entry["name"].as_str() == Some(name.as_str())),
             "case {expression:?}: expected the refused attribution to be absent, got \
              {enumerated:?}"
+        );
+    }
+}
+
+/// The page sizes `ListMetricAttributions` admits, as one table: no `maxResults` at all,
+/// each published bound of the member's range, and a size between them.
+///
+/// Source: `smithy_query(query="operation", operation="ListMetricAttributions")` —
+/// `maxResults` targets `MaxResults`, `@range` 1..100.
+const ADMITTED_PAGE_SIZES: &[Option<usize>] = &[None, Some(1), Some(2), Some(100)];
+
+/// The page sizes one past each published bound of that range, which no listing serves.
+const REFUSED_PAGE_SIZES: &[i64] = &[0, 101];
+
+/// The error code an input outside a modelled constraint is refused with, on the envelope's
+/// `__type` (the rule `tests/all/refusal_wording/pattern_constraint_wording.rs` states).
+const VALIDATION_EXCEPTION: &str = "ValidationException";
+
+/// A ceiling on how many pages one walk may take before the test calls the cursor stuck. Far
+/// above the number any case of this suite needs, so it bounds a non-terminating loop and
+/// nothing else.
+const MAX_PAGES: usize = 64;
+
+/// Create one metric attribution of `group` writing its reports through `role`, and answer the
+/// ARN the create minted.
+async fn given_attribution(
+    emulator: &Emulator,
+    name: &str,
+    group: &str,
+    role: &str,
+    case: &str,
+) -> String {
+    let (status, body) = emulator
+        .call(
+            "CreateMetricAttribution",
+            json!({
+                "name": name,
+                "datasetGroupArn": group,
+                "metrics": metrics(),
+                "metricsOutputConfig": {
+                    "s3DataDestination": { "path": format!("s3://{BUCKET}/{FOLDER}") },
+                    "roleArn": role,
+                },
+            }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected the create of {name:?} to be served, got {status} {body:?}"
+    );
+    body["metricAttributionArn"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("case {case:?}: expected the create of {name:?} to answer an ARN, got {body:?}")
+        })
+        .to_string()
+}
+
+/// Walk every page of one listing to the end, answering the ARNs it reported in the order it
+/// reported them.
+///
+/// Each page is checked against what the request asked for — a served status, a list, and no
+/// more entries than the page size — so a walk that reports the right set the wrong way still
+/// fails.
+async fn walk_listing(
+    emulator: &Emulator,
+    dataset_group_arn: Option<&str>,
+    max_results: Option<usize>,
+    case: &str,
+) -> Vec<String> {
+    let mut reported: Vec<String> = Vec::new();
+    let mut next: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let mut request = Map::new();
+        if let Some(group) = dataset_group_arn {
+            request.insert("datasetGroupArn".to_string(), json!(group));
+        }
+        if let Some(size) = max_results {
+            request.insert("maxResults".to_string(), json!(size));
+        }
+        if let Some(token) = next.as_deref() {
+            request.insert("nextToken".to_string(), json!(token));
+        }
+        let (status, body) = emulator
+            .call("ListMetricAttributions", Value::Object(request))
+            .await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: expected the listing to answer 200, got {status} {body:?}"
+        );
+        let page = body["metricAttributions"]
+            .as_array()
+            .unwrap_or_else(|| panic!("case {case:?}: expected a list, got {body:?}"))
+            .clone();
+        if let Some(size) = max_results {
+            assert!(
+                page.len() <= size,
+                "case {case:?}: expected at most {size} entries in a page, got {}",
+                page.len()
+            );
+        }
+        for entry in &page {
+            assert_eq!(
+                entry["status"].as_str(),
+                Some(STATUS_ACTIVE),
+                "case {case:?}: expected each summary to carry the status the clock owes it, got \
+                 {entry:?}"
+            );
+            reported.push(
+                entry["metricAttributionArn"]
+                    .as_str()
+                    .unwrap_or_else(|| {
+                        panic!("case {case:?}: expected a summary ARN, got {entry:?}")
+                    })
+                    .to_string(),
+            );
+        }
+        pages += 1;
+        assert!(
+            pages <= MAX_PAGES,
+            "case {case:?}: expected the walk to terminate, got {pages} page(s)"
+        );
+        match body["nextToken"].as_str() {
+            Some(token) => next = Some(token.to_string()),
+            None => break,
+        }
+    }
+    reported
+}
+
+/// RULE: a listing reports the metric attributions this store holds — every one of them when
+/// the request names no dataset group, and only that group's when it names one — so a group
+/// this account holds no attribution for is reported as an empty listing rather than refused.
+///
+/// The rows vary what the request narrows by: nothing at all, each of two groups that hold
+/// attributions, and a group that holds none.
+#[tokio::test]
+async fn a_listing_reports_every_attribution_it_is_not_narrowed_away_from() {
+    let emulator = Emulator::new();
+    let case = "attributions spread over three dataset groups";
+    let first = emulator.given_dataset_group("narrowed-first").await;
+    let second = emulator.given_dataset_group("narrowed-second").await;
+    let empty = emulator.given_dataset_group("narrowed-empty").await;
+    emulator.given_bucket().await;
+    let role = emulator.given_role("NarrowedRole").await;
+
+    let mut of_first = Vec::new();
+    for ordinal in 0..2 {
+        of_first.push(
+            given_attribution(
+                &emulator,
+                &format!("narrowed-first-{ordinal}"),
+                &first,
+                &role,
+                case,
+            )
+            .await,
+        );
+    }
+    let of_second =
+        vec![given_attribution(&emulator, "narrowed-second-0", &second, &role, case).await];
+    let mut everything: Vec<String> = of_first.iter().chain(of_second.iter()).cloned().collect();
+    of_first.sort();
+    everything.sort();
+
+    // Narrowed by nothing: every attribution this store holds, whichever group it reports on.
+    let listed = walk_listing(&emulator, None, None, case).await;
+    assert_eq!(
+        listed, everything,
+        "case {case:?}: expected a listing naming no group to report every attribution"
+    );
+
+    for (group, expected) in [(&first, &of_first), (&second, &of_second)] {
+        let listed = walk_listing(&emulator, Some(group), None, case).await;
+        assert_eq!(
+            &listed, expected,
+            "case {case:?}: expected the listing of {group:?} to report exactly its own \
+             attributions"
+        );
+    }
+
+    // A group this account holds no attribution for: this operation models no missing-resource
+    // error, so the listing is served and reports nothing.
+    let (status, body) = emulator
+        .call(
+            "ListMetricAttributions",
+            json!({ "datasetGroupArn": empty }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected a group holding nothing to be served, got {status} {body:?}"
+    );
+    assert_eq!(
+        body["metricAttributions"].as_array().map(Vec::len),
+        Some(0),
+        "case {case:?}: expected an empty listing for a group holding nothing, got {body:?}"
+    );
+    assert!(
+        body["nextToken"].is_null(),
+        "case {case:?}: expected no cursor beyond an empty listing, got {body:?}"
+    );
+}
+
+/// RULE: a listing serves one page of at most `maxResults` attributions and a cursor that
+/// resumes after its last entry, so every page size the member's range admits walks the same
+/// attributions in the same order, and the last page of a walk carries no cursor; a size
+/// outside that range is refused and serves no page at all.
+#[tokio::test]
+async fn every_page_size_the_range_admits_walks_the_same_attributions() {
+    let emulator = Emulator::new();
+    let case = "one group holding more attributions than the smallest page";
+    let group = emulator.given_dataset_group("paged-group").await;
+    emulator.given_bucket().await;
+    let role = emulator.given_role("PagedRole").await;
+
+    let mut created = Vec::new();
+    for ordinal in 0..3 {
+        created.push(
+            given_attribution(&emulator, &format!("paged-{ordinal}"), &group, &role, case).await,
+        );
+    }
+    created.sort();
+
+    for size in ADMITTED_PAGE_SIZES {
+        let walked = walk_listing(&emulator, Some(&group), *size, case).await;
+        assert_eq!(
+            walked, created,
+            "case {case:?}: expected maxResults {size:?} to walk every attribution in ARN order"
+        );
+    }
+
+    for size in REFUSED_PAGE_SIZES {
+        let (status, body) = emulator
+            .call(
+                "ListMetricAttributions",
+                json!({ "datasetGroupArn": group, "maxResults": size }),
+            )
+            .await;
+        assert_eq!(
+            status, CLIENT_ERROR_STATUS,
+            "case maxResults {size}: expected a size outside the modelled range to be refused, \
+             got {status} {body:?}"
+        );
+        assert!(
+            error_code(&body).contains(VALIDATION_EXCEPTION),
+            "case maxResults {size}: expected {VALIDATION_EXCEPTION}, got {body:?}"
+        );
+        assert!(
+            body["metricAttributions"].is_null(),
+            "case maxResults {size}: expected a refusal to serve no page, got {body:?}"
         );
     }
 }
