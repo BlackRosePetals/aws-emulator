@@ -217,21 +217,21 @@ async fn after_result_selector_reports_the_result_the_filter_received() {
     let cases: [(&str, &str, &str, &str, &str); 7] = [
         (
             "a Task that declares one",
-            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","ResultSelector":{"total.$":"$.sum"},"End":true}"#,
+            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"greet"},"ResultSelector":{"total.$":"$.sum"},"End":true}"#,
             "{}",
             r#"{"sum":7}"#,
             r#"{"total":7}"#,
         ),
         (
             "a Task that declares none",
-            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true}"#,
+            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"greet"},"End":true}"#,
             "{}",
             r#"{"sum":7}"#,
             r#"{"sum":7}"#,
         ),
         (
             "a Task whose filter builds from the context object",
-            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","ResultSelector":{"sum.$":"$.sum","when.$":"$$.State.EnteredTime"},"End":true}"#,
+            r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"greet"},"ResultSelector":{"sum.$":"$.sum","when.$":"$$.State.EnteredTime"},"End":true}"#,
             "{}",
             r#"{"sum":7}"#,
             "",
@@ -445,7 +445,7 @@ async fn a_handled_failure_reports_the_handlers_that_answered_for_it() {
     let emulator = Emulator::new();
     for case in &cases {
         let definition = format!(
-            r#"{{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",{},"End":true}}"#,
+            r#"{{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{{"FunctionName":"greet"}},{},"End":true}}"#,
             case.handlers
         );
         let mut request = traced(&definition, "{}");
@@ -610,7 +610,7 @@ async fn the_state_types_test_state_does_not_test_are_refused_in_its_own_words()
          [Task, Wait, Pass, Succeed, Fail, Choice]";
     const MAP: &str = r#"{"Type":"Map","ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true}"#;
     const PARALLEL: &str = r#"{"Type":"Parallel","Branches":[{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}],"End":true}"#;
-    const TASK: &str = r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true}"#;
+    const TASK: &str = r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"greet"},"End":true}"#;
 
     // (case, the state under test, the mocked result sent (if any), the error, the message)
     let cases: [(&str, &str, Option<&str>, &str, &str); 9] = [

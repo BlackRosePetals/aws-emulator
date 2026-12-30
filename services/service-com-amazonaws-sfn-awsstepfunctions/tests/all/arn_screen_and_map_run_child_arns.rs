@@ -289,13 +289,16 @@ async fn an_arn_is_read_before_the_modelled_bound() {
 
 /// A definition whose single `Task` state names `resource`.
 fn calling(resource: &str) -> String {
-    json!({
-        "StartAt": "StateName",
-        "States": {
-            "StateName": { "Type": "Task", "Resource": resource, "End": true },
-        },
-    })
-    .to_string()
+    calling_with(resource, json!({}))
+}
+
+/// The same, with the payload template the call's own API cannot be made without.
+fn calling_with(resource: &str, parameters: Value) -> String {
+    let mut state = json!({ "Type": "Task", "Resource": resource, "End": true });
+    if !parameters.as_object().is_some_and(serde_json::Map::is_empty) {
+        state["Parameters"] = parameters;
+    }
+    json!({ "StartAt": "StateName", "States": { "StateName": state } }).to_string()
 }
 
 /// The sentence a create states for a `Resource` whose AWS SDK pair names no API.
@@ -386,42 +389,48 @@ async fn a_task_resource_of_the_aws_sdk_family_must_name_an_api_of_it() {
         );
     }
 
-    // (case, a Resource the family does publish)
-    let accepted: Vec<(&str, &str)> = vec![
+    // (case, a Resource the family does publish, the request that call's API requires)
+    let accepted: Vec<(&str, &str, Value)> = vec![
         (
             "an action of a service whose APIs the tree states",
             "arn:aws:states:::aws-sdk:sqs:sendMessage",
+            json!({ "queueUrl": "https://sqs.us-west-2.amazonaws.com/000000000000/q", "messageBody": "hi" }),
         ),
         (
             "an action no request of this emulator's is bound for",
             "arn:aws:states:::aws-sdk:s3:getObjectTorrent",
+            json!({}),
         ),
         (
             "an action of a service the tree states no APIs for",
             "arn:aws:states:::aws-sdk:ecr:describeImages",
+            json!({}),
         ),
         (
             "an action of a service this emulator carries no model for",
             "arn:aws:states:::aws-sdk:qldb:listLedgers",
+            json!({}),
         ),
         (
             "an action with an integration pattern after it",
             "arn:aws:states:::aws-sdk:lambda:invoke.waitForTaskToken",
+            json!({ "functionName": "f" }),
         ),
         (
             "the optimized family, which names no AWS SDK service",
             "arn:aws:states:::dynamodb:putItem",
+            json!({ "TableName": "t", "Item": { "id": { "S": "1" } } }),
         ),
     ];
 
-    for (index, (case, resource)) in accepted.iter().enumerate() {
+    for (index, (case, resource, parameters)) in accepted.iter().enumerate() {
         let name = format!("sdk-accepted-{index}");
         let created = emulator
             .ok(
                 "CreateStateMachine",
                 &json!({
                     "name": &name,
-                    "definition": calling(resource),
+                    "definition": calling_with(resource, parameters.clone()),
                     "roleArn": ROLE_ARN,
                 }),
             )
@@ -441,7 +450,7 @@ async fn a_task_resource_of_the_aws_sdk_family_must_name_an_api_of_it() {
             .await;
         assert_eq!(
             string(&described, "definition"),
-            calling(resource),
+            calling_with(resource, parameters.clone()),
             "case {case:?}: the created definition reads back, got {described:?}"
         );
     }

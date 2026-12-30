@@ -275,7 +275,7 @@ async fn a_mocked_parallel_result_must_carry_one_item_per_branch() {
 #[tokio::test]
 async fn only_a_mocked_parallel_result_is_judged_by_the_branch_count() {
     const MAP: &str = r#"{"Type":"Map","ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"ItemsPath":"$.items","End":true}"#;
-    const TASK: &str = r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true}"#;
+    const TASK: &str = r#"{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"greet"},"End":true}"#;
 
     // (case, the state under test, the mock the request carries, the status it ends in —
     // `None` where the state's own type refuses the mock instead)

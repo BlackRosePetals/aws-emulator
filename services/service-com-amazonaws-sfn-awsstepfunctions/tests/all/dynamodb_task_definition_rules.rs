@@ -234,9 +234,8 @@ async fn a_task_without_a_member_its_api_requires_is_refused_at_create() {
 
 /// What such a template MAY be: every required member carried, a member written for
 /// EVALUATION (`"<name>.$"`, which carries it as much as a literal does), a `Task` that
-/// declares no template at all (whose request is its own effective input, which no
-/// create-time check can judge), and an integration whose invoked operation this service
-/// states no required member for.
+/// declares no template at all for a call that requires no member of its request, and an
+/// integration whose invoked operation this service states no required member for.
 #[tokio::test]
 async fn a_task_carrying_what_its_api_requires_is_created() {
     let admitted: Vec<(&str, Value)> = vec![
@@ -268,13 +267,16 @@ async fn a_task_carrying_what_its_api_requires_is_created() {
             ),
         ),
         (
+            // A call whose invoked operation this service states no required member for
+            // owes no request, so a state that writes none is created: what the call
+            // carries is the state's own effective input.
             "a Task that declares no payload template at all",
             json!({
                 "StartAt": "Work",
                 "States": {
                     "Work": {
                         "Type": "Task",
-                        "Resource": "arn:aws:states:::dynamodb:putItem",
+                        "Resource": "arn:aws:states:::codebuild:startBuild",
                         "End": true,
                     },
                 },

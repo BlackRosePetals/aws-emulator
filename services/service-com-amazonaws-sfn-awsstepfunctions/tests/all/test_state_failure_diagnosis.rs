@@ -337,7 +337,7 @@ async fn the_states_own_handlers_answer_for_the_error_the_state_reported() {
     for row in rows {
         let case = row.case;
         let definition = format!(
-            r#"{{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",{},"End":true}}"#,
+            r#"{{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{{"FunctionName":"greet"}},{},"End":true}}"#,
             row.handlers
         );
         let mut body = request(&definition, row.input);

@@ -3046,6 +3046,44 @@ pub fn is_variable_name(name: &str) -> bool {
         && !RESERVED_TERMS.contains(&name)
 }
 
+/// Whether `name` is one of the terms the language RESERVES ([`RESERVED_TERMS`]): a name
+/// spelled as a variable is, and bound by the service rather than by anything a state
+/// assigns.
+///
+/// Told apart from the names [`is_variable_name`] refuses for their CHARACTERS: a
+/// reserved term is a well-formed name that is already taken, so what is wrong with
+/// assigning to one is not how it is written.
+#[must_use]
+pub fn is_reserved_variable_name(name: &str) -> bool {
+    RESERVED_TERMS.contains(&name)
+}
+
+/// `name` as an expression READS it: the sigil a term is referenced through, followed by
+/// the name itself.
+///
+/// What a sentence about a reserved term states, because that is how the language spells
+/// the term a definition may not assign to (`$states`), whatever the key the assignment
+/// was written under says.
+#[must_use]
+pub fn read_as_a_term(name: &str) -> String {
+    format!("{TERM_SIGIL}{name}")
+}
+
+/// The term a key NAMES: the key without the sigil a term is read through, where it was
+/// written with one.
+///
+/// The inverse of [`read_as_a_term`]: a definition naming a term as a key may write it
+/// either way, and both name the same term, so what is judged against the reserved terms
+/// is the name itself.
+#[must_use]
+pub fn term_named(key: &str) -> &str {
+    key.strip_prefix(TERM_SIGIL).unwrap_or(key)
+}
+
+/// The mark the Amazon States Language reads a term through, in both of its query
+/// languages: a JSONata expression's `$name` and a JSONPath reference's `$`.
+const TERM_SIGIL: char = '$';
+
 /// The variables each state of `definition` references, keyed by state name.
 ///
 /// `DescribeStateMachine`'s `variableReferences` is "a map of state name to a
