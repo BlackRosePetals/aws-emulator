@@ -4814,6 +4814,11 @@ pub use package_code::*;
 mod resource_tags;
 pub use resource_tags::*;
 
+/// The tag set of a customer-managed RUNTIME, which the service that mints one owns; see the
+/// module's own header.
+mod runtime_tags;
+pub use runtime_tags::*;
+
 /// The constraints a tag KEY carries, which no request boundary applies, and the refusal a
 /// request naming one outside them gets; see the module's own header.
 mod tag_key_shape;

@@ -19904,6 +19904,7 @@ dependencies = [
  "service-com-amazonaws-kafka-kafka",
  "service-com-amazonaws-kinesis-kinesis-20131202",
  "service-com-amazonaws-kms-trentservice",
+ "service-com-amazonaws-lambdacore-lambdacoreapiservice",
  "service-com-amazonaws-mq-mq",
  "service-com-amazonaws-opensearch-amazonopensearchservice",
  "service-com-amazonaws-opensearchserverless-opensearchserverless",
