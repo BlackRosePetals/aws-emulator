@@ -332,6 +332,9 @@ mod ml_transforms;
 mod pagination;
 mod partition_column_statistics;
 mod partition_predicate;
+/// Whether the caller may hand Glue the IAM role a write names, which is the action
+/// `iam:PassRole` on that role.
+mod pass_role;
 mod policy_documents;
 mod registered_connection_types;
 mod resource_links;
@@ -429,6 +432,7 @@ pub use ml_transforms::*;
 pub use pagination::*;
 pub use partition_column_statistics::*;
 pub use partition_predicate::*;
+pub use pass_role::*;
 pub use policy_documents::*;
 pub use registered_connection_types::*;
 pub use resource_links::*;
