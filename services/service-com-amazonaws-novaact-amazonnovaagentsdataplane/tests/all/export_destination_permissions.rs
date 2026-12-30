@@ -7,11 +7,12 @@
 //! WRITE the exported objects into — "the IAM role used to access Nova Act must also have
 //! write permissions to this bucket" (`WorkflowExportConfig$s3BucketName`) — so a create whose
 //! destination bucket carries a policy that explicitly denies that write under the configured
-//! prefix is refused with the modelled `ValidationException` (HTTP 400) keyed by that member,
-//! worded as the failure to validate the export bucket, and nothing is stored. A bucket whose
-//! policy says nothing about the write, one that denies some OTHER prefix, action or
-//! principal, and one carrying no policy at all establish no refusal: such a grant is
-//! routinely made out of band, so the create stands and the destination reads back.
+//! prefix is refused with the modelled `AccessDeniedException` (HTTP 403), worded as the
+//! failure to validate the export bucket, and nothing is stored: what such a caller is missing
+//! is a grant rather than a value of its request. A bucket whose policy says nothing about the
+//! write, one that denies some OTHER prefix, action or principal, and one carrying no policy at
+//! all establish no refusal: such a grant is routinely made out of band, so the create stands
+//! and the destination reads back.
 //!
 //! The destination is resolved WHEREVER its bucket lives: a `WorkflowExportConfig` names the
 //! bucket and nothing about where it is, so a bucket another Region's endpoint serves is
@@ -203,12 +204,12 @@ fn policy(effect: &str, principal: Value, action: &str, resource: &str) -> Value
     })
 }
 
-/// The refusal text a create whose export destination could not be validated answers with,
-/// which names the bucket and the account the call was made for.
-fn export_bucket_message(bucket: &str) -> String {
+/// The refusal text a create whose export destination withholds the write answers with, which
+/// names the bucket and the account the call was made for.
+fn export_write_denied_message(bucket: &str) -> String {
     format!(
-        "Failed to validate export bucket '{bucket}'. Ensure the bucket exists, is accessible, \
-         and is owned by the calling account ({}).",
+        "Failed to validate export bucket '{bucket}'. Ensure the bucket is writable by the \
+         caller and is owned by the calling account ({}).",
         engine::emulator_account_id()
     )
 }
@@ -414,7 +415,7 @@ fn policy_cases() -> Vec<PolicyCase> {
 }
 
 /// RULE: a create whose export destination's own bucket policy explicitly denies this service
-/// the write under the configured prefix is refused 400 and stores nothing; one the policies in
+/// the write under the configured prefix is refused 403 and stores nothing; one the policies in
 /// force do not deny is created and reads its destination back.
 #[tokio::test]
 async fn an_export_destination_whose_policy_denies_the_write_is_refused_before_anything_is_stored()
@@ -443,36 +444,26 @@ async fn an_export_destination_whose_policy_denies_the_write_is_refused_before_a
 
         if case.refused {
             assert_eq!(
-                reply.status, 400,
-                "case {:?}: expected HTTP 400, got {} {}",
+                reply.status, 403,
+                "case {:?}: expected HTTP 403, got {} {}",
                 case.case, reply.status, reply.body
             );
             assert_eq!(
-                reply.body["__type"], "ValidationException",
-                "case {:?}: expected ValidationException, got {}",
+                reply.body["__type"], "AccessDeniedException",
+                "case {:?}: expected AccessDeniedException, got {}",
                 case.case, reply.body
             );
             let error_type = reply.error_type.clone().unwrap_or_default();
             assert!(
-                error_type.starts_with("ValidationException"),
-                "case {:?}: expected the x-amzn-errortype header to name ValidationException, \
-                 got {error_type:?}",
+                error_type.starts_with("AccessDeniedException"),
+                "case {:?}: expected the x-amzn-errortype header to name \
+                 AccessDeniedException, got {error_type:?}",
                 case.case
             );
             assert_eq!(
                 reply.body["message"],
-                export_bucket_message(case.bucket),
+                export_write_denied_message(case.bucket),
                 "case {:?}: expected the refusal to name the bucket and the account, got {}",
-                case.case, reply.body
-            );
-            assert_eq!(
-                reply.body["reason"], "FieldValidationFailed",
-                "case {:?}: the refusal reports which class of validation failed, got {}",
-                case.case, reply.body
-            );
-            assert_eq!(
-                reply.body["fieldList"][0]["name"], "exportConfig.s3BucketName",
-                "case {:?}: the refusal names the member to fix, got {}",
                 case.case, reply.body
             );
 
@@ -550,13 +541,13 @@ async fn the_decision_follows_the_document_the_destination_carries_at_the_call()
         .await;
     let refused = harness.create(body("lifecycle-denied")).await;
     assert_eq!(
-        refused.status, 400,
-        "case the deny is in force: expected HTTP 400, got {} {}",
+        refused.status, 403,
+        "case the deny is in force: expected HTTP 403, got {} {}",
         refused.status, refused.body
     );
     assert_eq!(
         refused.body["message"],
-        export_bucket_message(bucket),
+        export_write_denied_message(bucket),
         "case the deny is in force: expected the export-bucket refusal, got {}",
         refused.body
     );
