@@ -254,14 +254,15 @@ fn run_quoting<'r>(
             None => (quoting.restate)(svc.definition().protocol(), req),
         };
         if let Some(Refusing { violations, restated, stated_here, lists }) = restated {
-            // The ARN screen first: the member this operation names an EXECUTION in,
-            // carrying a value that is not a well-formed ARN of this service, is the
-            // modelled `InvalidArn`, whatever modelled bound the same value also falls
-            // outside of; every other ARN member is reported by that bound
-            // ([`super::arn_syntax`]). It is asked of EVERY refusal this layer
-            // collected, not only of one whose clause it restates, because the
-            // order the two are screened in is not a property of how a clause
-            // renders.
+            // The ARN screen first: the member the operation being served addresses its
+            // resource by, where that operation reads its ARN ahead of the request's
+            // bounds, carrying a value that is not a well-formed ARN of the kind it
+            // addresses, is the modelled `InvalidArn`, whatever modelled bound the same
+            // value also falls outside of; every other operation's ARN member is
+            // reported by that bound ([`super::arn_syntax`]). It is asked of EVERY
+            // refusal this layer collected, not only of one whose clause it restates,
+            // because the order the two are screened in is not a property of how a
+            // clause renders.
             let stated =
                 super::arn_syntax::invalid_arn_refusal(quoting.operation_name, &violations)
                     .or_else(|| {
