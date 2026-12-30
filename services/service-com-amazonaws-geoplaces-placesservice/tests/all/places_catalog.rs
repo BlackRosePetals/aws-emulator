@@ -446,21 +446,22 @@ pub(crate) fn enclosing_items(returned: &[Value]) -> Vec<bool> {
 /// area without excluding any place the catalog holds.
 pub(crate) const WORLD_BOX: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
 
-/// `body` with a whole-world search area added when `path` is SearchText's and the
-/// body names no area of its own.
+/// `body` with a whole-world search area added when `path` is SearchText's or
+/// Suggest's and the body names no area of its own.
 ///
-/// SearchText requires exactly one of `BiasPosition`, `Filter.BoundingBox` and
-/// `Filter.Circle` ("Exactly one of the following fields must be set",
-/// `SearchTextRequest$BiasPosition`) of a request that says where to search, so a
-/// SearchText request in a test about something ELSE still has to name one;
+/// SearchText and Suggest each require exactly one of `BiasPosition`,
+/// `Filter.BoundingBox` and `Filter.Circle` ("Exactly one of the following fields
+/// must be set", `SearchTextRequest$BiasPosition`, and the same group on
+/// `SuggestRequest$BiasPosition`) of a request that says where to search, so a
+/// request of either in a test about something ELSE still has to name one;
 /// [`WORLD_BOX`] names one that changes nothing about which places answer. A body
 /// that already names an area is left alone, and so is one that names its query by
 /// a `QueryId`: such a request is answered inside the area its id retained when it
 /// names none itself. Every other operation is left alone too — their filters
-/// declare no such member.
+/// declare no such member, or they require none of it.
 pub(crate) fn with_world_search_area(path: &str, body: Value) -> Value {
     let mut body = body;
-    if !path.ends_with("/search-text") {
+    if !path.ends_with("/search-text") && !path.ends_with("/suggest") {
         return body;
     }
     let object = body

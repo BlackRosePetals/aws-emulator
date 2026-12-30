@@ -373,11 +373,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     Some(resumed) => Some(resumed),
                     None => {
                         return Err(SearchTextErrorModeled::ValidationException(
-                            crate::state::validation_exception(
-                                crate::state::REASON_CANNOT_PARSE,
-                                "QueryId",
-                                crate::state::must_be_valid_id("QueryId"),
-                            ),
+                            crate::state::invalid_id_exception("QueryId"),
                         )
                         .into())
                     }

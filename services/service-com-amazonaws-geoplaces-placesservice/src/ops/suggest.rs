@@ -272,11 +272,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // "The fields BiasPosition, FilterBoundingBox, and FilterCircle are
         // mutually exclusive" (`SuggestRequest$BiasPosition`): they are alternative
-        // ways to say WHERE, so two of them cannot hold at once. The refusal AWS
-        // words for this group on Suggest is the required-one-of sentence, the same
-        // one SearchText's group carries; the model documents the REQUIREMENT only
-        // for SearchText, so a Suggest request that sets none of them is still
-        // answered over the whole catalog.
+        // ways to say WHERE, so two of them cannot hold at once — and Suggest
+        // REQUIRES the request to say where, so exactly one of them has to be set.
+        // A request that sets none is refused with the same required-one-of
+        // sentence SearchText's group carries, naming every member of the group,
+        // because any one of them could have satisfied the rule.
         let present = crate::state::members_present(
             &crate::state::AREA_GROUP,
             &[
@@ -285,7 +285,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 circle.is_some(),
             ],
         );
-        if present.len() > 1 {
+        if present.len() != 1 {
             return Err(SuggestErrorModeled::ValidationException(
                 crate::state::exactly_one_of_exception(&crate::state::AREA_GROUP, &present),
             )

@@ -35,6 +35,8 @@ use crate::ops::types::{
     FilterCircle, FoodType, Highlight, OpeningHours, PhonemeDetails, Region, StreetComponents,
     SubRegion, TimeZone, ValidationException, ValidationExceptionField,
 };
+mod business_chains;
+pub use business_chains::*;
 mod categories;
 pub use categories::*;
 mod cross_references;
@@ -376,6 +378,12 @@ pub const REASON_OTHER: &str = "Other";
 /// MODEL's spellings of the members, which is how a message and a `FieldList`
 /// entry name them.
 pub const AREA_GROUP: [&str; 3] = ["BiasPosition", "Filter.BoundingBox", "Filter.Circle"];
+
+/// The model's path to the filter member "a list of countries that all results
+/// must be in" arrives on, spelled as the model spells it — which is how a refusal
+/// names it. Every filter shape that declares the member nests it the same way, so
+/// one path names it whichever operation was asked.
+pub const INCLUDE_COUNTRIES_MEMBER: &str = "Filter.IncludeCountries";
 
 /// The inclusive maximum of the modeled `DistanceMeters` range used by the result
 /// items' `Distance` member (`range 0..4294967295`).
@@ -3258,6 +3266,32 @@ pub fn must_be_valid_token(member: &str) -> String {
     member_rule(member, "must be a valid token.")
 }
 
+/// The refusal an opaque handle this service never issued earns.
+///
+/// A value that breaks the contract of the MEMBER it arrived on is a field-level
+/// failure, whatever the shape of the contract — a declared bound, an enumerated
+/// value, or the one here, a handle whose spelling this service cannot read back —
+/// so it carries [`REASON_FIELD_VALIDATION_FAILED`] and names that member.
+/// [`REASON_CANNOT_PARSE`] states something else: a REQUEST the service could not
+/// read at all, which names no member to point at.
+pub fn invalid_id_exception(member: &str) -> ValidationException {
+    validation_exception(
+        REASON_FIELD_VALIDATION_FAILED,
+        member,
+        must_be_valid_id(member),
+    )
+}
+
+/// [`invalid_id_exception`] for a cursor member: the same field-level reason, worded
+/// as the token rule.
+pub fn invalid_token_exception(member: &str) -> ValidationException {
+    validation_exception(
+        REASON_FIELD_VALIDATION_FAILED,
+        member,
+        must_be_valid_token(member),
+    )
+}
+
 /// A `@required` member the request left out. An absent required member is
 /// stated as the member BEING required rather than as a bound on a value: there
 /// is no value to describe.
@@ -3916,13 +3950,8 @@ pub fn resume_offset(
 ) -> Result<usize, ValidationException> {
     match token {
         None => Ok(0),
-        Some(token) => decode_page_token(token, operation, fingerprint).ok_or_else(|| {
-            validation_exception(
-                REASON_CANNOT_PARSE,
-                "NextToken",
-                must_be_valid_token("NextToken"),
-            )
-        }),
+        Some(token) => decode_page_token(token, operation, fingerprint)
+            .ok_or_else(|| invalid_token_exception("NextToken")),
     }
 }
 
@@ -4554,5 +4583,3 @@ fn crossing_in(
 
 #[cfg(test)]
 mod tests;
-mod business_chains;
-pub use business_chains::*;

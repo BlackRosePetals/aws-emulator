@@ -74,6 +74,8 @@ fn box_requests(area: &Value) -> Vec<(&'static str, &'static str, Value)> {
 /// The rows differ along WHICH of the box's four doubles leaves the range and by
 /// how far: one past each published bound of longitude and latitude, in the
 /// `[west, south]` corner and in the `[east, north]` corner, and absurdly far out.
+/// Each row names the position of the FIRST double out of range, which is the
+/// coordinate the refusal points at.
 #[tokio::test]
 async fn a_bounding_box_corner_outside_the_wgs84_range_is_refused() {
     let emulator = Emulator::new();

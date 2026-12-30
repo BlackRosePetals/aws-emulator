@@ -1495,12 +1495,15 @@ async fn every_refusal_carries_the_reason_and_the_field_list_the_model_requires(
         },
         EnvelopeRow {
             // Found INSIDE a handler rather than at the boundary: an id this
-            // service never issued carries the modeled shape just the same.
+            // service never issued carries the modeled shape just the same. A
+            // handle whose spelling this service cannot read back is a value that
+            // breaks the rule of the MEMBER it arrived on, so the reason is the
+            // field-validation one like every other member rule.
             case: "get-place-unknown-id",
             method: "GET",
             path: "/v2/place/NOTAPLACEIDTHISSERVICEEVERISSUED00000000",
             body: None,
-            reason: "CannotParse",
+            reason: REASON_FIELD_VALIDATION_FAILED,
             expected: "'PlaceId' must be a valid ID.",
             fields: &["PlaceId"],
         },
@@ -1542,8 +1545,8 @@ struct AreaRow {
 /// not require a search area, as a permission.
 ///
 /// The rows are every combination of the group an operation can be sent (none, each
-/// pair, all three) on each of the three operations that declare it, so no row's
-/// outcome can come from matching one recorded request's shape.
+/// one alone, each pair, all three) on each of the three operations that declare it,
+/// so no row's outcome can come from matching one recorded request's shape.
 #[tokio::test]
 async fn an_area_refusal_names_the_group_and_only_the_members_the_request_set() {
     const ONLY_ONE: &str = "Only one of the following fields may be set: 'BiasPosition', \
@@ -1628,11 +1631,30 @@ async fn an_area_refusal_names_the_group_and_only_the_members_the_request_set() 
             set: [true, true, true],
             expected: Some(EXACTLY_ONE),
         },
-        // Suggest: the recorded refusal for this group is worded as SearchText's.
+        // Suggest: as SearchText, the group is required as well as exclusive, and
+        // the refusal is worded as that requirement.
         AreaRow {
             case: "suggest-none",
             path: "/v2/suggest",
             set: [false, false, false],
+            expected: Some(EXACTLY_ONE),
+        },
+        AreaRow {
+            case: "suggest-bias-only",
+            path: "/v2/suggest",
+            set: [true, false, false],
+            expected: None,
+        },
+        AreaRow {
+            case: "suggest-box-only",
+            path: "/v2/suggest",
+            set: [false, true, false],
+            expected: None,
+        },
+        AreaRow {
+            case: "suggest-circle-only",
+            path: "/v2/suggest",
+            set: [false, false, true],
             expected: None,
         },
         AreaRow {

@@ -289,11 +289,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let place_id = input.place_id.as_str();
         let Some((place, handle_view)) = state.resolve_place(place_id) else {
             return Err(GetPlaceErrorModeled::ValidationException(
-                crate::state::validation_exception(
-                    crate::state::REASON_CANNOT_PARSE,
-                    "PlaceId",
-                    crate::state::must_be_valid_id("PlaceId"),
-                ),
+                crate::state::invalid_id_exception("PlaceId"),
             )
             .into());
         };

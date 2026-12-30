@@ -21,8 +21,8 @@ use service_com_amazonaws_geoplaces_placesservice::state::{
 };
 
 use crate::places_catalog::{
-    assert_success, distance, items, position, text, Emulator, PRICING_BUCKET_HEADER,
-    VALIDATION_EXCEPTION,
+    assert_success, distance, items, position, text, with_world_search_area, Emulator,
+    PRICING_BUCKET_HEADER, VALIDATION_EXCEPTION,
 };
 
 /// The pricing tier Suggest's responses are charged in: the type-ahead operation
@@ -1066,7 +1066,9 @@ async fn suggest_reports_the_pricing_bucket_every_response_requires() {
         ),
         ("no-match", json!({"QueryText": "Zzzzqqq"})),
     ] {
-        let call = emulator.post(SUGGEST, &request).await;
+        let call = emulator
+            .post(SUGGEST, &with_world_search_area(SUGGEST, request))
+            .await;
         assert_success(case, &call);
         // `PricingBucket` is bound to a header
         // (`@httpHeader(x-amz-geo-pricing-bucket)`), not to the body.
