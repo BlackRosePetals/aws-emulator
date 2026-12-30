@@ -33,7 +33,7 @@ use prost::Message as _;
 use service_com_amazonaws_geomaps_mapsservice::ops::types::{
     COLOR_SCHEME_VALUES, MAP_STYLE_VALUES, TILE_ADDITIONAL_FEATURE_VALUES, VARIANT_VALUES,
 };
-use service_com_amazonaws_geomaps_mapsservice::state::assets;
+use service_com_amazonaws_geomaps_mapsservice::state::assets::{self, SpriteFileKind};
 use service_com_amazonaws_geomaps_mapsservice::state::style_layers::{
     feature_kinds, BASEMAP_LAYERS,
 };
@@ -123,13 +123,12 @@ pub(crate) fn header(response: &http::Response<Bytes>, name: &str) -> String {
         .to_string()
 }
 
-/// The media type a STORED asset of the asset bucket is served with: one value
-/// for every object the bucket hands back, whichever document it is. Read from
-/// the catalog rather than written out here; the spelling itself is pinned by
-/// `asset_media_types.rs`.
-pub(crate) fn stored_asset_media_type(emulator: &Emulator) -> String {
+/// The media type the catalog states for a glyph range: the format of the
+/// protobuf document `GetGlyphs` hands back. Read from the catalog rather than
+/// written out here; the spelling itself is pinned by `asset_media_types.rs`.
+pub(crate) fn glyph_media_type(emulator: &Emulator) -> String {
     let catalog = emulator.catalog();
-    let media_type = catalog.lock().asset_delivery.object_content_type.clone();
+    let media_type = catalog.lock().asset_delivery.glyph_content_type.clone();
     media_type
 }
 
@@ -149,24 +148,23 @@ pub(crate) fn glyph_address(stack: &str, start: u32, end: u32) -> String {
     )
 }
 
-/// The media type the asset at `path` is delivered under.
-///
-/// A glyph range is a binary blob, so it takes the bucket's generic object
-/// media type; a sprite file is announced under the document the modelled
-/// `FileName` selected (`GetSpritesResponse$Blob`: \"image/png or
-/// application/json, depending on input\").
+/// The media type the asset at `path` is delivered under: the document the
+/// address names decides it, which is the rule `asset_media_types.rs` pins — a
+/// glyph range is the glyph protobuf the catalog states, and a sprite file is
+/// the document the modelled `FileName` selected (`GetSpritesResponse$Blob`:
+/// "image/png or application/json, depending on input").
 fn expected_asset_media_type(emulator: &Emulator, path: &str) -> String {
     debug_assert!(
         path.starts_with("/v2/glyphs/") || path.contains("/sprites/"),
         "case {path:?}: not an asset route"
     );
     if path.ends_with(".png") {
-        return "image/png".to_string();
+        return SpriteFileKind::Sheet.media_type().to_string();
     }
     if path.ends_with(".json") {
-        return "application/json".to_string();
+        return SpriteFileKind::Index.media_type().to_string();
     }
-    stored_asset_media_type(emulator)
+    glyph_media_type(emulator)
 }
 
 /// The wire error code of a failed response: restJson1 carries it in
@@ -1274,12 +1272,12 @@ async fn the_sprite_index_describes_the_sheet_it_is_paired_with() {
                 assert_ok(&case, &index);
                 assert_eq!(
                     header(&sheet, "content-type"),
-                    "image/png",
+                    SpriteFileKind::Sheet.media_type(),
                     "case {case:?}: the sheet reports the media type of the document it is"
                 );
                 assert_eq!(
                     header(&index, "content-type"),
-                    "application/json",
+                    SpriteFileKind::Index.media_type(),
                     "case {case:?}: the index reports the media type of the document it is"
                 );
                 assert_eq!(
@@ -1379,9 +1377,9 @@ async fn glyph_ranges_decode_for_every_stack_and_range() {
             assert_ok(&case, &response);
             assert_eq!(
                 header(&response, "content-type"),
-                stored_asset_media_type(&emulator),
-                "case {case:?}: a glyph range is delivered under the asset bucket's object \
-                 media type"
+                glyph_media_type(&emulator),
+                "case {case:?}: a glyph range is delivered under the media type of the glyph \
+                 protobuf it carries"
             );
             assert_eq!(
                 header(&response, "etag"),
@@ -2007,8 +2005,8 @@ fn stored_asset_paths() -> Vec<String> {
 
 /// A stored asset is served out of the object store, so every one of them —
 /// every glyph range and every sprite file — carries the delivery headers of the
-/// object version it was read from, and is delivered under the asset bucket's
-/// object media type.
+/// object version it was read from, beside the media type of the document it
+/// carries.
 ///
 /// The version id identifies the stored content: it is the same on a repeat read
 /// of one asset, the same for two assets whose bytes are the same, and different
@@ -2028,7 +2026,7 @@ async fn stored_assets_carry_the_object_store_delivery_headers() {
         assert_eq!(
             header(&response, "content-type"),
             expected_asset_media_type(&emulator, &path),
-            "case {path:?}: a stored asset reports the asset bucket's object media type, \
+            "case {path:?}: a stored asset reports the media type of the document it carries, \
              got {:?}",
             header(&response, "content-type")
         );

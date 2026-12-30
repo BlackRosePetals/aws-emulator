@@ -500,12 +500,32 @@ pub enum TileFormat {
     RasterDemPng,
 }
 
+impl TileFormat {
+    /// The media type a tile of this encoding is announced under: the format of
+    /// the document in the payload, which is what a tile client dispatches its
+    /// decoder on.
+    ///
+    /// A vector tile is a protobuf document, so it is served under the protobuf
+    /// media type; a raster tile is served under the media type of the image
+    /// encoding it carries.
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::VectorMvt => VECTOR_TILE_MEDIA_TYPE,
+            Self::RasterJpeg => JPEG_MEDIA_TYPE,
+            Self::RasterDemPng => PNG_MEDIA_TYPE,
+        }
+    }
+}
+
 /// A tileset `GetTile` serves: its addressing rules, its encoding and the
 /// pricing bucket requests against it are charged to.
 #[derive(Debug, Clone)]
 pub struct TilesetRecord {
     pub id: String,
     pub format: TileFormat,
+    /// The media type this tileset's tiles are announced under: the media type
+    /// of the encoding they are built in ([`TileFormat::media_type`]), so the
+    /// declared format and the bytes can never disagree.
     pub content_type: String,
     /// The credit line a client must display for this tileset's data, which a
     /// style document reports on every source that reads it.
@@ -611,17 +631,28 @@ pub struct FontRecord {
     pub cache_control: String,
 }
 
-/// The media type EVERY stored asset of the map-asset bucket is delivered
-/// under — a glyph range, a sprite sheet and the sprite index beside it alike.
-///
-/// The asset routes hand back objects of that bucket as the bucket stores them,
-/// so what the response announces is the bucket's generic object media type
-/// rather than the format of the document inside: the model pins no value for
-/// `GetGlyphsResponse$ContentType` or `GetSpritesResponse$ContentType` (both are
-/// only "the header that represents the format of the response"), and the
-/// format a body IS stays discoverable from the body — the PNG signature, the
-/// glyph protobuf, the JSON object.
-pub const ASSET_OBJECT_MEDIA_TYPE: &str = "binary/octet-stream";
+/// The media type of a Mapbox glyph range: a glyph range is a protobuf
+/// document (the SDF glyph message `GetGlyphs` serves), so it is announced
+/// under the protobuf media type — which is what tells a renderer to hand the
+/// body to its glyph decoder.
+pub const GLYPH_RANGE_MEDIA_TYPE: &str = "application/protobuf";
+
+/// The media type of a PNG document: the sprite sheet, and a raster tile whose
+/// pixels must survive the round trip losslessly.
+pub const PNG_MEDIA_TYPE: &str = "image/png";
+
+/// The media type of a baseline JPEG document, the encoding photographic
+/// imagery is served in.
+pub const JPEG_MEDIA_TYPE: &str = "image/jpeg";
+
+/// The media type of a JSON document: the sprite index, and the style
+/// descriptor.
+pub const JSON_MEDIA_TYPE: &str = "application/json";
+
+/// The media type of a Mapbox Vector Tile: a vector tile is a protobuf
+/// document, and the spelling tile clients and caches key on is the
+/// `x-protobuf` one.
+pub const VECTOR_TILE_MEDIA_TYPE: &str = "application/x-protobuf";
 
 /// The cache directive the published static-asset store answers with.
 ///
@@ -641,23 +672,36 @@ pub const ASSET_CACHE_CONTROL: &str = "max-age=86400,must-revalidate";
 /// the responses this service computes from the request — a style descriptor, a
 /// tile, a static map — carry none of that.
 ///
-/// The MEDIA TYPE belongs to this record too, and there is exactly ONE of it:
-/// every object the bucket hands back is delivered under its generic object
-/// media type ([`Self::object_content_type`]), whichever document the object is
-/// — a glyph range, a sprite sheet or the index paired with it. The bodies this
-/// service BUILDS from the request are not bucket objects, so each of those
-/// keeps the media type its own record states.
+/// The MEDIA TYPE of a glyph range belongs to this record too: a response
+/// announces the format of the document it hands back, because that is what a
+/// map client selects its decoder on. The two sprite documents are announced
+/// from the `FileName` that selected them
+/// ([`assets::SpriteFileKind::media_type`], "image/png or application/json,
+/// depending on input"), so only the glyph range's own format is catalog data.
+/// How the bucket happens to store an object is not what a response announces.
 #[derive(Debug, Clone)]
 pub struct AssetDeliveryRecord {
     /// The server-side-encryption algorithm the asset bucket reports.
     pub server_side_encryption: String,
-    /// The media type a stored object of the asset bucket is delivered with,
-    /// the same for every kind of asset the bucket serves.
-    pub object_content_type: String,
+    /// The media type a glyph range is delivered under.
+    pub glyph_content_type: String,
     /// The cache directive the asset routes answer with — on an object they
     /// serve and on a refusal of an asset address alike.
     pub cache_control: String,
 }
+
+/// The pricing bucket a response is charged in when its own catalog record
+/// names none: the service's base billing class, which is what every Maps
+/// response outside the tile plane is charged in.
+///
+/// `PricingBucket` is "the pricing bucket for which the request is charged at"
+/// (`GetTileResponse$PricingBucket`), so it names a BILLING CLASS and never the
+/// operation, the tileset or the asset that was served.
+pub const PRICING_BUCKET_CORE: &str = "Core";
+
+/// The pricing bucket a tile read is charged in: tiles are metered as their own
+/// billing class, apart from [`PRICING_BUCKET_CORE`].
+pub const PRICING_BUCKET_TILES: &str = "Tiles";
 
 /// What `GetStaticMap` reports around the image it renders.
 #[derive(Debug, Clone)]
@@ -774,7 +818,9 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
         fallback_font: font_record("Standard Regular", 24, 18, 20),
         asset_delivery: AssetDeliveryRecord {
             server_side_encryption: "AES256".to_string(),
-            object_content_type: ASSET_OBJECT_MEDIA_TYPE.to_string(),
+            // The media type a response announces is the format of the document
+            // it hands back, which is what a map client selects its decoder on.
+            glyph_content_type: GLYPH_RANGE_MEDIA_TYPE.to_string(),
             cache_control: ASSET_CACHE_CONTROL.to_string(),
         },
         static_maps: StaticMapRecord {
@@ -785,9 +831,11 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
             // render carries `image/png` and a body that opens with the PNG
             // signature, so a lossless PNG is what this catalog serves and
             // announces (see `assets::render_static_map`).
-            content_type: "image/png".to_string(),
+            content_type: PNG_MEDIA_TYPE.to_string(),
             cache_control: "max-age=300".to_string(),
-            pricing_bucket: Some("Core".to_string()),
+            // A static-map render is charged in the service's base billing
+            // class ([`PRICING_BUCKET_CORE`]).
+            pricing_bucket: Some(PRICING_BUCKET_CORE.to_string()),
         },
         // The label languages are the modeled ones: the set `Language`'s own
         // documentation lists, not a shorter one chosen here.
@@ -796,7 +844,7 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
             .map(|language| (*language).to_string())
             .collect(),
         primary_label_language: labels::PRIMARY_LANGUAGE.to_string(),
-        default_pricing_bucket: "MapAssets".to_string(),
+        default_pricing_bucket: PRICING_BUCKET_CORE.to_string(),
     }
 }
 
@@ -1105,6 +1153,11 @@ pub const BUILDING_ZOOM: f64 = 16.0;
 /// The value list is `GetTileRequest$Tileset`'s own documentation:
 /// `raster.satellite | vector.basemap | vector.traffic | raster.dem`
 /// (`smithy_query(query="doc", shape="GetTileRequest", member="Tileset")`).
+///
+/// Every tileset announces the media type of the encoding its tiles are built
+/// in ([`TileFormat::media_type`]) and is charged in the tile billing class
+/// ([`PRICING_BUCKET_TILES`]): a tile read is metered as a tile, whichever
+/// tileset it addresses.
 fn seed_tilesets() -> Vec<TilesetRecord> {
     let basemap_palette = palette(MapStyleKind::Standard, ColorSchemeKind::Light);
     let satellite_palette = palette(MapStyleKind::Satellite, ColorSchemeKind::Light);
@@ -1112,7 +1165,7 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
         TilesetRecord {
             id: "vector.basemap".to_string(),
             format: TileFormat::VectorMvt,
-            content_type: "application/x-protobuf".to_string(),
+            content_type: TileFormat::VectorMvt.media_type().to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: VECTOR_MAX_ZOOM,
@@ -1127,13 +1180,13 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
             ],
             incident_layers: Vec::new(),
             palette: basemap_palette.clone(),
-            pricing_bucket: Some("MapTiles".to_string()),
+            pricing_bucket: Some(PRICING_BUCKET_TILES.to_string()),
             cache_control: "max-age=86400".to_string(),
         },
         TilesetRecord {
             id: "vector.traffic".to_string(),
             format: TileFormat::VectorMvt,
-            content_type: "application/x-protobuf".to_string(),
+            content_type: TileFormat::VectorMvt.media_type().to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: VECTOR_MAX_ZOOM,
@@ -1143,26 +1196,26 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
             ],
             incident_layers: vec![TRAFFIC_INCIDENT_LAYER.to_string()],
             palette: basemap_palette,
-            pricing_bucket: Some("TrafficTiles".to_string()),
+            pricing_bucket: Some(PRICING_BUCKET_TILES.to_string()),
             cache_control: "max-age=60".to_string(),
         },
         TilesetRecord {
             id: "raster.satellite".to_string(),
             format: TileFormat::RasterJpeg,
-            content_type: "image/jpeg".to_string(),
+            content_type: TileFormat::RasterJpeg.media_type().to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: 19,
             layers: Vec::new(),
             incident_layers: Vec::new(),
             palette: satellite_palette,
-            pricing_bucket: Some("SatelliteTiles".to_string()),
+            pricing_bucket: Some(PRICING_BUCKET_TILES.to_string()),
             cache_control: "max-age=86400".to_string(),
         },
         TilesetRecord {
             id: "raster.dem".to_string(),
             format: TileFormat::RasterDemPng,
-            content_type: "image/png".to_string(),
+            content_type: TileFormat::RasterDemPng.media_type().to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: 14,
@@ -1171,9 +1224,7 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
             // A DEM tile's pixels are elevation, not colour; the palette is
             // carried for uniformity and is unused by the Terrarium encoding.
             palette: palette(MapStyleKind::Monochrome, ColorSchemeKind::Light),
-            // Deliberately none: this record exercises the
-            // `default_pricing_bucket` fallback.
-            pricing_bucket: None,
+            pricing_bucket: Some(PRICING_BUCKET_TILES.to_string()),
             cache_control: "max-age=86400".to_string(),
         },
     ]
@@ -1219,7 +1270,7 @@ fn seed_style(style: MapStyleKind, scheme: ColorSchemeKind) -> StyleRecord {
             MapStyleKind::Monochrome => vec!["Amazon Ember Condensed RC Regular".to_string()],
             _ => vec!["Amazon Ember Regular".to_string()],
         },
-        content_type: "application/json".to_string(),
+        content_type: JSON_MEDIA_TYPE.to_string(),
         // A style descriptor is published static content of the asset store, so
         // it is answered with that store's own directive.
         cache_control: ASSET_CACHE_CONTROL.to_string(),
@@ -1514,7 +1565,9 @@ fn seed_sprite_sheet(
         variant,
         icons: place_icons_on_sheet(in_published_order(icons)),
         // A sheet is an object of the published static-asset store, so it is
-        // answered with that store's own directive.
+        // answered with that store's own directive, as the whole directive list
+        // it carries: a cache keeps it for a day and must revalidate rather than
+        // keep serving it stale afterwards.
         cache_control: ASSET_CACHE_CONTROL.to_string(),
     }
 }

@@ -12,8 +12,9 @@
 //! are served as STORED objects of the asset bucket, so both carry that
 //! bucket's object headers — see `crate::service::wire` — and each is announced
 //! under the media type of the document it is
-//! ([`crate::state::assets::SpriteFileKind::media_type`]), which is what
-//! `GetSpritesResponse$Blob` documents.
+//! ([`crate::state::assets::SpriteFileKind::media_type`]), which the requested
+//! `FileName` extension selects: `image/png` for the sheet and
+//! `application/json` for the index, as `GetSpritesResponse$Blob` documents.
 //!
 //! The same store decides a MISS: the four path labels address one object of it,
 //! so a key it holds no object at is answered with the store's own 404
@@ -185,8 +186,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(missing());
         };
         // The modeled `FileName` pattern admits only `sprites[@2x].png` and
-        // `sprites[@2x].json`, so the name decides both which of the sheet's
-        // two paired files is served and at which pixel ratio.
+        // `sprites[@2x].json`, so the name decides which document is served —
+        // and with it the media type announced — as well as the pixel ratio.
         let Some(file) = assets::sprite_file(&input.file_name) else {
             return Err(missing());
         };

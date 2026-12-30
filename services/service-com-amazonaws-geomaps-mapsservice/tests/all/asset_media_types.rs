@@ -1,49 +1,66 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The media type every map asset is served with.
+//! The media type every map response is announced under.
 //!
-//! The rule these cases pin, over the whole set of addresses the two asset
-//! operations answer rather than over one recorded request: a response
-//! announces the media type the MODEL documents for the document it carries,
-//! and announces the same one for every address that carries that document.
+//! The rule these cases pin, over the whole set of addresses this service
+//! answers rather than over one recorded request: a response announces the
+//! format of the DOCUMENT it carries — the class of asset the request asked for
+//! — and never a media type derived from how the body was produced or stored.
 //!
 //! * `GetGlyphs` serves a glyph range addressed by the modelled
-//!   `FontUnicodeRange` pattern (`^[0-9]+-[0-9]+\.pbf$`), for any font stack;
-//!   `GetGlyphsResponse$Blob` is "the Glyph, as a binary blob", so every range
-//!   is announced under the asset bucket's generic object media type;
+//!   `FontUnicodeRange` pattern (`^[0-9]+-[0-9]+\.pbf$`), for any font stack: a
+//!   Mapbox glyph range is a protobuf document, so it is announced under the
+//!   protobuf media type;
 //! * `GetSprites` serves either of a sheet's two paired files, selected by the
 //!   modelled `FileName` pattern (`^sprites(@2x)?\.(png|json)$`), and
-//!   `GetSpritesResponse$Blob` is "the body of the sprite sheet or JSON offset
-//!   file (image/png or application/json, depending on input)", so the file name
-//!   that chooses the document also chooses the media type;
-//! * each of those bodies is still the document it is — the glyph protobuf
-//!   decodes, the `.png` body carries the PNG signature and the `.json` body
-//!   parses as JSON;
-//! * the other side of the rule: a body this service COMPUTES from the request —
-//!   a style descriptor, a tile, a static map — keeps the media type of its own
-//!   catalog record.
+//!   `GetSpritesResponse$Blob` is documented as "image/png or
+//!   application/json, depending on input" — so the extension the request names
+//!   selects the media type as well as the body;
+//! * `GetTile` serves a tile of the addressed tileset in that tileset's own
+//!   encoding, and `GetStaticMap` and `GetStyleDescriptor` the image and the
+//!   document they build;
+//! * in every case the declared media type must be the format the body really
+//!   is, which each case checks by reading the body back as that format — the
+//!   glyph protobuf and the vector tile decode, the PNG carries the PNG
+//!   signature, the JPEG its start-of-image marker, the JSON parses.
 //!
 //! Both asset operations serve an object of the asset bucket, so the
-//! object-store delivery headers are checked here too: the media type a
-//! response announces cannot cost it its delivery headers.
+//! object-store delivery headers are checked here too: announcing the document
+//! cannot cost a response its delivery headers.
 
 use prost::Message as _;
+use service_com_amazonaws_geomaps_mapsservice::state::assets::SpriteFileKind;
 use service_com_amazonaws_geomaps_mapsservice::state::glyph_pbf::Glyphs;
+use service_com_amazonaws_geomaps_mapsservice::state::vector_tile::Tile;
 use service_com_amazonaws_geomaps_mapsservice::state::{
-    ColorSchemeKind, MapStyleKind, VariantKind,
+    ColorSchemeKind, MapStyleKind, TileFormat, VariantKind,
 };
 
-use crate::map_assets::{assert_ok, glyph_address, header, stored_asset_media_type, Emulator};
+use crate::map_assets::{assert_ok, glyph_address, glyph_media_type, header, Emulator};
 
-/// The media type a glyph range — a binary blob, per its own modelled
-/// documentation — is delivered under. Written out here rather than read from
-/// state, so these cases pin the spelling a client reads off the wire.
-const ASSET_MEDIA_TYPE: &str = "binary/octet-stream";
+/// The media type of a Mapbox glyph range, written out here rather than read
+/// from state so these cases pin the spelling a client reads off the wire.
+const GLYPH_MEDIA_TYPE: &str = "application/protobuf";
+
+/// The media type of the PNG sprite sheet.
+const PNG_MEDIA_TYPE: &str = "image/png";
+
+/// The media type of the JSON sprite index, and of the style descriptor.
+const JSON_MEDIA_TYPE: &str = "application/json";
+
+/// The media type of a Mapbox Vector Tile.
+const VECTOR_TILE_MEDIA_TYPE: &str = "application/x-protobuf";
+
+/// The media type of a baseline JPEG raster.
+const JPEG_MEDIA_TYPE: &str = "image/jpeg";
 
 /// The media type each of a sheet's two paired files is announced under, keyed
-/// by the extension of the modelled `FileName` that selects it — the two
-/// `GetSpritesResponse$Blob` documents.
-const SPRITE_MEDIA_TYPES: &[(&str, &str)] = &[("png", "image/png"), ("json", "application/json")];
+/// by the file kind the modelled `FileName` selects — the two documents
+/// `GetSpritesResponse$Blob` names.
+const SPRITE_MEDIA_TYPES: &[(SpriteFileKind, &str)] = &[
+    (SpriteFileKind::Sheet, PNG_MEDIA_TYPE),
+    (SpriteFileKind::Index, JSON_MEDIA_TYPE),
+];
 
 /// Every (font stack, codepoint range) `GetGlyphs` answers for in these cases.
 ///
@@ -52,7 +69,7 @@ const SPRITE_MEDIA_TYPES: &[(&str, &str)] = &[("png", "image/png"), ("json", "ap
 /// and a stack whose name needs escaping — each at a different 256-codepoint
 /// range, including the first and the last range of the Basic Multilingual
 /// Plane. The media type is the same in every row, which is the point: it is a
-/// function of where the asset is stored, not of the stack or the range.
+/// function of the asset class served, not of the stack or the range.
 const GLYPH_CASES: &[(&str, u32, u32)] = &[
     ("Amazon Ember Regular", 0, 255),
     ("Amazon Ember Bold", 256, 511),
@@ -87,39 +104,91 @@ fn glyph_stacks(emulator: &Emulator) -> Vec<String> {
 }
 
 /// The two files of a sheet, at both pixel ratios the modelled `FileName`
-/// pattern admits — so the rule is pinned across the EXTENSION as well as the
-/// pixel ratio that shares the name with it.
-const SPRITE_FILES: &[&str] = &[
-    "sprites.png",
-    "sprites@2x.png",
-    "sprites.json",
-    "sprites@2x.json",
+/// pattern admits, each with the media type its extension names — so the rule
+/// is pinned across the EXTENSION as well as the pixel ratio that shares the
+/// name with it.
+const SPRITE_FILES: &[(&str, &str)] = &[
+    ("sprites.png", PNG_MEDIA_TYPE),
+    ("sprites@2x.png", PNG_MEDIA_TYPE),
+    ("sprites.json", JSON_MEDIA_TYPE),
+    ("sprites@2x.json", JSON_MEDIA_TYPE),
 ];
 
 /// The first eight bytes of every PNG document
-/// (<https://www.w3.org/TR/png/#5PNG-file-signature>), which is what tells a
-/// client the sheet is a PNG now that the header does not.
+/// (<https://www.w3.org/TR/png/#5PNG-file-signature>).
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
-/// The catalog states ONE media type for the objects of the asset bucket whose
-/// document the model does not name, and it is the generic object type — the
+/// The start-of-image marker every JPEG document opens with (ITU-T T.81 B.1).
+const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
+
+/// Read `body` back as the format `media_type` declares, and fail the case when
+/// it is not that document. This is what makes a declared media type a claim
+/// about the payload rather than a label.
+fn assert_body_is(case: &str, media_type: &str, body: &[u8]) {
+    match media_type {
+        GLYPH_MEDIA_TYPE => {
+            Glyphs::decode(body).unwrap_or_else(|error| {
+                panic!("case {case:?}: body must decode as a glyph range: {error}")
+            });
+        }
+        VECTOR_TILE_MEDIA_TYPE => {
+            Tile::decode(body).unwrap_or_else(|error| {
+                panic!("case {case:?}: body must decode as a vector tile: {error}")
+            });
+        }
+        PNG_MEDIA_TYPE => assert_eq!(
+            body.get(..PNG_SIGNATURE.len()),
+            Some(PNG_SIGNATURE),
+            "case {case:?}: body must open with the PNG signature, got {:?}",
+            body.get(..PNG_SIGNATURE.len())
+        ),
+        JPEG_MEDIA_TYPE => assert_eq!(
+            body.get(..JPEG_SIGNATURE.len()),
+            Some(JPEG_SIGNATURE),
+            "case {case:?}: body must open with the JPEG start-of-image marker, got {:?}",
+            body.get(..JPEG_SIGNATURE.len())
+        ),
+        JSON_MEDIA_TYPE => {
+            let document: serde_json::Value = serde_json::from_slice(body)
+                .unwrap_or_else(|error| panic!("case {case:?}: body must be JSON: {error}"));
+            assert!(
+                document.as_object().is_some_and(|entries| !entries.is_empty()),
+                "case {case:?}: the JSON body must be a non-empty object"
+            );
+        }
+        other => panic!("case {case:?}: no case knows how to read back {other}"),
+    }
+}
+
+/// The catalog states the media type of the document a glyph range is — the
 /// spelling the glyph cases below check the wire against, read here through the
 /// helper `map_assets.rs` owns so the wire is checked against state and not
-/// against a second copy of it.
+/// against a second copy of it — while the two sprite documents are announced
+/// from the `FileName` that selected them.
 #[tokio::test]
-async fn the_catalog_states_one_media_type_for_every_stored_asset() {
+async fn the_catalog_states_the_document_media_type_of_every_asset_class() {
     let emulator = Emulator::new();
-    let stored = stored_asset_media_type(&emulator);
+    let stated = glyph_media_type(&emulator);
     assert_eq!(
-        stored, ASSET_MEDIA_TYPE,
-        "case \"catalog\": a stored asset must be delivered as {ASSET_MEDIA_TYPE}, got {stored:?}"
+        stated, GLYPH_MEDIA_TYPE,
+        "case \"glyph range\": the catalog must deliver a glyph range as {GLYPH_MEDIA_TYPE}, \
+         got {stated:?}"
     );
+    // Rows: the two documents the modelled `FileName` selects between, each
+    // read from the crate's own mapping — the one the handler announces from.
+    for (kind, expected) in SPRITE_MEDIA_TYPES {
+        let stated = kind.media_type();
+        assert_eq!(
+            &stated, expected,
+            "case {kind:?}: a sprite {kind:?} is announced as {expected}, got {stated:?}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn every_glyph_range_is_delivered_as_a_stored_object() {
+async fn every_glyph_range_is_announced_as_the_protobuf_it_carries() {
     let emulator = Emulator::new();
-    let stored = stored_asset_media_type(&emulator);
+    let stated = glyph_media_type(&emulator);
     // The rows spelled out above, and every stack the catalog publishes at the
     // first range of the plane.
     let cases: Vec<(String, u32, u32)> = GLYPH_CASES
@@ -137,16 +206,17 @@ async fn every_glyph_range_is_delivered_as_a_stored_object() {
         assert_ok(&case, &response);
         let actual = header(&response, "content-type");
         assert_eq!(
-            actual, stored,
-            "case {case:?}: a glyph range is announced from the catalog, expected {stored}, \
+            actual, stated,
+            "case {case:?}: a glyph range is announced from the catalog, expected {stated}, \
              got {actual:?}"
         );
         assert_eq!(
-            actual, ASSET_MEDIA_TYPE,
-            "case {case:?}: a glyph range is announced as {ASSET_MEDIA_TYPE}, got {actual:?}"
+            actual, GLYPH_MEDIA_TYPE,
+            "case {case:?}: a glyph range is announced as {GLYPH_MEDIA_TYPE}, got {actual:?}"
         );
-        // The format the header does NOT announce is still in the body, and the
-        // body is the stack and the range the request named.
+        // The declared format is the one the body really is, and the body is
+        // the stack and the range the request named.
+        assert_body_is(&case, &actual, response.body());
         let decoded = Glyphs::decode(response.body().as_ref())
             .unwrap_or_else(|error| panic!("case {case:?}: body must be a glyph range: {error}"));
         assert_eq!(
@@ -236,12 +306,12 @@ async fn a_latin_glyph_range_carries_its_glyphs_with_metrics() {
 /// Each of a sheet's two paired files is announced under the media type its own
 /// document has, and still carries the object-store delivery headers.
 #[tokio::test]
-async fn every_sprite_file_is_delivered_as_a_stored_object() {
+async fn every_sprite_file_is_announced_as_the_document_its_extension_names() {
     let emulator = Emulator::new();
     for style in MapStyleKind::ALL {
         for scheme in ColorSchemeKind::ALL {
             for variant in VariantKind::ALL {
-                for file in SPRITE_FILES {
+                for (file, expected) in SPRITE_FILES {
                     let path = format!(
                         "/v2/styles/{}/{}/{}/sprites/{file}",
                         style.as_wire(),
@@ -250,34 +320,13 @@ async fn every_sprite_file_is_delivered_as_a_stored_object() {
                     );
                     let response = emulator.get(&path).await;
                     assert_ok(&path, &response);
-                    let extension = file.rsplit('.').next().unwrap_or_default();
-                    let expected = SPRITE_MEDIA_TYPES
-                        .iter()
-                        .find(|(suffix, _)| *suffix == extension)
-                        .map(|(_, media_type)| *media_type)
-                        .unwrap_or_else(|| panic!("case {path:?}: no media type for {extension}"));
                     let actual = header(&response, "content-type");
                     assert_eq!(
-                        actual, expected,
+                        &actual, expected,
                         "case {path:?}: a sprite file is announced as {expected}, got {actual:?}"
                     );
-                    // The body really is the document the header announces.
-                    if file.ends_with(".png") {
-                        assert_eq!(
-                            response.body().get(..PNG_SIGNATURE.len()),
-                            Some(PNG_SIGNATURE),
-                            "case {path:?}: the sheet's body must open with the PNG signature"
-                        );
-                    } else {
-                        let index: serde_json::Value =
-                            serde_json::from_slice(response.body()).unwrap_or_else(|error| {
-                                panic!("case {path:?}: the index's body must be JSON: {error}")
-                            });
-                        assert!(
-                            index.as_object().is_some_and(|entries| !entries.is_empty()),
-                            "case {path:?}: the index must describe at least one icon"
-                        );
-                    }
+                    // The declared format is the one the body really is.
+                    assert_body_is(&path, &actual, response.body());
                     assert!(
                         !header(&response, "x-amz-version-id").is_empty(),
                         "case {path:?}: a sprite file must still report the object version it \
@@ -299,8 +348,8 @@ async fn every_sprite_file_is_delivered_as_a_stored_object() {
 /// ratio that shares the `FileName` with it changes only the body.
 ///
 /// This is the discriminating half of the rule: a response that announced the
-/// sheet and its index alike would be announcing the bucket rather than the
-/// document the model says the body is.
+/// sheet and its index alike would be announcing how the pair is stored rather
+/// than the document the model says the body is.
 #[tokio::test]
 async fn a_sheets_two_paired_files_are_announced_by_their_document() {
     let emulator = Emulator::new();
@@ -327,12 +376,12 @@ async fn a_sheets_two_paired_files_are_announced_by_their_document() {
                     let sheet_type = header(&sheet, "content-type");
                     let index_type = header(&index, "content-type");
                     assert_eq!(
-                        sheet_type, "image/png",
-                        "case {sheet_path:?}: expected image/png, got {sheet_type:?}"
+                        sheet_type, PNG_MEDIA_TYPE,
+                        "case {sheet_path:?}: expected {PNG_MEDIA_TYPE}, got {sheet_type:?}"
                     );
                     assert_eq!(
-                        index_type, "application/json",
-                        "case {index_path:?}: expected application/json, got {index_type:?}"
+                        index_type, JSON_MEDIA_TYPE,
+                        "case {index_path:?}: expected {JSON_MEDIA_TYPE}, got {index_type:?}"
                     );
                     assert_ne!(
                         sheet_type, index_type,
@@ -351,16 +400,17 @@ async fn a_sheets_two_paired_files_are_announced_by_their_document() {
     }
 }
 
-/// The other side of the rule: a body this service computes from the request is
-/// NOT an object of the asset bucket, so it is announced under the media type
-/// its own catalog record states for that document — which is how a client tells
-/// a tile from a static map from a style descriptor.
+/// The same rule on the bodies this service COMPUTES from the request: each is
+/// announced as the format it is — the style descriptor as JSON, the static map
+/// as the image it renders, and a tile as the encoding of the tileset it was
+/// read from.
 #[tokio::test]
-async fn a_computed_body_keeps_its_own_media_type() {
+async fn a_computed_body_is_announced_as_the_format_it_is() {
     let emulator = Emulator::new();
     // Rows: every operation whose body this service builds, with the media type
-    // its own catalog record declares.
-    let computed: Vec<(String, String)> = {
+    // its own catalog record declares — including one row per tileset, so every
+    // tile encoding the catalog publishes is covered.
+    let computed: Vec<(String, String, Option<TileFormat>)> = {
         let catalog = emulator.catalog();
         let catalog = catalog.lock();
         let mut rows = vec![
@@ -372,32 +422,63 @@ async fn a_computed_body_keeps_its_own_media_type() {
                     .expect("the catalog publishes the Standard Light style")
                     .content_type
                     .clone(),
+                None,
             ),
             (
                 "/v2/static/map?width=256&height=256&center=0,0&zoom=4".to_string(),
                 catalog.static_maps.content_type.clone(),
+                None,
             ),
         ];
         for (id, record) in &catalog.tilesets {
-            rows.push((format!("/v2/tiles/{id}/4/5/6"), record.content_type.clone()));
+            rows.push((
+                format!("/v2/tiles/{id}/4/5/6"),
+                record.content_type.clone(),
+                Some(record.format),
+            ));
         }
         rows
     };
 
-    let stored = stored_asset_media_type(&emulator);
-    for (path, expected) in computed {
+    for (path, expected, format) in computed {
+        // A tileset announces the media type of the encoding its tiles are
+        // built in, so the two are one value and can never disagree.
+        if let Some(format) = format {
+            assert_eq!(
+                expected,
+                format.media_type(),
+                "case {path:?}: the catalog must announce {format:?} as {}, got {expected:?}",
+                format.media_type()
+            );
+        }
         let response = emulator.get(&path).await;
         assert_ok(&path, &response);
         let actual = header(&response, "content-type");
         assert_eq!(
             actual, expected,
-            "case {path:?}: a computed body keeps its own media type, expected {expected}, \
+            "case {path:?}: a computed body is announced as its own format, expected {expected}, \
              got {actual:?}"
         );
-        assert_ne!(
-            actual, stored,
-            "case {path:?}: a computed body is not an object of the asset bucket, so it is not \
-             announced as one, got {actual:?}"
+        assert_body_is(&path, &actual, response.body());
+    }
+}
+
+/// The spellings a client keys on, for the formats this service computes: a
+/// vector tile is the protobuf media type and a raster tile the media type of
+/// its image encoding.
+#[tokio::test]
+async fn every_tile_encoding_states_its_own_media_type() {
+    // Rows: every encoding the tile plane publishes, with the media type of the
+    // document it produces.
+    for (format, expected) in [
+        (TileFormat::VectorMvt, VECTOR_TILE_MEDIA_TYPE),
+        (TileFormat::RasterJpeg, JPEG_MEDIA_TYPE),
+        (TileFormat::RasterDemPng, PNG_MEDIA_TYPE),
+    ] {
+        let stated = format.media_type();
+        assert_eq!(
+            stated, expected,
+            "case {format:?}: expected {expected}, got {stated:?}"
         );
     }
 }

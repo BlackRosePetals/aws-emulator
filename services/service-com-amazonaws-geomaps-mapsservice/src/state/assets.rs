@@ -1926,8 +1926,8 @@ impl SpriteFileKind {
     /// is announced under.
     pub fn media_type(self) -> &'static str {
         match self {
-            Self::Sheet => "image/png",
-            Self::Index => "application/json",
+            Self::Sheet => super::PNG_MEDIA_TYPE,
+            Self::Index => super::JSON_MEDIA_TYPE,
         }
     }
 }
@@ -1965,10 +1965,9 @@ pub fn sprite_file(file_name: &str) -> Option<SpriteFile> {
 
 /// The `.pbf` bytes of one glyph range of one font stack.
 ///
-/// A range is handed back as an object of the asset bucket, and the media type
-/// it is delivered with is that bucket's object media type
-/// ([`crate::state::AssetDeliveryRecord::object_content_type`]) — the protobuf
-/// these bytes encode is read from the body, not from the header.
+/// A range is handed back as an object of the asset bucket, and it is announced
+/// under the media type of the document these bytes are: a glyph protobuf
+/// ([`crate::state::GLYPH_RANGE_MEDIA_TYPE`]).
 pub fn glyph_range_bytes(font: &FontRecord, stack: &str, start: u32, end: u32) -> Vec<u8> {
     super::glyph_pbf::glyph_range(font, stack, start, end).encode_to_vec()
 }
