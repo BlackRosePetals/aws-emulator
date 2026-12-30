@@ -519,7 +519,7 @@ async fn a_create_stores_its_tags_or_is_refused_with_none_of_them_stored() {
                 described.body["Code"].as_str(),
                 described.body.get("AppInstanceUser").is_some()
             ),
-            (400, Some("NotFound"), false),
+            (403, Some("Forbidden"), false),
             "case {case:?}: expected no user stored under the refused create's id, got {} {:?}",
             described.status,
             described.body
