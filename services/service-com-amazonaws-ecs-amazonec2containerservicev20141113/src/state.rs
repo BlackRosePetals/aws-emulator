@@ -898,6 +898,27 @@ pub use task_definition_names::*;
 mod fargate_features;
 pub use fargate_features::*;
 
+/// The features the capacity of the OTHER launch types provides nothing for — the external
+/// launch type's and the instances Amazon ECS provisions and operates — and the one feature
+/// only the latter serves.
+mod launch_type_features;
+pub use launch_type_features::*;
+
+/// What a task-definition volume mounting an AMAZON EFS FILE SYSTEM declares: the root
+/// directory Amazon ECS resolves for it, and the task role an IAM-authorized mount is made as.
+mod efs_volume_requirements;
+pub use efs_volume_requirements::*;
+
+/// The APP MESH PROXY a task definition declares, and the refusal a proxy of a kind Amazon ECS
+/// does not run earns.
+mod proxy_configuration;
+pub use proxy_configuration::*;
+
+/// The TRUSTED EXECUTION configuration a task definition is registered with, and the refusal an
+/// isolation Amazon ECS does not serve earns.
+mod trusted_execution;
+pub use trusted_execution::*;
+
 /// The GATEWAYS this account holds: the record a create wrote, the configuration it
 /// resolved out of the request, and the one projection every gateway read reports.
 mod gateways;
