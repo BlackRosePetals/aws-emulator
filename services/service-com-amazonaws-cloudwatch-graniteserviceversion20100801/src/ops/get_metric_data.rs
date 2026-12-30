@@ -722,10 +722,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
             more |= answer.more;
 
-            // The account a DATA SOURCE gave of this query's answer is reported ONCE — on the
-            // first result it answers with — rather than copied onto each: a query may answer
-            // with as many series as a source returned, and the account is about the query, so
-            // copying it would make the response grow with the product of the two. The
+            // The account a DATA SOURCE gave of this query's answer AS A WHOLE is reported ONCE
+            // — on the first result whose series is not one the source itself returned — rather
+            // than copied onto each: a query may answer with as many series as a source
+            // returned, and the account is about the query, so copying it would make the
+            // response grow with the product of the two. What the source said about ONE of its
+            // results travels on that result instead, which is where a client reads it. The
             // arithmetic's own report is one message about the computation of each series, so it
             // stays on each.
             let mut source_messages = source_result_messages(&answer);
@@ -747,7 +749,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     values.push(value);
                 }
 
-                let status = answer.status.clone().unwrap_or_else(|| {
+                // "Each of these structures includes the data points for that metric, along
+                // with the timestamps of those data points and other identifying information"
+                // (`MetricDataResult`): a result's `StatusCode` and `Messages` are ITS OWN. A
+                // series a DATA SOURCE returned carries what that source's own result stated
+                // about it, so one result the connector marked does not mark the series beside
+                // it; a series this service computed — from a source's results, or from the
+                // store — carries the account of the query's answer as a whole and, failing
+                // that, the status this page's own progress through the requested range gives.
+                let (reported_status, mut reported_messages) = match &series.source {
+                    Some(report) => (report.status.clone(), series_messages(report)),
+                    None => (
+                        answer.status.clone(),
+                        std::mem::take(&mut source_messages),
+                    ),
+                };
+                let status = reported_status.unwrap_or_else(|| {
                     if answer.more {
                         STATUS_PARTIAL_DATA
                     } else {
@@ -774,13 +791,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     status_code: Some(status),
                     // "Any message about a specific metric returned by the operation appears
                     // in the MetricDataResult object returned for that metric": what a data
-                    // source said about this query's answer, and the points an expression's
+                    // source said about this series, and the points an expression's
                     // arithmetic could not produce a number for. A series this store answered in
                     // full needs neither.
                     messages: Some({
-                        let mut messages = std::mem::take(&mut source_messages);
-                        messages.extend(arithmetic_messages(answer.dropped));
-                        messages
+                        reported_messages.extend(arithmetic_messages(answer.dropped));
+                        reported_messages
                     }),
                 });
                 // A query that answers with many series is as long a walk as a request with
@@ -1874,12 +1890,28 @@ struct DataSourceReport {
     uninvoked: bool,
 }
 
-/// What a DATA SOURCE said about one query's answer, as the messages a result carries.
+/// What a DATA SOURCE said about one query's answer AS A WHOLE, as the messages a result
+/// carries.
 ///
-/// Reported on one result of the query rather than on each: it is an account of the query's
-/// answer, and a query may answer with as many series as its source returned.
+/// Reported on one result of the query rather than on each, and only where the series that
+/// result reports is not one of the source's own: the account of a series the connector
+/// RETURNED travels on that series ([`series_messages`]), because `Messages` is a member of the
+/// result the series is reported in.
 fn source_result_messages(answer: &QueryAnswer) -> Vec<MessageData> {
     answer
+        .messages
+        .iter()
+        .map(|(code, value)| MessageData {
+            code: Some(code.clone()),
+            value: Some(value.clone()),
+        })
+        .collect()
+}
+
+/// What the data source said about ONE of the series it returned, as the messages the result
+/// reporting that series carries ([`crate::state::metric_math::SourceReport`]).
+fn series_messages(report: &crate::state::metric_math::SourceReport) -> Vec<MessageData> {
+    report
         .messages
         .iter()
         .map(|(code, value)| MessageData {

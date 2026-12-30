@@ -2618,6 +2618,17 @@ pub struct ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// `ListMetricDataQueryDefinitions`.
     pub metric_data_query_definitions:
         HashMap<MetricDataQueryDefinitionKey, StoredMetricDataQueryDefinition>,
+    /// What the Lambda DATA SOURCE each alarm-held `LAMBDA()` call names answered, by the key
+    /// that call is identified by ([`metric_math::DataSourceCall::key`]) — the connector, its
+    /// arguments, and the window and granularity it was asked over.
+    ///
+    /// An alarm's evaluation runs under this store's guard and a connector is another service's
+    /// function, so the calls the due alarms make are answered BEFORE each evaluation pass and
+    /// what they answered is left here for that pass to grade
+    /// ([`alarm_evaluation::data_sources`]) — the same seam a log alarm's scheduled query
+    /// executions are recorded through. Replaced by each pass rather than accumulated: what an
+    /// evaluation grades is what its connectors answered for the window it is grading now.
+    pub alarm_data_sources: HashMap<String, Vec<metric_math::MathSeries>>,
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
