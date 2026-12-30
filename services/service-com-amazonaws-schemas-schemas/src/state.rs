@@ -3837,12 +3837,13 @@ pub fn is_keyword_indexed(written: SystemTime, now: SystemTime) -> bool {
 /// The most named schemas one inferred document may carry — one per object position
 /// the sample shows, plus the root.
 ///
-/// The model bounds the sample itself: `Events` is `@length(min: 1, max: 10)` and an
+/// The model describes the sample itself: `Events` is `@length(min: 1, max: 10)` and an
 /// entry is `@length(min: 1, max: 100000)`
 /// (`smithy_query(query="shape", shape="__listOfGetDiscoveredSchemaVersionItemInput")`),
-/// so the framework refuses more than a megabyte of sampled events before any handler
-/// runs. What that does NOT bound is how many distinct OBJECTS a sample of that size
-/// describes — a bare `{"m":{}}` is a dozen bytes — and each one becomes a named schema
+/// about a megabyte of sampled events — a description of the supported sample rather
+/// than a gate the request is refused at, so what holds the sample's SIZE down is
+/// [`MAX_SAMPLED_EVENT_BYTES`]. What neither bounds is how many distinct OBJECTS a
+/// sample describes — a bare `{"m":{}}` is a dozen bytes — and each one becomes a named schema
 /// the document holds, names and writes. A thousand distinct shapes in one sample is
 /// already past anything a schema a client generates code from describes.
 ///
@@ -3860,6 +3861,53 @@ pub fn too_many_inferred_schemas(named: usize) -> BadRequestException {
          carries at most {MAX_INFERRED_SCHEMAS}."
     ))
 }
+
+/// How many bytes of sampled events one discovery reads.
+///
+/// Every entry of the sample is parsed and unified in memory before a document is
+/// written, so the sample is the one thing a discovery request sizes — and the model's
+/// bounds on it describe the supported sample rather than gate the request (see
+/// `crate::ops::get_discovered_schema`), which leaves this as the ceiling the parse
+/// walk is held under. Eight mebibytes is far above the roughly one megabyte the
+/// documented sample holds, so every sample the service is asked to infer from is
+/// inside it, and a request past it is refused before its first event is read.
+///
+/// Refused past the cap with `BadRequestException` (HTTP 400), for the same reason
+/// [`MAX_INFERRED_SCHEMAS`] is: the request cannot be served as asked, so no retry of
+/// it will succeed. The emulator's own bound, not a published AWS limit.
+pub const MAX_SAMPLED_EVENT_BYTES: usize = 8 * 1024 * 1024;
+
+/// How many bytes of sampled events `events` holds, saturating rather than wrapping on
+/// a total no allocation could have held in the first place.
+pub fn sampled_event_bytes(events: &[String]) -> usize {
+    events
+        .iter()
+        .fold(0usize, |total, event| total.saturating_add(event.len()))
+}
+
+/// Refuse a sample larger than one discovery reads. Names the bound and how large the
+/// sample sent is — never the sample itself, which is the caller's data.
+pub fn sample_too_large(sent: usize) -> BadRequestException {
+    bad_request(format!(
+        "Events hold {sent} bytes of sampled events, but one discovery infers from at \
+         most {MAX_SAMPLED_EVENT_BYTES}."
+    ))
+}
+
+/// Refuse a discovery request that carries no event to infer from.
+///
+/// The sample is the whole input of a discovery: with no event in it there is nothing
+/// to describe, so the request cannot be served as sent. The service's sentence for a
+/// request it will not act on as sent is a CONSTANT — it names neither the member nor
+/// a bound, and there is nothing request-derived to put in it.
+pub fn empty_event_sample() -> BadRequestException {
+    bad_request(MALFORMED_REQUEST_MESSAGE)
+}
+
+/// The one sentence this service words a request it will not act on as sent with,
+/// where it names nothing about the request. Held beside [`CODE_MALFORMED_REQUEST`]'s
+/// other users so no refusal of this class can spell it differently.
+pub const MALFORMED_REQUEST_MESSAGE: &str = "Malformed request.";
 
 /// The page size to serve a request whose `Limit` member is `limit`.
 ///
