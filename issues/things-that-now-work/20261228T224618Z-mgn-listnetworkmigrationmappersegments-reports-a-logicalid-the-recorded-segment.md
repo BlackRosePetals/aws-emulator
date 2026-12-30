@@ -14,6 +14,35 @@ Issue-Commit: 613fad62cc3f76c4c75b9296efdd193b9cbac929
 
 # mgn ListNetworkMigrationMapperSegments reports a logicalID the recorded segment does not carry, and the artifact key inherits it
 
+## Resolution (the one cause DECLINED: a per-run, server-generated identifier)
+
+Cause 1 of 1 is DECLINED and no response changed. The TEXT of a mapper segment's `logicalID`
+is a value the service generates per run, so no rule reproduces it and fitting one recording's
+value is not a fix:
+
+* For the same segment the corpus asserts `name` and `description` literally — both derived
+  from the mapped construct — while `segmentID`, `checksum.hash`, `outputS3Configuration.s3Key`
+  and `logicalID` are shape-only. An identifier derived from the construct would be as
+  reproducible as the name beside it and would have been asserted with it.
+* The "kind stem + place" form this report reads out of the one literally-asserted key
+  (`mgn-network-migration-mapper-segment-review#task#12`) is not evidence of the recorded
+  text: that expected string carries the emulator's OWN minted definition/execution/job ids,
+  and the step passes today while the emulator reports a construct-derived identifier, so the
+  identifier slot is substituted there as the ids are.
+* That form was implemented and replayed: the verdict was byte-identical, and the same text is
+  recorded as failing this identical shape assertion in 20261226T205245Z. Both candidate forms
+  fail it.
+
+What the emulator must keep is therefore the identifier's FORM and its invariants, and that is
+what this resolution pins instead, in
+`services/service-com-amazonaws-mgn-applicationmigrationservice/tests/all/network_migration_mapper_segment_logical_ids.rs`:
+a mapping run assigns every segment it translates one identifier of the modelled `LogicalID`
+form, distinct within the run, unchanged by later reads, and carried as the object name of the
+segment's artifact key — with the object fetched back out of Amazon S3 at the location the
+listing reports. The replay of this issue's two units still diverges on both keys, which are
+the declined cause (the key diverges only through the identifier it embeds; its LAYOUT is
+proven by the literally-asserted `#task#12` step, which passes).
+
 > _Note: this issue was identified against the code base at commit `613fad62cc3f76c4c75b9296efdd193b9cbac929`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
