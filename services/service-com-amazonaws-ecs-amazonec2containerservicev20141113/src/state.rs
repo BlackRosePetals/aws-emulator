@@ -291,6 +291,12 @@ pub use service_connect_namespace_creates::*;
 mod service_connect_registry;
 pub use service_connect_registry::*;
 
+/// What a Service Connect configuration a request carries has to say for itself: the shape of the
+/// `discoveryName` it asks Amazon ECS to create a Cloud Map service under, and the port mapping
+/// its `portName` has to name.
+mod service_connect_validation;
+pub use service_connect_validation::*;
+
 /// The CPU and memory a container instance has left once the tasks on it are accounted
 /// for, and the placement that is held to it.
 mod instance_capacity;

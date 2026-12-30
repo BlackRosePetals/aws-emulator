@@ -27,6 +27,45 @@ Issue-Commit: 1455b922fb81630a3eef9b5c72434e78f6fde40f
 ## Operation
 UpdateGateway
 
+## Resolution
+Causes 1, 3, 4, 5, 6 and 7 FIXED; causes 2 and 8 were already fixed on mainline (the replay of this
+issue's units reports their keys `fixed` against this branch's parent).
+
+Cause 1 — `CreateService`/`UpdateService` no longer store a service whose gateway connector attaches
+it to nothing: a connector may only be held in a cluster a gateway is associated with
+(`state::ComAmazonawsEcsAmazonec2containerservicev20141113::unassociated_gateway_connector_refusal`),
+answered `InvalidParameterException`. The connector's own `filters` still only SELECT among the
+cluster's ingress paths, so a connector that matches none of them holds no route rather than being
+refused.
+
+Cause 3 — `UpdateGateway` requires `infrastructureRoleArn`: a request that asks a gateway to change
+and hands over no role — the member absent, or the member naming no role at all — is refused
+`InvalidParameterException` with "infrastructureRoleArn is required and cannot be blank", after the
+gateway reference has resolved and the "no change at all" refusal, so the refusals those conditions
+already published are unchanged.
+
+Cause 4 — a `configuration` naming no variant of the gateway configuration union is refused
+`InvalidParameterException` with "configuration.hostSharedAlb is required; HOST_SHARED_ALB is the
+only supported configuration type", stated before dispatch (such a body is no value of the input
+shape, so no handler could answer it) for the create and the update alike.
+
+Cause 5 — `DeleteGateway`'s cluster-association refusal carries the recorded sentence, "Cannot delete
+gateway with active cluster associations. Disassociate all clusters first."
+
+Cause 6 — `DisassociateGatewayFromCluster` is idempotent in the state it leaves: a pair this account
+holds no association between is answered with that pair and `INACTIVE` rather than
+`ResourceNotFoundException`, and writes nothing.
+
+Cause 7 — `CreateService`/`UpdateService` hold a `serviceConnectConfiguration`'s names to the rules
+its own members state: `portName` must name a `portMappings` entry of the revision the call leaves
+the service on ("portName(<name>) does not refer to any named PortMapping in the container
+definitions.", the recorded sentence) and a stated `discoveryName` must be a name Cloud Map accepts
+(at most 64 characters of lowercase letters, numbers, underscores and hyphens, not hyphen-first),
+both answered `ClientException` with nothing stored. The two discoveryName units still differ from
+the recording in the TAIL of that fixed sentence, which the replay harness truncates: the first ~180
+characters it does disclose are reproduced verbatim and the sentence is completed from
+`ServiceConnectService$discoveryName`'s own rule.
+
 ## Description
 Eight net-new root causes across the ECS gateway surface and Service Connect configuration. The open issue 20261216T124558Z-ecs-3-net-new-causes-gateway-refusals-answer.md covers other gateway refusals and does not carry these checks.
 

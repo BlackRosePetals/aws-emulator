@@ -1303,6 +1303,41 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         }
 
+        // And the connector attaches the service to a gateway INGRESS PATH, which is a path of a
+        // gateway this cluster is associated with: "After a cluster is associated with a gateway,
+        // services in that cluster can use the gateway for ingress". A connector in a cluster no
+        // such gateway is associated with attaches the service to nothing, so the create is
+        // refused and no service is stored
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::unassociated_gateway_connector_refusal`]).
+        if let Some(message) = guard.unassociated_gateway_connector_refusal(
+            &cluster_arn,
+            input.gateway_connectors.as_deref().unwrap_or_default(),
+        ) {
+            return Err(CreateServiceErrorModeled::InvalidParameterException(
+                InvalidParameterException {
+                    message: Some(message.to_string()),
+                },
+            )
+            .into());
+        }
+
+        // A Service Connect configuration names the Cloud Map service Amazon ECS would create for
+        // this service and the port the traffic to it arrives on, and both are held to the rules
+        // those members state: a `discoveryName` outside the shape Cloud Map accepts names no
+        // service Amazon ECS could create, and a `portName` no `portMappings` entry of the
+        // revision carries addresses no port of the service
+        // ([`crate::state::service_connect_configuration_violation`]). Refused before anything is
+        // stored and before any Cloud Map service is created for it.
+        if let Some(message) = crate::state::service_connect_configuration_violation(
+            definition.as_ref(),
+            input.service_connect_configuration.as_ref(),
+        ) {
+            return Err(CreateServiceErrorModeled::ClientException(ClientException {
+                message: Some(message),
+            })
+            .into());
+        }
+
         // And a group that exists and can carry the tasks still has to be one a load
         // balancer forwards to, or the tasks it registers can never be reached.
         if let Some(message) =

@@ -1407,6 +1407,41 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         }
 
+        // And the connector attaches the service to the ingress path of a gateway its CLUSTER is
+        // associated with ("After a cluster is associated with a gateway, services in that
+        // cluster can use the gateway for ingress"), exactly as at create: an update that would
+        // leave the service holding a connector no associated gateway's path answers is refused
+        // and nothing of it is written
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::unassociated_gateway_connector_refusal`]).
+        if let Some(message) = guard
+            .unassociated_gateway_connector_refusal(&snapshot.cluster_arn, effective_connectors)
+        {
+            return Err(UpdateServiceErrorModeled::InvalidParameterException(
+                InvalidParameterException {
+                    message: Some(message.to_string()),
+                },
+            )
+            .into());
+        }
+
+        // A Service Connect configuration this update names is held to the rules its own members
+        // state, exactly as at create: the `discoveryName` it asks Amazon ECS to create a Cloud
+        // Map service under, and the `portName` the traffic to it arrives on
+        // ([`crate::state::service_connect_configuration_violation`]). Judged on the
+        // configuration the REQUEST carries, against the revision this update leaves the service
+        // on: the rule is about the configuration being SUBMITTED, so an update that names no
+        // configuration submits no name to judge and leaves the one the service holds exactly as
+        // the call that wrote it left it.
+        if let Some(message) = crate::state::service_connect_configuration_violation(
+            definition.as_ref(),
+            input.service_connect_configuration.as_ref(),
+        ) {
+            return Err(UpdateServiceErrorModeled::ClientException(ClientException {
+                message: Some(message),
+            })
+            .into());
+        }
+
         // And a target group this update binds the service to still has to be one a load
         // balancer forwards to, exactly as at create.
         if let Some(message) =
