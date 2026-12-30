@@ -87,6 +87,11 @@ fn services() -> Vec<Service> {
                 "L-0E532B45",
                 "L-322CA331",
                 "L-9FD6E875",
+                "L-9A599620",
+                "L-90A3F9F5",
+                "L-13A5D930",
+                "L-CBE9E36A",
+                "L-DC1BBA2A",
             ],
         },
         Service {
@@ -129,6 +134,9 @@ fn services() -> Vec<Service> {
                 "L-B0F7ED94",
                 "L-8113B3FA",
                 "L-D9C3728B",
+                "L-42B434B7",
+                "L-014B4583",
+                "L-2945EBE1",
             ],
         },
         Service {
