@@ -3899,9 +3899,10 @@ pub fn sample_too_large(sent: usize) -> BadRequestException {
 /// The sample is the whole input of a discovery: with no event in it there is nothing
 /// to describe, so the request cannot be served as sent. The service's sentence for a
 /// request it will not act on as sent is a CONSTANT — it names neither the member nor
-/// a bound, and there is nothing request-derived to put in it.
+/// a bound, and there is nothing request-derived to put in it. So it is [`malformed_request`],
+/// the one constructor of that refusal, rather than a second one beside it.
 pub fn empty_event_sample() -> BadRequestException {
-    bad_request(MALFORMED_REQUEST_MESSAGE)
+    malformed_request()
 }
 
 /// The one sentence this service words a request it will not act on as sent with,
@@ -4044,6 +4045,24 @@ pub fn bad_request(message: impl Into<String>) -> BadRequestException {
     }
 }
 
+/// The refusal of a request this service will not read as sent: the modelled 400 with
+/// [`CODE_MALFORMED_REQUEST`] and [`MALFORMED_REQUEST_MESSAGE`].
+///
+/// Recorded behaviour: every refusal of a member outside a bound the model declares —
+/// a `Description` past `__stringMin0Max256`, a `ClientTokenId` past
+/// `__stringMin0Max36`, an `Events` list shorter than its minimum — answers that one
+/// sentence, with nothing request-derived in it: the caller already holds what it sent,
+/// and a sentence that quoted it back would echo an idempotency token into the error
+/// text.
+///
+/// `BadRequestException` is the ONLY 400 the model binds to any operation of this
+/// service (`smithy_query(query="operation",operation="CreateDiscoverer")` and every
+/// other operation's `errors`), so it is what a request refused before a handler runs is
+/// answered with as well — see `crate::service` for where that refusal is stated.
+pub fn malformed_request() -> BadRequestException {
+    bad_request(MALFORMED_REQUEST_MESSAGE)
+}
+
 /// A `ForbiddenException`. `Code` is [`CODE_FORBIDDEN`].
 pub fn forbidden(message: impl Into<String>) -> ForbiddenException {
     ForbiddenException {
@@ -4181,13 +4200,14 @@ pub fn discoverer_already_exists(discoverer_id: &str) -> ConflictException {
 ///
 /// A discoverer discovers schemas from an event source IDENTIFIED BY ITS ARN, so a
 /// value that is not an ARN names no source. The model bounds only the length
-/// (`__stringMin20Max1600`), so the form is the handler's to refuse. Names the member
-/// and what it must carry, never the value.
+/// (`__stringMin20Max1600`), so the form is the handler's to refuse.
+///
+/// The sentence is a CONSTANT, as [`MALFORMED_REQUEST_MESSAGE`] is: it states the
+/// requirement the value failed and nothing else — no ARN grammar, and never the
+/// rejected value, which the caller already holds. The member is named as the service
+/// words it in prose ("Source ARN"), not by its Smithy member name.
 pub fn source_arn_not_an_arn() -> BadRequestException {
-    bad_request(
-        "SourceArn must be the ARN of the event source to discover schemas from, \
-         in the form arn:<partition>:<service>:<region>:<account>:<resource>.",
-    )
+    bad_request("Source ARN must be a valid ARN.")
 }
 
 /// Whether `candidate` is an ARN: the `arn` scheme and the six colon-separated fields
@@ -4212,8 +4232,7 @@ pub fn is_arn(candidate: &str) -> bool {
 /// A tagging operation acts on the resource its ARN IDENTIFIES, so a value that is not
 /// an ARN, or is an ARN of another service or of no resource type this service has,
 /// names no resource anywhere and is refused on its form. Names the member and what it
-/// must carry, never the value — as [`source_arn_not_an_arn`] does for the other ARN
-/// member this service takes.
+/// must carry, never the value.
 pub fn resource_arn_not_a_resource_arn() -> BadRequestException {
     bad_request(format!(
         "ResourceArn must be the ARN of a {ARN_SERVICE} registry, schema or discoverer, \
