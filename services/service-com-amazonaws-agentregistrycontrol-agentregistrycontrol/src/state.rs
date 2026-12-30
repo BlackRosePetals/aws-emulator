@@ -1143,6 +1143,52 @@ impl ComAmazonawsAgentregistrycontrolAgentregistrycontrolState {
         }
     }
 
+    /// The ARN the registry record `record_arn` names carries in this store — whatever
+    /// well-formed ARN of that record a request supplied — or `None` when this account holds
+    /// no such record.
+    ///
+    /// A record's ARN is minted from the credential scope of the request that created it
+    /// ([`record_arn`] over [`registry_arn`]), while a `RegistryRecordArn` a later request
+    /// addresses the record with is only held to the model's pattern, so one record is named
+    /// by more than one admitted ARN. Every store keyed by a record's ARN —
+    /// [`Self::associations`] above all — is keyed by the ARN the STORED record carries, so
+    /// an operation that addresses a record by its ARN resolves it HERE and acts under the
+    /// key this hands back; otherwise two requests naming one record reach two entries.
+    /// The resolution itself is this service's one ARN resolver ([`taggable_resource`]), so
+    /// a reader and a writer cannot admit different values.
+    pub fn stored_record_arn(&self, record_arn: &str) -> Option<String> {
+        let TaggableResource::Record {
+            registry_id,
+            record_id,
+        } = taggable_resource(record_arn)?
+        else {
+            return None;
+        };
+        Some(
+            self.registries
+                .get(&registry_id)?
+                .records
+                .get(&record_id)?
+                .record_arn
+                .clone(),
+        )
+    }
+
+    /// The publisher association of the registry record `record_arn` names, to write, or
+    /// `None` where that ARN names no record of this account or that record holds no
+    /// association.
+    ///
+    /// The writing counterpart of [`Self::record_publisher_association`]: the resolution
+    /// ([`Self::stored_record_arn`]) and the lookup travel together, so a writer handed a
+    /// request's ARN cannot reach the store under a key its readers do not use.
+    pub fn record_publisher_association_mut(
+        &mut self,
+        record_arn: &str,
+    ) -> Option<&mut StoredAssociation> {
+        let key = self.stored_record_arn(record_arn)?;
+        self.associations.get_mut(&key)
+    }
+
     /// The publisher association of the registry record `record_arn` names, in the form a
     /// read of the RECORD reports it, or `None` where that record has none.
     ///
