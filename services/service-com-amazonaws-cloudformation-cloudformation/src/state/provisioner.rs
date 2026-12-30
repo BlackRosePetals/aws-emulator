@@ -4587,6 +4587,13 @@ pub(in crate::state) use data_and_storage::{
     DESTINATION_BUCKET_NAME, LOGGING_CONFIGURATION, LOG_FILE_PREFIX, TARGET_OBJECT_KEY_FORMAT,
 };
 
+/// The CROSS-ORIGIN configuration an `AWS::S3::Bucket` declares, read by that same UPDATE half
+/// for the same reason: the create and a changed declaration send the SAME translated rule set,
+/// so the template's spelling is read in ONE place.
+pub(in crate::state) use data_and_storage::{
+    declared_cors_configuration, CORS_CONFIGURATION, CORS_RULES, CORS_RULE_ID,
+};
+
 /// The AWS Glue DataBrew family — the dataset, the recipe, the ruleset, the schedule, the
 /// project and the job a template declares — whose arms are [`databrew_resources`]'s. Visible
 /// to the rest of this service's state because all six types' own NAMES live there, beside the
