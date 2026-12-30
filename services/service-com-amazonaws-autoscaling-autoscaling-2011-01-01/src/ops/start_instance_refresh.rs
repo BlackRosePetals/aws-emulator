@@ -386,6 +386,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             {
                 return Err(refusal);
             }
+            // The desired configuration is a configuration the group would run under, so its
+            // price protection thresholds are held to the same positive bound a create or an
+            // update holds them to.
+            if let Some(refusal) = crate::state::group_configuration::price_protection_error(
+                desired.mixed_instances_policy.as_ref(),
+            ) {
+                return Err(refusal);
+            }
             if let Some(refusal) =
                 crate::state::group_configuration::override_instance_type_error(
                     desired.mixed_instances_policy.as_ref(),

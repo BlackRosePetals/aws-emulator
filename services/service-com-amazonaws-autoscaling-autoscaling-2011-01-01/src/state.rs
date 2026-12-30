@@ -3751,11 +3751,16 @@ pub fn invalid_health_check_type_message() -> String {
 }
 
 /// Whether `health_check_type` is a comma-separated list of [`HEALTH_CHECK_TYPES`].
+///
+/// Each part is read AS WRITTEN: the member carries the health check types the group runs,
+/// and a part carrying space around a type names no type this service knows — the same
+/// comparison every other value this service holds to a published set is made by, rather than
+/// one that quietly repairs the value before storing it.
 pub fn is_valid_health_check_type(health_check_type: &str) -> bool {
     !health_check_type.is_empty()
         && health_check_type
             .split(',')
-            .all(|part| HEALTH_CHECK_TYPES.contains(&part.trim()))
+            .all(|part| HEALTH_CHECK_TYPES.contains(&part))
 }
 
 /// The policies a `TerminationPolicies` entry may name, from the model's own
