@@ -1646,6 +1646,13 @@ async fn a_next_token_this_service_did_not_issue_is_refused() {
 #[path = "dataset_group_lifecycle/tag_writes.rs"]
 mod tag_writes;
 
+/// The METRIC ATTRIBUTIONS a dataset group holds — created, read back and listed through the
+/// control plane. A child module of this suite for the reason [`tag_writes`] is one, and a child
+/// of THIS suite because a metric attribution is a resource of a dataset group: its
+/// `datasetGroupArn` is what it reports on and what a listing narrows to.
+#[path = "dataset_group_lifecycle/metric_attributions.rs"]
+mod metric_attributions;
+
 /// The longest `tagKey` the model admits: `TagKey` is `len 1..128`
 /// (`smithy_query(query="shape", shape="Tag")`).
 const LONGEST_TAG_KEY: usize = 128;

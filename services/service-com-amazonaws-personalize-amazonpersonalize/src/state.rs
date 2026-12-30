@@ -21,6 +21,9 @@ pub mod ingested;
 mod campaign_deletion;
 #[cfg(test)]
 mod import_job_lifecycle;
+pub mod metric_attribution;
+#[cfg(test)]
+mod metric_attribution_output;
 #[cfg(test)]
 mod missing_resource_reporting;
 #[cfg(test)]
@@ -166,6 +169,8 @@ pub struct ComAmazonawsPersonalizeAmazonpersonalizeState {
     pub filters: BTreeMap<String, pipeline::FilterRecord>,
     /// Recommenders, keyed by `recommenderArn`.
     pub recommenders: BTreeMap<String, recommenders::RecommenderRecord>,
+    /// Metric attributions, keyed by `metricAttributionArn`.
+    pub metric_attributions: BTreeMap<String, metric_attribution::MetricAttributionRecord>,
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
