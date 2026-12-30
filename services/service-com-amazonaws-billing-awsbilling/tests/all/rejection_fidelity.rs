@@ -8,7 +8,9 @@
 //!
 //! 1. A constraint refusal states the member PATH and the violated constraint —
 //!    for a `@pattern`, the expression without the `^`/`$` anchors the model
-//!    spells it with — and never the value that was rejected.
+//!    spells it with — and never the value that was rejected. A constraint one
+//!    ELEMENT of a collection broke is stated at the COLLECTION member, with
+//!    every requirement the element shape declares nested inside it.
 //! 2. An operation that identifies a billing view by ARN enforces the account
 //!    boundary BEFORE any existence lookup, so an ARN outside the caller's own
 //!    account is `AccessDeniedException` (403) whatever is stored.
@@ -269,15 +271,20 @@ async fn a_constraint_refusal_names_the_member_and_the_constraint_and_never_the_
 async fn a_constraint_refusal_on_a_list_entry_states_the_same_rule() {
     let router = emulator();
 
-    // The member path of a list entry is the framework's, so these rows assert
-    // the RULE rather than a spelled-out path: the envelope, the constraint, no
-    // anchors and no echoed value.
-    let rows: Vec<(&str, &str, Value, &str, &str)> = vec![
+    // A constraint one ELEMENT of a list broke is stated at the LIST member —
+    // the member the caller sent, carrying no element position and no
+    // collection step — with every requirement the element shape declares
+    // nested inside `Member must satisfy constraint: [ … ]`. These rows assert
+    // that rule: the envelope, the member, the nested constraint, no anchors and
+    // no echoed value. `collection_element_constraint_clauses.rs` pins the whole
+    // sentence, over the collections this model declares.
+    let rows: Vec<(&str, &str, Value, &str, &str, &str)> = vec![
         (
             "an arns entry outside the ARN pattern",
             "ListBillingViews",
             json!({ "arns": ["not-an-arn"] }),
             "not-an-arn",
+            "arns",
             ARN_PATTERN,
         ),
         (
@@ -285,11 +292,12 @@ async fn a_constraint_refusal_on_a_list_entry_states_the_same_rule() {
             "CreateBillingView",
             json!({ "name": "fine", "sourceViews": ["billingview/primary"] }),
             "billingview/primary",
+            "sourceViews",
             ARN_PATTERN,
         ),
     ];
 
-    for (case, operation, request, offending, pattern) in rows {
+    for (case, operation, request, offending, member, pattern) in rows {
         let (status, body) = call(&router, operation, &request).await;
         assert_eq!(
             (status, error_code(&body).as_str()),
@@ -297,16 +305,20 @@ async fn a_constraint_refusal_on_a_list_entry_states_the_same_rule() {
             "case {case:?}: expected 400 ValidationException, got {status} {body:?}"
         );
         let stated = message(&body);
-        assert!(
-            stated.starts_with("1 validation error detected: Value at '"),
-            "case {case:?}: expected the AWS envelope naming the member, got {stated:?}"
+        let expected = format!(
+            "1 validation error detected: Value at '{member}' failed to satisfy constraint: \
+             Member must satisfy constraint: [Member must satisfy regular expression pattern: \
+             {pattern}]"
         );
-        assert!(
-            stated.contains(&format!(
-                "failed to satisfy constraint: Member must satisfy regular expression pattern: \
-                 {pattern}"
-            )),
-            "case {case:?}: expected the unanchored pattern {pattern:?}, got {stated:?}"
+        assert_eq!(
+            stated, expected,
+            "case {case:?}: expected {expected:?}, got {stated:?}"
+        );
+        assert_eq!(
+            body["fieldList"][0]["name"].as_str(),
+            Some(member),
+            "case {case:?}: expected the fieldList to name the list member, got {:?}",
+            body["fieldList"]
         );
         assert!(
             !stated.contains(offending),

@@ -42,6 +42,7 @@
 
 use aws_smithy_runtime_api::http::{Request as RtRequest, Response as RtResponse};
 use aws_smithy_schema_server::ProtocolError;
+use service_common::validation_message::hashed_enum_order;
 use smithy_server_runtime::{
     http, BoxFuture, DeserializableStruct, ErasedOperation, Operation, OperationContext,
     PreDispatchProtocol, Refusal, Refused, ServerHttpProtocol, Service, Violation, ViolationKind,
@@ -49,6 +50,10 @@ use smithy_server_runtime::{
 use std::sync::Arc;
 
 use crate::ops::types::{ValidationException, ValidationExceptionField};
+
+/// Which member a constraint broken by one ELEMENT of a collection is stated at,
+/// and what that clause's requirement reads as.
+mod element_constraint_sets;
 
 /// The error code this service answers an input-constraint violation with: the
 /// modeled `ValidationException` (`@httpError 400`), which every operation of
@@ -72,38 +77,135 @@ const PRE_DISPATCH: PreDispatchProtocol<'static> = PreDispatchProtocol::Json {
     errortype_header: false,
 };
 
-/// Render one constraint violation the way this service states it: the member
-/// path and the violated constraint, and NOTHING of the value that was
-/// rejected.
+/// One violation as THIS service states it: the member a clause names, the
+/// requirement that member had to satisfy, and whether the member was absent
+/// from the request altogether.
 ///
-/// Returns `None` for a violation class this service has no wording for, which
-/// lets [`constraint_envelope`] decline the whole refusal and keep the
-/// framework's wording rather than invent a sentence for it ([`ViolationKind`]
-/// is `#[non_exhaustive]`, so a class can be added upstream).
-fn constraint_clause(violation: &Violation) -> Option<String> {
-    let requirement = constraint_requirement(violation)?;
-    // An absent member has no submitted value at all, so it is reported as the
-    // null it was: that is a fact of the request's shape, not a rendering of a
-    // value the caller sent. Every other violation names the member only —
-    // several of this service's constrained members are `@sensitive`
-    // (`BillingViewName`, `BillingViewDescription`), and none of them belongs in
-    // a 400 body.
-    let subject = match &violation.kind {
-        ViolationKind::MissingRequiredMember => "Value null",
-        _ => "Value",
-    };
-    Some(format!(
-        "{subject} at '{}' failed to satisfy constraint: {requirement}",
-        violation.path
-    ))
+/// A violation the framework reports at one scalar ELEMENT of a collection is
+/// restated at the collection member with the element shape's whole constraint
+/// set ([`element_constraint_sets::stated_element_set`]), so the clause in the
+/// message and the `fieldList` entry beside it are both built from this rather
+/// than from the violation: the two cannot then name different members or state
+/// different requirements for one violation.
+struct Stated {
+    /// The member the clause names — a request member path, never a position
+    /// inside a collection.
+    name: String,
+    /// What that member had to satisfy.
+    requirement: String,
+    /// The member was absent from the request, so there is no submitted value
+    /// for the clause to stand in for.
+    absent: bool,
+}
+
+impl Stated {
+    /// The clause the message envelope carries: the member path and the
+    /// violated constraint, and NOTHING of the value that was rejected.
+    ///
+    /// An absent member has no submitted value at all, so it is reported as the
+    /// null it was: that is a fact of the request's shape, not a rendering of a
+    /// value the caller sent. Every other violation names the member only —
+    /// several of this service's constrained members are `@sensitive`
+    /// (`BillingViewName`, `BillingViewDescription`), and none of them belongs
+    /// in a 400 body.
+    fn clause(&self) -> String {
+        let subject = match self.absent {
+            true => "Value null",
+            false => "Value",
+        };
+        format!(
+            "{subject} at '{}' failed to satisfy constraint: {}",
+            self.name, self.requirement
+        )
+    }
+
+    /// The `ValidationException$fieldList` entry: the member that was rejected,
+    /// and why.
+    ///
+    /// The entry's `message` states the value's PLACE rather than the value —
+    /// this service never echoes submitted input back (see [`Stated::clause`]),
+    /// so the place carries [`crate::state::REDACTED_VALUE`] — and the member it
+    /// belongs to is the entry's own `name`, which is why the sentence does not
+    /// repeat the member path the way the envelope's clause does.
+    fn field(&self) -> ValidationExceptionField {
+        let subject = match self.absent {
+            // An absent member has no submitted value to stand in for.
+            true => "null",
+            false => crate::state::REDACTED_VALUE,
+        };
+        ValidationExceptionField {
+            name: self.name.clone(),
+            message: format!(
+                "Value {subject} failed to satisfy constraint: {}",
+                self.requirement
+            ),
+        }
+    }
+}
+
+/// Every violation of `violations` as this service states it, or `None` for a
+/// violation class it has no wording for — which lets the callers below decline
+/// the whole refusal and keep the framework's wording rather than invent a
+/// sentence for it ([`ViolationKind`] is `#[non_exhaustive]`, so a class can be
+/// added upstream).
+///
+/// A violation the walk reported at one scalar ELEMENT of a collection is
+/// restated at the collection member, and two statements that come out naming
+/// one member and stating one requirement are kept ONCE: an element breaking two
+/// of its shape's constraints, and two offending elements of one collection, are
+/// one validation error about one member the model declares.
+fn stated_violations(violations: &[Violation]) -> Option<Vec<Stated>> {
+    let mut stated: Vec<Stated> = Vec::new();
+    for violation in violations {
+        // Asked of every violation, grouped or not: a class this service has no
+        // wording for declines the whole refusal, and an element's grouped
+        // clause must not state a declared set in place of a requirement this
+        // service could not word.
+        let own = constraint_requirement(violation)?;
+        let entry = match element_constraint_sets::stated_element_set(&violation.path) {
+            Some((name, requirement)) => Stated {
+                name,
+                requirement,
+                absent: false,
+            },
+            None => Stated {
+                name: violation.path.clone(),
+                requirement: own,
+                absent: matches!(violation.kind, ViolationKind::MissingRequiredMember),
+            },
+        };
+        if !stated
+            .iter()
+            .any(|held| held.name == entry.name && held.requirement == entry.requirement)
+        {
+            stated.push(entry);
+        }
+    }
+    (!stated.is_empty()).then_some(stated)
+}
+
+/// An enumerated type's admissible values in the order this service lists them,
+/// which is the order the table holding them is walked rather than the order the
+/// model declares them in ([`hashed_enum_order`]).
+///
+/// Applied once per clause, wherever a refusal carries a value set — the
+/// requirement a reported member earns ([`constraint_requirement`]) and the sets
+/// nested inside a collection's grouped clause
+/// ([`element_constraint_sets`]) — so one enumerated type is listed alike
+/// whichever clause carries it.
+fn stated_enum_values(declared: &[String]) -> Vec<String> {
+    hashed_enum_order(declared)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 /// The requirement one violation states — the half of a clause that describes
 /// the rule, with nothing of the member or the value in it.
 ///
-/// Shared by the message envelope ([`constraint_clause`]) and the
-/// `ValidationExceptionField` entry ([`constraint_field`]), so one violation
-/// cannot be described two ways in one response.
+/// Reached through [`stated_violations`] alone, so the message envelope and the
+/// `ValidationExceptionField` entry beside it cannot describe one violation two
+/// ways in one response.
 fn constraint_requirement(violation: &Violation) -> Option<String> {
     let requirement = match &violation.kind {
         ViolationKind::MissingRequiredMember => "Member must not be null".to_string(),
@@ -129,7 +231,10 @@ fn constraint_requirement(violation: &Violation) -> Option<String> {
             unanchored(pattern)
         ),
         ViolationKind::EnumValue(allowed) => {
-            format!("Member must satisfy enum value set: [{}]", allowed.join(", "))
+            format!(
+                "Member must satisfy enum value set: [{}]",
+                stated_enum_values(allowed).join(", ")
+            )
         }
         ViolationKind::UniqueItems => "Member must have unique values".to_string(),
         _ => return None,
@@ -156,14 +261,19 @@ fn unanchored(pattern: &str) -> &str {
 }
 
 /// The `ValidationException` message for a refusal: the AWS envelope
-/// (`N validation error(s) detected: `) over one clause per violation.
+/// (`N validation error(s) detected: `) over one clause per STATED violation —
+/// so the count it opens with is the number of members the request got wrong,
+/// not the number of constraint predicates the walk happened to trip.
 ///
-/// `None` declines the whole refusal — see [`constraint_clause`].
+/// `None` declines the whole refusal — see [`stated_violations`].
 fn constraint_envelope(violations: &[Violation]) -> Option<String> {
-    let clauses: Vec<String> = violations
-        .iter()
-        .map(constraint_clause)
-        .collect::<Option<Vec<_>>>()?;
+    envelope(&stated_violations(violations)?)
+}
+
+/// The AWS envelope over clauses already stated: `1 validation error detected: `
+/// for one, `N validation errors detected: ` over `; `-joined clauses for more.
+fn envelope(stated: &[Stated]) -> Option<String> {
+    let clauses: Vec<String> = stated.iter().map(Stated::clause).collect();
     match clauses.len() {
         0 => None,
         1 => Some(format!("1 validation error detected: {}", clauses[0])),
@@ -174,41 +284,18 @@ fn constraint_envelope(violations: &[Violation]) -> Option<String> {
     }
 }
 
-/// The `ValidationException$fieldList` entry for one violation: the member that
-/// was rejected, and why.
-///
-/// The entry's `message` states the value's PLACE rather than the value — this
-/// service never echoes submitted input back (see [`constraint_clause`]), so the
-/// place carries [`crate::state::REDACTED_VALUE`] — and the member it belongs to
-/// is the entry's own `name`, which is why the sentence does not repeat the
-/// member path the way the envelope's clause does.
-fn constraint_field(violation: &Violation) -> Option<ValidationExceptionField> {
-    let requirement = constraint_requirement(violation)?;
-    let subject = match &violation.kind {
-        // An absent member has no submitted value to stand in for.
-        ViolationKind::MissingRequiredMember => "null".to_string(),
-        _ => crate::state::REDACTED_VALUE.to_string(),
-    };
-    Some(ValidationExceptionField {
-        name: violation.path.clone(),
-        message: format!("Value {subject} failed to satisfy constraint: {requirement}"),
-    })
-}
-
 /// The whole modeled `ValidationException` this service refuses `violations`
 /// with: the message envelope, the `reason` the model requires, and one
-/// `fieldList` entry per violating member.
+/// `fieldList` entry per member the message states a clause for — the entry's
+/// `name` being the very member that clause names.
 ///
-/// `None` declines the refusal — see [`constraint_clause`] — leaving the
+/// `None` declines the refusal — see [`stated_violations`] — leaving the
 /// framework's own rendering in place rather than answering a half-filled error.
 fn constraint_exception(violations: &[Violation]) -> Option<ValidationException> {
-    let message = constraint_envelope(violations)?;
-    let field_list: Vec<ValidationExceptionField> = violations
-        .iter()
-        .map(constraint_field)
-        .collect::<Option<Vec<_>>>()?;
+    let stated = stated_violations(violations)?;
+    let field_list: Vec<ValidationExceptionField> = stated.iter().map(Stated::field).collect();
     Some(ValidationException {
-        message,
+        message: envelope(&stated)?,
         // Every violation here is about a request MEMBER, which is what this
         // `ValidationExceptionReason` value names.
         reason: crate::state::VALIDATION_REASON_FIELD.to_string(),
@@ -247,9 +334,10 @@ fn refusal_protocol(svc: &dyn Service) -> &dyn ServerHttpProtocol {
 ///
 /// So the wrapped operation is reached through here: the request is read and
 /// checked against the operation's own modelled input schema first, and a
-/// violation is answered as the complete modeled error. A request that violates
-/// nothing is handed to the operation untouched, and a failure this service has
-/// no wording for is left to the framework.
+/// violation is answered as the complete modeled error ([`stated_violations`]
+/// decides which member each violation is stated at and what it states). A
+/// request that violates nothing is handed to the operation untouched, and a
+/// failure this service has no wording for is left to the framework.
 pub struct ConstraintRefusals<O> {
     inner: O,
 }
