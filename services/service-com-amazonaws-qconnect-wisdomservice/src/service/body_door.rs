@@ -27,7 +27,8 @@
 //! states the one half of that sentence the refusal seam cannot
 //! ([`::service_common::submitted_collections`]): the value a clause about a COLLECTION is
 //! about, which the framework's walk stores as a summary of the map's SIZE and AWS states as
-//! the entries themselves.
+//! the entries themselves — and the WHOLE value a clause quotes wherever that walk elided it
+//! into a prefix plus a byte count, which AWS never sends ([`stated_clause`]).
 //!
 //! The QUICK-RESPONSE write is recorded the other way as well: a `CreateQuickResponse`
 //! whose `description` or `name` is past its modelled `@length` maximum is refused by the
@@ -43,6 +44,21 @@
 //! with the door's fixed sentence. They are served in front of the door ([`serve_modelled`]),
 //! so EVERY constraint refusal of those two operations is the service's own, whichever class
 //! was broken and wherever the value travelled.
+//!
+//! Two operations split the door's two classes between the layers rather than taking both
+//! ([`enum_body`]): the QUICK-RESPONSE SEARCH and the MESSAGE-TEMPLATE CREATE state a `@length`
+//! bound broken in their body as the operation's own modelled `ValidationException` — the
+//! search quoting the list a filter or a query carried and nesting the element shape's whole
+//! declared set at the list member ([`stated_search_refusal`]), the create naming the member
+//! path inside its attributes document and, those members being `@sensitive`, no value — while
+//! a token outside an enumerated type's value set is still the door's own fixed sentence.
+//!
+//! And two carry a SUB-DOCUMENT the other way round ([`PARSED_SUB_DOCUMENTS`]): the
+//! knowledge-base create's vector-ingestion configuration and the assistant-association
+//! create's association input are validated by this service's own body parser, so a value
+//! inside either that breaks ANY constraint — a `@range` on a chunking buffer, a `@pattern` on
+//! an access role's ARN — is refused with the body validator's fixed sentence, while the same
+//! classes broken elsewhere in those two bodies stay the service's own.
 //!
 //! Everything else stays with the service, which states it in the modelled
 //! `ValidationException` with AWS's constraint-violation sentence
@@ -74,15 +90,24 @@
 
 use ::aws_smithy_runtime_api::http::Request as RtRequest;
 use ::aws_smithy_schema::Schema;
-use ::service_common::front_door::{length_or_enum_body, FrontDoor, FrontDoorTable};
-use ::service_common::submitted_collections::{
-    in_hashed_entry_order, QuotingSubmittedCollections, StatedClause,
+use ::service_common::front_door::{
+    length_or_enum_body, FrontDoor, FrontDoorTable, BAD_REQUEST_EXCEPTION, INVALID_REQUEST_BODY,
 };
-use ::service_common::validation::SubmittedEcho;
-use ::smithy_server_runtime::{Operation, OperationRoutingTable, Refused, Violation, ViolationKind};
+use ::service_common::quoted_refusals::QuotedRefusals;
+use ::service_common::submitted_collections::{
+    declaring_member, in_declared_value_order, in_hashed_entry_order, stated_requirement,
+    QuotingSubmittedCollections, StatedClause,
+};
+use ::service_common::validation::{unanchored, SubmittedEcho, MAX_RESTORED_ECHO};
+use ::service_common::validation_message::{element_constraint_set, element_set_requirement};
+use ::smithy_server_runtime::{
+    ErasedOperation, Operation, OperationRoutingTable, Refusal, Refused, Violation, ViolationKind,
+};
 use ::std::sync::Arc;
 
 use super::content_route::ContentRouteAuthorized;
+use super::unenforced_attribute_minimum::EmptyAttributeValuesAdmitted;
+use crate::ops::types::{QuickResponseFilterField, QuickResponseQueryField};
 
 /// How the door words a refused body for an operation whose recorded refusal of a value
 /// outside an enumerated set is the SERVICE's own: the shared wording narrowed to the one
@@ -106,6 +131,88 @@ fn length_body(refused: &[(Violation, SubmittedEcho)]) -> Option<Refused> {
     }
     length_or_enum_body(refused)
 }
+
+/// The dual of [`length_body`]: how the door words a refused body for an operation whose
+/// recorded refusal of a value outside a `@length` bound is the SERVICE's own, narrowed to the
+/// enumerated class it still answers for.
+///
+/// Which layer refuses which class is a fact about the OPERATION, recorded per operation, and
+/// the two classes the recorded body validator answers for part company on two of them: the
+/// quick-response SEARCH and the message-template CREATE state a `@length` bound broken in
+/// their body as the operation's own modelled `ValidationException` with AWS's
+/// constraint-violation sentence — which names the member the offending value sat at, the
+/// requirement it broke and, for a member the model does not mark `@sensitive`, the value
+/// itself — while a token outside an enumerated type's value set is still refused by the layer
+/// ahead of them with that layer's fixed sentence. An operation served behind this wording
+/// leaves the `@length` class whole to the layers behind the door and keeps the shared wording
+/// for the enumerated one, so one operation differing on one class does not reword any other.
+fn enum_body(refused: &[(Violation, SubmittedEcho)]) -> Option<Refused> {
+    let answered = !refused.is_empty()
+        && refused
+            .iter()
+            .all(|(violation, _)| matches!(violation.kind, ViolationKind::EnumValue(_)));
+    answered.then(|| Refused {
+        code: BAD_REQUEST_EXCEPTION.to_string(),
+        message: INVALID_REQUEST_BODY.to_string(),
+    })
+}
+
+/// The top-level members of this endpoint's bodies whose SUB-DOCUMENT this service validates in
+/// its own body parser rather than through the constraint validator that writes the
+/// `<N> validation error detected` sentence.
+///
+/// Each is named by the member a violation's path hangs off ([`parsed_sub_document_body`]): the
+/// knowledge-base create's vector-ingestion configuration and the assistant-association
+/// create's association input. A value inside either that breaks ANY constraint its shape
+/// declares — a `@range` bound on a chunking buffer, a `@pattern` on an access role's ARN — is
+/// recorded refused as the body validator's fixed sentence, which names neither the member nor
+/// the value nor the bound, where a constraint broken ELSEWHERE in the same two bodies is
+/// recorded as the service's own modelled `ValidationException` naming all three (a nested
+/// `appIntegrationArn` outside its `@pattern` is refused that way). So the subtree is what
+/// decides it, not the class and not the depth.
+const PARSED_SUB_DOCUMENTS: &[&str] = &["vectorIngestionConfiguration", "association"];
+
+/// How the door words a refused body whose every violation sits inside one of the
+/// sub-documents this service parses itself ([`PARSED_SUB_DOCUMENTS`]): the body validator's
+/// error code and its one fixed sentence, whichever constraint class was broken.
+///
+/// `None` for every other refused body — including one that breaks a constraint inside such a
+/// sub-document AND one outside it, which is left whole to the two layers that word the rest,
+/// so no message is half in one voice and half in the other.
+fn parsed_sub_document_body(
+    refused: &[(Violation, SubmittedEcho)],
+    sub_documents: &[&str],
+) -> Option<Refused> {
+    let answered = !refused.is_empty()
+        && refused.iter().all(|(violation, _)| {
+            sub_documents
+                .iter()
+                .any(|member| inside_member(&violation.path, member))
+        });
+    answered.then(|| Refused {
+        code: BAD_REQUEST_EXCEPTION.to_string(),
+        message: INVALID_REQUEST_BODY.to_string(),
+    })
+}
+
+/// Whether a violation's `path` names `member` itself or something nested under it, as the
+/// walk spells a path (lowerCamel steps joined with `.`,
+/// `aws_smithy_schema_server::constraints::path`).
+pub(super) fn inside_member(path: &str, member: &str) -> bool {
+    path == member
+        || path
+            .strip_prefix(member)
+            .is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// The members this model carries a message-template ATTRIBUTES document at
+/// (`smithy_query(query="operation",operation="CreateMessageTemplate,UpdateMessageTemplate,RenderMessageTemplate")`:
+/// the two writes carry it as `defaultAttributes` and the render as `attributes`), as a
+/// violation path spells one. The `@length` MINIMUM of a value inside either is the one
+/// modelled requirement this endpoint does not apply
+/// ([`super::unenforced_attribute_minimum`]).
+const DEFAULT_ATTRIBUTES: &str = "defaultAttributes";
+const RENDER_ATTRIBUTES: &str = "attributes";
 
 /// How every door of this table words a refused body: the refusal the resource-tagging
 /// layer states for a tag whose VALUE is past the bound it holds one to
@@ -147,6 +254,30 @@ fn reported_modelled_body(
     _input_schema: &'static Schema,
 ) -> Option<Refused> {
     super::tag_entry_bounds::tag_value_report(refused, req)
+}
+
+/// The report of an operation whose `@length` refusal is the SERVICE's own ([`enum_body`]):
+/// the tagging layer's clause first, then the shared wording narrowed to the enumerated class.
+fn reported_enum_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req).or_else(|| enum_body(refused))
+}
+
+/// The report of an operation carrying one of the sub-documents this service parses itself
+/// ([`PARSED_SUB_DOCUMENTS`]): the tagging layer's clause, then that sub-document's own
+/// refusal, then the shared wording for the two classes the body validator answers for
+/// everywhere else in the same body.
+fn reported_sub_document_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req)
+        .or_else(|| parsed_sub_document_body(refused, PARSED_SUB_DOCUMENTS))
+        .or_else(|| length_or_enum_body(refused))
 }
 
 /// Serve one operation behind a door this table words differently, under the same modelled
@@ -207,14 +338,99 @@ fn serve_authorized_quoting<O: Operation + ::smithy_server_runtime::ErasedOperat
     );
 }
 
+/// Serve one operation carrying a message-template attributes document behind its door, with
+/// the stage that admits an EMPTY attribute value in front of that door, under the same
+/// modelled name.
+///
+/// `operation` is asked for TWO instances of the same operation, both built from the same
+/// shared engine: one is served behind the door and one is what the stage in front of it calls
+/// `handle` on for the request it serves past the walk
+/// ([`super::unenforced_attribute_minimum`]).
+fn serve_admitting_empty_attributes<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
+    table: &mut OperationRoutingTable,
+    document: &'static str,
+    operation: impl Fn() -> O,
+) {
+    table.add_operation(
+        O::NAME,
+        Box::new(EmptyAttributeValuesAdmitted::new(
+            operation(),
+            FrontDoor::reporting(operation(), reported_body),
+            document,
+        )),
+    );
+}
+
+/// Serve the message-template CREATE behind the three layers its own recorded answers put in
+/// front of it, under the same modelled name: the stage that admits an EMPTY attribute value
+/// ([`super::unenforced_attribute_minimum`]), then a door narrowed to the enumerated class
+/// ([`enum_body`]), then the layer that quotes a refused value in full while leaving a
+/// `@sensitive` member's withheld.
+///
+/// Two instances of the operation are built from the same shared engine, for the reason
+/// [`serve_admitting_empty_attributes`] states.
+fn serve_message_template_create<Eng: Send + Sync + 'static>(
+    table: &mut OperationRoutingTable,
+    engine: &Arc<Eng>,
+) {
+    type Create<Eng> = crate::ops::create_message_template::CreateMessageTemplate<Eng>;
+    let restoring: Box<dyn ErasedOperation> = Box::new(
+        QuotedRefusals::over_restoring_elided_values_keeping_withheld::<Create<Eng>>(Box::new(
+            Create::new(Arc::clone(engine)),
+        )),
+    );
+    let door = FrontDoor::over_reporting::<Create<Eng>>(restoring, reported_enum_body);
+    table.add_operation(
+        <Create<Eng> as Operation>::NAME,
+        Box::new(EmptyAttributeValuesAdmitted::new(
+            Create::new(Arc::clone(engine)),
+            door,
+            DEFAULT_ATTRIBUTES,
+        )),
+    );
+}
+
+/// Serve the quick-response SEARCH behind a door of its own, with the layer that states a
+/// constraint one element of a filter's or a query's value list broke served BETWEEN that door
+/// and the operation, under the same modelled name.
+///
+/// Both layers are needed and neither can do the other's work: the door reads each violated
+/// member's BINDING off the operation's input schema, which is the only place a body violation
+/// can be told from one bound to the URI, and the layer behind it re-reads the request for the
+/// COLLECTION a grouped clause quotes, which no wording seam is handed. The door is asked
+/// first, so a body it answers for never reaches the grouping layer, and a request neither
+/// refuses is handed to the operation untouched.
+fn serve_grouping_search<Eng: Send + Sync + 'static>(
+    table: &mut OperationRoutingTable,
+    engine: &Arc<Eng>,
+) {
+    type Search<Eng> = crate::ops::search_quick_responses::SearchQuickResponses<Eng>;
+    // The largest value one clause may quote is the shared ceiling: this model's filter and
+    // query values are declared far below it (`len 1..2048` and `len 1..1024`), so no clause of
+    // this operation is ever elided and none is sized by the request either.
+    let grouped: Box<dyn ErasedOperation> = Box::new(
+        QuotedRefusals::over_grouping_elements_quoting_up_to::<MAX_RESTORED_ECHO, Search<Eng>>(
+            Box::new(Search::new(Arc::clone(engine))),
+            stated_search_refusal,
+        ),
+    );
+    table.add_operation(
+        <Search<Eng> as Operation>::NAME,
+        Box::new(FrontDoor::over_reporting::<Search<Eng>>(
+            grouped,
+            reported_enum_body,
+        )),
+    );
+}
+
 /// The error code every operation of this model declares for input it will not accept, and
 /// the only constraint-refusal code any of them declares
 /// (`smithy_query(query="operation",operation="CreateContent,UpdateContent")`).
 const VALIDATION_EXCEPTION: &str = "ValidationException";
 
 /// What this endpoint states about a constraint clause of the operations served IN FRONT of
-/// the door: the modelled error code the refusal carries, and the order a quoted map's
-/// entries are stated in.
+/// the door: the modelled error code the refusal carries, the order a quoted map's entries are
+/// stated in, and that the value a clause quotes is the WHOLE value the request carried.
 ///
 /// A map reaches the layer that refuses it as a TABLE keyed on each entry's own key, not as
 /// the list the request wrote, so the order the clause states its entries in is the order
@@ -222,8 +438,76 @@ const VALIDATION_EXCEPTION: &str = "ValidationException";
 /// than the order they were sent in: the recorded refusal of an eleven-entry `metadata` map
 /// states the entries in that order, and the order the request carried them in is not a
 /// property of the value that was refused.
+///
+/// The value half is the request's own, however long it was: an AWS constraint clause quotes
+/// the value that broke the constraint as the request carried it, while the framework's walk
+/// renders it through a ceiling of its own — a byte-bounded prefix plus a marker naming the
+/// byte count, which is text AWS never emits and in which a caller comparing the echo against
+/// what it sent cannot find its own value ([`StatedClause::restoring_elided_values`]). Neither
+/// operation served under this clause declares a `@sensitive` member
+/// (`smithy_query(query="shape",shape="CreateContentRequest,UpdateContentRequest")`), so no
+/// value this endpoint withholds is restored by it.
 fn stated_clause() -> StatedClause {
-    StatedClause::under(VALIDATION_EXCEPTION).ordering_entries(in_hashed_entry_order)
+    StatedClause::under(VALIDATION_EXCEPTION)
+        .ordering_entries(in_hashed_entry_order)
+        .restoring_elided_values()
+}
+
+/// The shapes of this model that declare the VALUE lists a quick-response search filters and
+/// queries on, by the member path a clause about one is stated at
+/// ([`stated_search_value_set`]).
+///
+/// Both shapes declare a member spelled `values` and they do NOT declare the same element
+/// shape (`smithy_query(query="shape",shape="QuickResponseFilterValueList,QuickResponseQueryValueList")`:
+/// a filter value is `len 1..2048`, a query value `len 1..1024`), so which list a clause is
+/// about is decided by the path it is stated at rather than by the member's own name.
+fn declaring_search_shape(collection: &str) -> Option<&'static Schema> {
+    if inside_member(collection, "searchExpression.filters") {
+        return Some(&QuickResponseFilterField::SCHEMA);
+    }
+    if inside_member(collection, "searchExpression.queries") {
+        return Some(&QuickResponseQueryField::SCHEMA);
+    }
+    None
+}
+
+/// The requirement a clause about one of those value lists states: the ELEMENT shape's whole
+/// declared constraint set, read off the shape that declares the list and nested in AWS's
+/// `Member must satisfy constraint: [ … ]` sentence.
+///
+/// `None` for every other member path, which keeps the clause the framework's walk wrote.
+fn stated_search_value_set(collection: &str) -> Option<String> {
+    let declaring = declaring_search_shape(collection)?;
+    let declared = element_constraint_set(&[declaring], declaring_member(collection))?;
+    let requirements: Vec<String> = declared
+        .into_iter()
+        .map(|kind| stated_requirement(kind, unanchored, in_declared_value_order))
+        .collect();
+    Some(element_set_requirement(&requirements))
+}
+
+/// How this endpoint states a quick-response search refused for a constraint one ELEMENT of a
+/// filter's or a query's value list broke: at the LIST member, quoting the collection that
+/// member held and nesting the element shape's whole declared set.
+///
+/// The framework's walk reports such a constraint at the element (`<list>.<position>.member`)
+/// with the one requirement that failed, where AWS reports it at the list, quotes the list the
+/// request carried and states every requirement the element shape declares — so two offending
+/// values of one list are ONE validation error about one member. The collection is the value
+/// no violation carries and only the request can answer, which is why this is stated here
+/// rather than in the service's refusal seam, and every other clause of the refusal is the
+/// shared one (`::service_common::validation_message::aws_validation_refusal_over_elements_stating`,
+/// which words the envelope, the member paths and every requirement).
+fn stated_search_refusal(
+    refusal: &Refusal,
+    quoted_collection: &dyn Fn(&str) -> Option<String>,
+) -> Option<Refused> {
+    ::service_common::validation_message::aws_validation_refusal_over_elements_stating(
+        refusal,
+        unanchored,
+        quoted_collection,
+        stated_search_value_set,
+    )
 }
 
 /// Serve `operation` in FRONT of the door, so a clause about a bounded COLLECTION member of
@@ -280,14 +564,9 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     .serve(crate::ops::create_ai_prompt::CreateAIPrompt::new(Arc::clone(engine)))
     .serve(crate::ops::create_ai_prompt_version::CreateAIPromptVersion::new(Arc::clone(engine)))
     .serve(crate::ops::create_assistant::CreateAssistant::new(Arc::clone(engine)))
-    .serve(crate::ops::create_assistant_association::CreateAssistantAssociation::new(
-        Arc::clone(engine),
-    ))
     .serve(crate::ops::create_content_association::CreateContentAssociation::new(Arc::clone(
         engine,
     )))
-    .serve(crate::ops::create_knowledge_base::CreateKnowledgeBase::new(Arc::clone(engine)))
-    .serve(crate::ops::create_message_template::CreateMessageTemplate::new(Arc::clone(engine)))
     .serve(crate::ops::create_message_template_attachment::CreateMessageTemplateAttachment::new(
         Arc::clone(engine),
     ))
@@ -379,12 +658,10 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     .serve(crate::ops::remove_knowledge_base_template_uri::RemoveKnowledgeBaseTemplateUri::new(
         Arc::clone(engine),
     ))
-    .serve(crate::ops::render_message_template::RenderMessageTemplate::new(Arc::clone(engine)))
     .serve(crate::ops::search_content::SearchContent::new(Arc::clone(engine)))
     .serve(crate::ops::search_message_templates::SearchMessageTemplates::new(Arc::clone(
         engine,
     )))
-    .serve(crate::ops::search_quick_responses::SearchQuickResponses::new(Arc::clone(engine)))
     .serve(crate::ops::search_sessions::SearchSessions::new(Arc::clone(engine)))
     .serve(crate::ops::start_content_upload::StartContentUpload::new(Arc::clone(engine)))
     .serve(crate::ops::tag_resource::TagResource::new(Arc::clone(engine)))
@@ -398,7 +675,6 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     .serve(crate::ops::update_knowledge_base_template_uri::UpdateKnowledgeBaseTemplateUri::new(
         Arc::clone(engine),
     ))
-    .serve(crate::ops::update_message_template::UpdateMessageTemplate::new(Arc::clone(engine)))
     .serve(crate::ops::update_message_template_metadata::UpdateMessageTemplateMetadata::new(
         Arc::clone(engine),
     ))
@@ -447,6 +723,51 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
         crate::ops::start_import_job::StartImportJob::new(Arc::clone(engine)),
         reported_length_body,
     );
+
+    // The message-template create, served behind a door narrowed to the enumerated class, with
+    // the layer that quotes a clause's value in full between that door and the operation: the
+    // recorded answer to a `defaultAttributes` value past the `@length` maximum its attribute
+    // shape declares is the operation's own modelled `ValidationException` carrying AWS's
+    // constraint-violation sentence — which names the member path the value sat at and, for
+    // these `@sensitive` attribute members, no value at all — rather than the door's fixed
+    // sentence. The stage ahead of both admits an EMPTY attribute value, the one modelled
+    // requirement this endpoint does not apply.
+    serve_message_template_create(&mut table, engine);
+
+    // The other two operations carrying such a document, each behind the shared door with that
+    // same stage in front of it: the requirement the endpoint does not apply is the ATTRIBUTE
+    // VALUE shape's, so it goes unapplied wherever a document built from that shape travels.
+    serve_admitting_empty_attributes(&mut table, DEFAULT_ATTRIBUTES, || {
+        crate::ops::update_message_template::UpdateMessageTemplate::new(Arc::clone(engine))
+    });
+    serve_admitting_empty_attributes(&mut table, RENDER_ATTRIBUTES, || {
+        crate::ops::render_message_template::RenderMessageTemplate::new(Arc::clone(engine))
+    });
+
+    // The two creates carrying a sub-document this service parses itself
+    // ([`PARSED_SUB_DOCUMENTS`]): a constraint broken INSIDE one of them is refused by the body
+    // validator whichever class it was, while the same body's other members keep the two
+    // classes that layer answers for everywhere else.
+    serve_reporting(
+        &mut table,
+        crate::ops::create_knowledge_base::CreateKnowledgeBase::new(Arc::clone(engine)),
+        reported_sub_document_body,
+    );
+    serve_reporting(
+        &mut table,
+        crate::ops::create_assistant_association::CreateAssistantAssociation::new(Arc::clone(
+            engine,
+        )),
+        reported_sub_document_body,
+    );
+
+    // The quick-response search, served behind a door narrowed to the enumerated class and, in
+    // front of the operation but BEHIND that door, the layer that states a constraint one
+    // element of a filter's or a query's value list broke at the list member
+    // ([`stated_search_refusal`]): the recorded answer to a filter value past its `@length`
+    // maximum is that clause, while a token outside an enumerated type's value set stays the
+    // door's own fixed sentence.
+    serve_grouping_search(&mut table, engine);
 
     // Every content operation whose route carries a `contentId`: the content read, its
     // summary, the delete and the update, each served behind the authorization stage ahead

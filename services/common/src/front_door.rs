@@ -886,6 +886,29 @@ impl FrontDoor {
         door
     }
 
+    /// [`Self::reporting`] for an operation that is already wrapped in ANOTHER layer — so it
+    /// is an [`ErasedOperation`] but no longer an [`Operation`] — naming the operation `S`
+    /// whose input schema each violated member's binding is read off ([`binds_to_body`]).
+    ///
+    /// What it is for: a service whose recorded answer to one class of refused body is the
+    /// door's fixed sentence while another class of the SAME operation is stated by a layer
+    /// BEHIND the door — one that quotes a collection or restores an elided value, neither of
+    /// which a wording seam can reach. The door stays in front, as it is for every other
+    /// operation, and the layer it declines to answer for is served behind it.
+    ///
+    /// The layer is handed over ALREADY BOXED, for the reason
+    /// [`crate::quoted_refusals::QuotedRefusals::over`] states: `S` is named explicitly here,
+    /// and a second type parameter for the layer's own type would have to be named with it, so
+    /// erasing it at the call site is what keeps `S` the only thing a caller spells.
+    pub fn over_reporting<S: Operation>(
+        operation: Box<dyn ErasedOperation>,
+        report: BodyReport,
+    ) -> Self {
+        let mut door = Self::behind(operation, OperationWalks::of::<S>());
+        door.report = Some(report);
+        door
+    }
+
     /// Measure a body member whose model publishes a wider expression against the class
     /// this service's validator APPLIES to it ([`AppliedBodyClass`]), after the modelled
     /// violations and before the operation runs.

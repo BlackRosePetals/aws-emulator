@@ -102,6 +102,10 @@ pub mod content_route;
 /// front of this endpoint states a refusal of one whose value is past its bound.
 pub mod tag_entry_bounds;
 
+/// The one modelled requirement this endpoint does not apply on the wire: the `@length`
+/// minimum of a message template's attribute values.
+pub mod unenforced_attribute_minimum;
+
 /// How long a signature over a request to this endpoint stays usable, and how a request
 /// presented past that window is refused.
 mod signature_window;
