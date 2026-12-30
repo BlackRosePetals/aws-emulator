@@ -707,19 +707,19 @@ async fn an_ingress_point_attaches_only_a_rule_set_and_traffic_policy_that_exist
             "a rule set id nothing minted",
             "no-such-rule-set".to_string(),
             traffic_policy_id.clone(),
-            state::rule_set_not_found_message("no-such-rule-set"),
+            state::ATTACHED_RULE_SET_NOT_FOUND_MESSAGE.to_string(),
         ),
         (
             "a minted rule set id with one character changed",
             tampered_rule_set.clone(),
             traffic_policy_id.clone(),
-            state::rule_set_not_found_message(&tampered_rule_set),
+            state::ATTACHED_RULE_SET_NOT_FOUND_MESSAGE.to_string(),
         ),
         (
             "a deleted rule set",
             deleted_rule_set.clone(),
             traffic_policy_id.clone(),
-            state::rule_set_not_found_message(&deleted_rule_set),
+            state::ATTACHED_RULE_SET_NOT_FOUND_MESSAGE.to_string(),
         ),
         (
             "a traffic policy id nothing minted",

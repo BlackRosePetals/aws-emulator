@@ -956,6 +956,21 @@ pub fn rule_set_not_found_message(rule_set_id: &str) -> String {
     format!("Rule set does not exist: {rule_set_id}")
 }
 
+/// How an operation that ATTACHES a rule set to another resource words the refusal of a
+/// `RuleSetId` that resolves to no stored rule set.
+///
+/// A different sentence from [`rule_set_not_found_message`], which is how a rule-set READ
+/// reports the rule set it was asked for: the whole message is fixed text and carries no id,
+/// because the attaching call names the rule set as one of several members rather than as the
+/// resource it addresses. Recorded behaviour, read from the refusal `CreateIngressPoint`
+/// answers for a rule set that has been deleted (in the behavioral corpus
+/// `simparity-behavioral-aws-v1`, check
+/// `mailmanager.create-ingress-point-naming-a-deleted-rule-set-or-traffic-policy-rejected`),
+/// carried by the modelled `ValidationException` — the only client-input error such a create
+/// models. The companion refusal of an absent traffic policy keeps that resource kind's own
+/// sentence ([`traffic_policy_not_found_message`]).
+pub const ATTACHED_RULE_SET_NOT_FOUND_MESSAGE: &str = "RuleSet does not exist";
+
 /// The most traffic policies this emulator keeps, i.e. its per-account traffic-policy quota.
 ///
 /// `CreateTrafficPolicy` models `ServiceQuotaExceededException` ("Occurs when an operation
