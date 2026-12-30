@@ -60,3 +60,23 @@ That the two recordings show different ports confirms the port is per-run noise;
 3. Manually: POST /v2/domains with a name and a domainExecutionRole that resolves in the emulator's IAM. Inspect $.portalUrl in the 201 body. Observed: 'https://<emulator-host>:<port>/_aws/datazone-portal/<domainId>'. Expected: a DataZone data-portal URL for the minted domain (host derived from the domain id and the service region, e.g. https://<domainId>.datazone.<region>.on.aws), not a path on the API listener.
 4. GET /v2/domains/{domainId} and inspect $.portalUrl — the same value is read back.
 5. Re-replay both bundled bindings to confirm each cause is closed: datazone-asset-filter-update-and-list#setup#2 and datazone-domain-tags-added-overwritten-and-removed#task#10.
+
+## Resolution
+
+Causes 1 and 2 are FIXED as to the FORM both report: a domain's `portalUrl` is no longer a path
+on the API listener under the reserved `/_aws/` prefix. It is now a data-portal HOST naming the
+domain — `<domainId>.datazone.<region>.<zone>[:port]` — the layout a DataZone data portal is
+addressed under, with the zone and port being the ones THIS emulator answers on rather than the
+zone Amazon Web Services serves its own portals in, and with no path at all. The emulator claims
+and serves that host from the stored domain, so the published address is one the caller that read
+it can open; the plane path stays served for a client configured with nothing but this emulator's
+endpoint URL.
+
+The remaining replay divergence on both keys is the recording's own PER-RUN portal host: with the
+host spelled exactly as the recording's zone (`<domainId>.datazone.<region>.on.aws`) the same two
+keys still diverge, because the recorded value carries that run's own `dzd_…` domain id, which no
+later run mints. Reproducing it would mean writing one recording's id into the response, and
+announcing a host in a zone AWS serves would hand a caller an address this emulator does not answer
+on — the defect filed and fixed as
+`20261109T180500Z-datazone-domain-responses-return-a-portalurl-on-the.md`. That residue is
+therefore declined as a per-run value.
