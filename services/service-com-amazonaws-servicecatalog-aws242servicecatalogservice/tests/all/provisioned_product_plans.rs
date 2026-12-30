@@ -1140,8 +1140,10 @@ async fn a_plan_request_naming_an_unresolved_resource_is_refused() {
                     "IdempotencyToken": "refusal-unknown-path",
                 })
             },
-            code: "ResourceNotFoundException",
-            message: "Launch path not found: port-00000000nope",
+            // The launch path is a PARAMETER of the plan, so a value that identifies none
+            // of the product's paths is a wrong parameter naming the value it carried.
+            code: "InvalidParametersException",
+            message: "Invalid PathId: port-00000000nope",
         },
         RefusalCase {
             case: "a provisioning artifact that is no version of the product",
@@ -1434,5 +1436,131 @@ async fn a_plan_for_a_product_with_several_paths_requires_the_path() {
             "case {case:?}: expected the plan to be provisioned through the path it named, got \
              {described}"
         );
+    }
+}
+
+/// One row of the launch-path parameter table: the product the plan names, the `PathId`
+/// the request carries, and how the request is refused — `None` where it is served.
+struct PathParameterCase {
+    case: &'static str,
+    product_id: String,
+    /// The `PathId` the request names, or `None` where it names none.
+    path_id: Option<String>,
+    /// The error code and the sentence the request is refused with.
+    refusal: Option<(&'static str, String)>,
+}
+
+/// `PathId` is a PARAMETER of the plan: a value that identifies none of the launch paths
+/// it is read against — including every path of a product that resolves none at all — is
+/// refused as a wrong parameter naming the value the request carried, and only a request
+/// that names NO path is refused for the product's paths not resolving.
+#[tokio::test]
+async fn the_plans_path_id_is_validated_as_a_parameter_of_the_plan() {
+    let router = emulator_with_template_services();
+    create_template_bucket(&router).await;
+    // A product reachable through one launch path, and one that sits in no portfolio at
+    // all: the two shapes of product a `PathId` is read against.
+    let reachable = seed_simple_launch(&router, "path-parameter", 1).await;
+    let unreachable = seed_simple_launch(&router, "path-parameter-unreachable", 0).await;
+
+    // Rows differ along WHICH product the plan names (one with a path, one with none, an
+    // id nothing stored carries) and along the `PathId` the request carries (one of the
+    // product's own, a well-formed id nothing minted, an id of another resource's shape,
+    // and no `PathId` at all) — every value inside the modelled 1..100 length and
+    // `^[a-zA-Z0-9_\-]*$` pattern.
+    let rows = [
+        PathParameterCase {
+            case: "the product's own path",
+            product_id: reachable.product_id.clone(),
+            path_id: Some(reachable.path_ids[0].clone()),
+            refusal: None,
+        },
+        PathParameterCase {
+            case: "a well-formed path id nothing minted",
+            product_id: reachable.product_id.clone(),
+            path_id: Some("lpv3-000000000000".to_string()),
+            refusal: Some((
+                "InvalidParametersException",
+                "Invalid PathId: lpv3-000000000000".to_string(),
+            )),
+        },
+        PathParameterCase {
+            case: "an id of another resource's shape",
+            product_id: reachable.product_id.clone(),
+            path_id: Some("port-00000000nope".to_string()),
+            refusal: Some((
+                "InvalidParametersException",
+                "Invalid PathId: port-00000000nope".to_string(),
+            )),
+        },
+        PathParameterCase {
+            case: "a path named for a product that sits in no portfolio",
+            product_id: unreachable.product_id.clone(),
+            path_id: Some("lpv3-000000000001".to_string()),
+            refusal: Some((
+                "InvalidParametersException",
+                "Invalid PathId: lpv3-000000000001".to_string(),
+            )),
+        },
+        PathParameterCase {
+            case: "a path named for a product id nothing stored carries",
+            product_id: "prod-00000000nope".to_string(),
+            path_id: Some("lpv3-000000000002".to_string()),
+            refusal: Some((
+                "InvalidParametersException",
+                "Invalid PathId: lpv3-000000000002".to_string(),
+            )),
+        },
+        PathParameterCase {
+            case: "no path named for a product that sits in no portfolio",
+            product_id: unreachable.product_id.clone(),
+            path_id: None,
+            refusal: Some((
+                "ResourceNotFoundException",
+                format!(
+                    "No launch paths found for resource: {}",
+                    unreachable.product_id
+                ),
+            )),
+        },
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let case = row.case;
+        let mut request = json!({
+            "PlanName": format!("path-parameter-plan-{index}"),
+            "PlanType": PLAN_TYPE,
+            "ProductId": row.product_id,
+            "ProvisionedProductName": format!("path-parameter-pp-{index}"),
+            "ProvisioningArtifactId": reachable.artifact_id,
+            "IdempotencyToken": format!("path-parameter-token-{index}"),
+        });
+        if let Some(path_id) = &row.path_id {
+            request["PathId"] = Value::String(path_id.clone());
+        }
+        let (status, body) = call(&router, "CreateProvisionedProductPlan", &request).await;
+        match &row.refusal {
+            None => assert_eq!(
+                status, 200,
+                "case {case:?}: expected the plan to be created, got {status} with {body}"
+            ),
+            Some((code, sentence)) => {
+                assert_eq!(
+                    status, 400,
+                    "case {case:?}: expected the request to be refused, got {status} with {body}"
+                );
+                assert_eq!(
+                    error_code(&body),
+                    *code,
+                    "case {case:?}: expected {code}, got {body}"
+                );
+                assert_eq!(
+                    message(&body),
+                    *sentence,
+                    "case {case:?}: expected the refusal to name what the request got wrong, got \
+                     {body}"
+                );
+            }
+        }
     }
 }

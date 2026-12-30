@@ -536,6 +536,11 @@ pub const KIND_LAUNCH_PATH: &str = "Launch path";
 
 /// The type prefix of a launch-path id, which AWS writes with the generation digit its
 /// path identifiers carry (`lpv3-…`, as `ListLaunchPaths` answers them).
+///
+/// Recorded behavior: `LaunchPathSummary$Id` targets `Id`, whose 1..100 length and
+/// `^[a-zA-Z0-9_\-]*$` pattern admit any prefix (`smithy_query query="shape"
+/// shape="LaunchPathSummary"`), so the generation digit is what AWS itself issues rather
+/// than anything the model pins.
 pub const LAUNCH_PATH_ID_PREFIX: &str = "lpv3";
 
 /// One launch path of a product: the id minted for the product's association with a
@@ -585,6 +590,18 @@ pub fn service_action_not_found_message(service_action_id: &str) -> String {
     format!("Service action {service_action_id} not found")
 }
 
+/// The sentence the DELETE of a self-service action refuses an id no stored action
+/// answers to with: the id the request carried is the only variable part, and the rest —
+/// "Action " and " not found." with its terminating period — is fixed text.
+///
+/// Worded on its own rather than shared with [`service_action_not_found_message`] for the
+/// reason [`KIND_PROVISIONED_PRODUCT_SHAPE`] is kept apart from
+/// [`KIND_PROVISIONED_PRODUCT`]: Service Catalog words a not-found per OPERATION, and
+/// sharing one template would make one operation report another's wording.
+pub fn action_not_found_message(service_action_id: &str) -> String {
+    format!("Action {service_action_id} not found.")
+}
+
 /// The sentence every operation that addresses a product by id refuses an id no stored
 /// product answers to with, worded the same way for the same reason.
 pub fn product_not_found_message(product_id: &str) -> String {
@@ -607,15 +624,18 @@ pub const KIND_RESOURCE: &str = "Resource";
 /// operation that resolves a launch, so one request cannot be refused two ways.
 pub const PATH_REQUIRED: &str = "Either Path Id or Path Name needs to be specified";
 
-/// The refusal for a request whose `PathId` or `PathName` identifies none of the launch
-/// paths it is read against — including every path of a product that resolves none.
+/// The refusal for a request whose member value identifies none of the resources that
+/// member is read against: a `PathId` or `PathName` that is none of the launch paths of
+/// the product — including every path of a product that resolves none — or an
+/// `OutputKeys` entry the provisioned product holds no output for.
 ///
-/// AWS words this error class by naming the member the request used and echoing the
-/// value it carried, which is the one variable part: the launch path is a parameter of
-/// the request, so a value that identifies no launch path is a wrong parameter rather
-/// than a resource the caller may wait for.
-pub fn invalid_path_message(member: &str, identifier: &str) -> String {
-    format!("Invalid {member}: {identifier}")
+/// AWS words this error class by naming the MEMBER the request carried the value in and
+/// echoing the value itself, which is the one variable part: the value is a parameter of
+/// the request, so one that identifies nothing is a wrong parameter rather than a
+/// resource the caller may wait for. Shared, so two operations cannot refuse the same
+/// value two different ways.
+pub fn invalid_member_message(member: &str, value: &str) -> String {
+    format!("Invalid {member}: {value}")
 }
 
 /// The only `AccessLevelFilter$Value` the model supports: "The user to which the access
@@ -894,6 +914,15 @@ pub struct ProvisioningArtifact {
     pub guidance: String,
     /// Creation instant, minted once at create time.
     pub created_time: SystemTime,
+    /// The instant this version stops being `CREATING` and becomes `AVAILABLE`.
+    ///
+    /// `CreateProvisioningArtifact` answers a `Status` of its own, and the model's
+    /// `Status` is `AVAILABLE | CREATING | FAILED` with `CREATING` documented as "creation
+    /// has started; the [resource] is not ready for use" — so the transition to the
+    /// terminal status is owed by the CLOCK, exactly as a constraint's is
+    /// ([`Constraint::available_at`]): it is stored as the instant it falls due, never
+    /// slept for, and every report derives the status from it rather than from who asked.
+    pub available_at: SystemTime,
     /// The artifact's `Info` template source, as the request gave it.
     pub info: BTreeMap<String, String>,
     /// The version this one was copied from, for an artifact `CopyProduct` created;
@@ -944,7 +973,50 @@ pub const ARTIFACT_METADATA_SOURCE_PROVISIONING_ARTIFACT_ID: &str =
 /// `DEPRECATED`, so a create leaves it at `DEFAULT`.
 pub const ARTIFACT_GUIDANCE_DEFAULT: &str = "DEFAULT";
 
+/// The `ProvisioningArtifactType` that bears the same name as `product_type`, or `None`
+/// when the two enums do not share that name.
+///
+/// `ProductType` is CLOUD_FORMATION_TEMPLATE | MARKETPLACE | TERRAFORM_OPEN_SOURCE |
+/// TERRAFORM_CLOUD | EXTERNAL and `ProvisioningArtifactType` is CLOUD_FORMATION_TEMPLATE
+/// | MARKETPLACE_AMI | MARKETPLACE_CAR | TERRAFORM_OPEN_SOURCE | TERRAFORM_CLOUD |
+/// EXTERNAL (`smithy_query query="shape" shape="ProductType,ProvisioningArtifactType"`),
+/// so every product type but MARKETPLACE names an artifact type too.
+///
+/// Shared by the two operations that mint a version the request gives no `Type` of its
+/// own — the create of a product and the create of a version for one — so neither can
+/// derive it the other's way.
+pub fn artifact_type_for_product_type(product_type: &str) -> Option<String> {
+    const SHARED: &[&str] = &[
+        "CLOUD_FORMATION_TEMPLATE",
+        "TERRAFORM_OPEN_SOURCE",
+        "TERRAFORM_CLOUD",
+        "EXTERNAL",
+    ];
+    SHARED
+        .contains(&product_type)
+        .then(|| product_type.to_string())
+}
+
+/// How long after the call that creates it a provisioning artifact stays `CREATING`.
+///
+/// A span this emulator CHOOSES (AWS documents none), the same one every other
+/// non-terminal resource of this service is owed ([`PROVISIONING_COMPLETES_AFTER`]): long
+/// enough that a caller acting straight after the create still sees the transient status,
+/// and never zero.
+pub const ARTIFACT_AVAILABLE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl ProvisioningArtifact {
+    /// This version's `Status` at `now`: the non-terminal one until the clock owes the
+    /// transition, the terminal one afterwards. The same reading [`Constraint::status`]
+    /// makes of a constraint, over the same modelled `Status` enum.
+    pub fn status(&self, now: SystemTime) -> &'static str {
+        if now < self.available_at {
+            STATUS_CREATING
+        } else {
+            STATUS_AVAILABLE
+        }
+    }
+
     /// This record as the modelled `ProvisioningArtifactDetail`.
     pub fn detail(&self) -> ProvisioningArtifactDetail {
         ProvisioningArtifactDetail {
@@ -1456,6 +1528,26 @@ pub struct Record {
     pub product_id: String,
     pub provisioning_artifact_id: String,
     pub path_id: String,
+    /// The region the operation this record describes was performed in: where the
+    /// deployment it left standing lives, so a read of what the request PRODUCED reaches
+    /// CloudFormation in the region the request itself did.
+    pub region: String,
+    /// The DEPLOYMENT the operation this record describes left standing — the stack a
+    /// launch stood up or an import adopted, or the stack set a `STACKSET` launch rolled
+    /// the product out through.
+    ///
+    /// "Information about the product created as the result of a request" is what that
+    /// deployment holds, and a record OUTLIVES the provisioned product it is about
+    /// ("terminating a provisioned product does not delete any records associated with
+    /// the provisioned product"), so the handle is stored HERE as well as on the
+    /// provisioned product: a record still reports what its request produced once the
+    /// provisioned product is gone. It is written when the deployment becomes known — at
+    /// the import that adopted it, or once CloudFormation has answered the launch that
+    /// stood it up ([`ComAmazonawsServicecatalogAws242servicecatalogserviceState::remember_deployment`]).
+    ///
+    /// `None` for a record of a request that left none standing: a termination, a launch
+    /// of a product type that deploys nothing, and one nothing answered for.
+    pub deployment: Option<Deployment>,
     /// Creation instant, minted once when the request this record describes arrived.
     pub created_time: SystemTime,
     /// The instant the operation this record describes stops being in flight.
@@ -1742,23 +1834,19 @@ impl Record {
         PROVISIONING_RECORD_TYPES.contains(&self.record_type.as_str())
     }
 
-    /// Whether the operation this record describes LEFT THE DEPLOYMENT STANDING, so that
-    /// "information about the product created as the result of a request" is what that
-    /// deployment holds: the operation provisioned the product (a launch, or an IMPORT,
-    /// through which the provisioned product came into existence around a deployment that
-    /// was already standing) or it CHANGED what was provisioned, which leaves the
-    /// deployment it changed standing and its outputs the product's.
+    /// Whether this record REPORTS the deployment it carries at `now`, as "information
+    /// about the product created as the result of a request".
     ///
-    /// Read from this record's stored type, which is the operation it is the record OF
-    /// ([`Record::record_type`]). The record of a TERMINATION is the one that is not: it
-    /// tore the deployment down, so there is nothing left for it to report.
-    pub fn leaves_the_deployment_standing(&self) -> bool {
-        matches!(
-            self.record_type.as_str(),
-            RECORD_TYPE_PROVISION_PRODUCT
-                | RECORD_TYPE_IMPORT_PROVISIONED_PRODUCT
-                | RECORD_TYPE_UPDATE_PROVISIONED_PRODUCT
-        )
+    /// What a request produced is what it did to the deployment it was performed on — a
+    /// launch stood one up, an import adopted one, a change left the one it changed
+    /// standing, a termination tore one down — so a record reports that deployment once
+    /// its request has been CARRIED OUT: while the request is in flight nothing has been
+    /// done yet, and one that did not happen produced nothing. The record of an EXECUTION
+    /// of a self-service action reports what it ran on the deployment beside the action
+    /// itself ([`service_action_record_outputs`]), so it reports it at every instant of
+    /// the execution's lifetime.
+    pub fn reports_its_deployment(&self, now: SystemTime) -> bool {
+        self.status(now) == RECORD_STATUS_SUCCEEDED || self.service_action.is_some()
     }
 
     /// "The time when the record was last updated": the instant it was created
@@ -1866,6 +1954,26 @@ impl ServiceAction {
             ),
         }
     }
+}
+
+/// One self-service action a delete has already REMOVED, remembered under the
+/// idempotency token that delete was performed with.
+///
+/// `DeleteServiceAction`'s `IdempotencyToken` is `@idempotencyToken` — "a unique
+/// identifier that you provide to ensure idempotency. If multiple requests from the same
+/// Amazon Web Services account use the same idempotency token, the same response is
+/// returned for each repeated request" — so what the first delete answered has to survive
+/// the action it removed: without this the repeat would read as a delete of a missing
+/// action.
+#[derive(Debug, Clone)]
+pub struct DeletedServiceAction {
+    /// The action that delete removed. A token replays only the delete of THAT action: a
+    /// token reused for another id addresses an action this one says nothing about.
+    pub action_id: String,
+    /// Where this delete falls in the order the deletes were performed in, which is what
+    /// the eviction in [`ComAmazonawsServicecatalogAws242servicecatalogserviceState::remember_service_action_delete`]
+    /// drops the oldest by.
+    pub sequence: u64,
 }
 
 /// A persisted TagOption.
@@ -2078,6 +2186,23 @@ pub struct ComAmazonawsServicecatalogAws242servicecatalogserviceState {
     /// the request's fingerprint. Private and pruned on every write, so it is bounded by
     /// [`MAX_SERVICE_ACTIONS`].
     service_action_idempotency: HashMap<String, TokenedRequest>,
+    /// `DeleteServiceAction` idempotency: `IdempotencyToken` -> the action that delete
+    /// REMOVED, so a repeated delete under the same token answers the first one's empty
+    /// success instead of reporting the action it removed as missing.
+    ///
+    /// Kept apart from the create map above because the token namespace is per operation,
+    /// and keyed by token in a `BTreeMap` so the eviction
+    /// [`Self::remember_service_action_delete`] makes is deterministic. It cannot be pruned
+    /// against a live resource the way the create maps are — the action it names is gone —
+    /// so it is bounded there by [`MAX_SERVICE_ACTIONS`] instead: a caller cycling fresh
+    /// tokens cannot grow it. A handler reads it through
+    /// [`Self::replayed_service_action_delete`].
+    service_action_delete_idempotency: BTreeMap<String, DeletedServiceAction>,
+    /// `CreateProvisioningArtifact` idempotency: `IdempotencyToken` -> the version that
+    /// create minted and the request's fingerprint, so a repeat of that request replays
+    /// that version instead of minting a second one. Private and pruned on every write,
+    /// exactly as the maps above, so it holds at most one entry per stored version.
+    provisioning_artifact_idempotency: HashMap<String, TokenedRequest>,
     /// `CreateConstraint` idempotency: `IdempotencyToken` -> the constraint and the
     /// request's fingerprint. Private and pruned on every write, so it is bounded by
     /// [`MAX_CONSTRAINTS`].
@@ -2168,6 +2293,56 @@ impl ComAmazonawsServicecatalogAws242servicecatalogserviceState {
         })
     }
 
+    /// What a `CreateProvisioningArtifact` carrying `token` and the parameters
+    /// `fingerprint` renders is, decided exactly as [`Self::replayed_portfolio`] decides
+    /// it.
+    ///
+    /// A version lives ON a product and its id is unique across every product's versions
+    /// ([`Self::next_provisioning_artifact_id`]), so the remembered id resolves through the
+    /// product that carries it: a token whose version — or whose product — has since been
+    /// deleted is a fresh request again.
+    pub fn replayed_provisioning_artifact(
+        &self,
+        token: &str,
+        fingerprint: &str,
+    ) -> TokenedCreate<&ProvisioningArtifact> {
+        idempotency::tokened_create(
+            &self.provisioning_artifact_idempotency,
+            token,
+            fingerprint,
+            |id| {
+                self.products
+                    .values()
+                    .find_map(|product| product.provisioning_artifacts.get(id))
+            },
+        )
+    }
+
+    /// Remember a `CreateProvisioningArtifact` idempotency token and the parameters it was
+    /// spent on, bounded exactly as [`Self::remember_portfolio_token`] is: every entry
+    /// whose version is no longer stored is dropped first, so the map holds at most one
+    /// entry per live version.
+    pub fn remember_provisioning_artifact_token(
+        &mut self,
+        token: String,
+        provisioning_artifact_id: String,
+        fingerprint: String,
+    ) {
+        let products = &self.products;
+        self.provisioning_artifact_idempotency.retain(|_, spent| {
+            products
+                .values()
+                .any(|product| product.provisioning_artifacts.contains_key(&spent.id))
+        });
+        self.provisioning_artifact_idempotency.insert(
+            token,
+            TokenedRequest {
+                id: provisioning_artifact_id,
+                fingerprint,
+            },
+        );
+    }
+
     /// Remember a `CreateProduct` idempotency token and the parameters it was spent on,
     /// bounded exactly as [`Self::remember_portfolio_token`] is.
     pub fn remember_product_token(
@@ -2225,6 +2400,56 @@ impl ComAmazonawsServicecatalogAws242servicecatalogserviceState {
     pub fn forget_service_action_tokens(&mut self, action_id: &str) {
         self.service_action_idempotency
             .retain(|_, spent| spent.id != action_id);
+    }
+
+    /// Whether `token` was the idempotency token of a delete that already removed
+    /// `action_id` — which makes a repeat of that delete a REPLAY of it rather than a
+    /// delete of an action that is not there.
+    pub fn replayed_service_action_delete(&self, token: &str, action_id: &str) -> bool {
+        self.service_action_delete_idempotency
+            .get(token)
+            .is_some_and(|deleted| deleted.action_id == action_id)
+    }
+
+    /// Remember that the delete carrying `token` removed `action_id`, so the same token
+    /// replays that delete's answer.
+    ///
+    /// The deleted action is gone, so this map cannot be pruned against the live set the
+    /// create-token maps are pruned against ([`Self::remember_service_action_token`]):
+    /// instead it is held at [`MAX_SERVICE_ACTIONS`] entries, the delete performed longest
+    /// ago making room for the newest, so a caller cycling fresh tokens cannot grow the
+    /// store without bound.
+    pub fn remember_service_action_delete(&mut self, token: String, action_id: String) {
+        while self.service_action_delete_idempotency.len() >= MAX_SERVICE_ACTIONS {
+            let oldest = self
+                .service_action_delete_idempotency
+                .iter()
+                .min_by(|left, right| {
+                    left.1
+                        .sequence
+                        .cmp(&right.1.sequence)
+                        .then_with(|| left.0.cmp(right.0))
+                })
+                .map(|(token, _)| token.clone());
+            match oldest {
+                Some(token) => self.service_action_delete_idempotency.remove(&token),
+                None => break,
+            };
+        }
+        let sequence = self
+            .service_action_delete_idempotency
+            .values()
+            .map(|deleted| deleted.sequence)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.service_action_delete_idempotency.insert(
+            token,
+            DeletedServiceAction {
+                action_id,
+                sequence,
+            },
+        );
     }
 
     /// Whether any product version still carries `service_action_id` \u2014 what makes a
@@ -2839,6 +3064,35 @@ impl ComAmazonawsServicecatalogAws242servicecatalogserviceState {
             }
         }
         self.records.insert(record.id.clone(), record);
+    }
+
+    /// Record that the operation `record_id` left `deployment` standing for
+    /// `provisioned_product_id`: the deployment CloudFormation has just answered for.
+    ///
+    /// The handle is kept in BOTH places that report what the request produced: on the
+    /// provisioned product, which every later read of it and its teardown go through, and
+    /// on the RECORD of the request, which outlives the provisioned product and still
+    /// reports what that request produced once a termination has removed it
+    /// ([`Record::deployment`]). A provisioned product is one stack or one stack set,
+    /// never both, so which of the two it is comes from the deployment itself. Nothing is
+    /// written for a provisioned product or a record the store no longer holds.
+    pub fn remember_deployment(
+        &mut self,
+        provisioned_product_id: &str,
+        record_id: &str,
+        deployment: Deployment,
+    ) {
+        if let Some(provisioned) = self.provisioned_products.get_mut(provisioned_product_id) {
+            match &deployment {
+                Deployment::Stack(stack) => provisioned.stack_id = Some(stack.clone()),
+                Deployment::StackSet(stack_set) => {
+                    provisioned.stack_set_id = Some(stack_set.clone())
+                }
+            }
+        }
+        if let Some(record) = self.records.get_mut(record_id) {
+            record.deployment = Some(deployment);
+        }
     }
 
     /// Record that the operation `record_id` describes did NOT happen, with the failure the
@@ -3481,6 +3735,8 @@ mod tests {
             product_id: "prod-000000000000f".to_string(),
             provisioning_artifact_id: "pa-000000000000f".to_string(),
             path_id: "lp-000000000000f".to_string(),
+            region: "us-east-1".to_string(),
+            deployment: None,
             created_time,
             completed_at: created_time + PROVISIONING_COMPLETES_AFTER,
             tags: BTreeMap::new(),

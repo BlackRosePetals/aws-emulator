@@ -99,10 +99,6 @@
 #[allow(unused_imports)]
 use super::types::*;
 
-// The sentences this service refuses an unresolved resource with, shared with every
-// other operation that resolves the same launch.
-use crate::state::KIND_LAUNCH_PATH;
-
 // `#[operation_error]` below expands to an invocation of the LOCAL declarative
 // `smithy!` macro, which this line is what emits into the module. Without it the
 // expansion fails with `cannot find macro 'smithy' in this scope` and the
@@ -302,6 +298,28 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .into_iter()
                 .map(|path| (path.id.to_string(), path.portfolio.id.clone()))
                 .collect();
+            // `PathId` is a PARAMETER of the plan, so a value that identifies none of the
+            // launch paths it is read against — including every path of a product that
+            // resolves none at all — is a wrong parameter rather than a resource the caller
+            // may wait for: the refusal names the member and echoes the value it carried
+            // ([`crate::state::invalid_member_message`]), the one reading of that pair the
+            // end-user read of a launch's configuration also makes
+            // (`DescribeProvisioningParameters`). It is judged BEFORE the product's paths
+            // are reported missing, so a request that names a path is refused for the path
+            // it named.
+            let addressed_path = input.path_id.as_deref().filter(|id| !id.is_empty());
+            let resolved_path = match addressed_path {
+                Some(requested) => match paths.iter().find(|(id, _)| id == requested) {
+                    Some((id, portfolio_id)) => Some((id.clone(), portfolio_id.clone())),
+                    None => {
+                        return Err(invalid_parameters(crate::state::invalid_member_message(
+                            "PathId", requested,
+                        )))
+                    }
+                },
+                None => None,
+            };
+
             let product = match state
                 .products
                 .get(&input.product_id)
@@ -318,15 +336,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // derivation `ProductViewSummary$HasDefaultPath` reports. A request that
             // names no path for a product with several names no path this service can
             // infer, which is the parameter error the shared sentence states.
-            let (path_id, path_portfolio_id) = match input
-                .path_id
-                .as_deref()
-                .filter(|id| !id.is_empty())
-            {
-                Some(requested) => match paths.iter().find(|(id, _)| id == requested) {
-                    Some((id, portfolio_id)) => (id.clone(), portfolio_id.clone()),
-                    None => return Err(not_found(KIND_LAUNCH_PATH, requested)),
-                },
+            let (path_id, path_portfolio_id) = match resolved_path {
+                Some(resolved) => resolved,
                 None => match paths.as_slice() {
                     [(id, portfolio_id)] => (id.clone(), portfolio_id.clone()),
                     _ => return Err(invalid_parameters(crate::state::PATH_REQUIRED.to_string())),
@@ -659,17 +670,6 @@ fn invalid_state(message: String) -> CreateProvisionedProductPlanError {
 fn no_launch_paths(identifier: &str) -> CreateProvisionedProductPlanError {
     CreateProvisionedProductPlanErrorModeled::ResourceNotFoundException(ResourceNotFoundException {
         message: Some(crate::state::no_launch_paths_message(identifier)),
-    })
-    .into()
-}
-
-/// This operation's not-found error for an identifier that resolves to nothing: the
-/// message names the KIND of resource the request addressed and the identifier it used,
-/// the shape every not-found in this service reports
-/// ([`crate::state::not_found_message`]).
-fn not_found(kind: &str, identifier: &str) -> CreateProvisionedProductPlanError {
-    CreateProvisionedProductPlanErrorModeled::ResourceNotFoundException(ResourceNotFoundException {
-        message: Some(crate::state::not_found_message(kind, identifier)),
     })
     .into()
 }

@@ -257,6 +257,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let provisioning_artifact_id = provisioned.provisioning_artifact_id.clone();
         let path_id = provisioned.path_id.clone();
         let tags = provisioned.tags.clone();
+        // The Region the provisioned product's launch was performed in, and the deployment
+        // it stands on: this update deploys nothing, so the record of it reports the
+        // deployment the provisioned product is governed through, which is what the request
+        // was performed on.
+        let region = provisioned.region.clone();
+        let deployment = provisioned.deployment();
         let record = crate::state::Record {
             id: state.next_record_id(),
             // "Requests updates to the properties of the specified provisioned product": the
@@ -272,6 +278,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             product_id,
             provisioning_artifact_id,
             path_id,
+            region,
+            deployment,
             created_time: now,
             // This update changes what Service Catalog itself holds about the provisioned
             // product — who owns it, which role its launches assume — and deploys nothing, so

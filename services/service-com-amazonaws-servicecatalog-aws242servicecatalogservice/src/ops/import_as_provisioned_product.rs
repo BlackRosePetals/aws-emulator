@@ -455,6 +455,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             product_id: resolved.product_id.clone(),
             provisioning_artifact_id: resolved.artifact_id.clone(),
             path_id: resolved.path_id.clone(),
+            // The import is performed in the Region this request was signed for, which is
+            // where the stack it adopts lives.
+            region: region.clone(),
+            // WHAT this import left standing: the stack it ADOPTED, which was already
+            // there and is known the moment the import is accepted. It is kept on the
+            // record as well as on the provisioned product, so this record still reports
+            // the stack it adopted once a termination has removed the provisioned product.
+            deployment: Some(crate::state::Deployment::Stack(stack.stack_id.clone())),
             created_time: now,
             completed_at,
             // An import carries no `Tags` member at all, and it provisions nothing: what the

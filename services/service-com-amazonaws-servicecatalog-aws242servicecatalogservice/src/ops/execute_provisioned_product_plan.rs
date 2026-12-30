@@ -319,6 +319,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 product_id: plan.product_id.clone(),
                 provisioning_artifact_id: plan.provisioning_artifact_id.clone(),
                 path_id: plan.path_id.clone(),
+                // The change is carried out in the Region the PLAN was created in, which
+                // is where the deployment it changes lives.
+                region: plan_region.clone(),
+                // What this execution leaves standing is not known yet: the change set is
+                // executed below, and the stack CloudFormation answers for is kept on this
+                // record then, beside the provisioned product's own
+                // (`crate::state::ComAmazonawsServicecatalogAws242servicecatalogserviceState::remember_deployment`).
+                deployment: None,
                 created_time: now,
                 // The operation this record describes is not instantaneous: the record is
                 // answered in the non-terminal status and the clock owes its completion,
@@ -391,13 +399,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // decided nothing, so it settles neither way.
         match crate::state::execute_change_set(&*self.engine, ctx, &plan_region, &executed).await {
             crate::state::LaunchOutcome::Deployed(stack_id) => {
-                if let Some(provisioned) = state
-                    .lock()
-                    .provisioned_products
-                    .get_mut(&provisioned_product_id)
-                {
-                    provisioned.stack_id = Some(stack_id);
-                }
+                // The stack the change left standing, kept on the provisioned product and
+                // on the record of this execution, which outlives it.
+                state.lock().remember_deployment(
+                    &provisioned_product_id,
+                    &record_id,
+                    crate::state::Deployment::Stack(stack_id),
+                );
             }
             crate::state::LaunchOutcome::Refused(failure) => {
                 ::tracing::debug!(

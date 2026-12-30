@@ -468,6 +468,8 @@ mod tests {
             product_id: "prod-000000000000f".to_string(),
             provisioning_artifact_id: "pa-000000000000f".to_string(),
             path_id: "lp-000000000000f".to_string(),
+            region: "us-east-1".to_string(),
+            deployment: None,
             created_time: created_time(),
             completed_at: created_time() + super::super::PROVISIONING_COMPLETES_AFTER,
             tags: std::collections::BTreeMap::new(),

@@ -693,6 +693,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             product_id: product_id.clone(),
             provisioning_artifact_id: artifact_id.clone(),
             path_id: path_id.clone(),
+            // The launch is performed in the Region this request was signed for, so that
+            // is where the deployment it stands up lives.
+            region: region.clone(),
+            // What this launch stands up is not known yet: the stack (or stack set) is
+            // submitted below, and the handle CloudFormation mints for it is kept on this
+            // record then, beside the provisioned product's own
+            // (`crate::state::ComAmazonawsServicecatalogAws242servicecatalogserviceState::remember_deployment`).
+            deployment: None,
             created_time: now,
             completed_at,
             tags: tags.clone(),
@@ -787,19 +795,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 matches!(launch, crate::state::LaunchDeployment::StackSet(_));
             match crate::state::create_launch(&*self.engine, ctx, &region, &launch).await {
                 crate::state::LaunchOutcome::Deployed(deployed) => {
-                    if let Some(provisioned) = state
-                        .lock()
-                        .provisioned_products
-                        .get_mut(&provisioned_product_id)
-                    {
-                        // WHICH of the two this launch deployed is what the id addresses:
-                        // a provisioned product is one stack or one stack set, never both.
-                        if stood_up_a_stack_set {
-                            provisioned.stack_set_id = Some(deployed);
-                        } else {
-                            provisioned.stack_id = Some(deployed);
-                        }
-                    }
+                    // WHICH of the two this launch deployed is what the handle addresses:
+                    // a provisioned product is one stack or one stack set, never both. It
+                    // is kept on the provisioned product AND on the record of this
+                    // request, which outlives it.
+                    let deployment = match stood_up_a_stack_set {
+                        true => crate::state::Deployment::StackSet(deployed),
+                        false => crate::state::Deployment::Stack(deployed),
+                    };
+                    state.lock().remember_deployment(
+                        &provisioned_product_id,
+                        &record_id,
+                        deployment,
+                    );
                 }
                 crate::state::LaunchOutcome::Refused(failure) => {
                     ::tracing::debug!(

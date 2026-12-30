@@ -545,6 +545,10 @@ fn copied_artifacts(
             crate::state::ProvisioningArtifact {
                 id,
                 created_time,
+                // A copied version is created by THIS copy, which is itself not
+                // instantaneous, so the clock owes it the transition a created version is
+                // owed rather than the one the version it was copied from already made.
+                available_at: created_time + crate::state::ARTIFACT_AVAILABLE_AFTER,
                 copied_from: Some(crate::state::ArtifactCopyLineage {
                     source_product_id: source_product_id.to_string(),
                     source_provisioning_artifact_id: artifact.id.clone(),

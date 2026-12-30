@@ -299,6 +299,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 product_id: provisioned.product_id.clone(),
                 provisioning_artifact_id: provisioned.provisioning_artifact_id.clone(),
                 path_id: provisioned.path_id.clone(),
+                // The action is executed on what the provisioned product's launch stood
+                // up, so the Region and the DEPLOYMENT this record reports are that
+                // launch's: the record of an execution reports the resources it was
+                // performed on beside the action it ran.
+                region: provisioned.region.clone(),
+                deployment: provisioned.deployment(),
                 created_time: now,
                 // The execution is not instantaneous, and when it completes is not this
                 // service's to decide: the record is answered in the non-terminal status
