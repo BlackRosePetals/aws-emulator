@@ -317,7 +317,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 )
                 .into());
             }
-            if let Some(refusal) = crate::state::key_refusal(
+            if crate::state::key_refusal(
                 &*self.engine,
                 ctx,
                 &region,
@@ -334,11 +334,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .as_role_alone(&input.role_arn),
             )
             .await
+            .is_some()
             {
+                // What the key IS was already answered by the gate above, which asked about
+                // the same key, so what is left here is an authority that does not reach it
+                // for the EXECUTION ROLE — and that is a fact about the manager this request
+                // asks to be written rather than about the caller, which is why this service
+                // words it as its own sentence naming the member that carries the role and
+                // the remedy, the role's own policy
+                // (`crate::state::role_key_permission_message`).
                 return Err(CreatePaymentManagerErrorModeled::ValidationException(
                     crate::state::key_validation(
-                        crate::state::KMS_KEY_ARN_MEMBER,
-                        refusal.message(),
+                        crate::state::ROLE_ARN_MEMBER,
+                        &crate::state::role_key_permission_message(kms_key_arn),
                     ),
                 )
                 .into());

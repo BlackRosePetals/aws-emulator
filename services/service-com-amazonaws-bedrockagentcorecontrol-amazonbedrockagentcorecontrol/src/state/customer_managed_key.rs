@@ -52,40 +52,6 @@ use super::*;
 use crate::ops::types::AccessDeniedException;
 
 use ::service_com_amazonaws_kms_trentservice::state as kms_state;
-use ::service_common::iam_authorization::{self as iam, Decision};
-
-/// The namespace every AWS KMS action is published under, which is how a key policy names
-/// the operation a use of the key performs.
-const KMS_ACTION_NAMESPACE: &str = "kms";
-
-/// The condition key a key policy confines a key to ONE service's path to it with: "the
-/// value is the regional endpoint name of the service" the request arrived through.
-const VIA_SERVICE_KEY: &str = "kms:ViaService";
-
-/// The condition key a key policy confines a service's use of the key to ONE of that
-/// service's resources with: "the ARN of an Amazon Web Services resource on behalf of which
-/// the request is made", which for a use judged here is the resource the key wraps the
-/// material of — the same value a grant taken for that resource carries in its `SourceArn`
-/// constraint.
-const SOURCE_ARN_KEY: &str = "aws:SourceArn";
-
-/// The condition keys a use judged here MODELS, whatever resource it is for: the service's
-/// path to the key ([`VIA_SERVICE_KEY`]) and the resource the use is made on behalf of
-/// ([`SOURCE_ARN_KEY`]). A clause over one of them is decided against the value this use
-/// really carries; the ENCRYPTION-CONTEXT entry the use carries is published beside them,
-/// per resource family, because which entry that is depends on the resource
-/// ([`KeyRequest::context`]).
-///
-/// A clause over any OTHER key — an encryption-context entry this service states no value
-/// for — stays undecided, which is the fail-closed reading
-/// ([`iam::Request::with_published_keys`]): it grants nothing, and a `Deny` carrying it still
-/// refuses, because a refusal is never weakened on a value this evaluation could not
-/// establish.
-const PUBLISHED_CONDITION_KEYS: &[&str] = &[VIA_SERVICE_KEY, SOURCE_ARN_KEY];
-
-/// What every `kms:EncryptionContext:` condition key opens with: the prefix a key policy
-/// names one entry of a request's encryption context under.
-pub const ENCRYPTION_CONTEXT_KEY_PREFIX: &str = "kms:EncryptionContext:";
 
 /// The service principal this service's own calls on a customer managed key are made as:
 /// the identity a key policy statement or a grant written for Bedrock AgentCore names
@@ -190,6 +156,27 @@ pub fn key_use_denied_message(key_arn: &str, stated: Option<&str>) -> String {
 /// memory gate of this crate reads it ([`super::memory_encryption_key::via_service`]).
 pub use super::memory_encryption_key::via_service;
 
+/// How this service states a key the EXECUTION ROLE a resource runs as may not use: which
+/// permissions the role is missing, and on which key its policy has to grant them.
+///
+/// This is a different question from the caller's own ([`key_use_denied_message`]): what
+/// failed is a property of the resource the request asks to be WRITTEN — the role it would
+/// run as cannot draw or unwrap the data keys its material is wrapped under — so the
+/// sentence names the member that carries that role and the remedy, its own policy, rather
+/// than relaying which principal the key service refused. The text is fixed for the class
+/// and the key is the caller's own value, taken from the request.
+#[must_use]
+pub fn role_key_permission_message(key_arn: &str) -> String {
+    format!(
+        "The roleArn does not have kms:GenerateDataKey/kms:Decrypt permission on the KMS key. \
+         Ensure the role's policy grants these actions on {key_arn}"
+    )
+}
+
+// The member a payment manager names the execution role it runs as is the one spelling of
+// it this service already states (`super::ROLE_ARN_MEMBER`), which
+// [`role_key_permission_message`] blames and a refusal reports in its `fieldList`.
+
 /// The encryption-context entry a cryptographic operation for a CONFIGURATION BUNDLE
 /// carries: the ARN of the bundle whose components the key wraps.
 ///
@@ -212,7 +199,12 @@ pub const EVALUATOR_ARN_CONTEXT_KEY: &str = "aws:bedrock-agentcore:evaluatorArn"
 pub const GATEWAY_ARN_CONTEXT_KEY: &str = "aws:bedrock-agentcore:gatewayArn";
 
 /// The same entry for a POLICY ENGINE, whose policies the key wraps.
-pub const POLICY_ENGINE_ARN_CONTEXT_KEY: &str = "aws:bedrock-agentcore:policyEngineArn";
+///
+/// The policy plane of AgentCore carries its own entry name for the engine an operation is
+/// performed for, which is the entry a grant this service takes on such a key is constrained
+/// to and the one a key policy fences the key to one engine with
+/// ([`super::policy_engine_key_grants`]).
+pub const POLICY_ENGINE_ARN_CONTEXT_KEY: &str = "aws:bedrock-agentcore-policy:policy-engine-arn";
 
 /// One resource's use of one customer managed key: which key, for which resource, under
 /// which encryption context, for which operations, and as which identities.
@@ -303,16 +295,16 @@ impl<'a> KeyRequest<'a> {
         self
     }
 
-    /// The encryption context this use is performed under, keyed as a key policy names each
-    /// entry of it — the `kms:EncryptionContext:` prefix before the entry's own name
-    /// ([`ENCRYPTION_CONTEXT_KEY_PREFIX`]) — and nothing at all for a use that carries no
-    /// entry.
+    /// The encryption context this use is performed under: one entry naming the resource
+    /// the use is for, under the entry name its own resource kind carries, and nothing at
+    /// all for a use that carries no entry.
+    ///
+    /// The entries are the ones the cryptographic operation itself carries, unprefixed —
+    /// the key service names each of them under its own `kms:EncryptionContext:` condition
+    /// key when it decides a statement over one, so the prefix belongs there and not here.
     fn context(&self) -> Option<HashMap<String, String>> {
         self.context_key.map(|key| {
-            HashMap::from([(
-                format!("{ENCRYPTION_CONTEXT_KEY_PREFIX}{key}"),
-                self.resource_arn.to_string(),
-            )])
+            HashMap::from([(key.to_string(), self.resource_arn.to_string())])
         })
     }
 }
@@ -463,7 +455,7 @@ pub async fn key_refusal<Eng: ::std::marker::Send + ::std::marker::Sync + 'stati
         .as_ref()
         .map_or(request.key_arn, |described| described.key_arn.as_str());
     let key_region = key_endpoint_region(request_region, key_arn)?;
-    let denial = use_denial(engine, ctx, key_region, key_arn, request).await?;
+    let denial = use_denial(engine, ctx, key_region, key_arn, request)?;
     Some(KeyRefusal::AccessDenied(AccessDeniedException {
         message: Some(key_use_denied_message(
             request.reported_key_arn.unwrap_or(key_arn),
@@ -472,120 +464,86 @@ pub async fn key_refusal<Eng: ::std::marker::Send + ::std::marker::Sync + 'stati
     }))
 }
 
-/// The sentence for the first operation this use needs that the KEY'S OWN POLICY does not
-/// admit, or `None` where that policy admits every one of them.
+/// The sentence for the first operation this use needs that the authorities in force on the
+/// key do not admit any of the identities the use is made for, or `None` where they admit
+/// every one of them.
 ///
-/// The key's own policy is what decides a use of somebody else's key — "in a key policy, the
-/// value of the Resource element is `*`, which means this KMS key" (KMS Developer Guide, *Key
-/// policies*) — and it is KMS's document, so it is read from KMS and judged with the tree's
-/// one reading of a policy document ([`iam::resource_decision`]).
+/// The judgement is the KEY SERVICE'S OWN
+/// ([`kms_state::authorization::authorize_use`]), taken over the documents that decide it
+/// where those documents live — the key's own policy, the grants on the key, and the
+/// identity-based policies in force on the principal — so a use of a key through this
+/// service is admitted exactly where the same use asked of the key service directly would
+/// be. A principal that holds `kms:Decrypt` alone is therefore refused the data-key draw a
+/// create performs, which no reading of the key's policy on its own can establish.
 ///
-/// Every operation is judged twice, because this service performs it ON SOMEBODY'S BEHALF and
-/// the key's owner may write the grant for either side of that:
+/// Each operation is asked for every identity the use is made for, and the FIRST refusal is
+/// the one reported:
 ///
-/// * for THIS SERVICE, as the service principal a key policy written for Bedrock AgentCore
-///   names ([`AGENTCORE_SERVICE_PRINCIPAL`]);
-/// * for the identities the use is made for — the CALLER whose request this is, and the
-///   resource's EXECUTION ROLE where it names one, each judged with the ACCOUNT's own
-///   spellings beside its own ([`iam::account_principals`], which documents exactly that: a
-///   key policy statement naming the account covers each of its principals), because a key
-///   policy that grants the key to the account root is what admits an IAM principal of that
-///   account to it at all.
+/// * the CALLER whose request this is, unless the use is judged for the execution role alone
+///   ([`KeyRequest::as_role_alone`]);
+/// * the resource's EXECUTION ROLE where it names one, judged only where this account really
+///   holds that role ([`kms_state::authorization::account_holds_principal`]) — a role no IAM
+///   record of this account describes carries no document this emulator could read, so
+///   nothing about its own authority is established and nothing is refused on it.
 ///
-/// Two readings withhold the use: a statement that DENIES one of the identities the use is
-/// made for refuses it outright, whatever the policy grants this service; and a policy that
-/// admits NEITHER this service nor any of those identities states no grant the use could rest
-/// on. A policy that admits one of them and says nothing about the other grants the use —
-/// what it does not state is left to the documents this service does not hold.
+/// Every decision is taken as a use this service performs ON THE IDENTITY'S BEHALF, so
+/// `kms:ViaService` names this service's path to the key ([`via_service`]), and under the
+/// encryption context the operation carries ([`KeyRequest::context`]) — a statement
+/// conditioned on either, a key confined to one service's path or one fenced to another
+/// resource, is decided against what this use really carries.
 ///
-/// Every decision carries `kms:ViaService` naming this service's path to the key and the
-/// encryption-context entry the use is performed under, so a statement conditioned on either —
-/// a key confined to one service's path, or fenced to another resource — is decided against
-/// what this use really carries.
+/// `None` for everything that establishes nothing: an emulator with no key service to ask, an
+/// identifier that endpoint holds no key for, and a key AWS MANAGES, whose policy AWS writes
+/// for the service that uses it (see the module docs).
 ///
-/// `None` for everything that establishes nothing: an answer that is not KMS stating this
-/// key's policy — an emulator with no KMS to ask, a policy this emulator could not read (see
-/// the module docs).
-async fn use_denial<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
+/// A READ of both stores: it asks and judges, and changes nothing in either. The principals
+/// are resolved BEFORE the key service's store is locked, because resolving one reads the
+/// token service's and IAM's own stores.
+fn use_denial<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
     engine: &Eng,
     ctx: &smithy_server_runtime::OperationContext<'_>,
     key_region: &str,
     key_arn: &str,
     request: &KeyRequest<'_>,
 ) -> Option<String> {
-    let policy = key_policy(ctx, key_region, key_arn).await?;
-    // The principal the decision is about is resolved through the key service's own reading
-    // of the credential this request presented, so one caller is spelled the same way here as
-    // in a decision that service takes itself.
-    let caller_arn = kms_state::authorization::caller(engine, ctx).arn;
-    let context: Vec<(String, String)> = request
-        .context()
-        .into_iter()
-        .flatten()
-        .chain([
-            (VIA_SERVICE_KEY.to_string(), via_service(key_region)),
-            (
-                SOURCE_ARN_KEY.to_string(),
-                request.resource_arn.to_string(),
-            ),
-        ])
-        .collect();
-    // What this use states a value for: the two keys every use carries, and the
-    // encryption-context entry THIS resource family's operations carry. Everything else stays
-    // undecided, fail-closed (see [`PUBLISHED_CONDITION_KEYS`]).
-    let published: Vec<&str> = PUBLISHED_CONDITION_KEYS
-        .iter()
-        .copied()
-        .chain(
-            context
-                .iter()
-                .map(|(key, _)| key.as_str())
-                .filter(|key| key.starts_with(ENCRYPTION_CONTEXT_KEY_PREFIX)),
-        )
-        .collect();
-    let made_for: Vec<&str> = request
-        .judge_caller
-        .then_some(caller_arn.as_str())
-        .into_iter()
-        .chain(request.role_arn)
-        .collect();
-    let decide = |principals: &[String], action: &str| {
-        let asked = iam::Request::new(action, key_arn, principals)
-            .with_context(&context)
-            .with_published_keys(&published);
-        iam::resource_decision(&policy, &asked)
+    let keys = kms_state::service_state(engine)?;
+    let mut judged: Vec<kms_state::authorization::Caller> = Vec::new();
+    if request.judge_caller {
+        judged.push(kms_state::authorization::caller(engine, ctx));
+    }
+    if let Some(role_arn) = request
+        .role_arn
+        .filter(|role_arn| kms_state::authorization::account_holds_principal(engine, role_arn))
+    {
+        judged.push(kms_state::authorization::role_caller(engine, role_arn));
+    }
+    if judged.is_empty() {
+        return None;
+    }
+    let context = request.context();
+    let through_this_service = via_service(key_region);
+    let store = keys.lock();
+    let kms_state::KeyRef::Found(key) = store.resolve(key_region, key_arn) else {
+        return None;
     };
+    if key.key_manager != kms_state::KEY_MANAGER_CUSTOMER {
+        return None;
+    }
     request.operations.iter().find_map(|operation| {
-        let action = iam::iam_action(KMS_ACTION_NAMESPACE, operation);
-        let mut admitted = decide(
-            &[AGENTCORE_SERVICE_PRINCIPAL.to_string()],
-            &action,
-        ) == Decision::Allowed;
-        for identity in &made_for {
-            let mut principals = vec![(*identity).to_string()];
-            principals.extend(iam::account_principals(identity));
-            match decide(&principals, &action) {
-                // A statement that denies one of the identities the use is made for refuses
-                // it, whatever else the policy grants — and names the document that refused
-                // it, which is the key's own policy
-                // ([`iam::RESOURCE_POLICY_EXPLICIT_DENY`]).
-                Decision::Denied => {
-                    return Some(format!(
-                        "{} {}",
-                        iam::not_authorized_to_perform(identity, &action, key_arn),
-                        iam::RESOURCE_POLICY_EXPLICIT_DENY
-                    ))
-                }
-                Decision::Allowed => admitted = true,
-                Decision::NotStated => {}
-            }
-        }
-        (!admitted).then(|| {
-            iam::not_authorized_by_resource_policy(
-                made_for.first().copied().unwrap_or_default(),
-                &action,
-                key_arn,
+        judged.iter().find_map(|identity| {
+            kms_state::authorization::authorize_use(
+                identity,
+                &store,
+                key_region,
+                key,
+                kms_state::authorization::RequestedUse::through_service(
+                    operation,
+                    &through_this_service,
+                ),
+                context.as_ref(),
+                None,
             )
+            .err()
         })
     })
 }
@@ -682,7 +640,7 @@ mod tests {
     }
 
     /// RULE: a use of a key is judged under exactly one encryption-context entry — the
-    /// resource the use is for, under the context key its own resource kind carries — and
+    /// resource the use is for, under the entry name its own resource kind carries — and
     /// under none at all where the resource family carries none.
     ///
     /// The rows differ along what the rule generalises over: whether a context key is
@@ -716,10 +674,7 @@ mod tests {
             let context = request.context();
             let carried = context
                 .as_ref()
-                .and_then(|context| {
-                    context_key
-                        .and_then(|key| context.get(&format!("{ENCRYPTION_CONTEXT_KEY_PREFIX}{key}")))
-                })
+                .and_then(|context| context_key.and_then(|key| context.get(key)))
                 .map(String::as_str);
             let expected = context_key.map(|_| resource_arn);
             assert_eq!(
