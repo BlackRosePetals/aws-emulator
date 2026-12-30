@@ -655,19 +655,24 @@ pub fn requested_security_group_settings(
     }
 }
 
-/// Why a requested `securityGroupSettings` was refused — the member to name and
-/// the reason to state — or `None` when the settings are ones this service
-/// accepts.
+/// Why a `securityGroupSettings` was refused — the member to name and the reason
+/// to state — or `None` when the settings are ones this service accepts.
 ///
 /// Both rules come from the member documentation, which is where they live: the
 /// shapes carry no constraint trait that could have refused either value before
 /// a handler ran, so the service owns them.
+///
+/// Stated over `SecurityGroupSettings` — the shape a stored group's settings
+/// carry, and the superset `SecurityGroupSettingsRequest` names "a subset of" —
+/// so the configuration a group is created with and the configuration an update
+/// leaves it in are judged by ONE rule: what is refused is the settings the group
+/// would end up carrying, not whichever members a single request named.
 pub fn security_group_settings_problem(
-    requested: &crate::ops::types::SecurityGroupSettingsRequest,
+    settings: &crate::ops::types::SecurityGroupSettings,
 ) -> Option<(&'static str, String)> {
     // `federationMode` names one of a closed set of modes, so a number outside
     // that set names no mode at all.
-    if let Some(mode) = requested
+    if let Some(mode) = settings
         .federation_mode
         .filter(|mode| !FEDERATION_MODES.contains(mode))
     {
@@ -679,9 +684,9 @@ pub fn security_group_settings_problem(
     }
     // `enableRestrictedGlobalFederation` "requires globalFederation to be
     // enabled": it narrows global federation, so there is nothing for it to
-    // narrow unless the same request enables global federation too.
-    if requested.enable_restricted_global_federation == Some(true)
-        && requested.global_federation != Some(true)
+    // narrow unless global federation is enabled beside it.
+    if settings.enable_restricted_global_federation == Some(true)
+        && settings.global_federation != Some(true)
     {
         return Some((
             "enableRestrictedGlobalFederation",
@@ -689,6 +694,101 @@ pub fn security_group_settings_problem(
         ));
     }
     None
+}
+
+/// The settings a group holding `stored` ends up with when an update names
+/// `update`.
+///
+/// `UpdateSecurityGroup` "updates the properties of an existing security group …
+/// such as its name or settings", and every member of `SecurityGroupSettings` is
+/// optional, so a member the request names is written as it stands and a member
+/// it leaves out keeps the value already stored — the same reading
+/// [`NetworkSettingsRecord::merge`] takes for the network-level settings. A
+/// structure or list member is ONE member: naming it writes that value whole,
+/// rather than merging into the one stored under it.
+///
+/// Every member is written out, with no `..` rest, so a member this shape gains
+/// cannot be silently left out of an update.
+pub fn merged_security_group_settings(
+    stored: &crate::ops::types::SecurityGroupSettings,
+    update: &crate::ops::types::SecurityGroupSettings,
+) -> crate::ops::types::SecurityGroupSettings {
+    crate::ops::types::SecurityGroupSettings {
+        always_reauthenticate: update
+            .always_reauthenticate
+            .or(stored.always_reauthenticate),
+        atak_package_values: update
+            .atak_package_values
+            .clone()
+            .or_else(|| stored.atak_package_values.clone()),
+        calling: update.calling.clone().or_else(|| stored.calling.clone()),
+        check_for_updates: update.check_for_updates.or(stored.check_for_updates),
+        enable_atak: update.enable_atak.or(stored.enable_atak),
+        enable_crash_reports: update.enable_crash_reports.or(stored.enable_crash_reports),
+        enable_file_download: update.enable_file_download.or(stored.enable_file_download),
+        enable_guest_federation: update
+            .enable_guest_federation
+            .or(stored.enable_guest_federation),
+        enable_notification_preview: update
+            .enable_notification_preview
+            .or(stored.enable_notification_preview),
+        enable_open_access_option: update
+            .enable_open_access_option
+            .or(stored.enable_open_access_option),
+        enable_restricted_global_federation: update
+            .enable_restricted_global_federation
+            .or(stored.enable_restricted_global_federation),
+        files_enabled: update.files_enabled.or(stored.files_enabled),
+        force_device_lockout: update.force_device_lockout.or(stored.force_device_lockout),
+        force_open_access: update.force_open_access.or(stored.force_open_access),
+        force_read_receipts: update.force_read_receipts.or(stored.force_read_receipts),
+        global_federation: update.global_federation.or(stored.global_federation),
+        is_ato_enabled: update.is_ato_enabled.or(stored.is_ato_enabled),
+        is_link_preview_enabled: update
+            .is_link_preview_enabled
+            .or(stored.is_link_preview_enabled),
+        location_allow_maps: update.location_allow_maps.or(stored.location_allow_maps),
+        location_enabled: update.location_enabled.or(stored.location_enabled),
+        max_auto_download_size: update
+            .max_auto_download_size
+            .or(stored.max_auto_download_size),
+        max_bor: update.max_bor.or(stored.max_bor),
+        max_ttl: update.max_ttl.or(stored.max_ttl),
+        message_forwarding_enabled: update
+            .message_forwarding_enabled
+            .or(stored.message_forwarding_enabled),
+        password_requirements: update
+            .password_requirements
+            .clone()
+            .or_else(|| stored.password_requirements.clone()),
+        presence_enabled: update.presence_enabled.or(stored.presence_enabled),
+        quick_responses: update
+            .quick_responses
+            .clone()
+            .or_else(|| stored.quick_responses.clone()),
+        show_master_recovery_key: update
+            .show_master_recovery_key
+            .or(stored.show_master_recovery_key),
+        shredder: update.shredder.clone().or_else(|| stored.shredder.clone()),
+        sso_max_idle_minutes: update.sso_max_idle_minutes.or(stored.sso_max_idle_minutes),
+        max_non_sso_session_minutes: update
+            .max_non_sso_session_minutes
+            .or(stored.max_non_sso_session_minutes),
+        federation_mode: update.federation_mode.or(stored.federation_mode),
+        lockout_threshold: update.lockout_threshold.or(stored.lockout_threshold),
+        permitted_networks: update
+            .permitted_networks
+            .clone()
+            .or_else(|| stored.permitted_networks.clone()),
+        permitted_wickr_aws_networks: update
+            .permitted_wickr_aws_networks
+            .clone()
+            .or_else(|| stored.permitted_wickr_aws_networks.clone()),
+        permitted_wickr_enterprise_networks: update
+            .permitted_wickr_enterprise_networks
+            .clone()
+            .or_else(|| stored.permitted_wickr_enterprise_networks.clone()),
+    }
 }
 
 /// Per-service state for com-amazonaws-wickr-wickradminapi. A handler reaches it through [`service_state`].
@@ -862,6 +962,20 @@ impl ComAmazonawsWickrWickradminapiState {
         group_id: &str,
     ) -> Option<&SecurityGroupRecord> {
         self.security_groups.get(network_id)?.get(group_id)
+    }
+
+    /// The same security group, to change: the record `group_id` names under
+    /// `network_id`, if this store holds one.
+    ///
+    /// Resolves exactly as [`Self::security_group_of`] does — a group of a
+    /// network that is gone is no group here either — so what an update may write
+    /// to and what a read reports are the same record.
+    pub fn security_group_of_mut(
+        &mut self,
+        network_id: &str,
+        group_id: &str,
+    ) -> Option<&mut SecurityGroupRecord> {
+        self.security_groups.get_mut(network_id)?.get_mut(group_id)
     }
 
     /// The security groups of `network_id`, in group id order.

@@ -171,10 +171,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // Neither settings rule is expressible as a constraint trait, so no boundary
         // check can have refused the request: a setting the service will not accept is
-        // refused here, naming the member and stating why.
-        if let Some((field, reason)) =
-            crate::state::security_group_settings_problem(&input.security_group_settings)
-        {
+        // refused here, naming the member and stating why. The settings are judged as
+        // the group would carry them, which is the same rule `UpdateSecurityGroup`
+        // holds an updated group to.
+        let settings =
+            crate::state::requested_security_group_settings(&input.security_group_settings);
+        if let Some((field, reason)) = crate::state::security_group_settings_problem(&settings) {
             return Err(CreateSecurityGroupErrorModeled::ValidationError(
                 crate::state::field_validation_error(field, &reason),
             )
@@ -226,9 +228,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 name: input.name,
                 // Only the group a network is created with is its default one.
                 is_default: false,
-                settings: crate::state::requested_security_group_settings(
-                    &input.security_group_settings,
-                ),
+                settings,
                 modified_at: now,
             },
             input.client_token.as_deref(),
