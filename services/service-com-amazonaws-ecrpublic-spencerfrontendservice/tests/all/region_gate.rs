@@ -9,9 +9,9 @@
 //! naming the operation the caller invoked and the Region such a caller is directed to.
 //! Second, the actions AWS performs at the PRIMARY front door alone
 //! (`state::REGION_SCOPED_OPERATIONS`, `state::API_REGION`) — the registry-catalog write that
-//! rebrands the account's single public registry for the whole gallery, and the layer part
-//! upload AWS's own refusal states is only supported in that Region — are refused at the
-//! other published front door too, while every other action is served there. Third, that
+//! rebrands the account's single public registry for the whole gallery — are refused at the
+//! other published front door too, while every other action is served there, the legs of one
+//! push (open, append, close) included. Third, that
 //! refusal comes BEFORE the registry, the repository, the upload or anything else the request
 //! names is resolved, so the body is the same whether or not what the request names exists,
 //! and nothing is created, read or changed by a call so refused.
@@ -34,6 +34,7 @@ use service_com_amazonaws_ecrpublic_spencerfrontendservice::state::{
     performed_only_in_the_api_region, performs_in_region, serves_region, unsupported_for_region,
     API_REGION, ENDPOINT_REGIONS,
 };
+use sha2::{Digest, Sha256};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::repository_image_lifecycle::{call_signed_for, ok, service, ARN_PREFIX, REGISTRY_ID};
@@ -96,9 +97,10 @@ pub(crate) fn served_region_spellings() -> Vec<String> {
 pub(crate) const REGION_SCOPED_OPERATION: &str = "PutRegistryCatalogData";
 
 /// Every action this API performs at the PRIMARY front door alone, named here rather than
-/// read back out of the service: the account-global registry-catalog write, and the layer
-/// part upload AWS's own refusal states is only supported in that one Region.
-pub(crate) const PRIMARY_FRONT_DOOR_ONLY: &[&str] = &[REGION_SCOPED_OPERATION, "UploadLayerPart"];
+/// read back out of the service: the account-global registry-catalog write, and nothing
+/// else — every regional action, the whole image-push data plane included, is performed at
+/// either front door this API publishes.
+pub(crate) const PRIMARY_FRONT_DOOR_ONLY: &[&str] = &[REGION_SCOPED_OPERATION];
 
 /// Whether `operation` is one of [`PRIMARY_FRONT_DOOR_ONLY`]. A Region name is compared
 /// without ASCII case, and so is the action's own name.
@@ -458,7 +460,8 @@ async fn a_request_that_names_no_region_has_nothing_to_be_refused_for() {
     // asserted here against the check the Region admission calls.
     //
     // (case, the `Authorization` header to send, whether the account-global write is
-    // refused, whether a part upload is refused)
+    // refused, whether a part upload is refused — the two differ at the other published
+    // front door, which performs the push but not the account-global write)
     let rows: Vec<(&str, Option<&str>, bool, bool)> = vec![
         ("no Authorization header at all", None, false, false),
         (
@@ -477,7 +480,7 @@ async fn a_request_that_names_no_region_has_nothing_to_be_refused_for() {
                  SignedHeaders=host, Signature=00",
             ),
             true,
-            true,
+            false,
         ),
         (
             "a credential scope for a Region this API publishes no front door in",
@@ -502,9 +505,10 @@ async fn a_request_that_names_no_region_has_nothing_to_be_refused_for() {
         ),
     ];
 
-    // The gate is asserted over two operations, because the rule splits them by Region: the
-    // account-global write and the layer part upload, each performed at the primary front
-    // door alone, against a scope that names no Region at all.
+    // The gate is asserted over two operations, because the rule answers them differently at
+    // the other published front door: the account-global write, performed at the primary
+    // front door alone, and the layer part upload, performed wherever this API publishes a
+    // front door — both against a scope that names no Region at all.
     for (case, authorization, write_refused, upload_refused) in rows {
         let mut builder = http::Request::builder().method("POST").uri("/");
         if let Some(authorization) = authorization {
@@ -800,6 +804,274 @@ async fn a_refusal_for_the_region_precedes_the_model_s_own_input_validation() {
             assert_eq!(
                 message, expected,
                 "case {case:?}: expected {expected:?}, got {message:?}"
+            );
+        }
+    }
+}
+
+/// `len` deterministic bytes seeded by `seed`, so two parts of one layer differ and a push
+/// that drops or reorders bytes cannot pass.
+fn part_bytes(len: usize, seed: usize) -> Vec<u8> {
+    (0..len)
+        .map(|index| u8::try_from((index * 31 + seed * 7) % 256).unwrap_or_default())
+        .collect()
+}
+
+/// The `sha256:<hex>` digest of a layer's bytes, the form the model's `LayerDigest`
+/// declares (`smithy_query(query="shape", shape="LayerDigest")`).
+fn layer_digest(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// Every tier a repository of this registry can carry, as the model's `RepositoryType` enum
+/// lists them (`smithy_query(query="shape", shape="RepositoryType")`): what a part upload
+/// reports the part was accepted into.
+const REPOSITORY_TYPES: &[&str] = &["FREE", "PREMIUM"];
+
+/// One `UploadLayerPart` call signed for `region`.
+async fn upload_part_from(
+    router: &MultiServiceRouter,
+    region: &str,
+    repository: &str,
+    upload_id: &str,
+    first_byte: i64,
+    last_byte: i64,
+    bytes: &[u8],
+) -> (u16, Value) {
+    call_signed_for(
+        router,
+        "UploadLayerPart",
+        json!({
+            "repositoryName": repository,
+            "uploadId": upload_id,
+            "partFirstByte": first_byte,
+            "partLastByte": last_byte,
+            "layerPartBlob": aws_smithy_types::base64::encode(bytes),
+        }),
+        region,
+    )
+    .await
+}
+
+/// A call that must answer 200, signed for `region`.
+async fn ok_from(
+    router: &MultiServiceRouter,
+    region: &str,
+    operation: &str,
+    body: Value,
+    case: &str,
+) -> Value {
+    let (status, parsed) = call_signed_for(router, operation, body, region).await;
+    assert_eq!(
+        status, 200,
+        "case {case:?}: expected {operation} to answer 200 at a front door this API \
+         publishes, got {status} with {parsed}"
+    );
+    parsed
+}
+
+#[tokio::test]
+async fn every_leg_of_one_push_is_performed_at_every_front_door_this_api_publishes() {
+    let router = service();
+
+    // How the layer arrives, which is what the push generalises over: the number of parts it
+    // is fed in and how many bytes each carries. Every row is pushed on ONE credential scope
+    // from open to completion, at every Region this API publishes a front door in and in
+    // every letter case a Region name can arrive in — the append is performed wherever the
+    // open and the close of the same upload are.
+    let layouts: Vec<(&str, &[usize])> = vec![
+        ("one part", &[11]),
+        ("two consecutive parts", &[4, 7]),
+        ("a single byte then a larger part", &[1, 64]),
+        ("three parts of different sizes", &[2, 9, 33]),
+    ];
+
+    for (region_index, region) in served_region_spellings().into_iter().enumerate() {
+        let region = region.as_str();
+        for (layout_index, (layout, lengths)) in layouts.iter().enumerate() {
+            let repository = format!("push-{region_index}-{layout_index}");
+            let case = format!("{layout}, pushed from {region}");
+
+            ok_from(
+                &router,
+                region,
+                "CreateRepository",
+                json!({"repositoryName": repository}),
+                &case,
+            )
+            .await;
+            let opened = ok_from(
+                &router,
+                region,
+                "InitiateLayerUpload",
+                json!({"repositoryName": repository}),
+                &case,
+            )
+            .await;
+            let upload_id = opened["uploadId"]
+                .as_str()
+                .unwrap_or_else(|| {
+                    panic!("case {case:?}: an opened upload carries an uploadId, got {opened}")
+                })
+                .to_string();
+
+            // Every part of the layer, appended on the same scope the upload was opened on:
+            // each is accepted and reports the position of its own last byte beside the
+            // registry, repository, tier and upload the request named.
+            let mut layer: Vec<u8> = Vec::new();
+            for (part_index, length) in lengths.iter().enumerate() {
+                let bytes = part_bytes(*length, part_index + layout_index);
+                let first_byte =
+                    i64::try_from(layer.len()).expect("the ledger position fits in a long");
+                let last_byte = first_byte
+                    + i64::try_from(*length).expect("a part length fits in a long")
+                    - 1;
+                let case = format!("{case}, part {part_index}");
+                let (status, parsed) = upload_part_from(
+                    &router, region, &repository, &upload_id, first_byte, last_byte, &bytes,
+                )
+                .await;
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: expected the part to be appended at the front door that \
+                     opened the upload, got {status} with {parsed}"
+                );
+                layer.extend_from_slice(&bytes);
+                assert_eq!(
+                    parsed["lastByteReceived"].as_i64(),
+                    Some(last_byte),
+                    "case {case:?}: expected lastByteReceived {last_byte}, got {parsed}"
+                );
+                assert_eq!(
+                    parsed["uploadId"].as_str(),
+                    Some(upload_id.as_str()),
+                    "case {case:?}: expected the upload the request named, got {parsed}"
+                );
+                assert_eq!(
+                    parsed["repositoryName"].as_str(),
+                    Some(repository.as_str()),
+                    "case {case:?}: expected the repository the request named, got {parsed}"
+                );
+                assert_eq!(
+                    parsed["registryId"].as_str(),
+                    Some(REGISTRY_ID),
+                    "case {case:?}: expected this registry's id, got {parsed}"
+                );
+                let tier = parsed["repositoryType"].as_str().unwrap_or_default();
+                assert!(
+                    REPOSITORY_TYPES.contains(&tier),
+                    "case {case:?}: expected a modelled repositoryType, got {tier:?} in \
+                     {parsed}"
+                );
+            }
+
+            // The negative legs of the same push, on the same scope: each is answered by the
+            // upload's OWN checks rather than by a Region refusal, which is only reachable
+            // once the append is performed here at all.
+            let received = i64::try_from(layer.len()).expect("the ledger position fits in a long");
+            let gap_first_byte = received + 1;
+            let gap = part_bytes(3, layout_index);
+            let (status, parsed) = upload_part_from(
+                &router,
+                region,
+                &repository,
+                &upload_id,
+                gap_first_byte,
+                gap_first_byte + 2,
+                &gap,
+            )
+            .await;
+            let gap_case = format!("{case}, a part that leaves a gap");
+            assert_eq!(
+                status, 400,
+                "case {gap_case:?}: expected the part-ordering refusal's 400, got {status} \
+                 with {parsed}"
+            );
+            let wire_type = parsed["__type"].as_str().unwrap_or_default().to_string();
+            assert!(
+                wire_type.ends_with("InvalidLayerPartException"),
+                "case {gap_case:?}: expected InvalidLayerPartException, got {wire_type:?} \
+                 with {parsed}"
+            );
+            let expected = format!(
+                "First byte of the layer part is {gap_first_byte} instead of {received}"
+            );
+            let message = parsed["message"].as_str().unwrap_or_default();
+            assert_eq!(
+                message, expected,
+                "case {gap_case:?}: expected {expected:?}, got {message:?}"
+            );
+            assert_eq!(
+                parsed["lastValidByteReceived"].as_i64(),
+                Some(received - 1),
+                "case {gap_case:?}: expected the last byte the upload did receive, got \
+                 {parsed}"
+            );
+            assert_eq!(
+                parsed["uploadId"].as_str(),
+                Some(upload_id.as_str()),
+                "case {gap_case:?}: expected the upload the request named, got {parsed}"
+            );
+
+            let unknown_case = format!("{case}, an upload id this repository never had");
+            let (status, parsed) = upload_part_from(
+                &router, region, &repository, UPLOAD_ID, 0, 0, &part_bytes(1, 1),
+            )
+            .await;
+            assert_eq!(
+                status, 400,
+                "case {unknown_case:?}: expected the unknown-upload refusal's 400, got \
+                 {status} with {parsed}"
+            );
+            let wire_type = parsed["__type"].as_str().unwrap_or_default().to_string();
+            assert!(
+                wire_type.ends_with("UploadNotFoundException"),
+                "case {unknown_case:?}: expected UploadNotFoundException, got {wire_type:?} \
+                 with {parsed}"
+            );
+            let expected = format!(
+                "The upload with id '{UPLOAD_ID}' in the repository with name \
+                 '{repository}' in registry with id '{REGISTRY_ID}' does not exist"
+            );
+            let message = parsed["message"].as_str().unwrap_or_default();
+            assert_eq!(
+                message, expected,
+                "case {unknown_case:?}: expected {expected:?}, got {message:?}"
+            );
+
+            // The upload holds exactly the bytes its parts carried and nothing the refused
+            // calls asked for: the completion names the digest of those bytes, and the layer
+            // is then reported AVAILABLE with their count — both read on the same scope.
+            let digest = layer_digest(&layer);
+            ok_from(
+                &router,
+                region,
+                "CompleteLayerUpload",
+                json!({
+                    "repositoryName": repository,
+                    "uploadId": upload_id,
+                    "layerDigests": [digest.clone()],
+                }),
+                &case,
+            )
+            .await;
+            let report = ok_from(
+                &router,
+                region,
+                "BatchCheckLayerAvailability",
+                json!({"repositoryName": repository, "layerDigests": [digest]}),
+                &case,
+            )
+            .await;
+            assert_eq!(
+                report["layers"][0]["layerAvailability"].as_str(),
+                Some("AVAILABLE"),
+                "case {case:?}: expected the pushed layer to be AVAILABLE, got {report}"
+            );
+            assert_eq!(
+                report["layers"][0]["layerSize"].as_i64(),
+                Some(received),
+                "case {case:?}: expected the layer's own byte count {received}, got {report}"
             );
         }
     }

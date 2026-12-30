@@ -130,21 +130,25 @@ pub const ENDPOINT_REGIONS: &[&str] = &["us-east-1", "us-west-2"];
 pub const API_REGION: &str = ENDPOINT_REGIONS[0];
 
 /// The actions AWS performs ONLY in [`API_REGION`], so even the other front door this API
-/// publishes refuses them:
-///
-/// * the account-global registry-catalog write, which rebrands the account's single public
-///   registry for the whole gallery rather than acting on anything regional;
-/// * the layer part upload of a push, which AWS's own refusal states in so many words —
-///   "UploadLayerPart command is only supported in us-east-1." — for a caller that reached
-///   this API at its other published front door.
+/// publishes refuses them: the account-global registry-catalog write, which rebrands the
+/// account's single public registry for the whole gallery rather than acting on anything
+/// regional.
 ///
 /// Which actions belong here is recorded behaviour: the model binds
 /// `UnsupportedCommandException` to every operation alike and says nothing about WHICH
 /// Region performs which action, and this API's other actions — the repository and image
-/// lifecycle, the policy and catalog legs, the authorization token, the reads — are answered
-/// at either front door this API publishes ([`ENDPOINT_REGIONS`]). So an action is added here
-/// only where a Region refusal of it was observed, never by analogy with its neighbours.
-pub const REGION_SCOPED_OPERATIONS: &[&str] = &["PutRegistryCatalogData", "UploadLayerPart"];
+/// lifecycle, the whole image-push data plane, the policy and catalog legs, the
+/// authorization token, the reads — are answered at either front door this API publishes
+/// ([`ENDPOINT_REGIONS`]). So an action is added here only where a Region refusal of it was
+/// observed on a front door that serves the caller's neighbouring calls, never by analogy
+/// with them.
+///
+/// In particular the LEGS OF ONE PUSH are performed wherever this API publishes a front
+/// door: `InitiateLayerUpload` opens an upload, `UploadLayerPart` appends to that same
+/// upload and `CompleteLayerUpload` closes it, so a front door that performs the first and
+/// the last performs the middle one too — a caller served the open and the close cannot be
+/// told the append is not performed where it just opened the upload.
+pub const REGION_SCOPED_OPERATIONS: &[&str] = &["PutRegistryCatalogData"];
 
 /// Whether `operation` is one of the actions performed only in [`API_REGION`]
 /// ([`REGION_SCOPED_OPERATIONS`]), so even a caller that reached this API at its other
