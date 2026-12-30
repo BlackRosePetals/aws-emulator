@@ -36,9 +36,11 @@
 //! framework behind it. None of them is spelled here, so this service cannot word a
 //! constraint differently from the services that state the same sentence; the only things this
 //! seam chooses are how a `@pattern` requirement is quoted and which class withholds its value.
-//! `tests/all/range_refusal_wording.rs` pins the range clause over the wire, and
+//! `tests/all/range_refusal_wording.rs` pins the range clause over the wire,
 //! `tests/all/refused_value_echo.rs` pins it over the whole numeric domain a declared range
-//! refuses.
+//! refuses, and the table below pins the value half of EVERY constraint class the runtime
+//! reports, so which classes withhold is stated once over the whole catalogue rather than
+//! read back from the two it was written for.
 
 use service_common::validation_message::aws_validation_refusal_withholding_violations;
 use smithy_server_runtime::{Refusal, Refused, ViolationKind};
@@ -129,6 +131,104 @@ mod tests {
             assert_eq!(
                 stated.message, expected,
                 "case {path} {kind:?} of {submitted:?}: expected {expected:?}, got {:?}",
+                stated.message
+            );
+        }
+    }
+
+    /// The value half every constraint CLASS states, over the whole catalogue of classes the
+    /// runtime reports — `smithy_server_runtime::ViolationKind`'s own variants
+    /// (`MissingRequiredMember`, `MinLength`, `MaxLength`, `MinValue`, `MaxValue`, `Pattern`,
+    /// `EnumValue`, `UniqueItems`), which is where a class is declared and therefore the only
+    /// place the catalogue can be read from.
+    ///
+    /// The partition is the rule this service chose: the two ends of a declared `@range`
+    /// withhold the value, and EVERY other class states one — what the request submitted, or
+    /// the `null` an absent member was. Each row holds the same member and the same submitted
+    /// value, so the class is the only thing that varies between them, and the predicate the
+    /// seam decides with is asserted beside the sentence it produces, so neither can be
+    /// widened to a class the other does not word.
+    #[test]
+    fn the_range_class_alone_withholds_the_value_half() {
+        /// The value half a clause opens with when the class states what was submitted.
+        const SUBMITTED_HALF: &str = "Value '101' ";
+        /// The value half a clause opens with when the class states none.
+        const NO_HALF: &str = "Value ";
+        /// The value half an absent member's clause opens with.
+        const NULL_HALF: &str = "Value null ";
+
+        for (kind, submitted, half, requirement) in [
+            (
+                ViolationKind::MissingRequiredMember,
+                None,
+                NULL_HALF,
+                "Member must not be null".to_owned(),
+            ),
+            (
+                ViolationKind::MinLength(4),
+                Some("101"),
+                SUBMITTED_HALF,
+                "Member must have length greater than or equal to 4".to_owned(),
+            ),
+            (
+                ViolationKind::MaxLength(2),
+                Some("101"),
+                SUBMITTED_HALF,
+                "Member must have length less than or equal to 2".to_owned(),
+            ),
+            (
+                ViolationKind::MinValue("1000".to_owned()),
+                Some("101"),
+                NO_HALF,
+                "Member must have value greater than or equal to 1000".to_owned(),
+            ),
+            (
+                ViolationKind::MaxValue("100".to_owned()),
+                Some("101"),
+                NO_HALF,
+                "Member must have value less than or equal to 100".to_owned(),
+            ),
+            (
+                ViolationKind::Pattern("^[a-z]+$".to_owned()),
+                Some("101"),
+                SUBMITTED_HALF,
+                "Member must satisfy regular expression pattern: [a-z]+".to_owned(),
+            ),
+            (
+                ViolationKind::EnumValue(vec!["DASHBOARD".to_owned(), "REPORT".to_owned()]),
+                Some("101"),
+                SUBMITTED_HALF,
+                "Member must satisfy enum value set: [DASHBOARD, REPORT]".to_owned(),
+            ),
+            (
+                ViolationKind::UniqueItems,
+                Some("101"),
+                SUBMITTED_HALF,
+                "Member must have unique values".to_owned(),
+            ),
+        ] {
+            let offending = Violation {
+                path: "maxResults".to_owned(),
+                kind: kind.clone(),
+                value: submitted.map(str::to_owned),
+                sensitive: false,
+            };
+            assert_eq!(
+                withholds_its_value(&offending),
+                half == NO_HALF,
+                "case {kind:?}: the class that withholds its value is the declared range's, \
+                 and the seam answered {:?}",
+                withholds_its_value(&offending)
+            );
+            let stated = refused(&Refusal::Invalid(vec![offending]))
+                .expect("an input-constraint refusal is this service's to state");
+            let expected = format!(
+                "1 validation error detected: {half}at 'maxResults' failed to satisfy \
+                 constraint: {requirement}"
+            );
+            assert_eq!(
+                stated.message, expected,
+                "case {kind:?} of {submitted:?}: expected {expected:?}, got {:?}",
                 stated.message
             );
         }
