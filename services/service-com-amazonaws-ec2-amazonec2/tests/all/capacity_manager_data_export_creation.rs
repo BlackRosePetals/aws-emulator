@@ -624,7 +624,7 @@ async fn a_modelled_requirement_is_refused_before_the_create_runs() {
         (
             "a schedule outside the modelled catalog",
             create_params(BUCKET, "daily", OUTPUT_FORMATS[0], &[]),
-            "ValidationError",
+            "InvalidParameterValue",
             off_catalog("daily", "schedule", &[HOURLY]),
         ),
         (

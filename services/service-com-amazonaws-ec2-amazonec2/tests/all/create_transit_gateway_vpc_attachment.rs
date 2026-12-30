@@ -60,7 +60,7 @@ const ACTION: &str = "CreateTransitGatewayVpcAttachment";
 const BOUNDARY_MISSING_MEMBER: &str = "MissingParameter";
 
 /// The code that same validator refuses a value outside a modelled enum with.
-const BOUNDARY_ENUM_VIOLATION: &str = "ValidationError";
+const BOUNDARY_ENUM_VIOLATION: &str = "InvalidParameterValue";
 
 /// A well-formed EC2 id suffix — 17 lowercase hex digits — that nothing in this store mints,
 /// so an id built from it is well formed and names no resource.

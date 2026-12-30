@@ -62,7 +62,7 @@ const OPERATION_NOT_PERMITTED: &str = "OperationNotPermitted";
 /// The code the request-boundary validator refuses a member whose value is outside its
 /// modelled catalog with — `Permission` targets the `InterfacePermissionType` enum, so a word
 /// the catalog does not hold never reaches the handler at all.
-const BOUNDARY_VALIDATION_ERROR: &str = "ValidationError";
+const BOUNDARY_VALIDATION_ERROR: &str = "InvalidParameterValue";
 
 /// One row of a table that expects a refusal: `(case, the parameters, the error code)`.
 type RefusalRow = (&'static str, Vec<Param>, &'static str);

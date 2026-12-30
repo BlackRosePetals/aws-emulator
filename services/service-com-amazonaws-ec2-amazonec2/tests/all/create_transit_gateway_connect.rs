@@ -689,7 +689,7 @@ async fn the_create_refuses_a_transport_attachment_it_cannot_build_on() {
 const BOUNDARY_MISSING_MEMBER: &str = "MissingParameter";
 
 /// The code that same validator refuses a value outside a modelled enum with.
-const BOUNDARY_ENUM_VIOLATION: &str = "ValidationError";
+const BOUNDARY_ENUM_VIOLATION: &str = "InvalidParameterValue";
 
 /// A request that does not name the tunnel protocol the `Options` require is refused before
 /// any state is read, and stores nothing: the structure left out entirely, and the protocol
