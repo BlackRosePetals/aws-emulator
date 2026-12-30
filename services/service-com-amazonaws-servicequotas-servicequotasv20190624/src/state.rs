@@ -4181,6 +4181,13 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
             ],
         ),
         service(
+            // The INCIDENT MANAGER plane of Systems Manager, a service code of its own beside
+            // `ssm` with a catalog of its own.
+            "ssm-incidents",
+            "AWS Systems Manager Incident Manager",
+            ssm_incidents_quotas(),
+        ),
+        service(
             "sso",
             "AWS IAM Identity Center (successor to AWS Single Sign-On)",
             sso_quotas(),
@@ -4231,6 +4238,13 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
         ),
         service("vpc-lattice", "VPC Lattice", vpc_lattice_quotas()),
         service("wafv2", "AWS WAF", wafv2_quotas()),
+        service(
+            // The service code Connect AI agent publishes its quotas under, which is not its
+            // product name: a code is published as AWS states it.
+            "wisdom",
+            "Connect AI agent",
+            wisdom_quotas(),
+        ),
         service(
             "workmail",
             "Amazon WorkMail",

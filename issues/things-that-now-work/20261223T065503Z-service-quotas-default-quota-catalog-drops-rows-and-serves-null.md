@@ -150,3 +150,42 @@ All six are 200/200 body divergences; no status or error code differs.
    d. {"ServiceCode":"medialive"} - 21 codes absent; L-9E4BC4C0, L-D1AFAF75, L-019F695A Descriptions null.
    e. {"ServiceCode":"ssm-incidents"} and {"ServiceCode":"wisdom"} (and "workspaces-web") - Quotas comes back with no rows.
 3. Every call returns HTTP 200; compare the JSON body with the recorded response for fixture service-quotas-catalog-list-aws-default-service-quotas-<code>, step task#1.
+
+## Resolution
+
+RESOLVED for every row whose published facts a source available here states, and the residue
+DECLINED for want of registry data — the same split as
+`issues/things-that-now-work/20261208T120000Z-service-quotas-default-quota-catalog-group-ab-residue-unsourced-codes.md`.
+
+Served now, in `src/state/quota_rows/{amplifygen3,emr_serverless,mediaconnect,medialive,
+ssm_incidents,wisdom}.rs`:
+
+* `amplifygen3` — the sentences published under `L-2C5A1F23` and `L-886D63B5`, the `AWS/Usage`
+  `ResourceCount` series of the source-upload storage, and the rows `L-7E47F9D1`, `L-5FEEFB67`
+  and `L-96137B65`.
+* `emr-serverless` — the sentences of `L-D05C8A75` and `L-1F2073CE` and the flex vCPU series of
+  `L-1F2073CE`. This fixture now replays clean.
+* `mediaconnect` — the sentences published under `L-A99016A8`, `L-6C50CD26` and `L-1D9B2049`, and
+  the rows `L-25EA13F4`, `L-58DF4801`, `L-F1F62F5D` and `L-CB77E87E`.
+* `medialive` — the sentences published under `L-D1AFAF75`, `L-9E4BC4C0` and `L-019F695A`, and the
+  rows `L-A825B11C`, `L-BDF24E14`, `L-FBCE2FC3` and `L-7BC53EAF`.
+* `ssm-incidents` — a catalog where there was none: `L-32C59404` and `L-5964C1A6` of the per-API
+  rate class (one-second window, that operation's own `CallCount`) and `L-65614EA3`.
+* `wisdom` — a catalog where there was none: `L-B5D9B610`, `L-869A5CB8` and `L-CBEEAAE4` of this
+  service's own rate class with the sentence it publishes, and `L-F84C0EB2`.
+
+The rule is pinned by
+`tests/all/published_rows_amplifygen3_through_wisdom.rs`.
+
+DECLINED, and left to the default-quota-set gap until the recorded listing itself is available,
+because the quota behind the code — its plane, limit and adjustability — is stated by no Smithy
+model and by no source in this checkout, so a row minted for it would resolve the code to a quota
+AWS never published there: `amplifygen3` `L-20CC3CA3`, `L-2F5A8656`, `L-3EB6D19F`, `L-437F4782`,
+`L-46EB8D13`, `L-510D2809`, `L-545004D9`, `L-57ECCF23`, `L-591DCE19`, `L-5D81BFBE`, `L-6E1683BC`,
+`L-738850BC`, `L-7B5A2833`, `L-8E6F9787`, `L-D7F8A505`, `L-DA05E042` and `L-F4E7A11C`;
+`mediaconnect` `L-075679EF`, `L-77138741` and `L-FC90A5C2`; the seventeen `medialive` codes the
+report lists without a name or a limit; the remaining `ssm-incidents` and `wisdom` codes; and the
+whole `workspaces-web` catalog, for which the report states no code, name or limit at all. The
+sentences of `mediaconnect` `L-25EA13F4`, `L-F1F62F5D` and `L-CB77E87E` and of the `ssm-incidents`
+rate rows are declined on the same ground and carry their class's wording, or none where the
+service words no class sentence among the data available here.

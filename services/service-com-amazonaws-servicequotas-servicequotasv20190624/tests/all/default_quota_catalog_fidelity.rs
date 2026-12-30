@@ -285,6 +285,10 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     ("acm", "Certificate Manager"),
     ("agent-registry", "Agent Registry"),
     ("aiops", "Amazon AI Operations"),
+    // `AWS/Usage` publishes AWS Amplify Gen3's storage counts under the service's name with no
+    // space and no `AWS` prefix, which is the dimension value the recorded default-quota
+    // listing of `amplifygen3` carries on its source-upload storage row.
+    ("amplifygen3", "AmplifyGen3"),
     // `AWS/Usage` publishes CloudWatch Application Signals' call counts under the
     // feature's name WITHOUT the `Amazon` prefix the service catalog reports for the
     // code, which is the dimension value the recorded default-quota listing of
@@ -426,6 +430,10 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     ("secretsmanager", "Secrets Manager"),
     ("ses", "SES"),
     ("sns", "SNS"),
+    // `AWS/Usage` publishes AWS Systems Manager Incident Manager's call counts under the
+    // service's short two-word form, which is the dimension value the recorded default-quota
+    // listing of `ssm-incidents` carries on its rate rows.
+    ("ssm-incidents", "SSM Incidents"),
     ("timestream", "Timestream"),
     // `AWS/Usage` publishes Amazon Textract's call counts under the service's own name,
     // which is the dimension value the recorded default-quota listing of `textract` carries
