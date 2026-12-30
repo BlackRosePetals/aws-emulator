@@ -367,6 +367,40 @@ pub(crate) fn place_ids(body: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Does this item's `MapView` — "the bounding box enclosing the geometric shape
+/// (area or line) that an individual result covers" — contain `position`?
+fn encloses_position(item: &Value, position: &[f64]) -> bool {
+    let view: Vec<f64> = item
+        .get("MapView")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    match (view.as_slice(), position) {
+        ([west, south, east, north], [longitude, latitude]) => {
+            (west..=east).contains(&longitude) && (south..=north).contains(&latitude)
+        }
+        _ => false,
+    }
+}
+
+/// Which items of one answer ENCLOSE another item of it: the areas the other
+/// results stand inside.
+///
+/// A free-form query that names such an area in full is answered with the area
+/// ahead of the places in it, whatever their distance, so an assertion about
+/// nearest-first ordering holds BELOW that line — these are the items it exempts.
+pub(crate) fn enclosing_items(returned: &[Value]) -> Vec<bool> {
+    returned
+        .iter()
+        .map(|item| {
+            let own = position(item);
+            returned.iter().any(|other| {
+                position(other) != own && encloses_position(item, &position(other))
+            })
+        })
+        .collect()
+}
+
 /// A `Filter.BoundingBox` spanning the whole WGS 84 range, so it names a search
 /// area without excluding any place the catalog holds.
 pub(crate) const WORLD_BOX: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
@@ -619,8 +653,9 @@ async fn geocode_honours_max_results_as_a_cap() {
     }
 }
 
-/// With a `BiasPosition`, equally relevant results come back nearest first, and
-/// `Distance` is measured from that position.
+/// With a `BiasPosition`, results come back nearest first below the area the query
+/// named — an area the other results stand inside leads them whatever its distance
+/// — and `Distance` is measured from that position.
 #[tokio::test]
 async fn geocode_orders_by_distance_from_the_bias_position() {
     let emulator = Emulator::new();
@@ -645,10 +680,17 @@ async fn geocode_orders_by_distance_from_the_bias_position() {
             "case {case}: a place's own address label must geocode to at least one place"
         );
         let distances: Vec<i64> = returned.iter().map(distance).collect();
-        assert!(
-            distances.windows(2).all(|pair| pair[0] <= pair[1]),
-            "case {case}: expected non-decreasing distances, got {distances:?}"
-        );
+        // An item that encloses another result is the AREA those results stand in,
+        // which a query naming it answers with first; every other item is ranked by
+        // proximity to the bias.
+        let encloses = enclosing_items(&returned);
+        for pair in 1..returned.len() {
+            assert!(
+                distances[pair - 1] <= distances[pair] || encloses[pair - 1],
+                "case {case}: expected non-decreasing distances below the areas the \
+                 query named, got {distances:?} with enclosing {encloses:?}"
+            );
+        }
         assert_eq!(
             distances[0], 0,
             "case {case}: the place at the bias position itself must come first, \

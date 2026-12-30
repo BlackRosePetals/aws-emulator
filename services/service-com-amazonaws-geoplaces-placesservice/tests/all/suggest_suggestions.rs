@@ -285,10 +285,11 @@ struct TermRow {
     expected: &'static [(&'static str, &'static str)],
 }
 
-/// A query whose every word is accounted for by the words of a category or a
-/// business chain the matched places carry is also answered with that term as a
-/// `Query` suggestion, carrying a `QueryId`; a query that names only a place's own
-/// text suggests no term.
+/// A query whose every word is accounted for by the words of a category, a food
+/// type or a business chain the matched places carry is also answered with that
+/// term as a `Query` suggestion, carrying a `QueryId`; a query that names only a
+/// place's own text suggests no term. The term the caller typed most of comes
+/// first.
 ///
 /// The rows differ along the KIND of term named (a category, a chain, both, none)
 /// and along how much of its name was typed.
@@ -299,10 +300,14 @@ async fn suggest_names_the_query_terms_the_catalog_is_searched_by() {
         TermRow {
             case: "category-whole-word",
             query: "coffee",
+            // The one-word term the query names in full leads; the longer terms
+            // that merely contain the word follow, the ones it names most of
+            // first.
             expected: &[
-                (TYPE_BUSINESS_CHAIN, "Blue Bottle Coffee"),
+                (TYPE_CATEGORY, "Coffee"),
                 (TYPE_CATEGORY, "Coffee Shop"),
                 (TYPE_BUSINESS_CHAIN, "Compass Coffee"),
+                (TYPE_BUSINESS_CHAIN, "Blue Bottle Coffee"),
             ],
         },
         TermRow {

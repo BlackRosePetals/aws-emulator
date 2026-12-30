@@ -351,7 +351,7 @@ async fn a_country_filter_selects_the_homonym_in_that_country() {
 async fn every_place_type_the_catalog_holds_is_selectable_and_reported() {
     // `GeocodeFilterPlaceType`, the enum `GeocodeFilter$IncludePlaceTypes` targets,
     // split into the types this catalog seeds a record at and the types it does not.
-    const SELECTABLE_AND_SEEDED: [&str; 7] = [
+    const SELECTABLE_AND_SEEDED: [&str; 8] = [
         "Country",
         "Region",
         "Locality",
@@ -359,9 +359,9 @@ async fn every_place_type_the_catalog_holds_is_selectable_and_reported() {
         "PointAddress",
         "PointOfInterest",
         "SecondaryAddress",
+        "Street",
     ];
-    const SELECTABLE_AND_NOT_SEEDED: [&str; 3] =
-        ["PostalCode", "Street", "InterpolatedAddress"];
+    const SELECTABLE_AND_NOT_SEEDED: [&str; 2] = ["PostalCode", "InterpolatedAddress"];
     /// Levels the catalog seeds and `PlaceType` names, which the geocode filter's
     /// own enum cannot name: they are REPORTED, not selected.
     const SEEDED_AND_NOT_SELECTABLE: [&str; 2] = ["SubRegion", "District"];

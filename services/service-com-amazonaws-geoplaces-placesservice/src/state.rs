@@ -74,6 +74,10 @@ pub const PLACE_TYPE_SECONDARY_ADDRESS: &str = "SecondaryAddress";
 /// crossing, whose address names the streets that cross there rather than a
 /// street and a number ([`AddressRecord::intersection`]).
 pub const PLACE_TYPE_INTERSECTION: &str = "Intersection";
+/// See [`PLACE_TYPE_POINT_OF_INTEREST`]. The type of a place that IS a street —
+/// the run of it the place data holds, addressed by its name with no address
+/// number of its own.
+pub const PLACE_TYPE_STREET: &str = "Street";
 /// See [`PLACE_TYPE_POINT_OF_INTEREST`].
 pub const PLACE_TYPE_LOCALITY: &str = "Locality";
 /// See [`PLACE_TYPE_POINT_OF_INTEREST`].
@@ -106,8 +110,9 @@ pub const INTENDED_USE_STORAGE: &str = "Storage";
 /// a TIER and never the operation.
 pub const PRICING_BUCKET_CORE: &str = "Core";
 
-/// The tier a type-ahead query is charged in: the suggestion operation is priced
-/// on its own, apart from the catalog-search tier ([`PRICING_BUCKET_CORE`]).
+/// The tier a type-ahead query is charged in: the operations that complete what a
+/// user is typing — the completion operation and the suggestion operation — are
+/// priced together, apart from the catalog-search tier ([`PRICING_BUCKET_CORE`]).
 pub const PRICING_BUCKET_LABEL: &str = "Label";
 
 /// The tier a query that declares `IntendedUse: Storage` is charged in: the
@@ -172,7 +177,7 @@ pub const COMPONENT_GRANULARITY: [(&str, &[&str]); 8] = [
     ("Locality", &[PLACE_TYPE_LOCALITY]),
     ("District", &[PLACE_TYPE_DISTRICT]),
     ("PostalCode", &["PostalCode"]),
-    ("Street", &["Street", PLACE_TYPE_POINT_ADDRESS]),
+    ("Street", &[PLACE_TYPE_STREET, PLACE_TYPE_POINT_ADDRESS]),
     (
         "AddressNumber",
         &[
@@ -218,7 +223,7 @@ pub const PLACE_TYPE_LEVELS: [&[&str]; 11] = [
     &["PostalCode"],
     &["Block"],
     &["SubBlock"],
-    &[PLACE_TYPE_INTERSECTION, "Street"],
+    &[PLACE_TYPE_INTERSECTION, PLACE_TYPE_STREET],
     &[
         PLACE_TYPE_POINT_OF_INTEREST,
         PLACE_TYPE_POINT_ADDRESS,
@@ -886,6 +891,21 @@ pub fn food_type_id(name: &str) -> String {
     normalize_tokens(name).join("_")
 }
 
+/// The `Id` this service reports for the business chain whose name is `name`:
+/// the name with the space between its words written as `_`, which is the one
+/// punctuation-free token a chain is identified by — `BusinessChain$Id` is "the
+/// Business Chain Id" beside the `Name` it is derived from, so a chain named in
+/// several words is identified by one word and a chain named in one is
+/// identified by its name.
+///
+/// Minting an id and filtering on one go through this ONE function, as they do
+/// for a food type ([`food_type_id`]): the id a result hands out has to be the id
+/// a filter derives for the same name, or a client feeding back a reported `Id`
+/// would filter on a token nothing compares against.
+pub fn business_chain_id(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("_")
+}
+
 /// Where one word sits in the text it was read out of: the `[start, end)` span it
 /// occupies as CHAR indices — the indices the modeled `StartIndex`/`EndIndex`
 /// members report — and as BYTE offsets, so the word itself is sliced out in
@@ -1433,7 +1453,28 @@ pub struct Scored {
     ///
     /// [`order_by_relevance`]: ComAmazonawsGeoplacesPlacesserviceState::order_by_relevance
     pub name_score: f64,
+    /// How much of the place's OWN NAME the query named, as
+    /// [`PlaceRecord::names_named_share`] measures it: the share of the NAME,
+    /// where [`Self::name_score`] is the share of the QUERY. It is NOT a reported
+    /// `MatchScore` — it ranks the place the query NAMED ahead of the place that
+    /// merely sits in an area the query named (see [`order_by_relevance`]).
+    ///
+    /// [`order_by_relevance`]: ComAmazonawsGeoplacesPlacesserviceState::order_by_relevance
+    pub named_share: f64,
     pub distance: i64,
+}
+
+impl Scored {
+    /// Did the query name one of this place's names IN FULL — every word of it,
+    /// each word whole ([`Scored::named_share`])? That is what tells the place a
+    /// query NAMES from a place whose name it names a fragment of, and it is the
+    /// line [`order_by_relevance`] ranks above proximity.
+    ///
+    /// [`order_by_relevance`]: ComAmazonawsGeoplacesPlacesserviceState::order_by_relevance
+    #[must_use]
+    pub fn names_the_whole_name(&self) -> bool {
+        self.named_share >= 1.0
+    }
 }
 
 /// One query TERM a free-form query names: a category or a business chain the
@@ -1451,6 +1492,12 @@ pub struct QueryTerm {
     /// [`PlaceRecord::text_score`] scores a record. Never reported — it only
     /// ranks two terms the query named.
     pub score: f64,
+    /// How much of the TERM's own name the query named, as [`named_share`]
+    /// measures it — the same measure [`Scored::name_score`] carries for a place.
+    /// Never reported: it ranks a term the caller typed most of ahead of a longer
+    /// one that merely contains the word, and ranks the term against the place
+    /// suggestions it is reported beside.
+    pub named_share: f64,
 }
 
 /// One refinement of a query: the span of the caller's text that names a word
@@ -2524,15 +2571,16 @@ impl PlaceRecord {
         if self.business_chains.is_empty() {
             return None;
         }
-        // The `Id` is the chain identifier AS STORED. Case-folding it would hand
-        // out an id that no longer compares equal to the one the catalog holds,
-        // and chain filtering compares ids as strings.
+        // The `Name` is the chain's name AS STORED — case-folding it would hand
+        // out a name the catalog does not spell — and the `Id` is the identifier
+        // derived from it ([`business_chain_id`]), the one both a reported chain
+        // and a chain filter are written in.
         Some(
             self.business_chains
                 .iter()
                 .map(|name| BusinessChain {
                     name: Some(name.clone()),
-                    id: Some(name.clone()),
+                    id: Some(business_chain_id(name)),
                 })
                 .collect(),
         )
@@ -2670,6 +2718,21 @@ impl PlaceRecord {
             })
             .sum();
         matched / query_tokens.len() as f64
+    }
+
+    /// The share of this place's OWN NAME the query named: the most any one of
+    /// the names it is known by ([`PlaceRecord::names`]) was named, as
+    /// [`named_share`] measures it.
+    ///
+    /// Unlike [`PlaceRecord::name_score`], which is the share of the QUERY the
+    /// names accounted for, this is the share of the NAME — so a query naming one
+    /// word of a three-word name names a third of it however short the query is.
+    /// It is what compares a place against the query TERMS suggested beside it,
+    /// whose own names are measured the same way.
+    pub fn names_named_share(&self, query_tokens: &[String]) -> f64 {
+        self.names()
+            .map(|name| named_share(name, query_tokens))
+            .fold(0.0_f64, f64::max)
     }
 
     /// How well a structured query matches this record, or `None` when any supplied
@@ -2836,15 +2899,29 @@ impl PlaceRecord {
         })
     }
 
+    /// Does this place carry one of the named terms as a CATEGORY term — a
+    /// category of what the place IS, or a food type of what it serves?
+    ///
+    /// "Category queries will search for places which have an entry matching the
+    /// given category" (`SuggestQueryResult$QueryType`), and the entries that say
+    /// what a place is to a caller searching by category are both the
+    /// `Categories` it carries and the `FoodTypes` it offers — "the localized
+    /// name of a food type" names a kind of place to search for the same way a
+    /// category name does, and `QueryType` enumerates no third kind of term.
+    pub fn has_category_term(&self, terms: &[String]) -> bool {
+        self.has_category(terms) || self.has_food_type(terms)
+    }
+
     /// Does this place belong to one of the named business chains (by id or by
-    /// name)? A chain is reported with its stored identifier as both `Name` and
-    /// `Id` ([`PlaceRecord::business_chains_modeled`]), so the one comparison
-    /// accepts either reported form.
+    /// name)? A chain is reported with its name and the identifier derived from
+    /// it ([`business_chain_id`]), so the one comparison accepts either reported
+    /// form.
     pub fn has_business_chain(&self, chains: &[String]) -> bool {
-        chains.iter().any(|wanted| {
-            self.business_chains
-                .iter()
-                .any(|chain| wanted.eq_ignore_ascii_case(chain))
+        self.business_chains.iter().any(|chain| {
+            let id = business_chain_id(chain);
+            chains.iter().any(|wanted| {
+                wanted.eq_ignore_ascii_case(chain) || wanted.eq_ignore_ascii_case(&id)
+            })
         })
     }
 
@@ -3960,13 +4037,14 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
     /// the term names, or the business the term names — and not the places whose
     /// indexed text happens to spell the term's words. It is the same membership
     /// every other operation of this service tests
-    /// ([`PlaceRecord::has_category`], [`PlaceRecord::has_business_chain`]), the
-    /// one a request names by `IncludeCategories` or `IncludeBusinessChains`.
+    /// ([`PlaceRecord::has_category_term`], [`PlaceRecord::has_business_chain`]),
+    /// the one a request names by `IncludeCategories`, `IncludeFoodTypes` or
+    /// `IncludeBusinessChains`.
     ///
     /// Membership either holds or it does not, so every selected record answers
     /// the query in full and they are ranked by what [`order_by_relevance`] ranks
-    /// equally matching records by: proximity first, then how much of the term the
-    /// record's own name named.
+    /// equally matching records by: how much of the term the record's own name
+    /// named, then proximity.
     ///
     /// [`order_by_relevance`]: ComAmazonawsGeoplacesPlacesserviceState::order_by_relevance
     pub fn suggested_candidates(&self, query: &SuggestedQuery) -> Vec<Scored> {
@@ -3974,7 +4052,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
         // The kind decides the membership ONCE, for the whole catalog walk: a kind
         // `decode_query_id` admits no id for selects no place at all.
         let carries: fn(&PlaceRecord, &[String]) -> bool = match query.query_type.as_str() {
-            QUERY_TYPE_CATEGORY => PlaceRecord::has_category,
+            QUERY_TYPE_CATEGORY => PlaceRecord::has_category_term,
             QUERY_TYPE_BUSINESS_CHAIN => PlaceRecord::has_business_chain,
             _ => return Vec::new(),
         };
@@ -3987,6 +4065,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                 index,
                 score: 1.0,
                 name_score: place.name_score(&tokens),
+                named_share: place.names_named_share(&tokens),
                 distance: 0,
             })
             .collect()
@@ -4008,6 +4087,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                     index,
                     score,
                     name_score: place.name_score(&tokens),
+                    named_share: place.names_named_share(&tokens),
                     distance: 0,
                 })
             })
@@ -4032,6 +4112,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                         index,
                         score,
                         name_score: 0.0,
+                        named_share: 0.0,
                         distance: 0,
                     })
             })
@@ -4049,6 +4130,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                 index,
                 score: 1.0,
                 name_score: 0.0,
+                named_share: 0.0,
                 distance: distance_metres(position, place.position),
             })
             .filter(|candidate| radius.is_none_or(|radius| candidate.distance <= radius))
@@ -4120,6 +4202,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                             index,
                             score: 1.0,
                             name_score: 0.0,
+                            named_share: 0.0,
                             distance: reported,
                         },
                         granularity_rank(&place.place_type),
@@ -4154,23 +4237,58 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
     }
 
     /// Order candidates by relevance: the share of the query each one answered
-    /// first, then nearest first, then the one the query NAMED ahead of the one
-    /// that merely sits in an area the query named, then by title and `PlaceId`.
+    /// first, then the AREA the query named ahead of the results standing inside
+    /// it, then nearest first, then the one the query NAMED ahead of the one that
+    /// merely sits in an area the query named, then by title and `PlaceId`.
     ///
-    /// The name is a tie-break BELOW distance, not above it: a request that supplies
-    /// a reference position asked for the places around it, so proximity decides
-    /// between equally matching results, and the name only decides between results
-    /// that are also equally near (every result of a request with no reference
-    /// position is at the modeled default distance of 0, so there the name decides).
+    /// A free-form query names a PLACE. When one of the results is a place whose
+    /// own name the query accounted for completely
+    /// ([`Scored::names_the_whole_name`]) and whose extent encloses the other
+    /// results it matched, that place is what the caller asked for and the rest
+    /// merely stand inside it: a query naming a city answers with the city, then
+    /// with the places in it, rather than with the nearest business whose own name
+    /// the query named a fragment of. A result that encloses none of the others —
+    /// a business, an address, an area somewhere else that shares the name — is
+    /// not promoted, so the ranking is unchanged for every query that names no
+    /// such area.
+    ///
+    /// Below that line proximity decides, which is what a reference position is
+    /// for, and the share of the query a result's own names accounted for decides
+    /// between results that are also equally near (every result of a request with
+    /// no reference position is at the modeled default distance of 0, so there
+    /// that share decides).
     pub fn order_by_relevance(&self, candidates: &mut [Scored]) {
-        candidates.sort_by(|left, right| {
+        // Which candidates ENCLOSE another matched place, counted only for the
+        // candidates the query named in full — the places that can be the area the
+        // query asked for. The walk is bounded by the candidates, which the catalog
+        // bounds.
+        let encloses: Vec<bool> = candidates
+            .iter()
+            .map(|candidate| {
+                if !candidate.names_the_whole_name() {
+                    return false;
+                }
+                let place = &self.places[candidate.index];
+                candidates.iter().any(|other| {
+                    other.index != candidate.index
+                        && place.covers(self.places[other.index].position)
+                })
+            })
+            .collect();
+        let mut ranked: Vec<(bool, Scored)> =
+            encloses.into_iter().zip(candidates.iter().copied()).collect();
+        ranked.sort_by(|(left_encloses, left), (right_encloses, right)| {
             right
                 .score
                 .total_cmp(&left.score)
+                .then(right_encloses.cmp(left_encloses))
                 .then(left.distance.cmp(&right.distance))
                 .then(right.name_score.total_cmp(&left.name_score))
                 .then_with(|| self.tie_break(left, right))
         });
+        for (slot, (_, ranked)) in candidates.iter_mut().zip(ranked) {
+            *slot = ranked;
+        }
     }
 
     fn tie_break(&self, left: &Scored, right: &Scored) -> std::cmp::Ordering {
@@ -4257,6 +4375,7 @@ impl ComAmazonawsGeoplacesPlacesserviceState {
                         index: candidate.index,
                         score: (candidate.score + other.score) / 2.0,
                         name_score: candidate.name_score.max(other.name_score),
+                        named_share: candidate.named_share.max(other.named_share),
                         distance: candidate.distance,
                     })
             })
@@ -4283,10 +4402,10 @@ pub fn service_state<Eng: Send + Sync + 'static>(
 /// every one of the service's modeled operations declares the member as
 /// `@required`, and the tier a request is charged in is a property of the
 /// operation that served it. The catalog-search operations share
-/// [`PRICING_BUCKET_CORE`]; the type-ahead suggestion operation is priced on its
-/// own ([`PRICING_BUCKET_LABEL`]).
+/// [`PRICING_BUCKET_CORE`]; the type-ahead operations, which complete what a user
+/// is typing rather than search the catalog, share [`PRICING_BUCKET_LABEL`].
 const PRICED_OPERATIONS: [(&str, &str); 7] = [
-    ("Autocomplete", PRICING_BUCKET_CORE),
+    ("Autocomplete", PRICING_BUCKET_LABEL),
     ("Geocode", PRICING_BUCKET_CORE),
     ("GetPlace", PRICING_BUCKET_CORE),
     ("ReverseGeocode", PRICING_BUCKET_CORE),

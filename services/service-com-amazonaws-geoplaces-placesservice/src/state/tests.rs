@@ -526,6 +526,7 @@ fn a_filter_circle_is_refused_on_its_radius_as_on_its_centre() {
             index,
             score: 1.0,
             name_score: 1.0,
+            named_share: 1.0,
             distance: 0,
         })
         .collect();
