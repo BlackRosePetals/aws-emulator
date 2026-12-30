@@ -58,6 +58,11 @@ pub mod road_graph;
 /// model, so it lives beside this module rather than inside it.
 pub mod identity_authorization;
 
+/// The bounds a request member carries for itself where the shape it targets carries a
+/// wider one — the bounds the service boundary therefore does not apply, and every handler
+/// of this service does.
+pub mod member_bounds;
+
 use std::collections::HashMap;
 
 use std::sync::OnceLock;
@@ -2473,6 +2478,15 @@ pub fn check_range(member: &str, bounds: (f64, f64), value: f64) -> Result<(), S
         return Err(must_not_be_less_than(member, bounds.0));
     }
     Err(must_not_be_greater_than(member, bounds.1))
+}
+
+/// A value above a maximum the SERVICE documents for a member whose modelled range is
+/// wider, which is a cap on what the member accepts rather than a bound of its type.
+///
+/// Ends in a period, the way this service states a cap it documents for a member; the
+/// modelled-bound sentences above carry none.
+pub fn must_be_less_than_or_equal_to(member: &str, maximum: impl std::fmt::Display) -> String {
+    member_rule(member, &format!("must be less than or equal to {maximum}."))
 }
 
 /// A value shorter than the length its member allows. Worded as a LENGTH rather than in
