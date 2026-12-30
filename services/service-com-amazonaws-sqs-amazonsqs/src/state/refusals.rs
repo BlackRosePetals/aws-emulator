@@ -941,6 +941,23 @@ pub fn no_changeable_message_batch_failure(
     }
 }
 
+/// The `Code` and `Message` a batch entry fails with when it supplied NO value for the
+/// receipt handle it has to name.
+///
+/// A handle is what the entry had to supply and no handle is what it supplied, so the entry
+/// is reported under the class this API words every unusable handle with
+/// ([`RECEIPT_HANDLE_IS_INVALID_CODE`]) — the class a consumer branches on to drop or
+/// re-receive the message — carrying the sentence that names the parameter the entry did not
+/// carry ([`missing_parameter_message`]), which is the same sentence the single-message form
+/// of the call is refused with. The entry's place in the request is NOT part of it: the entry
+/// names itself by its own `Id`, which is what a batch result reports it under.
+pub fn absent_receipt_handle_batch_failure() -> (&'static str, Option<String>) {
+    (
+        RECEIPT_HANDLE_IS_INVALID_CODE,
+        Some(missing_parameter_message(RECEIPT_HANDLE_PARAMETER)),
+    )
+}
+
 /// The `Code` and `Message` a batch entry fails with when the receipt handle it names is one
 /// this queue minted for a message it still holds whose LEASE has ended — a handle a later
 /// receive of the same message superseded, or one whose visibility window has run out.
