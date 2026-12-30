@@ -3845,6 +3845,51 @@ pub fn submitted_lists(
         .collect()
 }
 
+/// Every member position of `input` a clause can quote, keyed by the member path the
+/// validating walk reports it at, with a MAP rendered as the entries it holds in KEY order
+/// ([`rendered_map`]).
+///
+/// The MAP sibling of [`submitted_lists`], over the SAME walk and so the same path spelling.
+/// It exists for the clause the two have in common: a `@length` on a COLLECTION member is
+/// checked on the member, so the only rendering the framework's own walk has for it is the
+/// size it measured (`51 entries`, `3 items`), and a service whose recordings show that clause
+/// quoting the collection itself restores it from here rather than rebuilding the walk —
+/// including a service that hands the validating walk a member struct of its own rather than a
+/// generated operation's input, which is why this half takes the BUILT value and not an
+/// [`Operation`] ([`refusing_violations_with_mapped_echoes`] is the operation-shaped form of
+/// the same reading).
+///
+/// Key order because a map reaches a handler (and this walk) as the built input's own
+/// unordered map, so the order its entries were written in is not the order the request
+/// carried them in; which order the service being reproduced prints them in is a fact about
+/// THAT service's own renderer and is not recoverable here.
+///
+/// A position the walk produced no rendering for is left out, so a clause can tell "no
+/// rendering" from "rendered as nothing" ([`rendered_positions`]); only the COLLECTION
+/// positions are recorded ([`RecordedPositions::CollectionsOnly`]), which is the one kind of
+/// position such a clause asks about. Every bound this module states applies: at most
+/// [`MAX_RECORDED_LEAVES`] positions, one rendering up to [`MAX_RESTORED_ECHO`],
+/// [`MAX_RECORDED_RENDERED_BYTES`] of them together.
+#[must_use]
+pub fn submitted_rendered_collections(
+    input: &dyn SerializableStruct,
+    schema: &Schema,
+) -> HashMap<String, String> {
+    rendered_positions(renderings_in(
+        input,
+        schema,
+        MAX_RECORDED_LEAVES,
+        StructureForm::MembersSet,
+        MapForm::Entries,
+        MAX_RESTORED_ECHO,
+        MAX_RESTORED_ECHO,
+        SensitiveValues::Disclosed,
+        None,
+        None,
+        RecordedPositions::CollectionsOnly,
+    ))
+}
+
 /// Every string-rendered leaf of `input` this walk is allowed to collect, in walk order,
 /// paired with the dotted member path the validating walk reports a violation on it at.
 ///
