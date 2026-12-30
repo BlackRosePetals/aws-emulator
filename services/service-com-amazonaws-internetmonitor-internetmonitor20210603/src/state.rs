@@ -868,8 +868,8 @@ pub fn internet_event_arn(event_id: &str) -> String {
 }
 
 /// The resource path an internet event is identified by: the resource half of
-/// [`internet_event_arn`], and what [`invalid_resource_id_message`] names it with, so the
-/// ARN and the refusal that names the same event cannot spell it differently.
+/// [`internet_event_arn`]. It is an ARN segment and nothing else — no message of this
+/// service states it, because the resource-key form is not part of the API.
 pub fn internet_event_resource_path(event_id: &str) -> String {
     format!("internet-event/{event_id}")
 }
@@ -988,6 +988,16 @@ pub const INVALID_TIME_WINDOW_MESSAGE: &str = "Invalid time window specified";
 /// [`crate::service::addressed_monitor`].
 pub const INVALID_MONITOR_NAME_MESSAGE: &str = "Monitor name contains invalid characters";
 
+/// The message this service words an internet event's id whose characters fall outside the
+/// set the model's `InternetEventId` pattern declares with, carried by the modelled
+/// `ValidationException` (HTTP 400).
+///
+/// Fixed text, like [`INVALID_MONITOR_NAME_MESSAGE`], and lower-cased as Internet Monitor
+/// words this one: it states the class of the failure — the id carries a character an event
+/// id cannot — and interpolates neither the rejected id, nor the pattern, nor a member
+/// name. Where it applies is [`crate::service::addressed_internet_event`].
+pub const INVALID_INTERNET_EVENT_ID_MESSAGE: &str = "invalid internet event id";
+
 /// The message `ListInternetEvents` words a page size outside the range its own page-size
 /// member publishes with, carried by the modelled `ValidationException` (HTTP 400).
 ///
@@ -1080,12 +1090,38 @@ pub fn ordered_time_window(start: Option<f64>, end: Option<f64>) -> Result<(), V
 /// account (`health-event/<MonitorName>/<EventId>` for a health event,
 /// `monitor/<MonitorName>` for a monitor).
 ///
-/// One rule for every operation whose addressed resource is NOT the monitor the request
-/// names — one reached through a monitor, or an internet event
-/// ([`internet_event_resource_path`]) — so they cannot word the same refusal differently.
+/// One rule for every operation whose addressed resource is a child of the monitor the
+/// request reaches it through, so they cannot word the same refusal differently. An
+/// INTERNET event is not such a resource — it belongs to no account and is reached through
+/// no monitor — so a lookup that misses one is the not-found condition
+/// [`internet_event_not_found_message`] words, not this one.
 pub fn invalid_resource_id_message(resource_path: &str) -> String {
     format!("resourceID is invalid: {resource_path}")
 }
+
+/// The message a read of ONE internet event the feed does not hold is refused with,
+/// carried by the modelled `ResourceNotFoundException` (HTTP 404): fixed text naming the
+/// member the request addressed the event by, plus the `EventId` the request carried
+/// verbatim.
+///
+/// An internet event is a global observation of the public internet, not a resource an
+/// account holds, so a well-formed `EventId` (`InternetEventId`, `@pattern`
+/// `^[a-zA-Z0-9-]+$`) the feed holds no event for names nothing rather than being
+/// malformed: the lookup MISSES, which is the not-found condition this service's 404
+/// shape reports, and the id can become resolvable as the feed moves on.
+pub fn internet_event_not_found_message(event_id: &str) -> String {
+    format!("No item found for eventId={event_id}")
+}
+
+/// The message the tag plane words an ARN that resolves to no resource of this service
+/// with, carried by the modelled `NotFoundException` (HTTP 404).
+///
+/// Fixed text, like [`INVALID_REQUEST_BODY_MESSAGE`]: the tag plane states the class of
+/// the failure — the resource the ARN names is not there — and interpolates neither the
+/// ARN, nor the monitor's name, nor anything else from the request or from state. One rule
+/// for every tagging operation (`ListTagsForResource`, `TagResource`, `UntagResource`), so
+/// none of them can word the same refusal differently.
+pub const TAGGED_RESOURCE_NOT_FOUND_MESSAGE: &str = "Resource was not found";
 
 /// The resource path a monitor is identified by inside an account: the resource half of
 /// [`monitor_arn`], and what [`monitor_not_found_message`] and
