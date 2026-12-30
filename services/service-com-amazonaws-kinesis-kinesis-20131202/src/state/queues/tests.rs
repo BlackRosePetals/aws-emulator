@@ -4,9 +4,10 @@
 //! of a queue's records each receive path serves, where in the stream delivery begins, and which
 //! receipt handles a queue can act on — a value it holds no record under resolves on NO path,
 //! whatever it is written like, and the entry carrying it is reported in the sentence its batch
-//! family words that fault with: the two acknowledgements in one fixed sentence
-//! ([`RECEIPT_HANDLE_NOT_VALID_MESSAGE`]), the visibility updates and the restore in the one the
-//! FORM of the value selects ([`unresolvable_receipt_handle_message`]), while a handle this queue
+//! family words that fault with: the visibility updates and the restore in the one the FORM of the
+//! value selects ([`unresolvable_receipt_handle_message`]), the two acknowledgements in the one
+//! that form and the record path they address select
+//! ([`acknowledgement_entry_failure_message`]), while a handle this queue
 //! DID issue whose record has left flight earns the other sentence a visibility update states
 //! ([`RECORD_NOT_AVAILABLE_FOR_VISIBILITY_MESSAGE`]). The same
 //! wording is pinned on the wire — through real requests, over every batch operation and every
@@ -185,9 +186,10 @@ fn a_handle_addresses_its_record_through_the_path_that_record_is_on() {
             "case {case:?}: expected the sentence to name the receive of the record's own path"
         );
         // Every batch of the surface words that same fact identically, the acknowledgements
-        // included: the other-path sentence belongs to the entry and not to the operation.
+        // included: the other-path sentence belongs to the entry and not to the operation, and
+        // neither the value's form nor the path the operation addresses reaches it.
         assert_eq!(
-            acknowledgement_entry_failure_message(refused),
+            acknowledgement_entry_failure_message(refused, "YSB0b2tlbg==", other),
             format!(
                 "The receipt handle was returned by {}.",
                 expected.receive_operation()
@@ -431,18 +433,21 @@ fn delivery_begins_at_the_configured_position_raised_to_the_trim_horizon() {
 }
 
 /// RULE: a receipt handle a queue holds no record under resolves on NEITHER record path, however
-/// the value is written — so the entry carrying it fails — and the sentence it is reported in
-/// follows the batch family and, on the visibility updates and the restore, the FORM of the value:
-/// a value written as one of the tokens a receive hands a handle out as is quoted back, every
-/// other value earns the fixed invalid-input sentence, and the two acknowledgements word the whole
-/// class in their own one fixed sentence. Which record path the operation addresses selects
-/// nothing.
+/// the value is written — so the entry carrying it fails — and the sentence it is reported in is
+/// selected by the FORM of the value first: a value written as one of the tokens a receive hands a
+/// handle out as is quoted back by every batch of the surface, on either record path. Any other
+/// value earns a fixed sentence, which is where the two families differ as their own recorded
+/// answers do: a visibility update and the restore state the invalid-input one whichever path they
+/// address, while an acknowledgement states it on the queue's own live records and the
+/// handle-is-not-valid one on its dead-letter records.
 #[test]
 fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_sentence() {
-    // The sentences, spelled out rather than borrowed: the text is what a client matches on.
-    let acknowledged = "The receipt handle is not valid.".to_string();
+    // The three sentences, spelled out rather than borrowed: the text is what a client matches on.
+    // The quoted one is fixed text around the one value the entry carried.
+    let quoted =
+        |value: &str| format!("The input receipt handle \"{value}\" is not a valid receipt handle.");
     let not_a_token = "The input receipt handle is invalid.".to_string();
-    let quoted = |value: &str| format!("The input receipt handle \"{value}\" is not a valid receipt handle.");
+    let dead_letter_acknowledged = "The receipt handle is not valid.".to_string();
 
     let now = anchor() + Duration::from_secs(10);
     let lapsed = now - Duration::from_secs(1);
@@ -450,62 +455,51 @@ fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_se
     // below is a genuine resolution MISS rather than an empty queue answering.
     let held = "handle";
 
-    // (case, the value the entry carried, the sentence a visibility update or the restore states
-    // for it). The rows span how a value can be written: a word, values carrying each character no
-    // encoded token does, a digest, a complete encoded token, an unterminated group of the same
-    // alphabet, a token of the very form a receive mints ([`receipt_handle`]), one character, a
-    // value at the longest its own member admits ([`MAX_RECEIPT_HANDLE_LENGTH`]) and one past it —
-    // the values drawn entirely from the token alphabet earning the quoted sentence and every
-    // other the fixed one, which is the rule.
+    // (case, the value the entry carried, whether it is written as one of those tokens). The rows
+    // span how a value can be written: a word, values carrying each character no encoded token
+    // does, a digest, a complete encoded token, an unterminated group of the same alphabet, a token
+    // of the very form a receive mints ([`receipt_handle`]), one character of either form, a value
+    // at the longest its own member admits ([`MAX_RECEIPT_HANDLE_LENGTH`]) and one past it.
     let minted = receipt_handle(&queue_arn(DEFAULT_REGION, "q", anchor()), "r", 1);
-    let longest = "A".repeat(MAX_RECEIPT_HANDLE_LENGTH);
-    let past_the_longest = "A".repeat(MAX_RECEIPT_HANDLE_LENGTH + 1);
-    let rows: Vec<(&str, String, String)> = vec![
-        ("a word", "not-a-handle".to_string(), not_a_token.clone()),
+    let rows: Vec<(&str, String, bool)> = vec![
+        ("a word", "not-a-handle".to_string(), false),
         (
             "a value carrying an underscore",
             "unissued_receipt_handle".to_string(),
-            not_a_token.clone(),
+            false,
         ),
-        (
-            "a value carrying a space",
-            "two words".to_string(),
-            not_a_token.clone(),
-        ),
+        ("a value carrying a space", "two words".to_string(), false),
         (
             "a value carrying a character outside ASCII",
             "handle\u{00e9}".to_string(),
-            not_a_token.clone(),
+            false,
         ),
-        ("a hex digest", "0".repeat(64), quoted(&"0".repeat(64))),
+        ("a hex digest", "0".repeat(64), true),
         (
             "a complete encoded token",
             "bm90LWEtcmVjZWlwdC1oYW5kbGU=".to_string(),
-            quoted("bm90LWEtcmVjZWlwdC1oYW5kbGU="),
+            true,
         ),
         (
             "an unterminated group of the same alphabet",
             "bm90LWlzc3VlZC1oZXJl".to_string(),
-            quoted("bm90LWlzc3VlZC1oZXJl"),
+            true,
         ),
-        (
-            "a handle a receive would hand out",
-            minted.clone(),
-            quoted(&minted),
-        ),
-        ("one character", "a".to_string(), quoted("a")),
+        ("a handle a receive would hand out", minted.clone(), true),
+        ("one character of the alphabet", "a".to_string(), true),
+        ("one character outside it", "~".to_string(), false),
         (
             "a value at the longest the member admits",
-            longest.clone(),
-            quoted(&longest),
+            "A".repeat(MAX_RECEIPT_HANDLE_LENGTH),
+            true,
         ),
         (
             "a value one character past that length",
-            past_the_longest.clone(),
-            quoted(&past_the_longest),
+            "A".repeat(MAX_RECEIPT_HANDLE_LENGTH + 1),
+            true,
         ),
     ];
-    for (case, value, expected) in rows {
+    for (case, value, written_as_a_token) in rows {
         for path in [QueueRecordPath::Queue, QueueRecordPath::DeadLetter] {
             let case = format!("{case} on {path:?}");
             // One queue per case, since each resolver acts on what it resolves: a receive count
@@ -542,18 +536,31 @@ fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_se
                 );
             }
             // ...and the sentences that miss is reported in, spelled out here rather than borrowed
-            // from the producer: the value's own form selects the visibility/restore one, whichever
-            // path the operation addresses, while the acknowledgements word the whole class in one.
+            // from the producer. A visibility update and the restore read the value's form alone,
+            // whichever path the operation addresses.
+            let expected = if written_as_a_token {
+                quoted(&value)
+            } else {
+                not_a_token.clone()
+            };
             let stated = record_entry_failure_message(RecordEntry::HandleNotValid, &value);
             assert_eq!(
                 stated, expected,
                 "case {case:?}: expected the entry to state {expected:?}, got {stated:?}"
             );
-            let stated = acknowledgement_entry_failure_message(RecordEntry::HandleNotValid);
+            // An acknowledgement reads the same form first, and the path it addresses after it.
+            let expected = if written_as_a_token {
+                quoted(&value)
+            } else if path == QueueRecordPath::Queue {
+                not_a_token.clone()
+            } else {
+                dead_letter_acknowledged.clone()
+            };
+            let stated =
+                acknowledgement_entry_failure_message(RecordEntry::HandleNotValid, &value, path);
             assert_eq!(
-                stated, acknowledged,
-                "case {case:?}: expected an acknowledgement to state {acknowledged:?}, got \
-                 {stated:?}"
+                stated, expected,
+                "case {case:?}: expected an acknowledgement to state {expected:?}, got {stated:?}"
             );
             // The contrast on the same queue: the handle it DID issue names its record on that
             // path, so the misses above are misses of the VALUE and not of the path.

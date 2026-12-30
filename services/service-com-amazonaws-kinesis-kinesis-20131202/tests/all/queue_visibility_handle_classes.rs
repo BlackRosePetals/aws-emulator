@@ -67,8 +67,8 @@ fn quoted_handle_message(handle: &str) -> String {
     format!("The input receipt handle \"{handle}\" is not a valid receipt handle.")
 }
 
-/// The sentence an ACKNOWLEDGEMENT states for the same class — one fixed sentence whatever the
-/// value is written like, which is what the two acknowledgements record.
+/// The sentence an ACKNOWLEDGEMENT of the queue's DEAD-LETTER records states for such a value when
+/// it is written as no such token, which is what that batch records.
 const ACKNOWLEDGED_HANDLE_IS_INVALID: &str = "The receipt handle is not valid.";
 
 /// The sentence a handle this queue DID issue whose record has left flight earns. Entirely fixed
