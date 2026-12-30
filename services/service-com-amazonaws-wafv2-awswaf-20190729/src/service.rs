@@ -95,6 +95,9 @@
 /// What WAF's API SECURITY analysis makes of the traffic a web ACL inspected: the
 /// events and the event actors its own reports answer with.
 pub mod api_security;
+/// The base64 TEXT a blob member carries in a JSON body, read the way WAF reads it rather
+/// than the way a strict codec does.
+mod blob_text;
 /// Whether IAM lets the caller put a web ACL in front of a protected resource or take one
 /// away: the permission for that is the OWNING service's, on the protected resource itself.
 pub mod association_authorization;
