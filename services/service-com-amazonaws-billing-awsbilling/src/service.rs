@@ -320,6 +320,11 @@ fn refusal_protocol(svc: &dyn Service) -> &dyn ServerHttpProtocol {
     svc.definition().protocol()
 }
 
+/// One rule about a request's own SHAPE, as the operation that enforces it
+/// states it: the whole modeled `ValidationException` for an input the rule
+/// refuses, or `None` for one it admits.
+type ShapeRule<Input> = fn(&Input) -> Option<ValidationException>;
+
 /// One operation, served with its modelled input constraints enforced by THIS
 /// service rather than by the framework's pre-handler validator.
 ///
@@ -338,19 +343,42 @@ fn refusal_protocol(svc: &dyn Service) -> &dyn ServerHttpProtocol {
 /// decides which member each violation is stated at and what it states). A
 /// request that violates nothing is handed to the operation untouched, and a
 /// failure this service has no wording for is left to the framework.
-pub struct ConstraintRefusals<O> {
+pub struct ConstraintRefusals<O: Operation> {
     inner: O,
-}
-
-impl<O> ConstraintRefusals<O> {
-    /// Wrap `inner`, which stays the operation that answers every request this
-    /// does not refuse.
-    pub fn new(inner: O) -> Self {
-        Self { inner }
-    }
+    /// The rule about the request's own SHAPE that this operation enforces
+    /// beyond the modelled constraints, or `None` for an operation that has
+    /// none.
+    ///
+    /// Some of what a service decides about a request alone is not expressible
+    /// as a modelled constraint — a list the model admits empty that the
+    /// operation cannot act on, say. Such a rule is still a statement about the
+    /// request and nothing else, so it is decided HERE, beside the modelled
+    /// ones and ahead of every gate that asks something about the caller or the
+    /// store, and answered in the same envelope: one refusal class, one
+    /// rendering. The operation's handler applies the very same predicate, so
+    /// the rule holds for a caller that reaches the handler by any other path.
+    shape_rule: Option<ShapeRule<O::Input>>,
 }
 
 impl<O: Operation> ConstraintRefusals<O> {
+    /// Wrap `inner`, which stays the operation that answers every request this
+    /// does not refuse.
+    pub fn new(inner: O) -> Self {
+        Self {
+            inner,
+            shape_rule: None,
+        }
+    }
+
+    /// [`Self::new`], for an operation that enforces a rule about the request's
+    /// own shape the model cannot state — see [`Self::shape_rule`].
+    pub fn with_shape_rule(inner: O, shape_rule: ShapeRule<O::Input>) -> Self {
+        Self {
+            inner,
+            shape_rule: Some(shape_rule),
+        }
+    }
+
     /// The input as `O` will see it, or the protocol-level failure that stopped
     /// it being read at all.
     fn read_input(
@@ -362,22 +390,32 @@ impl<O: Operation> ConstraintRefusals<O> {
     }
 
     /// This service's refusal of `req`, or `None` when the request violates no
-    /// modelled constraint (or fails in a way this service has no wording for,
-    /// which the framework renders instead).
-    fn refusal(svc: &dyn Service, req: &RtRequest) -> Option<RtResponse> {
-        let violations = match Self::read_input(read_protocol(svc), req) {
-            Ok(input) => aws_smithy_schema_server::validate(&input, O::INPUT_SCHEMA),
+    /// modelled constraint and no shape rule of this operation (or fails in a
+    /// way this service has no wording for, which the framework renders
+    /// instead).
+    fn refusal(&self, svc: &dyn Service, req: &RtRequest) -> Option<RtResponse> {
+        let (violations, input) = match Self::read_input(read_protocol(svc), req) {
+            Ok(input) => (
+                aws_smithy_schema_server::validate(&input, O::INPUT_SCHEMA),
+                Some(input),
+            ),
             // A member the shape requires but the request omits is found while
             // READING the request, not while walking it; `refusal_of` is what
             // describes that structurally, and to a caller it is the same class
             // of refusal as a bad value. Any other read failure has no
             // structured form, so it is left to the framework.
             Err(error) => match smithy_server_runtime::refusal_of(&error) {
-                Some(Refusal::Invalid(violations)) => violations,
+                Some(Refusal::Invalid(violations)) => (violations, None),
                 _ => return None,
             },
         };
-        let exception = constraint_exception(&violations)?;
+        let exception = if violations.is_empty() {
+            // Nothing the model states is broken, so what is left to ask of the
+            // request alone is this operation's own shape rule.
+            self.shape_rule?(input.as_ref()?)?
+        } else {
+            constraint_exception(&violations)?
+        };
         refusal_protocol(svc)
             .serialize_error(
                 &exception,
@@ -397,7 +435,7 @@ impl<O: Operation> ErasedOperation for ConstraintRefusals<O> {
         ctx: &'r OperationContext<'r>,
     ) -> BoxFuture<'r, RtResponse> {
         Box::pin(async move {
-            match Self::refusal(svc, req) {
+            match self.refusal(svc, req) {
                 Some(refused) => refused,
                 None => {
                     smithy_server_runtime::run_operation_http(
@@ -424,6 +462,15 @@ macro_rules! constrained {
             <crate::ops::$module::$operation<Eng> as Operation>::NAME,
             ::std::boxed::Box::new(ConstraintRefusals::new(
                 crate::ops::$module::$operation::new(Arc::clone($engine)),
+            )) as ::std::boxed::Box<dyn ErasedOperation>,
+        )
+    };
+    ($engine:expr, $module:ident :: $operation:ident, $shape_rule:expr) => {
+        (
+            <crate::ops::$module::$operation<Eng> as Operation>::NAME,
+            ::std::boxed::Box::new(ConstraintRefusals::with_shape_rule(
+                crate::ops::$module::$operation::new(Arc::clone($engine)),
+                $shape_rule,
             )) as ::std::boxed::Box<dyn ErasedOperation>,
         )
     };
@@ -519,7 +566,11 @@ impl EmulatedService<::engine::InMemoryEngine> {
             constrained!(&engine, split_credit::SplitCredit),
             constrained!(&engine, tag_resource::TagResource),
             constrained!(&engine, transfer_credit::TransferCredit),
-            constrained!(&engine, untag_resource::UntagResource),
+            constrained!(
+                &engine,
+                untag_resource::UntagResource,
+                crate::ops::untag_resource::shape_refusal
+            ),
             constrained!(&engine, update_billing_preferences::UpdateBillingPreferences),
             constrained!(&engine, update_billing_view::UpdateBillingView),
         ];

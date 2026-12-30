@@ -401,25 +401,28 @@ async fn creating_a_view_is_refused_unless_the_caller_is_the_management_account(
 
     // Five concurrent creates, differing in everything the request can differ
     // in: name shape, whether a description is carried, how many source views
-    // are named, how many tags are attached, and whether a client token is
+    // are named, how many tags are attached, and which idempotency token is
     // sent. The gate is about the CALLER, so every one of them is refused with
     // the same code, and none of them stores anything.
     let bodies = [
-        json!({ "name": "race-0", "sourceViews": [PRIMARY_ARN] }),
+        json!({ "name": "race-0", "sourceViews": [PRIMARY_ARN], "clientToken": "race-0" }),
         json!({ "name": "race 1", "sourceViews": [PRIMARY_ARN], "clientToken": "race-1" }),
         json!({
             "name": "race-2",
             "description": "a described view",
             "sourceViews": [PRIMARY_ARN, format!("arn:aws:billing::{ACCOUNT_ID}:billingview/other")],
+            "clientToken": "race-2",
         }),
         json!({
             "name": "race_3",
             "sourceViews": [PRIMARY_ARN],
+            "clientToken": "race-3",
             "resourceTags": [{ "key": "team", "value": "finance" }],
         }),
         json!({
             "name": "race.4",
             "sourceViews": [PRIMARY_ARN],
+            "clientToken": "race-4",
             "dataFilterExpression": { "dimensions": { "key": "LINKED_ACCOUNT", "values": [ACCOUNT_ID] } },
         }),
     ];
