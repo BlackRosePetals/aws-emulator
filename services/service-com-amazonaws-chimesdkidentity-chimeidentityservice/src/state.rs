@@ -84,7 +84,7 @@ pub use tagging_arn::{
     owned_resource_kinds, persisted_tag_pairs, publish_created_resource,
     publish_owned_resource_kinds, tagged_request_fingerprint, tagging_arn_refusal,
     too_many_tags_message, withdrawal_for, write_tags, TaggingArnRefusal, TooManyTagsRefusal,
-    RESOURCE_LIMIT_EXCEEDED_CODE,
+    BAD_REQUEST_CODE,
 };
 
 pub use endpoint_id::{unheld_endpoint_refusal, UnheldEndpointRefusal};
