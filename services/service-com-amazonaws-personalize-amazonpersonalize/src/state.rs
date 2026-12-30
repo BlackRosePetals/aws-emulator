@@ -462,6 +462,25 @@ pub const GROUP_RECORDS_REQUIRED_MESSAGE: &str = "Dataset group must contain an 
 pub const DATASET_GROUP_IN_USE_MESSAGE: &str =
     "The provided dataset-group is being referenced by one or more datasets";
 
+/// What this service answers a request that needs an IAM service role and names none: the
+/// whole sentence is the class's fixed text, naming neither the operation, the member nor
+/// anything of the request.
+///
+/// One sentence serves every such request, whether the role is the one a job reads its data
+/// under ("you must specify an IAM service role that has permission to read from the data
+/// source" — `smithy_query(query="doc", shape="CreateDatasetImportJob")`) or the one that
+/// has to accompany a KMS key ("If you specify a KMS key, you must also include an Identity
+/// and Access Management (IAM) role that has permission to access the key" —
+/// `smithy_query(query="doc", shape="CreateDatasetGroup")`).
+pub const MISSING_ROLE_ARN_MESSAGE: &str = "Please provide a valid Role ARN";
+
+/// What this service answers a request that names an IAM role without the KMS key the role
+/// is only valid alongside ("Supplying an IAM role is only valid when also specifying a KMS
+/// key" — `smithy_query(query="doc", shape="CreateDatasetGroupRequest", member="roleArn")`):
+/// the other direction of the same pairing, and fixed text in the same way.
+pub const MISSING_KMS_KEY_ARN_MESSAGE: &str =
+    "Provide a non-empty value for kms key arn for the provided role.";
+
 /// What a solution delete that a campaign still deploys a version of answers — fixed in the
 /// same way, naming neither the solution nor the campaigns deploying it, however many
 /// there are: "Before deleting a solution, you must delete all campaigns based on the
