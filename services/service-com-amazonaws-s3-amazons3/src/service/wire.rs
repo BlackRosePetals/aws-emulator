@@ -2881,6 +2881,53 @@ pub(crate) fn rejected_location_constraint(input_schema: &Schema) -> Option<Stri
 /// location constraint.
 const CREATE_BUCKET_CONFIGURATION_MEMBER: &str = "CreateBucketConfiguration";
 
+/// The member a create's configuration states the redundancy the bucket is kept with in, as the
+/// model declares it and as restXml spells its element
+/// (`smithy_query(query="shape",shape="BucketInfo")` reports `DataRedundancy`).
+pub(crate) const DATA_REDUNDANCY_MEMBER: &str = "DataRedundancy";
+
+/// The `<DataRedundancy>` the request's own document stated that is outside the set the model
+/// publishes for it, or `None` for a request that stated a published value, none at all, or no
+/// document.
+///
+/// The judgement the boundary would have made, made where the operation makes every other
+/// judgement about the bucket it is asked to create — the same seam the location constraint is
+/// judged through ([`rejected_location_constraint`]): the NAME a create asks for is judged
+/// before the document it carries (`crate::ops::create_bucket`), and a value the boundary
+/// refuses is refused before any handler runs, so a create whose name S3 can hold no bucket
+/// under would be answered about its document instead of about its name. The value is withheld
+/// from the codec ([`without_element`] drops the element and leaves the rest
+/// of the configuration for the codec to read), so the handler sees the member as ABSENT and
+/// tells the two apart by this reading.
+///
+/// An element the document states with NO TEXT in it names no redundancy either, and is read
+/// here as the empty value it states: the text reading cannot report one (an element with no
+/// text has no text event to read), so the document is walked for the element itself
+/// ([`states_element`], the same XML reader the codec reads it with).
+///
+/// The set is the GENERATED one the model's own enum produced
+/// ([`crate::ops::types::DATA_REDUNDANCY_VALUES`]), the same set the validating walk judges the
+/// member by, so the two cannot drift and nothing outside it is ever stored.
+///
+/// `input_schema` is the operation's own, so the judgement is made only for an operation whose
+/// document declares that member — every other operation's request is untouched.
+pub(crate) fn rejected_data_redundancy(input_schema: &Schema) -> Option<String> {
+    if !carries_xml_document_payload(input_schema)
+        || !input_schema
+            .members()
+            .iter()
+            .any(|member| member.member_name() == Some(CREATE_BUCKET_CONFIGURATION_MEMBER))
+    {
+        return None;
+    }
+    let spelled = spelled_in_request(DATA_REDUNDANCY_MEMBER).or_else(|| {
+        request_document()
+            .filter(|document| states_element(document, DATA_REDUNDANCY_MEMBER))
+            .map(|_| String::new())
+    })?;
+    (!crate::ops::types::DATA_REDUNDANCY_VALUES.contains(&spelled.as_str())).then_some(spelled)
+}
+
 /// The document the codec is handed in place of a create configuration naming a location S3
 /// cannot create a bucket in: the container with no member in it, exactly as a website
 /// document the owning operation refuses is replaced by [`EMPTY_WEBSITE_CONFIGURATION`].

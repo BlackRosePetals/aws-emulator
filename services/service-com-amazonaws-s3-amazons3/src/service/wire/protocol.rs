@@ -337,6 +337,19 @@ impl ServerProtocol for UnwrappedXmlRestXml {
             if rejected_location_constraint(input_schema).is_some() {
                 normalized = Some(EMPTY_CREATE_BUCKET_CONFIGURATION.to_vec());
             }
+            // And the other value of that same document the operation rather than the boundary
+            // refuses: a redundancy naming nothing `BucketInfo$DataRedundancy` publishes is
+            // withheld from the codec by DROPPING its element alone, the rest of the
+            // configuration travelling on, so `CreateBucket` judges the NAME it is asked to mint
+            // before it answers the value — a name S3 can hold no bucket under is refused for
+            // that name whatever the document says — and then answers the member's own refusal.
+            // See [`rejected_data_redundancy`].
+            let current: &[u8] = normalized.as_deref().unwrap_or(body);
+            if rejected_data_redundancy(input_schema).is_some() {
+                if let Some(document) = without_element(current, DATA_REDUNDANCY_MEMBER) {
+                    normalized = Some(document);
+                }
+            }
             // And an EIGHTH, for the two values of a NOTIFICATION document that Amazon S3
             // judges itself. A document naming an event or a filter rule name the published
             // vocabulary does not carry is withheld from the codec whole — replaced by
