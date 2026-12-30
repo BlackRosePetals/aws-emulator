@@ -22,11 +22,13 @@
 //!   `GetSecurityGroup` reads back and its `modified` instant is no earlier than
 //!   the one the create left.
 //! * `federationMode` takes one of "0 (none), 1 (federated - all networks), 2
-//!   (restricted - only permitted networks)" and
-//!   `enableRestrictedGlobalFederation` "requires globalFederation to be
-//!   enabled": neither shape carries a constraint trait, so the service refuses
-//!   the configuration the group would END UP with, naming the member, with the
-//!   modelled `ValidationError` (HTTP 422).
+//!   (restricted - only permitted networks)", so a number outside that set names
+//!   no mode at all: a value the API does not admit for the member, refused as a
+//!   BAD REQUEST (HTTP 400) naming the member. `enableRestrictedGlobalFederation`
+//!   "requires globalFederation to be enabled" and `forceDeviceLockout` "should be
+//!   less than lockoutThreshold": a configuration whose members contradict each
+//!   other is the modelled `ValidationError` (HTTP 422). Either way it is the
+//!   configuration the group would END UP with that is judged.
 //! * A "security group … that doesn't exist or has been deleted" answers
 //!   `ResourceNotFoundError` (HTTP 404) for an operation that modifies one, in
 //!   this API's fixed sentence for a `groupId` naming no group of the network.
@@ -41,8 +43,8 @@ use serde_json::{json, Map, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
 use service_com_amazonaws_wickr_wickradminapi::state::{
-    DEFAULT_SECURITY_GROUP_ID, DEFAULT_SECURITY_GROUP_NAME, FEDERATION_MODES,
-    SECURITY_GROUP_GONE_MESSAGE,
+    DEFAULT_FORCE_DEVICE_LOCKOUT, DEFAULT_SECURITY_GROUP_ID, DEFAULT_SECURITY_GROUP_NAME,
+    FEDERATION_MODES, SECURITY_GROUP_GONE_MESSAGE,
 };
 
 /// The status the model declares for `ResourceNotFoundError` (`@httpError(404)`),
@@ -51,6 +53,10 @@ const GONE_STATUS: u16 = 404;
 
 /// The status the model declares for `ValidationError` (`@httpError(422)`).
 const REFUSED_STATUS: u16 = 422;
+
+/// The status the model declares for `BadRequestError` (`@httpError(400)`), which a value
+/// the API does not admit for a settings member is refused with.
+const BAD_REQUEST_STATUS: u16 = 400;
 
 /// The status `CreateNetwork` answers a create it carried out with (see
 /// `src/ops/create_network.rs`).
@@ -453,13 +459,21 @@ async fn an_update_is_judged_on_the_configuration_the_group_ends_up_with() {
         );
     }
 
-    // A mode outside that set names no mode at all, and restricted global federation
-    // has nothing to narrow unless global federation is enabled beside it.
-    let refusals: Vec<(&str, Value, &str)> = vec![
+    // A mode outside that set names no mode at all — a value the API does not admit
+    // for the member, refused as a bad request — while restricted global federation
+    // has nothing to narrow unless global federation is enabled beside it, and an
+    // account threshold must stay above the device one: those two are configurations
+    // whose members contradict each other.
+    //
+    // Each row is (case, the update body, the expected error code, and the member a
+    // field-level refusal names — `None` where the refusal names no member).
+    type Refusal = (&'static str, Value, &'static str, Option<&'static str>);
+    let refusals: Vec<Refusal> = vec![
         (
             "a mode below the first one",
             json!({ "securityGroupSettings": { "federationMode": FEDERATION_MODES[0] - 1 } }),
-            "federationMode",
+            "BadRequestError",
+            None,
         ),
         (
             "a mode one past the last one",
@@ -468,17 +482,36 @@ async fn an_update_is_judged_on_the_configuration_the_group_ends_up_with() {
                     "federationMode": FEDERATION_MODES[FEDERATION_MODES.len() - 1] + 1
                 }
             }),
-            "federationMode",
+            "BadRequestError",
+            None,
         ),
         (
             "a mode far outside the set",
             json!({ "securityGroupSettings": { "federationMode": 99 } }),
-            "federationMode",
+            "BadRequestError",
+            None,
+        ),
+        (
+            "an account threshold at the stored device threshold",
+            json!({
+                "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT }
+            }),
+            "ValidationError",
+            None,
+        ),
+        (
+            "an account threshold below the stored device threshold",
+            json!({
+                "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT - 1 }
+            }),
+            "ValidationError",
+            None,
         ),
         (
             "restricted global federation with nothing to restrict",
             json!({ "securityGroupSettings": { "enableRestrictedGlobalFederation": true } }),
-            "enableRestrictedGlobalFederation",
+            "ValidationError",
+            Some("enableRestrictedGlobalFederation"),
         ),
         (
             "restricted global federation turned on as global federation goes off",
@@ -488,26 +521,44 @@ async fn an_update_is_judged_on_the_configuration_the_group_ends_up_with() {
                     "globalFederation": false,
                 }
             }),
-            "enableRestrictedGlobalFederation",
+            "ValidationError",
+            Some("enableRestrictedGlobalFederation"),
         ),
     ];
     let before = get_group(&router, &network_id, &modes_id).await.1;
-    for (case, body, field) in refusals {
+    for (case, body, expected_code, field) in refusals {
         let (status, answered) = update_group(&router, &network_id, &modes_id, body).await;
+        let expected_status = if expected_code == "BadRequestError" {
+            BAD_REQUEST_STATUS
+        } else {
+            REFUSED_STATUS
+        };
         assert_eq!(
-            status, REFUSED_STATUS,
-            "case {case:?}: expected {REFUSED_STATUS}, got {status} with {answered}"
+            status, expected_status,
+            "case {case:?}: expected {expected_status}, got {status} with {answered}"
         );
         assert_eq!(
             error_code(&answered),
-            "ValidationError",
-            "case {case:?}: expected ValidationError, got {answered}"
+            expected_code,
+            "case {case:?}: expected {expected_code}, got {answered}"
         );
-        assert_eq!(
-            refused_field(&answered),
-            field,
-            "case {case:?}: expected the refusal to name {field}, got {answered}"
-        );
+        match field {
+            Some(field) => assert_eq!(
+                refused_field(&answered),
+                field,
+                "case {case:?}: expected the refusal to name {field}, got {answered}"
+            ),
+            // A refusal naming no member states its sentence instead, and that sentence
+            // carries no part of the submitted settings.
+            None => {
+                let message = answered["message"].as_str().unwrap_or_default();
+                assert!(
+                    !message.is_empty() && !message.chars().any(|c| c.is_ascii_digit()),
+                    "case {case:?}: expected a sentence carrying no submitted value, \
+                     got {answered}"
+                );
+            }
+        }
         let (status, after) = get_group(&router, &network_id, &modes_id).await;
         assert_eq!(
             status, 200,
@@ -544,8 +595,11 @@ async fn an_update_is_judged_on_the_configuration_the_group_ends_up_with() {
     let settings = answered["securityGroup"]["securityGroupSettings"].clone();
     assert_eq!(
         settings,
-        json!({ "globalFederation": true, "enableRestrictedGlobalFederation": true }),
-        "case \"the prerequisite is already stored\": expected the stored member kept beside \
+        expected_settings(
+            &federated["securityGroupSettings"],
+            Some(&json!({ "enableRestrictedGlobalFederation": true })),
+        ),
+        "case \"the prerequisite is already stored\": expected the stored members kept beside \
          the new one, got {answered}"
     );
 }

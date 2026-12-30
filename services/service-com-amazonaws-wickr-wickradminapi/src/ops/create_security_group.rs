@@ -176,11 +176,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // holds an updated group to.
         let settings =
             crate::state::requested_security_group_settings(&input.security_group_settings);
-        if let Some((field, reason)) = crate::state::security_group_settings_problem(&settings) {
-            return Err(CreateSecurityGroupErrorModeled::ValidationError(
-                crate::state::field_validation_error(field, &reason),
-            )
-            .into());
+        if let Some(problem) = crate::state::security_group_settings_problem(&settings) {
+            return Err(settings_refused(problem));
         }
 
         let now = crate::state::now_epoch_secs();
@@ -245,6 +242,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             security_group: store.security_group_view(&input.network_id, stored),
         })
     }
+}
+
+/// How a settings configuration this service will not accept is refused: the
+/// class is the rule's own ([`crate::state::SecurityGroupSettingsProblem`]) — a
+/// value the API does not admit for a member is the bad-request class, and a
+/// configuration whose members contradict each other is the field-level
+/// validation class — so a create and an update refuse one configuration the same
+/// way.
+fn settings_refused(
+    problem: crate::state::SecurityGroupSettingsProblem,
+) -> CreateSecurityGroupError {
+    if problem.is_bad_request() {
+        return CreateSecurityGroupErrorModeled::BadRequestError(BadRequestError {
+            message: Some(problem.message()),
+        })
+        .into();
+    }
+    CreateSecurityGroupErrorModeled::ValidationError(problem.validation_error()).into()
 }
 
 /// The modelled server error for a store this service cannot reach — the one

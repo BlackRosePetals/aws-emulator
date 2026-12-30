@@ -257,7 +257,10 @@ async fn an_id_label_outside_the_modelled_shape_is_the_services_own_refusal() {
             template: format!("/networks/{network_id}/bots/{{label}}"),
             member: "botId",
             gone_sentence: BOT_GONE_MESSAGE,
-            names_its_shape: true,
+            // A bot DELETE states that refusal the same way a bot read does: the resource
+            // both name is the bot, so both answer the one untyped gone-bot refusal
+            // `tests/all/bot_read_refusals.rs` pins.
+            names_its_shape: false,
             body: None,
         },
         LabelledOperation {

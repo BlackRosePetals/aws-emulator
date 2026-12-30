@@ -193,11 +193,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // here, by the same rule a create is held to, and a configuration this service
         // will not accept is refused naming the member. Decided before anything is
         // written, so a refused update leaves the group exactly as it was.
-        if let Some((field, reason)) = crate::state::security_group_settings_problem(&settings) {
-            return Err(UpdateSecurityGroupErrorModeled::ValidationError(
-                crate::state::field_validation_error(field, &reason),
-            )
-            .into());
+        if let Some(problem) = crate::state::security_group_settings_problem(&settings) {
+            return Err(settings_refused(problem));
         }
 
         let record = store
@@ -224,6 +221,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             security_group: store.security_group_view(&input.network_id, stored),
         })
     }
+}
+
+/// How a settings configuration this service will not accept is refused, in the
+/// class that rule's own refusal travels in — the same decision a create takes,
+/// so one configuration is refused the same way whichever request carried it.
+fn settings_refused(
+    problem: crate::state::SecurityGroupSettingsProblem,
+) -> UpdateSecurityGroupError {
+    if problem.is_bad_request() {
+        return UpdateSecurityGroupErrorModeled::BadRequestError(BadRequestError {
+            message: Some(problem.message()),
+        })
+        .into();
+    }
+    UpdateSecurityGroupErrorModeled::ValidationError(problem.validation_error()).into()
 }
 
 /// The modelled `ResourceNotFoundError` (HTTP 404) for the security group the request

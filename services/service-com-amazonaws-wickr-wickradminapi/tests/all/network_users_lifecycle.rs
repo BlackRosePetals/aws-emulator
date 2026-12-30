@@ -164,6 +164,20 @@ type SettingsCase = (
     Vec<(&'static str, &'static str, &'static str)>,
 );
 
+/// A setting value in one canonical form, so two spellings of one JSON document compare
+/// equal: a value that parses as a JSON object is re-serialized, and every other value
+/// (a boolean's 'true', a number's digits, plain text) is left exactly as it is.
+///
+/// `Setting$value` is "the current value of the setting as a string", so a setting whose
+/// value is a structure carries that structure as JSON; the ORDER its members are written in
+/// is the codec's and no part of the setting.
+fn canonical(value: &str) -> String {
+    match ::serde_json::from_str::<Value>(value) {
+        Ok(parsed) if parsed.is_object() => parsed.to_string(),
+        _ => value.to_string(),
+    }
+}
+
 /// The `settings` of a network-settings response as `optionName -> (value, type)`.
 ///
 /// Every member of `Setting` is `@required`, so a missing one fails the case; and
@@ -180,12 +194,19 @@ fn settings_map(case: &str, body: &Value) -> BTreeMap<String, (String, String)> 
                 .to_string()
         };
         let option_name = member("optionName");
-        let value = member("value");
+        let value = canonical(&member("value"));
         let kind = member("type");
         if kind == "boolean" {
             assert!(
                 value == "true" || value == "false",
                 "case {case:?}: a boolean setting must report 'true' or 'false', \
+                 got {option_name}={value:?}"
+            );
+        }
+        if kind == "int" {
+            assert!(
+                value.parse::<i64>().is_ok(),
+                "case {case:?}: an int setting must report a whole number, \
                  got {option_name}={value:?}"
             );
         }
@@ -710,10 +731,22 @@ async fn create_network_accepts_exactly_the_modelled_access_levels() {
             "case {off_catalog:?}: a value outside AccessLevel must be refused, got \
              {status} with {body}"
         );
+        // `accessLevel` travels in the request BODY, so a value outside its enum is a
+        // body this API will not read: the layer in front of the service turns it down
+        // (see `request_body_door`), rather than the service refusing the member itself.
+        assert_eq!(
+            status, 400,
+            "case {off_catalog:?}: expected the body layer's status 400, got {status} with {body}"
+        );
         assert_eq!(
             error_code(&body),
-            "ValidationError",
-            "case {off_catalog:?}: expected this service's ValidationError code, got {body}"
+            "BadRequestException",
+            "case {off_catalog:?}: expected the body layer's error code, got {body}"
+        );
+        assert_eq!(
+            body["message"].as_str(),
+            Some("Invalid request body"),
+            "case {off_catalog:?}: expected the body layer's fixed sentence, got {body}"
         );
     }
 }
@@ -1355,13 +1388,22 @@ async fn network_settings_merge_member_by_member_and_read_back_as_stored() {
     let uri = format!("/networks/{network_id}/settings");
 
     // What a network carries before anything is set on it: client metrics are on
-    // for a new network, and every other setting belongs to a feature nothing has
-    // configured yet, so the network has no value to report for it.
-    let mut expected: BTreeMap<String, (String, String)> =
-        [("enableClientMetrics", "true", "boolean")]
-            .into_iter()
-            .map(|(name, value, kind)| (name.to_string(), (value.to_string(), kind.to_string())))
-            .collect();
+    // for a new network and read receipts are at the first mode the model's `Status`
+    // enum declares, reported as that mode's NUMBER; every other setting belongs to
+    // a feature nothing has configured yet, so the network has no value to report
+    // for it.
+    let mut expected: BTreeMap<String, (String, String)> = [
+        ("enableClientMetrics", "true", "boolean"),
+        ("readReceiptConfig.status", "0", "int"),
+    ]
+    .into_iter()
+    .map(|(name, value, kind)| {
+        (
+            name.to_string(),
+            (canonical(value), kind.to_string()),
+        )
+    })
+    .collect();
 
     let (status, fresh) = call(&router, "GET", &uri, None).await;
     assert_eq!(
@@ -1406,7 +1448,7 @@ async fn network_settings_merge_member_by_member_and_read_back_as_stored() {
         (
             "a nested read-receipt mode",
             json!({ "readReceiptConfig": { "status": "FORCE_ENABLED" } }),
-            vec![("readReceiptConfig.status", "FORCE_ENABLED", "string")],
+            vec![("readReceiptConfig.status", "2", "int")],
         ),
         (
             "trusted data format on",
@@ -1422,28 +1464,36 @@ async fn network_settings_merge_member_by_member_and_read_back_as_stored() {
                     "content": "**Read this first**",
                 }
             }),
-            vec![
-                ("consentPopup.enabled", "true", "boolean"),
-                ("consentPopup.header", "Terms of use", "string"),
-                ("consentPopup.content", "**Read this first**", "string"),
-                // The popup names no close-button label, and
-                // `ConsentPopupConfig$closeButtonLabel` "defaults to
-                // \"Acknowledge\" if not provided".
-                ("consentPopup.closeButtonLabel", "Acknowledge", "string"),
-            ],
+            // ONE setting named by the member that carries the popup, whose value is
+            // the popup document. The popup names no close-button label, and
+            // `ConsentPopupConfig$closeButtonLabel` "defaults to \"Acknowledge\" if
+            // not provided".
+            vec![(
+                "consentPopup",
+                r#"{"enabled":true,"header":"Terms of use","content":"**Read this first**",
+                   "closeButtonLabel":"Acknowledge"}"#,
+                "string",
+            )],
         ),
         (
             "only the popup's button label",
             json!({ "consentPopup": { "enabled": true, "closeButtonLabel": "I agree" } }),
-            vec![("consentPopup.closeButtonLabel", "I agree", "string")],
+            vec![(
+                "consentPopup",
+                r#"{"enabled":true,"header":"Terms of use","content":"**Read this first**",
+                   "closeButtonLabel":"I agree"}"#,
+                "string",
+            )],
         ),
         (
             "a popup disabled with an empty header",
             json!({ "consentPopup": { "enabled": false, "header": "" } }),
-            vec![
-                ("consentPopup.enabled", "false", "boolean"),
-                ("consentPopup.header", "", "string"),
-            ],
+            vec![(
+                "consentPopup",
+                r#"{"enabled":false,"header":"","content":"**Read this first**",
+                   "closeButtonLabel":"I agree"}"#,
+                "string",
+            )],
         ),
         (
             "a read-receipt config naming no mode",
@@ -1453,12 +1503,12 @@ async fn network_settings_merge_member_by_member_and_read_back_as_stored() {
         (
             "another read-receipt mode",
             json!({ "readReceiptConfig": { "status": "ENABLED" } }),
-            vec![("readReceiptConfig.status", "ENABLED", "string")],
+            vec![("readReceiptConfig.status", "1", "int")],
         ),
         (
             "the third read-receipt mode",
             json!({ "readReceiptConfig": { "status": "DISABLED" } }),
-            vec![("readReceiptConfig.status", "DISABLED", "string")],
+            vec![("readReceiptConfig.status", "0", "int")],
         ),
         (
             "client metrics on again",
@@ -1476,7 +1526,7 @@ async fn network_settings_merge_member_by_member_and_read_back_as_stored() {
             "case {case:?}: expected 200, got {status} with {updated}"
         );
         for (name, value, kind) in changed {
-            expected.insert(name.to_string(), (value.to_string(), kind.to_string()));
+            expected.insert(name.to_string(), (canonical(value), kind.to_string()));
         }
         assert_eq!(
             settings_map(case, &updated),
@@ -1558,7 +1608,8 @@ async fn a_read_receipt_mode_outside_the_modelled_enum_is_refused_and_writes_not
     );
 
     // `Status` declares DISABLED, ENABLED and FORCE_ENABLED: anything else is not a
-    // mode this service can store.
+    // mode this service can store, so the layer in front of the service turns the body
+    // down (see `request_body_door`).
     for off_catalog in ["enabled", "FORCE_DISABLED", ""] {
         let (status, body) = call(
             &router,
@@ -1567,15 +1618,20 @@ async fn a_read_receipt_mode_outside_the_modelled_enum_is_refused_and_writes_not
             Some(json!({ "settings": { "readReceiptConfig": { "status": off_catalog } } })),
         )
         .await;
-        assert_ne!(
-            status, 200,
-            "case {off_catalog:?}: a value outside Status must be refused, got \
+        assert_eq!(
+            status, 400,
+            "case {off_catalog:?}: expected the body layer's status 400, got \
              {status} with {body}"
         );
-        assert_ne!(
-            status, 501,
-            "case {off_catalog:?}: a bad value is a refusal, not an unimplemented \
-             operation, got {status} with {body}"
+        assert_eq!(
+            error_code(&body),
+            "BadRequestException",
+            "case {off_catalog:?}: expected the body layer's error code, got {body}"
+        );
+        assert_eq!(
+            body["message"].as_str(),
+            Some("Invalid request body"),
+            "case {off_catalog:?}: expected the body layer's fixed sentence, got {body}"
         );
     }
 
@@ -1586,7 +1642,7 @@ async fn a_read_receipt_mode_outside_the_modelled_enum_is_refused_and_writes_not
     );
     assert_eq!(
         settings_map("after the refusals", &body).get("readReceiptConfig.status"),
-        Some(&("ENABLED".to_string(), "string".to_string())),
+        Some(&("1".to_string(), "int".to_string())),
         "case \"after the refusals\": a refused request must not change the stored \
          settings, got {body}"
     );
