@@ -147,6 +147,8 @@ mod project_reference;
 mod project_sources;
 /// WHERE a report group's raw results are exported, as the service resolves it.
 mod report_export;
+/// WHICH report runs a listing of them reports, and in what order.
+mod report_listing;
 /// What a report ARN and a report group ARN a request hands over may be.
 mod report_references;
 /// The FORM a resource policy is held in, and so the form every read of one reports.
@@ -2403,25 +2405,15 @@ impl ComAmazonawsCodebuildCodebuild20161006State {
     /// whole identity, so a report of a group in another partition, region or account
     /// belongs to no local one.
     ///
-    /// Ordered by the instant each run occurred (`Report$created` — "The date and time
-    /// this report run occurred"), newest first, which is the order an operation that
-    /// analyses "the most recent reports" cuts its selection from. The report's own ARN
-    /// breaks a tie, so two runs recorded in the same millisecond still have exactly one
-    /// order; a report carrying no `created` instant sorts oldest, there being no instant
-    /// to place it after one that states its own.
+    /// Ordered the way every listing of this service's report runs orders them
+    /// ([`Self::account_reports`]): by the instant each run occurred, newest first, which is
+    /// the order an operation that analyses "the most recent reports" cuts its selection
+    /// from.
     pub fn reports_of_report_group(&self, report_group_arn: &str) -> Vec<&Report> {
-        let mut reports: Vec<&Report> = self
-            .reports
-            .values()
-            .map(|stored| &stored.report)
+        self.account_reports()
+            .into_iter()
             .filter(|report| report.report_group_arn.as_deref() == Some(report_group_arn))
-            .collect();
-        reports.sort_by(|left, right| {
-            report_created_key(right)
-                .cmp(&report_created_key(left))
-                .then_with(|| left.arn.cmp(&right.arn))
-        });
-        reports
+            .collect()
     }
 
     /// Read a fleet, first materialising the transition the clock already owes
