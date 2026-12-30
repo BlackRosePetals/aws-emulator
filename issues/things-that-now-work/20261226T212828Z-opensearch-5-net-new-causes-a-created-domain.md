@@ -118,3 +118,43 @@ Cause 5 — opensearch.service-software-rollback-and-domain-upgrade:
 5. Cause 4: CreateApplication, then GET /2021-01-01/opensearch/application/<id>. Observe the response carries no `status` member at all, so the documented poll to ACTIVE can never succeed and DeleteApplication cannot be sequenced; also diff the ListApplications ApplicationSummary against GetApplication on arn, createdAt, endpoint, id, lastUpdatedAt, name and status.
 6. Cause 5: CreateDomain on an engine two releases behind the latest, wait for Processing=false, read DomainStatus.ServiceSoftwareOptions and note CurrentVersion and UpdateAvailable=true. Call StartServiceSoftwareUpdate(DomainName) and record the CurrentVersion it returns. Call RollbackServiceSoftwareUpdate(DomainName), then poll DescribeDomain until ServiceSoftwareOptions.UpdateStatus is terminal. Observe CurrentVersion is now the NEW service software version with NewVersion emptied, UpdateAvailable=false and Description "There is no software update available for this domain." — the update was applied, not reverted. The requirement is that CurrentVersion returns to the recorded pre-update value and the pending update is advertised again.
 7. Confirm the fix by re-replaying every check id in trace_ids.
+
+## Resolution: Cause 5 is already served; Causes 1-4 are DECLINED as a per-run wall clock, and the invariant behind them is now pinned for all four resources
+
+Cause 5 is served by this checkout: a rollback inside the window restores the service software
+version the domain reported before the update was started and re-advertises the pending update
+(`src/ops/rollback_service_software_update.rs` with the `ServiceSoftware` record it mutates), pinned
+by `tests/all/service_software_rollback.rs`. Its replay key reports `fixed`.
+
+For Causes 1-4 no call is refused and no member a poll keys on is left out: a domain settles and
+publishes its endpoint on `DescribeDomain` reads alone (`Domain::settle`/`to_status`,
+`store.settled_mut` on every read path), a package's import comes to rest with its content in place
+on `DescribePackages` reads alone (`Package::settle`, `store.settle_packages`), a started
+maintenance action walks to its terminal status with no further client-driven step
+(`Maintenance::settle`), and an application is up when its create answers, on `GetApplication` and
+on the `ListApplications` summary alike.
+
+What cuts these 15 checks is the runner's per-run wall clock, measured against this corpus:
+
+* with every transient window as committed, each check is cut inside its FIRST readiness wait;
+* with every window reduced to a millisecond, 8 of them converge — and two of the SAME 16 then
+  fail on what those windows exist for: `associate-dissociate-packages-concurrent-race-conflict`
+  loses the refusal a concurrent redundant associate must earn, and
+  `disabled-operation-gating-across-readonly-apis` reads a maintenance action that has already
+  finished, which this service reports with the value recorded on AWS rather than one the modelled
+  enum carries (the subject of the resolved
+  `20261029T182036Z-opensearch-domain-upgrade-and-maintenance-state-machines-report.md`);
+* four of the checks never run their wait body at all — the reported `last Processing=None`,
+  `last status None`, `last GetUpgradeStatus None` and `assert final is not None` are the helpers'
+  unassigned variables — so no window of any length reaches them.
+
+So no choice of window satisfies the suite, and a window that is not empty is what makes the
+transient state, and the refusals keyed on it, observable at all.
+
+Pinned by `tests/all/polled_members_are_never_absent.rs`, whose rule now spans all four resources
+this report names: every path that reports a package carries `PackageStatus` from the modelled enum
+in each state the record passes through and the import comes to rest in place on reads alone, and
+every status a polling client reads for a started maintenance action — off the status read and off
+the listing — is one this service publishes, with the walk reaching its terminal status on those
+reads alone. The domain and application halves of that suite, `clock_owed_readiness.rs`,
+`waiter_poll_gap_cost.rs` and `transition_spans_a_client_converges_on.rs` keep the rest.
