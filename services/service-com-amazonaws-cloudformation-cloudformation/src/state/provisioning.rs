@@ -411,6 +411,12 @@ pub(in crate::state) mod efs_resources;
 /// NAMES and the names of the attributes each publishes live here, beside the arms that
 /// provision them.
 pub(in crate::state) mod s3files_resources;
+/// The two `AWS::IdentityStore::*` types a stack declares — the IAM Identity Center
+/// identity-store group and the membership that puts a member in one: created in the identity
+/// store itself ([`identitystore_resources`]). Visible to the rest of this service's state for
+/// the reason [`s3files_resources`] is: the types' own NAMES and the name of the attribute each
+/// publishes live here, beside the arms that provision them.
+pub(in crate::state) mod identitystore_resources;
 /// The `AWS::S3::AccessPoint` arms: the access point Amazon S3 Control makes on a bucket.
 pub(in crate::state) mod s3_access_point;
 /// The WIRE both Amazon S3 Control provisioners write on — that service's signing name, its path

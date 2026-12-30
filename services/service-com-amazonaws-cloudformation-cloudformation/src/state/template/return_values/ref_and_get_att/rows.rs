@@ -47,6 +47,9 @@ mod lambda_function;
 mod braket;
 /// The AWS Support Authorization row, carried in a file of its own for the same reason.
 mod support_authz;
+/// The two IAM Identity Center identity-store rows, carried in a file of their own for the same
+/// reason.
+mod identity_store;
 
 // The four Clean Rooms COLLABORATION-CONTENT type names, under a short alias: the rows they
 // take live in a file of their own beside this one ([`super::cleanrooms_tables`]), whose own
@@ -4974,6 +4977,13 @@ pub(crate) fn return_values(
         // terminology, whose rows live beside each other ([`translate`]).
         other if crate::state::provisioner::translate_resources::resource_of(other).is_some() => {
             translate::translate_return_values(other, region, name, attributes)
+        }
+        // The IAM Identity Center identity store's own control plane: the GROUP an
+        // `AWS::IdentityStore::Group` declares and the MEMBERSHIP an
+        // `AWS::IdentityStore::GroupMembership` declares, whose rows live beside each other
+        // ([`identity_store`]) rather than inline here.
+        IDENTITYSTORE_GROUP | IDENTITYSTORE_GROUP_MEMBERSHIP => {
+            identity_store::row(resource_type, properties, name, scope, budget, attributes)
         }
         _ => (name.to_string(), attributes),
     }

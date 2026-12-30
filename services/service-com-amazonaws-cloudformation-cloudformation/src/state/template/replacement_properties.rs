@@ -67,6 +67,20 @@ pub fn replacement_deletes_first(resource_type: &str) -> bool {
 /// stating one of them differently asks for a different resource.
 pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
     match resource_type {
+        // An IAM Identity Center identity-store GROUP keeps the store it lives in: every call
+        // of that API on a group takes the `IdentityStoreId` beside the group's own id, so a
+        // declaration naming another store asks for a DIFFERENT group. `UpdateGroup` takes the
+        // display name and the description, which are the type's other two properties.
+        crate::state::provisioning::identitystore_resources::IDENTITYSTORE_GROUP => {
+            &["IdentityStoreId"]
+        }
+        // A MEMBERSHIP keeps everything: the resource IS the binding its three properties name,
+        // and that API publishes no call that re-points one — `CreateGroupMembership` and
+        // `DeleteGroupMembership` are all there is — so a declaration restating the store, the
+        // group or the member asks for a different membership.
+        crate::state::provisioning::identitystore_resources::IDENTITYSTORE_GROUP_MEMBERSHIP => {
+            &["GroupId", "IdentityStoreId", "MemberId"]
+        }
         // An AWS Serverless Application Repository APPLICATION keeps the license it was
         // published with: `UpdateApplication`'s input carries the author, the description, the
         // home page, the labels and the readme and NOTHING else, so a declaration restating the

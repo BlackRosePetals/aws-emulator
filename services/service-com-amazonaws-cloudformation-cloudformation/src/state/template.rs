@@ -3733,6 +3733,11 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     crate::state::provisioning::s3files_resources::S3FILES_FILE_SYSTEM,
     crate::state::provisioning::s3files_resources::S3FILES_ACCESS_POINT,
     crate::state::provisioning::s3files_resources::S3FILES_MOUNT_TARGET,
+    // The two IAM Identity Center identity-store types, each publishing the one identifier its
+    // own create answered: the group's `GroupId` and the membership's `MembershipId`, which is
+    // also what either type's `Ref` returns.
+    crate::state::provisioning::identitystore_resources::IDENTITYSTORE_GROUP,
+    crate::state::provisioning::identitystore_resources::IDENTITYSTORE_GROUP_MEMBERSHIP,
     // The three Amazon SageMaker AI Studio types, each publishing the handles its own create
     // answers with: the domain's ARN, the `DomainId` that service minted and its Studio URL,
     // the user profile's ARN, and the space's ARN beside the address it is served at.

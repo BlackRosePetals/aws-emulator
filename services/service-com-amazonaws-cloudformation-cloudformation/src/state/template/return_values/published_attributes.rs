@@ -992,6 +992,14 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         // An Amazon Detective behavior graph publishes the one value its own "Return values"
         // section names: the ARN Detective drew for it, which is also what its `Ref` returns.
         DETECTIVE_GRAPH => DETECTIVE_GRAPH_ATTRIBUTES,
+        // An IAM Identity Center identity-store group publishes the `GroupId` the store minted
+        // for it, and a membership of one the `MembershipId` it minted for the membership — in
+        // each case the single value the type's own "Return values" section names beside the
+        // `Ref` that carries the same string.
+        IDENTITYSTORE_GROUP => identitystore_resources::IDENTITYSTORE_GROUP_ATTRIBUTES,
+        IDENTITYSTORE_GROUP_MEMBERSHIP => {
+            identitystore_resources::IDENTITYSTORE_GROUP_MEMBERSHIP_ATTRIBUTES
+        }
         // An Amazon CodeGuru Profiler profiling group publishes the one value its own "Return
         // values" section names: the ARN that service identifies the group by, beside the `Ref`
         // that carries the group's own name.

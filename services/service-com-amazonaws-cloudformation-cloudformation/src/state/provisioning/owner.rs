@@ -417,6 +417,12 @@ impl Owner {
             Self::S3FilesResource(kind) => {
                 s3files_resources::create(ctx, region, kind, resource, propagated).await
             }
+            // Neither `AWS::IdentityStore::*` type publishes a `Tags` property and the identity
+            // store publishes no tagging call at all, so CloudFormation propagates no tag to a
+            // group or to a membership ([`identitystore_resources::create`]).
+            Self::IdentityStoreResource(kind) => {
+                identitystore_resources::create(ctx, region, kind, resource).await
+            }
             // An access point takes no tags on the way in: `CreateAccessPoint`'s own `Tags`
             // list is the point's, and CloudFormation propagates none of the stack's tags to
             // it ([`s3_access_point::create`]).
@@ -542,6 +548,9 @@ impl Owner {
             Self::S3FilesResource(kind) => {
                 s3files_resources::readiness(ctx, region, kind, physical_resource_id).await
             }
+            // An identity-store group and a membership exist from the moment their own create
+            // answers: that API reports no status for either ([`identitystore_resources::readiness`]).
+            Self::IdentityStoreResource(_) => Ok(identitystore_resources::readiness()),
             Self::S3AccessPoint => Ok(s3_access_point::readiness()),
             // A Multi-Region Access Point comes up `CREATING` and a policy put is PROPOSED
             // until that service establishes it, so those two arms ask; the other four exist
@@ -874,6 +883,9 @@ impl Owner {
             Self::S3FilesResource(kind) => {
                 s3files_resources::ready_attributes(ctx, region, kind, physical_resource_id).await
             }
+            // Each identity-store resource's one published handle is the identifier its own
+            // create answered, so there is nothing left to read once it is up.
+            Self::IdentityStoreResource(_) => Ok(identitystore_resources::ready_attributes()),
             // An access point's alias, ARN and network origin are the ones its own create read
             // back, so there is nothing left to read once it is up.
             Self::S3AccessPoint => Ok(BTreeMap::new()),
@@ -1165,6 +1177,10 @@ impl Owner {
             // handle then answers that service's modelled 404 — so none of the four waits for
             // anything ([`s3files_resources::removal`]).
             Self::S3FilesResource(_) => Ok(s3files_resources::removal()),
+            // Both identity-store deletes take the resource away as they answer — a read of the
+            // handle then answers that API's own not-found — so neither waits for anything
+            // ([`identitystore_resources::removal`]).
+            Self::IdentityStoreResource(_) => Ok(identitystore_resources::removal()),
             Self::S3AccessPoint => Ok(s3_access_point::removal()),
             // A Multi-Region Access Point is reported `DELETING` while its delete propagates,
             // which that arm waits out; every other delete there takes the resource away as it
@@ -1519,6 +1535,13 @@ impl Owner {
             // replaces the resource instead ([`s3files_resources::update`]).
             Self::S3FilesResource(kind) => {
                 s3files_resources::update(ctx, region, kind, resource, declared).await
+            }
+            // An identity-store GROUP takes its display name and its description anew through
+            // that API's own `UpdateGroup`; a MEMBERSHIP is the binding its properties name and
+            // that API publishes no update of one, so a changed declaration of it replaces the
+            // membership instead ([`identitystore_resources::update`]).
+            Self::IdentityStoreResource(kind) => {
+                identitystore_resources::update(ctx, region, kind, resource, declared).await
             }
             // Every property of an access point is one `CreateAccessPoint` takes and no call of
             // that service changes, so a changed declaration is reported as not applied and the
@@ -1931,6 +1954,9 @@ impl Owner {
             Self::S3FilesResource(kind) => {
                 s3files_resources::retag(ctx, region, kind, resource, declared, propagated).await
             }
+            // Neither identity-store type is taggable at all: neither publishes a tag property
+            // and that API publishes no tagging call, so nothing is asked about their tags.
+            Self::IdentityStoreResource(_) => Ok(()),
             // CloudFormation propagates no tag to an access point, so nothing is asked about
             // its tags.
             Self::S3AccessPoint => Ok(()),
@@ -2311,6 +2337,12 @@ impl Owner {
             Self::S3FilesResource(kind) => {
                 s3files_resources::delete(ctx, region, kind, resource).await
             }
+            // The identity store takes no snapshot of a group or a membership on the way out:
+            // there is no such call, so a `Snapshot` deletion policy on either deletes the
+            // resource with no snapshot invented for it ([`identitystore_resources::delete`]).
+            Self::IdentityStoreResource(kind) => {
+                identitystore_resources::delete(ctx, region, kind, resource).await
+            }
             // Amazon S3 Control takes no snapshot of an access point on the way out: there is
             // no such call, so a `Snapshot` deletion policy on this type takes the point off
             // with no snapshot invented for it.
@@ -2643,6 +2675,9 @@ impl Owner {
             }
             Self::S3FilesResource(kind) => {
                 s3files_resources::actual_configuration(ctx, region, kind, resource).await?
+            }
+            Self::IdentityStoreResource(kind) => {
+                identitystore_resources::actual_configuration(ctx, region, kind, resource).await?
             }
             Self::S3AccessPoint => {
                 s3_access_point::actual_configuration(ctx, region, resource).await?
@@ -2990,6 +3025,20 @@ impl Owner {
             Self::EfsResource(_) => message.to_string(),
             // And so do S3 Files' four providers.
             Self::S3FilesResource(_) => message.to_string(),
+            // And so do the identity store's two providers — except for the refusal they MAP
+            // ([`Self::handler_error_class`]): a uniqueness claim that store already holds is
+            // reported as the plugin's own already-exists sentence about the resource it was
+            // asked to create, with that service's own exception standing in its identifier
+            // slot.
+            Self::IdentityStoreResource(kind)
+                if class == super::HANDLER_ERROR_ALREADY_EXISTS =>
+            {
+                crate::state::early_validation::already_exists(
+                    identitystore_resources::resource_type_of(kind),
+                    message,
+                )
+            }
+            Self::IdentityStoreResource(_) => message.to_string(),
             // Amazon S3 Control's provider reports that service's own message as it came too.
             // Amazon S3 Control's own providers report that service's message as it came too.
             // The one refusal these raise THEMSELVES — a declared bucket the object store
@@ -3140,6 +3189,15 @@ impl Owner {
             // branches on: an already-exists failure is one no retry of the same template can
             // clear.
             Self::ElasticLoadBalancing(_) if code.contains(PRIORITY_IN_USE) => {
+                super::HANDLER_ERROR_ALREADY_EXISTS
+            }
+            // A display name is a uniqueness CLAIM inside an identity store, so a claim that
+            // store already holds is a group that ALREADY EXISTS under the name the declaration
+            // asks for — which is the class these providers put that API's uniqueness refusal
+            // in rather than the conflict class the code's own wording reads as. The
+            // distinction is what a client branches on: an already-exists failure is one no
+            // retry of the same template can clear.
+            Self::IdentityStoreResource(_) if code == identitystore_resources::CONFLICT => {
                 super::HANDLER_ERROR_ALREADY_EXISTS
             }
             // AWS AppSync's providers read the document a declaration holds in Amazon S3
@@ -3509,6 +3567,10 @@ pub(in crate::state) enum Owner {
     /// and the S3 Access Grants instance, location and grant. Which of them it is travels with
     /// the owner, so the algorithm resolves the type once.
     S3ControlResource(s3control_resources::Kind),
+    /// One of the two `AWS::IdentityStore::*` types [`identitystore_resources`] creates in the
+    /// IAM Identity Center identity store: the group, and the membership that puts a member in
+    /// one. Which of them it is travels with the owner, so the algorithm resolves the type once.
+    IdentityStoreResource(identitystore_resources::Kind),
 }
 
 /// The owner of a template resource type, or `None` for a type this emulator leaves
@@ -3692,6 +3754,9 @@ pub(in crate::state) fn owner_for(resource_type: &str) -> Option<Owner> {
     }
     if let Some(kind) = s3control_resources::kind_of(resource_type) {
         return Some(Owner::S3ControlResource(kind));
+    }
+    if let Some(kind) = identitystore_resources::kind_of(resource_type) {
+        return Some(Owner::IdentityStoreResource(kind));
     }
     if let Some(kind) = sagemaker_studio::kind_of(resource_type) {
         return Some(Owner::SageMakerStudio(kind));
