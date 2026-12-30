@@ -53,3 +53,30 @@ Replay of simparity-wire-aws-v1:
 2. cf.list_cache_policies(Type='managed') -> compare the returned CachePolicySummary sequence with AWS's managed catalog: from index 4 on, entries differ (e.g. 'Managed-Amplify' Id 2e54312d-136d-493c-8eb9-b001f22f67d2 carries Comment 'Policy for an AWS Amplify web application origin' instead of 'Policy for Amplify Origin', and 'Managed-Amplify-DefaultNoCookies' Id a6bad946-36c3-4c33-aa98-362c74a7fb13 is not where AWS returns it).
 3. cf.list_origin_request_policies(Type='managed') -> OriginRequestPolicyList.Quantity is 7, not 8, and 'Managed-Elemental-MediaTailor-PersonalizedManifests' (775133bc-15f2-49f9-abea-afb2e0bf67d2) is absent.
 4. Or replay fixtures cloudfront-catalog-list-cache-policies (task#1) and cloudfront-catalog-list-origin-request-policies (task#1).
+
+## Resolution
+
+Fixed, in the published catalogues the cloudfront crate's `state.rs` holds:
+
+- the managed CACHE catalogue now states AWS's own description for `Managed-Amplify` and for every
+  one of the eight `Managed-Amplify-*` policies, and reports `Managed-Amplify-DefaultNoCookies`
+  at the place the published listing reports it (right after `Managed-Amplify`). A revised
+  (`-V2`) entry states the SAME description as the entry it revises, since a description names the
+  kind of content a policy is for and a revision changes only the cache key. 13 of the 15 published
+  cache policies now replay clean (the report's positions 4 through 12);
+- the managed ORIGIN REQUEST catalogue states AWS's description for
+  `Managed-Elemental-MediaTailor-PersonalizedManifests` and reports it at the published place
+  (position 4, ahead of `Managed-AllViewerAndCloudFrontHeaders-2022-06`), which clears that
+  position.
+
+Still open, carried by this report rather than closed:
+
+- the descriptions of `Managed-UseOriginCacheControlHeaders` and
+  `Managed-UseOriginCacheControlHeaders-QueryStrings` (cache positions 13 and 14) and of
+  `Managed-AllViewerAndCloudFrontHeaders-2022-06` (origin request position 5), and
+- the EIGHTH managed origin request policy, and with it `OriginRequestPolicyList.Quantity` 8.
+
+None of those values is in the Smithy model, none is quoted in this report, and no rule of the
+service produces them: serving them would mean writing a guessed sentence, and for the eighth
+policy a minted UUID, into the catalogue as if it were AWS's. They are left as they are until the
+published values are available.

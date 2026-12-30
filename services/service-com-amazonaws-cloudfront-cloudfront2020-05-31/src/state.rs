@@ -3333,7 +3333,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "2e54312d-136d-493c-8eb9-b001f22f67d2",
         name: "Managed-Amplify",
-        comment: "Policy for an AWS Amplify web application origin",
+        comment: "Policy for Amplify Origin",
         min_ttl: 2,
         default_ttl: 2,
         max_ttl: 600,
@@ -3356,11 +3356,33 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     // which headers an application response varies on, whether the deployment cookie and
     // query parameter are in the key, and whether the cookies are at all — while every one of
     // them leaves the span an object is held for to the origin's own cache directives, with a
-    // floor of none and a ceiling of a year.
+    // floor of none and a ceiling of a year. The published listing opens the family with the
+    // cookie-free default, which is where a recorded managed listing reports it.
+    //
+    // Each revised (`-V2`) entry carries the SAME description as the policy it revises: a
+    // description states what kind of content the policy is for, and a revision changes the
+    // cache key rather than the kind of content, so the two generations of one kind read alike
+    // and are told apart by their identifiers.
+    ManagedCachePolicy {
+        id: "a6bad946-36c3-4c33-aa98-362c74a7fb13",
+        name: "Managed-Amplify-DefaultNoCookies",
+        comment: "Default Amplify cache policy without cookies",
+        min_ttl: 0,
+        default_ttl: 0,
+        max_ttl: 31_536_000,
+        gzip: true,
+        brotli: true,
+        header_behavior: "whitelist",
+        headers: &["Accept", "Authorization", "CloudFront-Viewer-Country", "Host"],
+        cookie_behavior: "none",
+        cookies: &[],
+        query_string_behavior: "all",
+        query_strings: &[],
+    },
     ManagedCachePolicy {
         id: "4d1d2f1d-3a71-49ad-9e08-7ea5d843a556",
         name: "Managed-Amplify-Default",
-        comment: "Default policy for an AWS Amplify hosted application",
+        comment: "Default Amplify cache policy",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3376,7 +3398,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "1b1c9610-973a-4fb9-9932-a6c274840887",
         name: "Managed-Amplify-Default-V2",
-        comment: "Default policy for an AWS Amplify hosted application, revised",
+        comment: "Default Amplify cache policy",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3397,27 +3419,9 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
         query_strings: &[],
     },
     ManagedCachePolicy {
-        id: "a6bad946-36c3-4c33-aa98-362c74a7fb13",
-        name: "Managed-Amplify-DefaultNoCookies",
-        comment: "Default policy for an AWS Amplify hosted application, without cookies in \
-                  the cache key",
-        min_ttl: 0,
-        default_ttl: 0,
-        max_ttl: 31_536_000,
-        gzip: true,
-        brotli: true,
-        header_behavior: "whitelist",
-        headers: &["Accept", "Authorization", "CloudFront-Viewer-Country", "Host"],
-        cookie_behavior: "none",
-        cookies: &[],
-        query_string_behavior: "all",
-        query_strings: &[],
-    },
-    ManagedCachePolicy {
         id: "17322e93-4707-445a-93bc-6c8c16621822",
         name: "Managed-Amplify-DefaultNoCookies-V2",
-        comment: "Default policy for an AWS Amplify hosted application, without cookies in \
-                  the cache key, revised",
+        comment: "Default Amplify cache policy without cookies",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3440,8 +3444,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "1c6db51a-a33f-469a-8245-dae26771f530",
         name: "Managed-Amplify-ImageOptimization",
-        comment: "Policy for the image optimization route of an AWS Amplify hosted \
-                  application",
+        comment: "Amplify cache policy for image optimization",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3457,8 +3460,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "766eb028-1aff-4eb2-a5a4-2674e1538f26",
         name: "Managed-Amplify-ImageOptimization-V2",
-        comment: "Policy for the image optimization route of an AWS Amplify hosted \
-                  application, revised",
+        comment: "Amplify cache policy for image optimization",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3481,7 +3483,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "7e5fad67-ee98-4ad0-b05a-394999eefc1a",
         name: "Managed-Amplify-StaticContent",
-        comment: "Policy for the static content of an AWS Amplify hosted application",
+        comment: "Amplify cache policy for static content",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3497,7 +3499,7 @@ pub const MANAGED_CACHE_POLICIES: &[ManagedCachePolicy] = &[
     ManagedCachePolicy {
         id: "4c02794c-7c81-4ba1-8b5d-e05fb0f95ed8",
         name: "Managed-Amplify-StaticContent-V2",
-        comment: "Policy for the static content of an AWS Amplify hosted application, revised",
+        comment: "Amplify cache policy for static content",
         min_ttl: 0,
         default_ttl: 0,
         max_ttl: 31_536_000,
@@ -3745,6 +3747,23 @@ pub const MANAGED_ORIGIN_REQUEST_POLICIES: &[ManagedOriginRequestPolicy] = &[
         query_strings: &[],
     },
     ManagedOriginRequestPolicy {
+        id: "775133bc-15f2-49f9-abea-afb2e0bf67d2",
+        name: "Managed-Elemental-MediaTailor-PersonalizedManifests",
+        comment: "Policy for Elemental MediaTailor Origin",
+        header_behavior: "whitelist",
+        headers: &[
+            "origin",
+            "access-control-request-headers",
+            "access-control-request-method",
+            "user-agent",
+            "x-forwarded-for",
+        ],
+        cookie_behavior: "none",
+        cookies: &[],
+        query_string_behavior: "all",
+        query_strings: &[],
+    },
+    ManagedOriginRequestPolicy {
         id: "33f36d7e-f396-46d9-90e0-52428a34d9dc",
         name: "Managed-AllViewerAndCloudFrontHeaders-2022-06",
         comment: "Policy to forward all parameters in viewer requests and all CloudFront \
@@ -3774,24 +3793,6 @@ pub const MANAGED_ORIGIN_REQUEST_POLICIES: &[ManagedOriginRequestPolicy] = &[
             "cloudfront-viewer-tls",
         ],
         cookie_behavior: "all",
-        cookies: &[],
-        query_string_behavior: "all",
-        query_strings: &[],
-    },
-    ManagedOriginRequestPolicy {
-        id: "775133bc-15f2-49f9-abea-afb2e0bf67d2",
-        name: "Managed-Elemental-MediaTailor-PersonalizedManifests",
-        comment: "Policy for an AWS Elemental MediaTailor origin serving personalized \
-                  manifests",
-        header_behavior: "whitelist",
-        headers: &[
-            "origin",
-            "access-control-request-headers",
-            "access-control-request-method",
-            "user-agent",
-            "x-forwarded-for",
-        ],
-        cookie_behavior: "none",
         cookies: &[],
         query_string_behavior: "all",
         query_strings: &[],
