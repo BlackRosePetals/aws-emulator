@@ -679,10 +679,15 @@ async fn a_cluster_that_is_not_active_takes_no_storage_update() {
     // Rows: a cluster with a recorded size and one without, so the state gate does
     // not depend on the stored configuration.
     for (name, recorded) in [("still-creating", Some(100_i64)), ("creating-bare", None)] {
+        // Read BEFORE the create, so the span measured here starts no later than the
+        // instant the handler set the cluster's activation at: a clock read taken
+        // after the answer came back can sit well past that instant on a loaded
+        // machine, which would make the window below look open while the cluster had
+        // already settled.
+        let started = Instant::now();
         let created = emulator
             .call("POST", "/v1/clusters", Some(create_body(name, 3, recorded)))
             .await;
-        let started = Instant::now();
         let arn = created.body["clusterArn"]
             .as_str()
             .unwrap_or_else(|| panic!("case {name:?}: no clusterArn in {}", created.body))
