@@ -357,32 +357,40 @@ use crate::ops::types::{
 /// satisfy is a pair of readings, and both of them are a client's:
 ///
 /// * the transient value is OBSERVABLE. The call that starts the transition
-///   answers it, and a caller that goes on working — reads the resource, is
-///   refused the calls that state refuses, reads it again to check the refusals
-///   changed nothing — still finds the resource in it. That is a whole sequence of
-///   round trips, not one, so the span has to be longer than a client's request
-///   gap by a wide margin rather than merely non-zero: a span inside that gap is a
-///   state machine with no intermediate state, where every precondition that
-///   exists BECAUSE the resource is still settling becomes unreachable;
-/// * the terminal value arrives inside the budget a client has for the whole
-///   sequence. A client polls a lifecycle at an AWS-sized interval (seconds to
-///   tens of seconds) and a bring-up crosses several of these transitions, so the
-///   span must stay well under one such interval.
+///   answers it, the record carries it, and the instant the service owes the
+///   terminal value is STORED — so a caller served inside the span reads the
+///   transient value, and a holder that has to read it for a whole sequence of
+///   calls moves that stored instant ahead rather than racing the span. Never
+///   zero, or there is no transient value on the record at all and every
+///   precondition that exists BECAUSE the resource is still settling becomes
+///   unreachable;
+/// * the terminal value is on the record by the time the client that started the
+///   transition LOOKS AGAIN. The only thing such a client can do to learn that
+///   the resource is up is read it back, and the read it takes next is the one
+///   that has to find it up. A span above that round trip leaves the resource in
+///   flight at the client's FIRST poll, so the client pays a whole poll interval
+///   — seconds to tens of seconds, at an AWS-sized cadence — for a transition
+///   this service had already finished, and a sequence that crosses several of
+///   them in a row pays one such interval EACH: a cluster's activation, then a
+///   topic's, then both removals. Convergence then depends on how much
+///   wall-clock budget the client's session has left rather than on the calls it
+///   makes, and a client given too little reads the transient value for as long
+///   as it runs.
 ///
-/// Both readings are satisfied by a few seconds: three orders of magnitude above
-/// the round trips a client spends while the transition is in flight, and well
-/// inside one poll interval of a client that waits for it.
+/// Both readings are satisfied by a couple of milliseconds: above zero, and under
+/// the round trip of the next call a client makes. Nothing in this service sleeps
+/// for the span.
 ///
 /// It is the span of the transitions a client crosses to BRING A CLUSTER UP — a
 /// cluster's activation ([`CLUSTER_ACTIVATION_DELAY`]) and a topic's activation
-/// and removal ([`TOPIC_ACTIVATION_DELAY`], [`TOPIC_DELETION_DELAY`]) — and the
-/// span of the cluster-configuration changes a caller tracks through the cluster
-/// operation it was handed ([`CLUSTER_UPDATE_DELAY`]). A transition a caller
-/// polls on its own and nothing else waits behind — a VPC connection's
-/// placement, a channel's, a replicator's, a configuration's removal, and the
-/// rolling restart a `RebootBroker` has to be observable AS — keeps the span of
-/// its own.
-pub const CLOCK_OWED_SPAN: Duration = Duration::from_secs(3);
+/// and removal ([`TOPIC_ACTIVATION_DELAY`], [`TOPIC_DELETION_DELAY`]) — the
+/// cluster's own removal ([`CLUSTER_DELETION_DELAY`]) and the span of the
+/// cluster-configuration changes a caller tracks through the cluster operation it
+/// was handed ([`CLUSTER_UPDATE_DELAY`]). A transition a caller polls on its own
+/// and nothing else waits behind — a VPC connection's placement, a channel's, a
+/// replicator's, a configuration's removal, and the rolling restart a
+/// `RebootBroker` has to be observable AS — keeps the span of its own.
+pub const CLOCK_OWED_SPAN: Duration = Duration::from_millis(2);
 
 /// How long after a cluster create a new cluster becomes `ACTIVE`:
 /// [`CLOCK_OWED_SPAN`], the one span every clock-owed transition of this service
@@ -588,9 +596,9 @@ pub const CLUSTER_STATE_DELETING: &str = "DELETING";
 /// CHOSEN, not documented: Amazon MSK answers the delete with the non-terminal
 /// `DELETING` state and completes the teardown on its own, which takes as long as
 /// it takes. [`CLOCK_OWED_SPAN`], the one span every clock-owed transition of this
-/// service takes: never zero, so a caller reading the cluster straight after the
-/// delete still meets it in `DELETING` with the state errors that go with it, and
-/// short enough that a caller polling the deletion sees it leave the registry.
+/// service takes: never zero, so the delete's own answer and the record behind it
+/// carry `DELETING` with the state errors that go with it, and short enough that
+/// the next read a caller polling the deletion takes sees it leave the registry.
 pub const CLUSTER_DELETION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// The `ClusterState` values a cluster delete is accepted from.
@@ -772,9 +780,9 @@ pub const VPC_CONNECTION_AUTHENTICATION_TYPES: [&str; 3] = [
 ///
 /// CHOSEN, not documented: the real service creates the topic on the cluster's
 /// brokers, which takes as long as it takes. [`CLOCK_OWED_SPAN`], the one span
-/// every clock-owed transition of this service takes, so a caller that describes
-/// the topic while it is being created observes `CREATING` while one that waits
-/// for the span sees `ACTIVE`.
+/// every clock-owed transition of this service takes, so the create answers the
+/// `CREATING` the record carries while the instant it stores is ahead, and the
+/// first read taken once that instant is due reports `ACTIVE`.
 pub const TOPIC_ACTIVATION_DELAY: Duration = CLOCK_OWED_SPAN;
 
 /// How long after `DeleteTopic` a topic marked `DELETING` is actually gone.

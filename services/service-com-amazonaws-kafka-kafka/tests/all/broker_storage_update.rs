@@ -28,7 +28,8 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use crate::kafka_harness::{
-    pct, poll_until_active, sleep_past_activation, Emulator, Reply, ACCOUNT, REGION,
+    hold_until, pct, poll_until_active, sleep_past_activation, Emulator, Owed, Reply, HELD_WINDOW,
+    ACCOUNT, REGION,
 };
 
 /// The message Amazon MSK answers a request for a resource it does not hold with,
@@ -252,7 +253,9 @@ async fn a_storage_update_is_applied_when_its_operation_comes_due() {
 
         // The change comes due with the operation, not with the call: a reader in
         // between sees the cluster UPDATING under that operation, at the storage it
-        // still runs.
+        // still runs. The transition the accepted update left owed is HELD, so that
+        // reader is served inside the phase however fast the host runs.
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), HELD_WINDOW);
         let pending = emulator.describe(&arn).await;
         assert_eq!(
             pending.at("/clusterInfo/state").as_str(),
@@ -281,6 +284,7 @@ async fn a_storage_update_is_applied_when_its_operation_comes_due() {
             pending.body
         );
 
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), Duration::ZERO);
         poll_until_active(&emulator, &arn, &case).await;
         let after = emulator.describe(&arn).await;
         assert_eq!(

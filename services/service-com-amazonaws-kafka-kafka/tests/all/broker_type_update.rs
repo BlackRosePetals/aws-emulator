@@ -22,6 +22,8 @@
 //! instance type and one past them, the kind of ARN, the kind of stale version,
 //! and the non-`ACTIVE` state the cluster is in.
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 use service_com_amazonaws_kafka_kafka::state::{
     INSTANCE_TYPE_MAX_LEN, INSTANCE_TYPE_MIN_LEN, OPERATION_STATE_COMPLETE,
@@ -29,8 +31,8 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use crate::kafka_harness::{
-    pct, poll_until_active, poll_until_deleted, sleep_past_activation, ClusterRequest, Emulator,
-    Reply, ACCOUNT, REGION,
+    hold_until, pct, poll_until_active, poll_until_deleted, sleep_past_activation, ClusterRequest,
+    Emulator, Owed, Reply, HELD_WINDOW, ACCOUNT, REGION,
 };
 
 /// `PUT /v1/clusters/{ClusterArn}/nodes/type` — the route this suite drives.
@@ -192,7 +194,10 @@ async fn an_update_lands_on_the_cluster_once_the_clock_owes_it() {
 
         // The cluster is PARKED while the operation it filed runs: the caller's
         // first read reports it UPDATING under that operation, still on the
-        // instance type it is moving off.
+        // instance type it is moving off. The transition the accepted update left
+        // owed is HELD, so every read below is taken inside that phase however fast
+        // the host runs.
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), HELD_WINDOW);
         let rolling = emulator.describe(&arn).await;
         assert_eq!(
             rolling.at("/clusterInfo/state").as_str(),
@@ -270,6 +275,7 @@ async fn an_update_lands_on_the_cluster_once_the_clock_owes_it() {
         );
 
         // And it settles on the clock, without any caller having to ask twice.
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), Duration::ZERO);
         poll_until_active(&emulator, &arn, case).await;
         let after = emulator.describe(&arn).await;
         assert_eq!(

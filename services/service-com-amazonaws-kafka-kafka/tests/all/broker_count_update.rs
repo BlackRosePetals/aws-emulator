@@ -36,7 +36,8 @@ use service_com_amazonaws_kafka_kafka::state::{
 };
 
 use crate::kafka_harness::{
-    pct, poll_until_active, poll_until_deleted, sleep_past_activation, ClusterRequest, Emulator,
+    hold_until, pct, poll_until_active, poll_until_deleted, sleep_past_activation, ClusterRequest,
+    Emulator, Owed, HELD_WINDOW,
     Reply, ACCOUNT, REGION,
 };
 
@@ -249,7 +250,9 @@ async fn an_accepted_update_lands_the_broker_nodes_once_the_clock_owes_it() {
 
         // The cluster is PARKED while the operation it filed runs: the caller's
         // first read reports it UPDATING under that operation, still holding the
-        // nodes it has.
+        // nodes it has. The transition the accepted update left owed is HELD, so
+        // every read below is taken inside that phase however fast the host runs.
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), HELD_WINDOW);
         let rolling = emulator.describe(&arn).await;
         assert_eq!(
             rolling.at("/clusterInfo/state").as_str(),
@@ -350,6 +353,7 @@ async fn an_accepted_update_lands_the_broker_nodes_once_the_clock_owes_it() {
         );
 
         // And the CLOCK lands it.
+        hold_until(&emulator, Owed::ClusterUpdate(&arn), std::time::Duration::ZERO);
         poll_until_active(&emulator, &arn, case).await;
         let after = emulator.describe(&arn).await;
 

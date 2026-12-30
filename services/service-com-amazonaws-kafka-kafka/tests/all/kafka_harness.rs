@@ -1572,28 +1572,33 @@ pub fn sleep_past_activation() {
     std::thread::sleep(CLUSTER_ACTIVATION_DELAY + Duration::from_millis(250));
 }
 
-/// The shortest a span this service owes a clock-owed transition may be: the time a
-/// client spends on the calls it makes WHILE the transition is in flight.
+/// The longest a span this service owes a clock-owed transition may be: the round
+/// trip of the next call the client that started it makes.
 ///
-/// A client that has just started a transition does not stop at one read — it reads
-/// the resource, issues the calls that phase refuses, and reads it again to check
-/// the refusals changed nothing. Each of those is a round trip of a few
-/// milliseconds, so a span shorter than this is one such a client never observes at
-/// all, and every precondition that exists BECAUSE the resource is still settling
-/// becomes unreachable.
+/// The only thing a client of the served emulator can do to learn that a resource
+/// has settled is to read it back, and the read it takes NEXT is the one that has
+/// to find it settled. A span above that round trip is still in flight at that
+/// first read, so the client pays a whole poll interval — seconds to tens of
+/// seconds, at an AWS-sized cadence — for a transition the service had already
+/// finished, and a sequence that crosses several of them in a row pays one such
+/// interval EACH, until the sequence converges on the wall-clock budget the
+/// client's session has left rather than on the calls it makes.
 ///
-/// Written here rather than taken from the service, so shrinking a span back inside
-/// a client's own request gap fails the suites that pin it; and written ONCE beside
-/// [`CLIENT_POLL_INTERVAL`], so the two bounds of that one rule cannot drift apart.
-pub const CLIENT_CALL_SEQUENCE: Duration = Duration::from_secs(1);
+/// Sized as one round trip of a client's request against this emulator, which is a
+/// few milliseconds. Written here rather than taken from the service, so growing a
+/// span back past a client's own next read fails the suites that pin it.
+pub const CLIENT_NEXT_READ_ROUND_TRIP: Duration = Duration::from_millis(5);
 
-/// The longest such a span may be: the interval a client polls a lifecycle at.
+/// The shortest such a span may be: anything above zero.
 ///
-/// A client waiting for a transition looks again at an AWS-sized cadence (seconds to
-/// tens of seconds), so a span inside one such interval costs that client no extra
-/// poll — and a bring-up that crosses several of them still finishes inside the
-/// budget the client has for the sequence.
-pub const CLIENT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// A span of zero is no transient value on the record at all — the state the
+/// announcing call answers with is one no reader ever reports, and every
+/// precondition that exists BECAUSE the resource is still settling becomes
+/// unreachable. A caller that has to READ the transient value across a whole
+/// sequence of its own calls moves the stored due instant ahead instead
+/// ([`hold_until`]), which is what makes the phase observable for as long as it
+/// wants however fast the host runs.
+pub const SHORTEST_SPAN: Duration = Duration::from_nanos(1);
 
 /// How far ahead [`hold_until`] writes a stored due instant to HOLD a transition in
 /// flight: generous, because nothing waits for it to pass.
@@ -1726,6 +1731,28 @@ pub fn owed_due(emulator: &Emulator, owed: Owed<'_>) -> SystemTime {
             .removal_due
             .unwrap_or_else(|| panic!("the cluster {arn} is being removed")),
     }
+}
+
+/// Assert the instant the service STORED for `owed` is no further ahead than the
+/// round trip of the next call the client that started the transition makes
+/// ([`CLIENT_NEXT_READ_ROUND_TRIP`]), so that client's next read already reports
+/// the terminal value instead of costing it a whole poll interval.
+///
+/// Measured from the instant THIS assertion is taken, which is after the announcing
+/// call has answered: a slower call only leaves the stored instant closer, never
+/// further, so the row says nothing about how fast the host runs. An instant that
+/// is already past satisfies the bound outright.
+///
+/// Shared, so every suite that pins this bound pins the same one.
+pub fn assert_owed_inside_the_next_read(emulator: &Emulator, owed: Owed<'_>, case: &str) {
+    let due = owed_due(emulator, owed);
+    let ahead = due.duration_since(SystemTime::now()).unwrap_or_default();
+    assert!(
+        ahead <= CLIENT_NEXT_READ_ROUND_TRIP,
+        "case {case:?}: expected the owed instant at most {CLIENT_NEXT_READ_ROUND_TRIP:?} past \
+         the call that started the transition, so that client's next read already reports the \
+         terminal value, got {ahead:?}"
+    );
 }
 
 /// How long [`poll_until_active`] waits for a cluster to report `ACTIVE` before
