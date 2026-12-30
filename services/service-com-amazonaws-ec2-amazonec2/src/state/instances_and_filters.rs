@@ -1766,6 +1766,13 @@ impl ComAmazonawsEc2Amazonec2State {
         // [`Self::begin_transit_gateway_deletion`] gives: a deleted gateway is one
         // `DescribeTransitGateways` stops carrying.
         self.materialize_due_transit_gateway_deletions(now);
+        // And a route table a `DeleteTransitGatewayRouteTable` left `deleting` reached the
+        // terminal `deleted` at the instant that call recorded for it, with the routes,
+        // propagations and prefix list references held in it going — whether or not anybody
+        // called again ([`Self::begin_transit_gateway_route_table_deletion`]). The record
+        // itself stays, because `deleted` is a state the `TransitGatewayRouteTableState`
+        // catalog publishes for a table to be REPORTED in.
+        self.materialize_due_transit_gateway_route_table_deletions(now);
         // A change a `ModifyTransitGatewayAttachmentNatConfiguration` started on an
         // attachment's NAT configuration is applied by the gateway asynchronously, so the
         // transient `enabling`/`disabling` support state and the `pending`/`deleting` rules it

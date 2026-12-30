@@ -3359,6 +3359,16 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// with its gateway, off [`Self::transit_gateway_available_at`], which is the one
     /// instant both move on.
     pub transit_gateway_route_table_available_at: BTreeMap<String, Instant>,
+    /// When a `deleting` transit gateway route table's move to the terminal `deleted` falls
+    /// due, by `TransitGatewayRouteTableId` — the other end of a table's life, on the same
+    /// monotonic clock and the same [`TRANSITION_DELAY`] as the `pending` -> `available` move
+    /// above, and applied by the same [`Self::materialize_due_transitions`].
+    ///
+    /// A further STATE rather than a removal, because `deleted` is a state the
+    /// `TransitGatewayRouteTableState` catalog publishes for a table to be REPORTED in and
+    /// `DescribeTransitGatewayRouteTables` documents among the values its `state` filter
+    /// selects on — see [`Self::begin_transit_gateway_route_table_deletion`].
+    pub transit_gateway_route_table_delete_at: BTreeMap<String, Instant>,
     /// The DEFAULT transit gateway route table of each gateway that has one, by
     /// `TransitGatewayId`.
     ///
