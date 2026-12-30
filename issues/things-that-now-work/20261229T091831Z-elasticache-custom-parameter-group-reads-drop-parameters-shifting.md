@@ -50,3 +50,35 @@ The comma-separated command list is quoted to identify the parameter and show th
 2. Replay fixture elasticache-cache-parameter-group-workflow step task#5: create a cache parameter group in the workflow's family, then call DescribeCacheParameters on it.
 3. Assert the returned Parameters list has the same membership and order as the recording: Parameter[62] and Parameter[63] present, and for every index from 47 to 63 the recorded ParameterName, ParameterValue, Description, DataType, IsModifiable and AllowedValues (including the full command enumeration on the command-rename parameter at index 47).
 4. Re-replay elasticache-cache-parameter-group-workflow#task#5 and its cluster member task#7; both must pass.
+
+## Resolution
+
+The membership defect is fixed in the per-family catalog both parameter reads
+project (`src/state/parameters.rs`).
+
+A family's catalog is its ENGINE's own set of settings as the service publishes
+them for that line, so every setting the engine has on that line is published,
+under the spelling that line's release uses, at the position the published name
+order gives it. That rule was already recorded here for six of the seven
+settings the engine's replica generation renamed or added, and two rows of that
+generation were missing from the table altogether: the replica-side eviction
+flag the generation introduced, and the lazyfree flush a replica performs while
+it syncs, whose pre-rename spelling the older lines publish. Both sit in the
+published order between the replication-backlog rows and the reserved-memory
+rows, so their absence moved every row behind them up an index and cut the tail
+of every line from the replica generation onwards short — which is the shift
+this issue reports from index 47 on. The rows are now published with their own
+columns, the pre-rename spelling is recorded as withdrawn at the release that
+renamed it, and `tests/all/published_replica_generation_rows.rs` holds the
+whole rule on the wire: which lines publish which spelling, each row's published
+columns through both catalog reads, the row's position in the published order,
+and the write each row's modifiability allows or refuses.
+
+Still divergent, and not closed here, so it is not lost: the per-row TEXT of
+three rows of this family's tail — the command-rename row's published
+`AllowedValues` and the published `Description` of that row and of the two
+replication-backlog rows behind it. Those are catalog content the replay
+withholds (it reports which index and member differ and never what they should
+say), and no rule in the model or in this service produces them, so matching
+them would mean writing one recording's literal strings into the table to fit
+it.
