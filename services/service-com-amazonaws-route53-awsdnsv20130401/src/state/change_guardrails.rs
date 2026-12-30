@@ -26,8 +26,9 @@
 //! * which guardrails apply to a zone of that kind at all ([`applies_to_zone`]) — a check
 //!   documented as applying only to public hosted zones is no guardrail of a private one;
 //! * which guardrails the SERVICE applies itself ([`ALWAYS_ON`]) — a check over Route 53's
-//!   own delegation data is one no request may configure, and one the service applies to
-//!   every zone it applies to at all;
+//!   own delegation data is one no request may configure, one the service applies to every
+//!   zone it applies to at all, and so one every projection of such a zone reports ON
+//!   ([`managed_on_zone`]);
 //! * which guardrails the zone's TIER lets a request turn on or off ([`available_in_tier`]) —
 //!   "The tier of the hosted zone determines which guardrails it includes and which ones you
 //!   can turn on" (`ChangeGuardrail$Name`).
@@ -107,22 +108,25 @@ pub fn public_zone_only_message(zone_id: &str, guardrail: &str) -> String {
 /// ([`change_problems`]) without the zone having turned them on: a request naming either,
 /// whichever status it asks for, asks to configure a check that is not the zone's to
 /// configure and is refused ([`always_on_message`]) with the zone's whole guardrail set left
-/// as it was. Being no part of the zone's own guardrail set, neither is a guardrail the zone
-/// reports ON ([`StoredZone::change_guardrail_status`]).
+/// as it was. Being armed for every zone they apply to, they are also the guardrails every
+/// projection of such a zone reports ON, whatever the zone's own set holds and whatever tier
+/// the zone is moved to ([`StoredZone::change_guardrail_status`]).
 pub const ALWAYS_ON: &[&str] = &[NS_DELEGATION_AUTHORITY_CHECK, NS_FORMAT_CHECK];
 
-/// The guardrails Route 53 turns on ITSELF for a hosted zone it creates, before the create's
-/// own list is applied over them: NONE of them.
+/// The guardrails Route 53 turns on ITSELF for a hosted zone it creates, over which the
+/// create's own list is applied: NONE of them.
 ///
 /// Which guardrails a new zone starts with is not in the model —
 /// `CreateHostedZone$ChangeGuardrails` says only that "Route 53 turns on the guardrails that
 /// the tier of the hosted zone includes, so you don't need to specify them", leaving the set
 /// itself to be read off what Route 53 answers a newly created zone's projection with: that
-/// projection reports every published guardrail OFF, so a zone starts with none of them
-/// turned on and each published guardrail is the caller's to turn on ("the optional Change
-/// Guardrails to turn on for the hosted zone", same member). The checks over the delegation
-/// data Route 53 is authoritative for are no exception: they are not the zone's to configure
-/// ([`ALWAYS_ON`]) and the zone reports them off like the rest.
+/// projection reports every guardrail the zone is free to configure OFF, so a zone starts
+/// with none of those turned on and each of them is the caller's to turn on ("the optional
+/// Change Guardrails to turn on for the hosted zone", same member). The checks over the
+/// delegation data Route 53 is authoritative for are no part of this set either, for the
+/// opposite reason: they are not the zone's to configure ([`ALWAYS_ON`]) and the service
+/// keeps them armed — and reported ON — for every zone they apply to, so no zone has to hold
+/// them.
 ///
 /// Kept as the one place that set is named, so a create and this module cannot disagree about
 /// what a zone starts with.
@@ -131,6 +135,18 @@ pub const ENABLED_ON_A_NEW_ZONE: &[&str] = &[];
 /// Whether `guardrail` is one Route 53 keeps armed for every zone ([`ALWAYS_ON`]).
 pub fn is_always_on(guardrail: &str) -> bool {
     ALWAYS_ON.contains(&guardrail)
+}
+
+/// Whether the SERVICE itself keeps `guardrail` on for a zone of this kind: a guardrail
+/// Route 53 manages ([`ALWAYS_ON`]) that applies to a zone of that kind at all
+/// ([`applies_to_zone`]).
+///
+/// The one reading of "the service keeps this one on": what a change batch is held to
+/// ([`armed`]) and what a projection of the zone reports
+/// ([`StoredZone::change_guardrail_status`]) are the same set, so a client is never told a
+/// check is off that the service is about to apply.
+pub fn managed_on_zone(guardrail: &str, private_zone: bool) -> bool {
+    is_always_on(guardrail) && applies_to_zone(guardrail, private_zone)
 }
 
 /// The set of guardrails a NEW hosted zone of this kind has turned on: the ones Route 53
@@ -360,8 +376,9 @@ pub fn change_problems(
 /// the zone has it turned on, which is the state its own projection reports
 /// ([`StoredZone::change_guardrail_status`]).
 fn armed(zone: &StoredZone, guardrail: &str) -> bool {
-    applies_to_zone(guardrail, zone.private_zone)
-        && (is_always_on(guardrail) || zone.enabled_change_guardrails.contains(guardrail))
+    managed_on_zone(guardrail, zone.private_zone)
+        || (applies_to_zone(guardrail, zone.private_zone)
+            && zone.enabled_change_guardrails.contains(guardrail))
 }
 
 /// The `RRType` of the DNSSEC delegation signer, which stands AT a delegated name in the
