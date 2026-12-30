@@ -26,6 +26,7 @@ mod missing_resource_reporting;
 #[cfg(test)]
 mod mutations_reach_the_next_read;
 pub mod pipeline;
+pub mod recommenders;
 #[cfg(test)]
 mod reported_timestamps;
 pub mod tagging;
@@ -163,6 +164,8 @@ pub struct ComAmazonawsPersonalizeAmazonpersonalizeState {
     pub campaigns: BTreeMap<String, pipeline::CampaignRecord>,
     /// Filters, keyed by `filterArn`.
     pub filters: BTreeMap<String, pipeline::FilterRecord>,
+    /// Recommenders, keyed by `recommenderArn`.
+    pub recommenders: BTreeMap<String, recommenders::RecommenderRecord>,
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
@@ -246,6 +249,10 @@ pub const MAX_CAMPAIGNS: usize = 500;
 /// The same bound for filters. See [`MAX_SCHEMAS`].
 pub const MAX_FILTERS: usize = 1_000;
 
+/// The same bound for recommenders, which keep a copy of the catalog they were fitted to
+/// in the inference registry exactly as a campaign does. See [`MAX_CAMPAIGNS`].
+pub const MAX_RECOMMENDERS: usize = 500;
+
 // ---------------------------------------------------------------------------
 // Request-derived values
 // ---------------------------------------------------------------------------
@@ -326,6 +333,7 @@ pub enum MissingResource {
     Campaign,
     Filter,
     EventTracker,
+    Recommender,
 }
 
 /// What a lookup that READS or merely REFERENCES a resource answers for `arn`, in the
@@ -350,6 +358,7 @@ pub fn resource_not_found_message(resource: MissingResource, arn: &str) -> Strin
         MissingResource::SolutionVersion
         | MissingResource::DatasetExportJob
         | MissingResource::Campaign
+        | MissingResource::Recommender
         | MissingResource::EventTracker => arn_generic_not_found_message(arn),
     }
 }
