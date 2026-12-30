@@ -398,9 +398,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         // "To specify the grantee principal, use the Amazon Resource Name (ARN) of an
-        // Amazon Web Services principal" — the same for the retiring principal. A
-        // principal that is not given as an ARN is the modelled `InvalidArnException`,
-        // "a specified ARN … is not valid".
+        // Amazon Web Services principal" — the same for the retiring principal — and an
+        // Amazon Web Services SERVICE is one of those principals, named by the principal
+        // name AWS publishes it under rather than by an ARN
+        // (`crate::state::names_a_grant_principal`). A value in neither form names no
+        // principal at all and is the modelled `InvalidArnException`, "a specified ARN …
+        // is not valid"; a value in either is resolved and the request goes on to be
+        // authorized below, where the key's own policy decides it.
         for principal in [
             input.grantee_principal.as_deref(),
             input.retiring_principal.as_deref(),
@@ -408,7 +412,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         .into_iter()
         .flatten()
         {
-            if !crate::state::names_a_principal_arn(principal) {
+            if !crate::state::names_a_grant_principal(principal) {
                 return Err(CreateGrantErrorModeled::InvalidArnException(InvalidArnException {
                     message: Some(crate::state::invalid_principal_arn_message(principal)),
                 })

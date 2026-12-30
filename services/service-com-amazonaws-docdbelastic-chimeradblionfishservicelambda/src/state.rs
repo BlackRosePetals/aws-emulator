@@ -30,6 +30,11 @@ pub mod cluster_data_plane;
 /// retry of one of them is answered with what the call it repeats produced.
 pub mod idempotency;
 
+/// The CUSTOMER MANAGED KMS key a resource of this store is encrypted with: how the
+/// identifier a request names it by is resolved to the key, which keys KMS will not encrypt
+/// under, and the authorization this service holds on the key while the resource exists.
+pub mod customer_key;
+
 /// How long a change to a resource this store ALREADY holds — what `UpdateCluster`,
 /// `StopCluster` or `StartCluster` applies to a cluster that was already there — stays
 /// in flight for a further call that ACTS on that resource.
@@ -326,6 +331,15 @@ pub struct ClusterRecord {
     pub preferred_backup_window: Option<String>,
     pub backup_retention_period: Option<i32>,
     pub kms_key_id: String,
+    /// The grants KMS holds for this cluster on the CUSTOMER MANAGED key it is encrypted
+    /// with ([`customer_key`]). Empty for a cluster encrypted with the account's default
+    /// key, which is not the account's key to authorize on, and for one whose key KMS
+    /// established nothing about.
+    ///
+    /// Held because an authorization outlives nothing it was taken for: `DeleteCluster`
+    /// retires exactly these, so `kms:ListGrants` on the key reports none for this service
+    /// once the cluster is gone.
+    pub key_grants: Vec<customer_key::KeyGrant>,
     pub shards: Vec<ShardRecord>,
     pub tags: BTreeMap<String, String>,
     /// The maintenance actions that are pending for this cluster, as
@@ -454,6 +468,7 @@ impl ::std::fmt::Debug for ClusterRecord {
             .field("preferred_backup_window", &self.preferred_backup_window)
             .field("backup_retention_period", &self.backup_retention_period)
             .field("kms_key_id", &self.kms_key_id)
+            .field("key_grants", &self.key_grants)
             .field("shards", &self.shards)
             .field("tags", &self.tags)
             .field(
@@ -2301,6 +2316,7 @@ mod tests {
             preferred_backup_window: None,
             backup_retention_period: None,
             kms_key_id: String::new(),
+            key_grants: Vec::new(),
             shards: Vec::new(),
             tags: BTreeMap::new(),
             pending_maintenance_actions: Vec::new(),

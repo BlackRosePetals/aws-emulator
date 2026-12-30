@@ -616,6 +616,37 @@ pub fn names_a_principal_arn(principal: &str) -> bool {
     ::service_common::arn::is_iam_principal_arn(principal)
 }
 
+/// Whether `principal` names an AWS SERVICE, by the principal name AWS publishes the service
+/// under: a host of an AWS endpoint zone, which is the `Service` principal form every policy
+/// reader in this tree reads
+/// ([`::service_common::iam_policy_principals::names_a_principal`] over that type, narrowed to
+/// the zones AWS itself publishes endpoints in,
+/// [`::service_common::data_plane_addressing::addresses_an_aws_endpoint`]).
+///
+/// A service principal is written as a DNS name rather than as an ARN — `<service>.amazonaws.com`
+/// and the regional `<service>.<region>.amazonaws.com` — so a value in that form is a principal
+/// KMS resolves, not an ARN it fails to parse.
+pub fn names_a_service_principal(principal: &str) -> bool {
+    ::service_common::iam_policy_principals::names_a_principal("Service", principal)
+        && ::service_common::data_plane_addressing::addresses_an_aws_endpoint(principal)
+}
+
+/// Whether `principal` names a principal a GRANT can be issued to or retired by: an AWS
+/// identity by its ARN ([`names_a_principal_arn`]) or an AWS service by its principal name
+/// ([`names_a_service_principal`]).
+///
+/// A grant's grantee "is the identity that gets the permissions specified in the grant", and
+/// "if the grantee principal is an Amazon Web Services service, the GranteePrincipal field
+/// contains an Amazon Web Services service principal"
+/// (`smithy_query(query="doc",shape="GrantListEntry",member="GranteePrincipal")`) — so a
+/// service principal IS one of the identities a grant's principal members denote, however the
+/// request names it. A value in either form is therefore resolved and the request goes on to
+/// be AUTHORIZED, where the key's own policy decides it; only a value in neither form denotes
+/// no identity at all, which is what the operations model `InvalidArnException` for.
+pub fn names_a_grant_principal(principal: &str) -> bool {
+    names_a_principal_arn(principal) || names_a_service_principal(principal)
+}
+
 /// How a value that names no AWS principal is refused: `InvalidArnException`'s message
 /// names the value the request gave, since that string is the whole of what is wrong with
 /// it.

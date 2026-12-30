@@ -473,7 +473,7 @@ fn key_document(deny: Deny) -> String {
 fn refusal(principal: &str, key_arn: &str) -> String {
     format!(
         "User: {principal} is not authorized to perform: {DECRYPT_ACTION} on resource: \
-         {key_arn} with an explicit deny in a resource-based policy"
+         {key_arn} with an explicit deny in a resource-based policy."
     )
 }
 
