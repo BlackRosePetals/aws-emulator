@@ -44,7 +44,10 @@
 //!   request body and every response of this service passes through: the body read under
 //!   both spellings of each member the model renames with `@jsonName` (see
 //!   [`body_member_names`] for the rule and why the request is the only place it can be
-//!   applied), and the request id reported on whatever the operation answered (below).
+//!   applied), and the request id reported on whatever the operation answered (below). The
+//!   playback-configuration write is served behind ONE layer more: it states a member whose
+//!   value the model refuses in that operation's own words, which a service-level seam
+//!   cannot (see [`playback_configuration_refusals`]).
 //! - `override_refusal` states a request refused before any handler ran under the one
 //!   client-input error this service's model declares.
 //! - `override_protocol` frames an answer that carries no content as one.
@@ -78,7 +81,14 @@
 //!   failure detected up front, and a pre-dispatch authentication refusal.
 
 pub mod body_member_names;
+pub mod playback_configuration_refusals;
 pub mod wire;
+
+/// What the playback-configuration write answers a member whose value the model refuses,
+/// driven through the router with this service mounted on it.
+#[cfg(test)]
+#[path = "service/playback_configuration_refusals_over_the_wire.rs"]
+mod playback_configuration_refusals_over_the_wire;
 
 use service_common::query_error_envelope::RequestIdEnvelopeDefinition;
 use smithy_server_runtime::{
@@ -94,7 +104,7 @@ use std::sync::Arc;
 /// operation's `errors` list in this crate's `smithy-model/` document.
 /// A refusal of a value the model itself rejects is that error, so it travels under that
 /// code rather than under a shape this service's model does not carry.
-const BAD_REQUEST_EXCEPTION: &str = "BadRequestException";
+pub(crate) const BAD_REQUEST_EXCEPTION: &str = "BadRequestException";
 
 /// The error class's own words, from the shape's documentation: "A request contains
 /// unexpected data."
