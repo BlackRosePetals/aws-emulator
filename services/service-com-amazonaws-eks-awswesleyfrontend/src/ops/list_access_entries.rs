@@ -21,9 +21,11 @@
 //!
 //! The entries it walks are every entry the cluster holds, whoever filed it:
 //! the cluster-creator admin entry `CreateCluster` writes
-//! ([`crate::state::cluster_creator_access_entry`]) beside the caller's own. The
-//! listing projects what the store holds and nothing else: it neither hides a
-//! stored entry nor invents one.
+//! ([`crate::state::cluster_creator_access_entry`]) and the entry Amazon EKS
+//! files for its own service-linked role on a cluster that relies only on access
+//! entries ([`crate::state::ClusterRecord::files_service_linked_role_access_entry`]),
+//! beside the caller's own. The listing projects what the store holds and nothing
+//! else: it neither hides a stored entry nor invents one.
 //!
 //! Shared types live in `super::types`; the error channel in `crate::scaffolded`.
 //!

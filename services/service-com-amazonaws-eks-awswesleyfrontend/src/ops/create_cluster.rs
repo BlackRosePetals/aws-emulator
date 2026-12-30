@@ -911,7 +911,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             &state::oidc_issuer_authority(ctx.parts(), ctx.endpoint().as_str()),
         );
 
-        let record = ClusterRecord {
+        let mut record = ClusterRecord {
             name: input.name.clone(),
             // The address the cluster's Kubernetes API server answers on, which is
             // published once the listener for it is open (below): a cluster
@@ -1021,8 +1021,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // A new cluster holds the entries this create materialised and no
             // others: the cluster creator's own
             // ([`state::cluster_creator_access_entry`], written when
-            // `accessConfig.bootstrapClusterCreatorAdminPermissions` holds), and
-            // then one per `CreateAccessEntry` a caller makes.
+            // `accessConfig.bootstrapClusterCreatorAdminPermissions` holds), the
+            // one Amazon EKS files for its own service-linked role on a cluster
+            // that relies only on access entries (filed below, once the record
+            // carries the mode that decides it), and then one per
+            // `CreateAccessEntry` a caller makes.
             access_entries: bootstrap_access_entry
                 .into_iter()
                 .map(|entry| (entry.principal_arn.clone(), entry))
@@ -1058,6 +1061,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .collect()
             },
         };
+        // Amazon EKS reaches the cluster it manages as its own service-linked role.
+        // A cluster that relies ONLY on access entries keeps no `aws-auth`
+        // ConfigMap for that grant to live in, so on such a cluster the grant IS an
+        // access entry and this create files it
+        // ([`state::ClusterRecord::file_service_linked_role_access_entry`]); a
+        // cluster that still authenticates through the ConfigMap grants it there
+        // instead and so holds no entry for the role.
+        record.file_service_linked_role_access_entry(now);
 
         let key = (region.clone(), input.name.clone());
         // The store's own refusals and the write, under ONE lock — which is released
