@@ -565,8 +565,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             success_record_count: 0,
             error_record_count: 0,
             run_owed,
-            // No stop has been asked for, so nothing owes the job its wind-down.
-            stopped_due_at: None,
             submit_time: now,
             last_modified_at: now,
             ended_at: None,
