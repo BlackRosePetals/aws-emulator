@@ -825,12 +825,32 @@ pub fn provider_not_found_message(credential_provider_arn: &str) -> String {
     format!("Credential provider not found: {credential_provider_arn}")
 }
 
-/// How a provider that exists but holds no API key is reported to `GetApiKey`, which
-/// retrieves "the API key held by an API key credential provider": there is no such key to
-/// find on a provider of another kind.
-pub fn api_key_not_found_message(credential_provider_arn: &str) -> String {
+/// How a provider of ANOTHER KIND is reported to `GetApiKey`, which retrieves "the API key
+/// held by an API key credential provider": a provider that vends tokens holds no such key,
+/// and what the caller has to change is the provider it named.
+///
+/// Said only of a provider whose stored record really is of another kind, because the
+/// sentence is an assertion about that record: a provider the owning plane holds as an API
+/// key provider is reported about its absent KEY instead
+/// ([`api_key_not_configured_message`]).
+pub fn not_an_api_key_provider_message(credential_provider_arn: &str) -> String {
     format!(
         "Credential provider {credential_provider_arn} is not an API key credential provider."
+    )
+}
+
+/// How an API key provider holding no key is reported to `GetApiKey`: the provider IS an API
+/// key provider, and what is absent is the key — "the broker reads the key from the AWS
+/// Secrets Manager secret the provider was configured with", and this provider's
+/// configuration names no secret at all.
+///
+/// So the sentence is about the key the call wanted rather than about the provider's kind,
+/// which points the caller at the fix that exists (configure the provider with the secret
+/// holding its key) instead of at one that would not help.
+pub fn api_key_not_configured_message(credential_provider_arn: &str) -> String {
+    format!(
+        "Credential provider {credential_provider_arn} holds no API key: its configuration \
+         names no AWS Secrets Manager secret to read a key from."
     )
 }
 
