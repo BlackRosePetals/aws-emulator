@@ -140,6 +140,21 @@ pub use function_runtime::*;
 pub mod function_builtin_modules;
 pub use function_builtin_modules::*;
 
+/// The `Buffer` BUILT-IN the later function runtime provides: the byte container this emulator
+/// keeps once for every service that runs guest JavaScript, and the seam it reads its text
+/// codings through. A SUBMODULE for the same reason [`functions`] is one; `pub use` keeps every
+/// name reachable as `crate::state::<name>`.
+pub mod function_buffer;
+pub use function_buffer::*;
+
+/// WHICH LANGUAGE the stored runtime reads a function's code in: the tokens the later runtime's
+/// version of the language has and the earlier one's parser does not, which is what makes code
+/// written in the later form a parse failure under the earlier runtime. A SUBMODULE for the
+/// same reason [`functions`] is one; `pub use` keeps every name reachable as
+/// `crate::state::<name>`.
+pub mod function_language;
+pub use function_language::*;
+
 /// What a RUNNING function reaches of this account: which programming model its runtime loads
 /// the stored code under, and the key value store its one association resolves to — the
 /// built-in `cloudfront` module's own data. A SUBMODULE for the same reason [`functions`] is
