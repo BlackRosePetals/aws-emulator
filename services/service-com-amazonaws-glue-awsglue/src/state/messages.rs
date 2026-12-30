@@ -2377,29 +2377,30 @@ pub const CONNECTION_ALREADY_EXISTS: &str = "Connection already exists.";
 /// one of the LEGACY kinds ([`super::LEGACY_CONNECTION_TYPES`]) rather than a unified
 /// connection's.
 ///
-/// RECORDED constant, and the whole message: the fixed text names the operation the
-/// restriction is a restriction on, as the API names it, and the KIND of connection it does
-/// serve. It echoes back nothing of the request — not the connection type it was asked to test
-/// — so a client reads one sentence whichever unsupported kind it named. No trailing period,
-/// as recorded. The refusal is the request-validation class (`ValidationException`, HTTP 400)
-/// and not one of the operation's modelled errors: the restriction is on the INPUT the request
-/// carried.
+/// RECORDED template: the fixed text `TestConnection is not supported for the ConnectionType: `
+/// names the operation as the API names it, and its one variable part is the `ConnectionType`
+/// the REQUEST stated — the member the restriction is a restriction on, which
+/// `TestConnectionInput$ConnectionType` documents as the one that decides whether the operation
+/// is available at all. No trailing period, as recorded. The refusal is the operation's own
+/// modelled `InvalidInputException` (HTTP 400, "the input provided was not valid"), because what
+/// is refused is a value the request carried.
 ///
-/// This is the sentence the INLINE form earns; a request that named a stored connection earns
-/// the recorded sentence of that form ([`TEST_CONNECTION_BY_NAME_ONLY_FOR_UNIFIED_CONNECTIONS`]).
-/// The refusal CLASS is the same for both, because the restriction is the connection's kind
-/// rather than the way the request named it.
-pub const TEST_CONNECTION_ONLY_FOR_UNIFIED_CONNECTIONS: &str =
-    "TestConnection is only supported for the Unified Connections";
+/// This is the sentence the INLINE form earns; a request that named a stored connection is past
+/// input validation by the time its kind is read and earns the recorded sentence of THAT form
+/// ([`TEST_CONNECTION_BY_NAME_ONLY_FOR_UNIFIED_CONNECTIONS`]), in the class recorded for it.
+pub fn test_connection_unsupported_connection_type(connection_type: &str) -> String {
+    format!("TestConnection is not supported for the ConnectionType: {connection_type}")
+}
 
 /// The same restriction, met by a request that named a STORED connection
 /// (`TestConnectionRequest$ConnectionName`) rather than carrying a definition inline.
 ///
 /// RECORDED constant, and the whole message: the service states the restriction as one on "this
-/// operation" once the named connection has been found, where the inline form names the
-/// operation itself ([`TEST_CONNECTION_ONLY_FOR_UNIFIED_CONNECTIONS`]). Both are the same
-/// refusal class (`ValidationException`, HTTP 400) and neither echoes anything of the request
-/// back; no trailing period, as recorded.
+/// operation" once the named connection has been found, where a request whose inline input
+/// states the kind is refused as invalid INPUT naming that kind
+/// ([`test_connection_unsupported_connection_type`]). This form's refusal is the service's
+/// `ValidationException` (HTTP 400) and echoes nothing of the request or of the record it read;
+/// no trailing period, as recorded.
 pub const TEST_CONNECTION_BY_NAME_ONLY_FOR_UNIFIED_CONNECTIONS: &str =
     "This operation is only supported for the Unified Connections";
 
