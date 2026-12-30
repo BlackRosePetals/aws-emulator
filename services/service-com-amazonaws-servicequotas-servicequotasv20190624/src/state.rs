@@ -4017,6 +4017,16 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
         service("outposts", "AWS Outposts", outposts_quotas()),
         service("panorama", "AWS Panorama", panorama_quotas()),
         service(
+            "payment-cryptography",
+            "AWS Payment Cryptography",
+            payment_cryptography_quotas(),
+        ),
+        service(
+            "pca-connector-ad",
+            "Private CA Connector for Active Directory",
+            pca_connector_ad_quotas(),
+        ),
+        service(
             "notifications-contacts",
             "AWS User Notifications Contacts",
             // The VALUE is the per-account email-contact quota AWS publishes for this

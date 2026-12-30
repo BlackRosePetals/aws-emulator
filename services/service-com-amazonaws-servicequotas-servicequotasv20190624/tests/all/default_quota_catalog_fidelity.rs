@@ -420,6 +420,10 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     // which is the dimension value the recorded default-quota listing of `osm` carries on its
     // rate rows — not the name of the `es` code, under which OpenSearch Service is integrated.
     ("osm", "OpenSearch Memory"),
+    // AWS Payment Cryptography publishes the call counts of its data plane under the service's
+    // own full display name, `AWS` prefix and all, which is the dimension value the recorded
+    // default-quota listing of `payment-cryptography` carries on its combined data-plane rate.
+    ("payment-cryptography", "AWS Payment Cryptography"),
     ("rds", "RDS"),
     // The RDS Data API's own call counts are published under the API's own display name
     // rather than under the service's, which is the dimension value the recorded
