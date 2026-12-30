@@ -63,3 +63,23 @@ Cause 1: create a WEBSOCKET apigatewayv2 API with a MOCK $default route that ech
 Cause 2: create a WEBSOCKET API with an AWS_PROXY Lambda integration bound to $default and $disconnect, where the handler calls PostToConnection on event.requestContext.connectionId and stores (code, message) of the outcome. Open a socket, send a frame (the $default post is accepted — positive control), then close the socket. Read the $disconnect outcome: AWS records ('GoneException', '') with HTTP 410; the emulator records ('OK', ''). Then call GetConnection on that id: AWS refuses 410 GoneException with an empty message.
 
 Cause 3: call apigatewayv2 CreateApi with ProtocolType=WEBSOCKET and inspect ApiEndpoint in the response: its host must be '<ApiId>.execute-api.<region>.<dns-suffix>' with the ApiId from the same response; the emulator returns a wss:// URL on a loopback authority.
+
+## Resolution
+
+Causes 1 and 2 are FIXED: the WebSocket frame-receive path restamps the connection's last-active
+instant on every frame its client sends (through the single writer of that field, which only moves
+it forward), and a connection's registry record is removed before its $disconnect route is
+performed, so a @connections call naming it from the close onward — that route's own integration
+included — is refused 410 GoneException.
+
+Cause 3 is DECLINED: an announced endpoint here has to be an address the caller can dial back into
+this emulator, and an '<ApiId>.execute-api.<region>.<dns-suffix>' host is not one. The same member
+family was twice reported the other way round and fixed accordingly
+(20261110T024230Z-apigatewayv2-lambda-apigatewayv2-createapi-getapi-publish-apiendpoint-as-https-api.md
+and 20261109T152222Z-apigateway-apigatewayv2-an-http-api-s-apiendpoint-is.md). Publishing the only
+shape that carries both the required labels and an address this process answers at —
+'<ApiId>.execute-api.<region>.<loopback zone>:<port>' — was implemented and replayed, and made all
+four of this issue's checks fail at the published-URL guard ("its host is not one of the emulator's
+own hosts"), including the three the fixes above repair, so it was reverted. The check keyed on
+that assertion (apigatewaymanagementapi.post-during-connect-route-refused-until-handshake-completes)
+therefore still fails; the behaviour behind it is not blocked by this emulator's own code.
