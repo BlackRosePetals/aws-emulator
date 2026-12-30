@@ -45,6 +45,11 @@ mod ecr_registry;
 mod lambda_function;
 /// The Amazon Braket row, carried in a file of its own for the same reason.
 mod braket;
+/// The Amazon Detective row, carried in a file of its own for the same reason.
+mod detective;
+/// The two Neptune Analytics rows — the graph and its snapshot — carried in a file of their own
+/// for the same reason.
+mod neptune_graph;
 /// The AWS Support Authorization row, carried in a file of its own for the same reason.
 mod support_authz;
 /// The two IAM Identity Center identity-store rows, carried in a file of their own for the same
@@ -3781,85 +3786,14 @@ pub(crate) fn return_values(
             (id, attributes)
         }
         // Neptune Analytics' own control plane: the graph an `AWS::NeptuneGraph::Graph`
-        // declares and the snapshot an `AWS::NeptuneGraph::GraphSnapshot` declares. "Ref
-        // returns the graph id" / the snapshot id — each type's primary identifier — and a
-        // graph's `Fn::GetAtt` reads [`NEPTUNE_GRAPH_GRAPH_ATTRIBUTES`].
-        //
-        // That service MINTS both ids — `CreateGraph` and `CreateGraphSnapshot` each take the
-        // resource's NAME and answer the id they assigned — so the ids here are STAND-INS of
-        // the forms its own model fixes, which `super::provisioning` re-points at what the
-        // create really answered ([`super::provisioner::Provisioner::NeptuneGraphGraph`] and
-        // its snapshot sibling). A graph's ARN is built around that id the way its own service
-        // builds it, from the one account id this emulator mints; its ENDPOINT is a value only
-        // that service produces, so it stands in ([`service_assigned_document`]) until the
-        // graph reports it.
-        NEPTUNE_GRAPH_GRAPH => {
-            let id = generated_service_id(
-                NEPTUNE_GRAPH_ID_PREFIX,
-                name,
-                NEPTUNE_GRAPH_ID_DIGITS,
-            );
-            attributes.insert(
-                "GraphArn".to_string(),
-                ::emulator_server::emulator_arn(
-                    NEPTUNE_GRAPH_ARN_NAMESPACE,
-                    region,
-                    &format!("{NEPTUNE_GRAPH_GRAPH_PATH}/{id}"),
-                ),
-            );
-            attributes.insert(
-                "Endpoint".to_string(),
-                service_assigned_document(name, "Endpoint"),
-            );
-            attributes.insert("GraphId".to_string(), id.clone());
-            (id, attributes)
-        }
-        NEPTUNE_GRAPH_GRAPH_SNAPSHOT => {
-            let id = generated_service_id(
-                NEPTUNE_SNAPSHOT_ID_PREFIX,
-                name,
-                NEPTUNE_GRAPH_ID_DIGITS,
-            );
-            attributes.insert(
-                "Arn".to_string(),
-                ::emulator_server::emulator_arn(
-                    NEPTUNE_GRAPH_ARN_NAMESPACE,
-                    region,
-                    &format!("{NEPTUNE_GRAPH_SNAPSHOT_PATH}/{id}"),
-                ),
-            );
-            attributes.insert("Id".to_string(), id.clone());
-            (id, attributes)
-        }
+        // declares and the snapshot an `AWS::NeptuneGraph::GraphSnapshot` declares, whose rows
+        // live beside each other ([`neptune_graph`]) rather than inline here.
+        NEPTUNE_GRAPH_GRAPH => neptune_graph::graph(region, name, attributes),
+        NEPTUNE_GRAPH_GRAPH_SNAPSHOT => neptune_graph::snapshot(region, name, attributes),
         // Amazon Detective's own control plane: the behavior graph an `AWS::Detective::Graph`
-        // declares. "Ref returns the ARN of the behavior graph" — the type's primary
-        // identifier — and `Fn::GetAtt` reads that SAME ARN under
-        // [`DETECTIVE_GRAPH_ARN_ATTRIBUTE`], so the two readers of a graph's identity carry
-        // one string rather than a name and an ARN built around it.
-        //
-        // Detective DRAWS that ARN: `CreateGraph` takes no identifier at all — its one member
-        // is the tag map — and answers the `GraphArn` it assigned, whose resource field is
-        // `graph:` and [`DETECTIVE_GRAPH_ID_DIGITS`] hexadecimal characters. So the value here
-        // is a STAND-IN of that form, which `super::provisioning` re-points at the ARN the
-        // create really answered
-        // ([`super::provisioner::Provisioner::DetectiveGraph`]).
-        DETECTIVE_GRAPH => {
-            let arn = ::emulator_server::emulator_arn(
-                DETECTIVE_ARN_NAMESPACE,
-                region,
-                &format!(
-                    "{DETECTIVE_GRAPH_PATH}:{}",
-                    derived_digits(
-                        DETECTIVE_GRAPH,
-                        name,
-                        DETECTIVE_GRAPH_ID_DIGITS,
-                        Alphabet::Lower,
-                    )
-                ),
-            );
-            attributes.insert(DETECTIVE_GRAPH_ARN_ATTRIBUTE.to_string(), arn.clone());
-            (arn, attributes)
-        }
+        // declares, whose row lives beside that family's own naming ([`detective`]) rather than
+        // inline here.
+        DETECTIVE_GRAPH => detective::row(region, name, attributes),
         // ARC Region Switch's own control plane: the PLAN an `AWS::ARCRegionSwitch::Plan`
         // declares, whose identity is the ARN that service minted — carried beside the rest of
         // its own naming ([`arc_region_switch`]) rather than inline here.
@@ -4990,6 +4924,11 @@ pub(crate) fn return_values(
         // ([`identity_store`]) rather than inline here.
         IDENTITYSTORE_GROUP | IDENTITYSTORE_GROUP_MEMBERSHIP => {
             identity_store::row(resource_type, properties, name, scope, budget, attributes)
+        }
+        // Resource Explorer's own control plane: the Region's index, one view of it and the
+        // Region's default-view association ([`resource_explorer`]).
+        other if crate::state::provisioner::resource_explorer::resource_of(other).is_some() => {
+            resource_explorer::resource_explorer_return_values(other, region, name, attributes)
         }
         _ => (name.to_string(), attributes),
     }

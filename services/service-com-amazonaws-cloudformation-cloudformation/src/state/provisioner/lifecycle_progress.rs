@@ -936,6 +936,22 @@ impl Provisioner {
                 ))
                 .await
             }
+            // `CreateIndex` answers the index `CREATING` — "Resource Explorer is creating the
+            // index" — and a promotion to `AGGREGATOR` answers it `UPDATING`, so the resource is
+            // held open until that service reports it `ACTIVE`
+            // ([`super::resource_explorer::resource_explorer_readiness`]). A view and a
+            // default-view association report no state at all and are usable as their calls
+            // answer, which that arm answers without asking anything. Boxed, as the arms that
+            // reach a service through another of this emulator's own are.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(resource_explorer_readiness(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
             _ => Ok(Readiness::Ready),
         }
     }
@@ -1461,6 +1477,21 @@ impl Provisioner {
             // that reach a service through another of this emulator's own are.
             Self::TranslateResource(kind) => {
                 Box::pin(translate_ready_attributes(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
+            // The `IndexState` an index publishes is the one its create answered (`CREATING`) or
+            // a promotion answered (`UPDATING`) until that service has finished the work behind
+            // it, so the attribute is read off its own report of the index once it reports the
+            // index settled ([`super::resource_explorer::resource_explorer_ready_attributes`]).
+            // Boxed, as the arms that reach a service through another of this emulator's own
+            // are.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(resource_explorer_ready_attributes(
                     ctx,
                     region,
                     kind,

@@ -275,8 +275,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A tag key in the reserved `aws:` namespace is no customer's to set, whichever
         // operation writes it: the rule lives with the other tagging rules
         // ([`crate::state::reserved_tags`]), so the keys this view can be created with are
-        // the keys `TagResource` can add to it afterwards.
-        if crate::state::reserved_tags::holds_reserved_tag_key(tags.keys()) {
+        // the keys `TagResource` can add to it afterwards. The reservation is a rule about a
+        // CALLER's request: the `aws:cloudformation:*` records a provisioning service keeps
+        // about the resources it creates arrive on the in-process path no client can send on
+        // (`crate::state::reserved_tags::tag_key_origin`).
+        if crate::state::reserved_tags::holds_reserved_tag_key(
+            tags.keys(),
+            crate::state::reserved_tags::tag_key_origin(ctx),
+        ) {
             return Err(CreateViewErrorModeled::ValidationException(ValidationException {
                 message: crate::state::reserved_tags::RESERVED_TAG_KEY_MESSAGE.to_string(),
                 field_list: None,

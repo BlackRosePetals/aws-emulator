@@ -1147,6 +1147,16 @@ pub fn is_well_formed_view_name(name: &str) -> bool {
         .is_match(name)
 }
 
+/// The FIXED text of the refusal `GetIndex` answers when the account holds no index in the
+/// Region the request is signed for.
+///
+/// RECORDED BEHAVIOUR: AWS answers HTTP 404 with code `ResourceNotFoundException` and this
+/// sentence, which carries NO variable part — not the Region the request named, not an ARN. A
+/// client that bootstraps an index matches exactly this (code, message) pair to tell "no index
+/// has ever existed" from a genuine lookup failure, so the wording is the contract rather than
+/// a diagnostic.
+pub const NO_INDEX_MESSAGE: &str = "No index found for the account.";
+
 /// The FIXED text of the refusal that reports no view exists for the ARN a request
 /// named: AWS states the class and then the ARN it was given, which is the only
 /// variable part. Held in one place so every operation that resolves a `ViewArn`

@@ -122,6 +122,10 @@ mod transcribe;
 /// Amazon Translate's two rows — the parallel data resource and the custom terminology —
 /// carried in a file of their own for the same reason.
 mod translate;
+/// The three Amazon Web Services Resource Explorer rows — the Region's index, one view of it
+/// and the Region's default-view association — carried in a file of their own for the same
+/// reason.
+mod resource_explorer;
 /// The per-type TABLE itself — the one `match` the rows above are reached from — carried in a
 /// file of its own for the same reason, and re-exported so this module stays the one path every
 /// caller of it uses.

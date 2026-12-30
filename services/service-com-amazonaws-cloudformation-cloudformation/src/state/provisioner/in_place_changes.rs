@@ -2088,6 +2088,16 @@ impl Provisioner {
                 .await
                 .map(Some)
             }
+            // The index's `Type` is `UpdateIndexType`, the view's filters and included
+            // properties are `UpdateView`, and the Region's default-view pointer is
+            // `AssociateDefaultView` again — each the one call of that service that changes the
+            // resource where it stands ([`resource_explorer`]). Boxed, as the arms that reach a
+            // service through another of this emulator's own are.
+            Self::ResourceExplorer(kind) => Box::pin(update_resource_explorer_resource(
+                ctx, region, kind, resource, declared,
+            ))
+            .await
+            .map(Some),
             _ => Ok(None),
         }
     }
@@ -2780,6 +2790,20 @@ impl Provisioner {
             // `ResourceArn` that service reports for it, which is the handle its tag plane takes.
             Self::DataBrewResource(kind) => {
                 Box::pin(retag_databrew_resource(
+                    ctx, region, kind, resource, declared, propagated,
+                ))
+                .await
+            }
+            // The index's and the view's tags are Resource Explorer's own `TagResource` and
+            // `UntagResource`, addressed by the ARN that service minted: `CreateIndex`'s and
+            // `CreateView`'s `Tags` maps apply to the resource each call makes and to none that
+            // already exists, and neither `UpdateIndexType` nor `UpdateView` carries a tag
+            // member at all — so this is where the set either is to end up carrying is
+            // reconciled ([`resource_explorer::retag_resource_explorer_resource`]). A
+            // default-view association publishes no `Tags` property, so nothing is asked about
+            // one.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(retag_resource_explorer_resource(
                     ctx, region, kind, resource, declared, propagated,
                 ))
                 .await

@@ -705,6 +705,11 @@ const NOT_IMPLEMENTED: &str = "NotImplemented";
 /// ([`super::provisioning::logs_resources`]), so there is one spelling of that opener.
 pub(in crate::state) const INVALID_REQUEST_PROVIDED: &str = "Invalid request provided: ";
 
+/// How the `AWS::ResourceExplorer2::View` provider opens an invalid-request refusal: its own
+/// account of what it could not do, with the SDK's exception after it
+/// ([`Provisioner::handler_message`]).
+const COULD_NOT_CREATE_THE_VIEW: &str = "Could not create the view: ";
+
 /// How a resource provider built on the CloudFormation resource-provider plugin words a
 /// refusal it classifies as that plugin's NOT-FOUND failure: the plugin's own sentence, which
 /// names the resource that is not there by its CLOUDFORMATION TYPE and by the identifier the
@@ -3054,6 +3059,16 @@ pub(super) enum Provisioner {
     /// reports for it. Which of the two the declaration is travels with the variant, the two
     /// sharing one set of arms ([`translate_resources::Resource`]).
     TranslateResource(translate_resources::Resource),
+    /// One of the three `AWS::ResourceExplorer2::*` types [`resource_explorer`] creates in
+    /// Amazon Web Services Resource Explorer: the Region's INDEX, which `CreateIndex` turns the
+    /// service on with and `UpdateIndexType` promotes, one VIEW of that index, which
+    /// `CreateView` makes and `UpdateView` changes, and the Region's DEFAULT-VIEW ASSOCIATION,
+    /// which `AssociateDefaultView` MOVES rather than creates. That service MINTS the index's
+    /// `Arn` and the view's `ViewArn` — each what the type's `Ref` returns and the handle every
+    /// later call on the resource takes — while an association publishes the PRINCIPAL the view
+    /// is the default for. Which of the three the declaration is travels with the variant, the
+    /// three sharing one set of arms ([`resource_explorer::Resource`]).
+    ResourceExplorer(resource_explorer::Resource),
 }
 
 // ---------------------------------------------------------------------------
@@ -4319,6 +4334,20 @@ pub(in crate::state) mod translate_resources;
 use translate_resources::{
     create_translate_resource, delete_translate_resource, describe_translate_resource,
     translate_ready_attributes, translate_resource_readiness,
+};
+
+/// The Amazon Web Services Resource Explorer family — the Region's index, a view of it and the
+/// Region's default-view association a template declares — whose arms are
+/// [`resource_explorer`]'s. Visible to the rest of this service's state because all three
+/// types' own NAMES live there, beside the arms that provision them, and the catalogue of
+/// declarable types, the return-value catalogue and the naming rules key their entries for them
+/// by those names.
+pub(in crate::state) mod resource_explorer;
+use resource_explorer::{
+    create_resource_explorer_resource, delete_resource_explorer_resource,
+    describe_resource_explorer_resource, resource_explorer_readiness,
+    resource_explorer_ready_attributes, retag_resource_explorer_resource,
+    update_resource_explorer_resource,
 };
 
 /// The AWS End User Messaging SMS and Voice family — the configuration set, the opt-out

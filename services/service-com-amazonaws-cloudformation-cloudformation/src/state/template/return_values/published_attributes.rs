@@ -54,6 +54,18 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
     {
         return names;
     }
+    // Resource Explorer's three types: the Region's index publishes the ARN that service minted
+    // — which is this resource's physical id — and the state it reports the index in, a view
+    // publishes the `ViewArn` that service minted, and a default-view association the principal
+    // the view is the default for. Resolved ahead of the table for the reason the families above
+    // it are.
+    if let Some(names) =
+        crate::state::provisioner::resource_explorer::resource_explorer_attribute_names(
+            resource_type,
+        )
+    {
+        return names;
+    }
     match resource_type {
         // The newer Lake Formation permission type publishes the two halves of its composite
         // primary identifier, and nothing else: the principal the grant was made to and the

@@ -841,6 +841,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
             .or_else(|| {
                 translate_resources::resource_of(resource_type)
                     .map(Provisioner::TranslateResource)
+            })
+            // The three `AWS::ResourceExplorer2::*` types are catalogued beside their own arms
+            // the same way ([`resource_explorer`]).
+            .or_else(|| {
+                resource_explorer::resource_of(resource_type).map(Provisioner::ResourceExplorer)
             }),
     }
 }

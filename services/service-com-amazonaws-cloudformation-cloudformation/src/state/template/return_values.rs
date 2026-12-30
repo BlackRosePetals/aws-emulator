@@ -441,6 +441,20 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
         // `Ref` returns and the handle every later call on the resource takes, so no naming
         // rule could compute it ([`crate::state::provisioner::global_accelerator`]).
         || crate::state::provisioner::global_accelerator::resource_of(resource_type).is_some()
+        // An `AWS::ResourceExplorer2::Index` and an `AWS::ResourceExplorer2::View` are two
+        // more: Resource Explorer MINTS the `index/<uuid>` ARN `CreateIndex` answers and the
+        // `view/<name>/<uuid>` one `CreateView` answers, each of which is what the type's `Ref`
+        // returns and the handle every later call on the resource takes — so no naming rule
+        // could compute either, an index's declaration stating no name at all and a view's
+        // stating only the name inside its ARN
+        // ([`crate::state::provisioner::resource_explorer`]). (An
+        // `AWS::ResourceExplorer2::DefaultViewAssociation` is NOT one: its `Ref` returns the
+        // PRINCIPAL the view is the default for, which is the account itself.)
+        || matches!(
+            resource_type,
+            crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_INDEX
+                | crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_VIEW
+        )
         // An EC2 Instance Connect Endpoint is one more: `CreateInstanceConnectEndpoint` takes no
         // identifier and answers the `eice-…` id Amazon EC2 assigned, "Ref returns the ID of the
         // EC2 Instance Connect Endpoint", and every call on one takes that id — the type

@@ -236,11 +236,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let Some(index) = guard.present_index(&region) else {
             return Err(GetIndexErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
-                    // The crate's wording for this modelled refusal, keyed on what the
-                    // request named: this operation names a Region rather than an ARN,
-                    // because the index of "the Region in which you invoke the operation"
-                    // is what it reports.
-                    message: Some(format!("Index not found in Region {region}")),
+                    // RECORDED BEHAVIOUR: this refusal carries entirely FIXED text, with no
+                    // variable part at all — not the Region the request was signed for
+                    // ([`crate::state::NO_INDEX_MESSAGE`]). A client that bootstraps an index
+                    // matches exactly this (code, message) pair to tell "no index has ever
+                    // existed" from a genuine lookup failure, so the wording is the contract.
+                    message: Some(crate::state::NO_INDEX_MESSAGE.to_string()),
                 },
             )
             .into());

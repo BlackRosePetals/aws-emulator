@@ -2103,6 +2103,13 @@ impl Provisioner {
                 ))
                 .await
             }
+            // The index is addressed by the `Arn` and the view by the `ViewArn` that service
+            // minted — each this resource's physical id — while a default-view association is
+            // the Region's pointer, which the delete CLEARS. Boxed, as the arms that reach a
+            // service through another of this emulator's own are.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(delete_resource_explorer_resource(ctx, region, kind, resource)).await
+            }
         }
     }
 }

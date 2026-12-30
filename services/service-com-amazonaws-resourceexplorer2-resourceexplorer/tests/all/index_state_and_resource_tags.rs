@@ -270,13 +270,16 @@ async fn get_index_reports_the_region_index_in_every_state_it_can_be_in() {
     let regions = ["us-east-1", "eu-west-1", "ap-southeast-2"];
 
     // A Region with no index: the modelled ResourceNotFoundException, not a 501 and not
-    // an empty success.
+    // an empty success. The sentence is entirely FIXED — recorded behaviour carries no
+    // variable part in it at all, not even the Region the request was signed for — and a
+    // client that bootstraps an index matches exactly this (code, message) pair.
     for region in regions {
         let answer = emulator.get_index(region).await;
         answer.failed(&format!("{region} before CreateIndex"), 404, "ResourceNotFoundException");
-        assert!(
-            answer.error_message().contains(region),
-            "case {region:?}: the refusal must name the Region it found no index in, got {:?}",
+        assert_eq!(
+            answer.error_message(),
+            service_com_amazonaws_resourceexplorer2_resourceexplorer::state::NO_INDEX_MESSAGE,
+            "case {region:?}: expected the fixed no-index sentence, got {:?}",
             answer.error_message()
         );
     }

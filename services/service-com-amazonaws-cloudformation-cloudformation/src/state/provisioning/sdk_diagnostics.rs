@@ -1104,6 +1104,24 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
     // Rbin, Status Code: 400, Request ID: …) (SDK Attempt Count: …)" (RequestToken: …,
     // HandlerErrorCode: InvalidRequest)`).
     ("rbin", "Rbin", SdkDiagnostic::Attempts),
+    // Amazon Web Services Resource Explorer's SDK names it `ResourceExplorer2` — that model's
+    // own `sdkId` (`Resource Explorer 2`, `smithy_query(query="service_info")` on that service's
+    // model) without the spaces, exactly as Amazon Route 53's below is — so the name is neither
+    // its signing name (`resource-explorer-2`) nor that name initial-capped. The shape is the
+    // ATTEMPT-counting one, as the recorded `ResourceStatusReason` of an
+    // `AWS::ResourceExplorer2::View` whose declared `Filters.FilterString` carries free-form text
+    // carries it (in the behavioral corpus `simparity-behavioral-aws-v1`, check
+    // `cloudformation__resource-explorer-2.deploy-rex-view-free-text-filter-string-rejected`,
+    // whose reason reads `Resource handler returned message: "Could not create the view: <the
+    // service's sentence> (Service: ResourceExplorer2, Status Code: 400, Request ID: …) (SDK
+    // Attempt Count: …)" (RequestToken: …, HandlerErrorCode: InvalidRequest)`). Every resource
+    // type this emulator provisions over this signing name is that service's
+    // ([`crate::state::provisioner::resource_explorer`]).
+    (
+        crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_SIGNING_NAME,
+        "ResourceExplorer2",
+        SdkDiagnostic::Attempts,
+    ),
     // Amazon Route 53's SDK names it by its `sdkId` without the space, exactly as
     // Application Auto Scaling's does (`smithy_query(query="service_info")`: `sdkId:
     // "Route 53"`). The shape is the ATTEMPT-counting one, as the recorded

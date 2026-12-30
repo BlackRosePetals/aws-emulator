@@ -249,7 +249,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // pair is written — so a request carrying one reserved key leaves none of its tags
         // behind. The rule itself lives with the other tagging rules, because `CreateIndex`
         // and `CreateView` write caller-supplied tags onto the same resources.
-        if crate::state::reserved_tags::holds_reserved_tag_key(tags.keys()) {
+        // A tag key in the `aws:` namespace is reserved for Amazon Web Services, so no
+        // request of a customer's may set one. The WHOLE request is refused — before any
+        // pair is written — so a request carrying one reserved key leaves none of its tags
+        // behind. The rule itself lives with the other tagging rules, because `CreateIndex`
+        // and `CreateView` write caller-supplied tags onto the same resources, and it is a rule
+        // about a CALLER's request: the records a provisioning service keeps about the
+        // resources it creates arrive on the in-process path no client can send on
+        // (`crate::state::reserved_tags::tag_key_origin`).
+        if crate::state::reserved_tags::holds_reserved_tag_key(
+            tags.keys(),
+            crate::state::reserved_tags::tag_key_origin(ctx),
+        ) {
             return Err(TagResourceError::reserved_tag_key());
         }
 

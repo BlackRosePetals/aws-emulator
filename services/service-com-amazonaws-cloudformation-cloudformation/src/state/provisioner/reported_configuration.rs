@@ -2136,6 +2136,19 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Resource Explorer's own read of the resource: `GetIndex` for the Region's index,
+            // `GetView` for the view this physical id names, and `GetDefaultView` for the
+            // Region's pointer. Boxed, as the arms that reach a service through another of this
+            // emulator's own are.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(describe_resource_explorer_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }

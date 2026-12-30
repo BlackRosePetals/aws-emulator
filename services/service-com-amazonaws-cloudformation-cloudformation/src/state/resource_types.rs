@@ -1622,6 +1622,14 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     crate::state::provisioner::resiliencehubv2::RESILIENCEHUBV2_USER_JOURNEY,
     // AWS Resource Groups
     "AWS::ResourceGroups::Group",
+    // Amazon Web Services Resource Explorer. The Region's INDEX, one VIEW of that index and the
+    // Region's DEFAULT-VIEW ASSOCIATION are each created in the owning service
+    // (`super::provisioner::resource_explorer`), through that service's own `CreateIndex`,
+    // `CreateView` and `AssociateDefaultView`, and removed by its `DeleteIndex`, `DeleteView`
+    // and `DisassociateDefaultView`.
+    crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_INDEX,
+    crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_VIEW,
+    crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_DEFAULT_VIEW_ASSOCIATION,
     // Amazon Route 53 and Route 53 Resolver
     "AWS::Route53::CidrCollection",
     "AWS::Route53::DelegationSet",

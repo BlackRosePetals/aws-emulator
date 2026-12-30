@@ -185,6 +185,25 @@ impl Provisioner {
         if matches!(self, Self::DevOpsAgentAssociation) {
             return devops_agent_operation_failure(DEVOPSAGENT_ASSOCIATION, message);
         }
+        // The `AWS::ResourceExplorer2::View` provider opens an invalid-request refusal with its
+        // own account of what it could not do — "Could not create the view: " — before the
+        // exception its SDK raised. Recorded behaviour, read from the `ResourceStatusReason` of
+        // the failed resource of a stack whose view declares a `Filters.FilterString` carrying
+        // free-form text (in the behavioral corpus `simparity-behavioral-aws-v1`, check
+        // `cloudformation__resource-explorer-2.deploy-rex-view-free-text-filter-string-rejected`,
+        // whose reason reads `Resource handler returned message: "Could not create the view:
+        // <the service's sentence> (Service: ResourceExplorer2, Status Code: 400, Request ID: …)
+        // (SDK Attempt Count: …)" (RequestToken: …, HandlerErrorCode: InvalidRequest)`), where
+        // that service's own API answers the sentence alone. The index's and the association's
+        // providers are not named here: which of the two ways a type reports a refusal is its
+        // own provider's.
+        if matches!(
+            self,
+            Self::ResourceExplorer(resource_explorer::Resource::View)
+        ) && class == super::provisioning::HANDLER_ERROR_INVALID_REQUEST
+        {
+            return format!("{COULD_NOT_CREATE_THE_VIEW}{message}");
+        }
         message.to_string()
     }
 

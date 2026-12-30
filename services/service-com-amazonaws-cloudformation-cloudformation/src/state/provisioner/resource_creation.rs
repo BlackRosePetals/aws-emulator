@@ -2535,6 +2535,19 @@ impl Provisioner {
                 ))
                 .await
             }
+            // The index and the view each publish `Tags`, and `CreateIndex` and `CreateView`
+            // each take the `TagMap` that model's own `TagMap` shape spells, so a resource a
+            // stack creates there carries the tags CloudFormation gives it beside the ones its
+            // declaration asks for. A DEFAULT-VIEW ASSOCIATION publishes no `Tags` property at
+            // all — it is the Region's pointer rather than a taggable resource — so no tag
+            // travels to one. Boxed, as the arms that reach a service through another of this
+            // emulator's own are.
+            Self::ResourceExplorer(kind) => {
+                Box::pin(create_resource_explorer_resource(
+                    ctx, region, kind, resource, propagated,
+                ))
+                .await
+            }
         }
     }
 

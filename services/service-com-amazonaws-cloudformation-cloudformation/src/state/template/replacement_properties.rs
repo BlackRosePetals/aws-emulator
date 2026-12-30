@@ -2465,6 +2465,13 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         crate::state::provisioning::elbv2_trust_store_revocation::ELB_TRUST_STORE_REVOCATION => {
             crate::state::provisioning::elbv2_trust_store_revocation::TRUST_STORE_REVOCATION_REPLACEMENT_PROPERTIES
         }
+        // A Resource Explorer VIEW keeps the SCOPE it was created for: `UpdateView` takes the
+        // view's filters and its included properties and NOTHING else
+        // (`smithy_query(query="operation",operation="UpdateView")` of that service's model), so
+        // a declaration stating another scope asks for a view this stack can only make by
+        // creating it again. Its `Tags` reach that service through its own tagging calls
+        // ([`crate::state::provisioner::resource_explorer`]).
+        crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_VIEW => &["Scope"],
         _ => service_catalog_replacement_properties(resource_type)
             .unwrap_or_else(|| composite_identity_properties(resource_type)),
     }
