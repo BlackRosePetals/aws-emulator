@@ -325,10 +325,10 @@ const DESCRIPTOR_ROWS: &[DescriptorRow] = &[
         )
     },
     // The wide-column store reached through two servers of its cluster, each published under
-    // the name the product capitalises the service by — and with no form of a value the caller
-    // would match, which is what the catalog records for these two ports.
+    // the label its own key composes — and with no form of a value the caller would match,
+    // which is what the catalog records for these two ports.
     DescriptorRow {
-        display_name: Some("HBase Port"),
+        display_name: Some("Hbase Port"),
         required: Some(true),
         validated: Some(false),
         ..row(
@@ -339,7 +339,7 @@ const DESCRIPTOR_ROWS: &[DescriptorRow] = &[
         )
     },
     DescriptorRow {
-        display_name: Some("ZooKeeper Port"),
+        display_name: Some("Zookeeper Port"),
         required: Some(true),
         validated: Some(false),
         ..row(

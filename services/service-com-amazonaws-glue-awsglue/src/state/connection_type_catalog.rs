@@ -134,16 +134,6 @@ pub const OAUTH2_GRANT_REFRESH_TOKEN: &str = "REFRESH_TOKEN";
 /// states the grant in.
 const OAUTH2_GRANT_TYPE_CONDITION: &str = "OAuth2GrantType";
 
-/// The grants an access token may be obtained by, as the modelled `OAuth2GrantType` declares
-/// them: the values the grant property admits, which are also the cases the provider's token
-/// endpoint is addressed in, since every one of them obtains its token there.
-const OAUTH2_GRANTS: &[&str] = &[
-    OAUTH2_GRANT_AUTHORIZATION_CODE,
-    OAUTH2_GRANT_CLIENT_CREDENTIALS,
-    "JWT_BEARER",
-    OAUTH2_GRANT_REFRESH_TOKEN,
-];
-
 /// The type of a property's VALUE, named by the modelled `FieldDataType` values
 /// ([`crate::ops::types::FIELD_DATA_TYPE_VALUES`]) — the one vocabulary this service names data
 /// types in. A property of this document carries its value as TEXT whichever part of the
@@ -1176,7 +1166,12 @@ impl ConnectionFamily {
                 (
                     environment.clone(),
                     ComputeEnvironmentConfiguration {
-                        name: environment.clone(),
+                        // The NAME of a configuration is the environment as the catalog
+                        // publishes it — the runtime's own name as a word, which is the label
+                        // of the modelled value it is keyed by ([`display_label`]) — and not
+                        // that value as the enum spells it, exactly as the label of a property
+                        // is the label of its key rather than the key.
+                        name: display_label(environment),
                         description: compute_environment_description(environment).to_string(),
                         compute_environment: environment.clone(),
                         supported_authentication_types: match published {
@@ -1200,7 +1195,8 @@ impl ConnectionFamily {
                         ),
                         connection_properties_required_overrides: Vec::new(),
                         physical_connection_properties_required: Some(
-                            self.physical_placement_required(),
+                            self.physical_placement_required()
+                                || environment == COMPUTE_ENVIRONMENT_ATHENA,
                         ),
                         // The create properties this environment's own driver addresses under
                         // no key of its own, where the connector's catalog records any.
@@ -1248,6 +1244,12 @@ impl ConnectionFamily {
     /// Whether a create of this family MUST state where in a VPC the connection sits. A VPC
     /// path is nothing BUT its placement, where a source that can also be reached over the
     /// public API of its own endpoint leaves it optional.
+    ///
+    /// This is what the FAMILY requires of every create of such a connection. ONE compute
+    /// environment requires the placement whatever the family states: the connector a
+    /// FEDERATED QUERY reaches the source through runs inside the network the source is
+    /// reached in, so that environment's own configuration publishes the placement as required
+    /// ([`Self::compute_environment_configurations`]).
     fn physical_placement_required(self) -> bool {
         matches!(self, Self::Network)
     }
@@ -1824,14 +1826,25 @@ fn oauth2_properties(
         OAUTH2_GRANT_AUTHORIZATION_CODE,
         ConnectorProfile::obtained_by_the_grant,
     )];
-    // The grants a create of a connection of THIS type may state: a connector whose catalog
-    // records the grant its own authorization flow obtains a token by is authorized by that
-    // grant and by no other, so its grant property admits that value alone and takes it when a
-    // create states none. A connector the catalog records no grant for admits the modelled set,
-    // because nothing narrows it.
-    let admitted_grants: Vec<&str> = match profile.and_then(|profile| profile.grant) {
-        Some(grant) => vec![grant],
-        None => OAUTH2_GRANTS.to_vec(),
+    // The grants a create of a connection of THIS type may state: the grant the connector's own
+    // authorization flow obtains its token by, and no other — a connector is authorized the one
+    // way its own flow is, so its grant property admits that value alone and takes it when a
+    // create states none, whether the catalog records the grant on the connector's own row or
+    // the connector is authorized the way every connector recording none is
+    // ([`ConnectorProfile::obtained_by_the_grant`]). The value is published under the LABEL of
+    // the grant, with that label as the account of it, as the catalog publishes an admitted
+    // value it names at all.
+    let grant_type = {
+        let grant = connector_grants[0];
+        let label = display_label(grant);
+        let mut admitted = allowed_value(grant, Some(label.clone()));
+        admitted.display_name = Some(label);
+        let mut property = required_input(
+            "OAuth2GrantType",
+            "The OAuth2 grant the access token is obtained by.",
+        );
+        property.allowed_values = Some(vec![admitted]);
+        defaulting(property, grant)
     };
     // The scopes the token of a connection of this type is asked for: the access an OAuth2
     // authorization asks the provider for, which the token exchange carries in the BODY of the
@@ -1856,17 +1869,7 @@ fn oauth2_properties(
         .map(ToString::to_string);
 
     let shared = property_map(vec![
-        defaulting(
-            allowing(
-                required_input(
-                    "OAuth2GrantType",
-                    "The OAuth2 grant the access token is obtained by.",
-                ),
-                // The grants this connector's own authorization flow admits.
-                &admitted_grants,
-            ),
-            admitted_grants[0],
-        ),
+        grant_type,
         // The token endpoint is the PROVIDER's: the connector publishes the address of it and
         // the caller reads it, except where the address belongs to the caller's own tenant of
         // the product, which only the caller knows — and then no token can be obtained without
@@ -1882,7 +1885,7 @@ fn oauth2_properties(
                 true,
                 PHASE_CONNECTION_CREATION,
             ),
-            &admitted_grants,
+            &connector_grants,
         ),
         // The authorization endpoint is the one the USER is sent to, and only the leg of one
         // grant sends them: a create that states another grant supplies no address at all, so
@@ -2182,16 +2185,8 @@ fn basic_authentication_properties(
 ) -> HashMap<String, Property> {
     let mut properties = property_map(
         [
-            (
-                USERNAME_PROPERTY,
-                "The username to connect to the data source.",
-                USERNAME_ORDER,
-            ),
-            (
-                PASSWORD_PROPERTY,
-                "The password to connect to the data source.",
-                PASSWORD_ORDER,
-            ),
+            (USERNAME_PROPERTY, USERNAME_DESCRIPTION, USERNAME_ORDER),
+            (PASSWORD_PROPERTY, PASSWORD_DESCRIPTION, PASSWORD_ORDER),
         ]
         .into_iter()
         .map(|(name, description, order)| {
@@ -2248,6 +2243,16 @@ const USERNAME_ORDER: i32 = 1;
 
 /// The position it presents the password at; see [`USERNAME_ORDER`].
 const PASSWORD_ORDER: i32 = 2;
+
+/// What the user name of an account's own credential IS, as the catalog publishes it: the
+/// credential the CALLER holds, asked of the caller — the account is the caller's own, so the
+/// catalog asks for it rather than describing the source it opens. A connector whose own row
+/// records what its provider calls the value publishes that account over this one
+/// ([`ConnectorProfile::basic_authentication_properties`]).
+const USERNAME_DESCRIPTION: &str = "Enter your username.";
+
+/// What the password of that credential is; see [`USERNAME_DESCRIPTION`].
+const PASSWORD_DESCRIPTION: &str = "Enter your password.";
 
 /// The key a create states the encryption of a JDBC-reached connection under: the value of
 /// the modelled `ConnectionPropertyKey` enum for it, which is the key the family's own
@@ -2636,7 +2641,7 @@ fn label_of(word: &str) -> String {
 /// the capitals the abbreviation is written in whether the name spells it in capitals
 /// (`SECRET_ARN`) or camel-cases it (`SecretArn`).
 const ABBREVIATIONS: &[&str] = &[
-    "URL", "URI", "ARN", "ID", "SSL", "SSO", "API", "AWS", "IAM", "VPC",
+    "URL", "URI", "ARN", "ID", "SSL", "SSO", "API", "AWS", "IAM", "VPC", "DB",
 ];
 
 /// The same property, stated when the CONNECTION is created: the phase a property of the

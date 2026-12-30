@@ -900,18 +900,21 @@ pub(super) fn published_over(
     shared
 }
 
-/// The same descriptors, each published at the POSITION the connector's own catalog lists it
-/// at, the first of them at `1`: the order the catalog records a connector's create
-/// properties in is the order a client collects them in, which is what a console renders the
-/// fields of its form in. A SCRIPT option is addressed by its key in a map a job writes, so
-/// the catalog publishes no position for one.
+/// The same descriptors, each published at the POSITION the catalog records for it: the
+/// position a descriptor's own row states where it states one ([`PropertySpec::at_position`]),
+/// and otherwise the position the connector's own catalog lists it at, the first of them at
+/// `1` — the order the catalog records a connector's create properties in is the order a
+/// client collects them in, which is what a console renders the fields of its form in. A
+/// SCRIPT option is addressed by its key in a map a job writes, so the catalog publishes no
+/// position for one.
 fn published_in_order(
     mut shared: HashMap<String, Property>,
     published: &[PropertySpec],
     documentation_url: &str,
 ) -> HashMap<String, Property> {
     for (position, spec) in published.iter().enumerate() {
-        let order = i32::try_from(position + 1).unwrap_or(i32::MAX);
+        let listed = i32::try_from(position + 1).unwrap_or(i32::MAX);
+        let order = spec.order.unwrap_or(listed);
         shared.insert(
             spec.name.to_string(),
             ordered(spec.property(documentation_url), order),
@@ -1049,58 +1052,45 @@ const FEDERATED_WAREHOUSE_PROPERTIES: &[PropertySpec] = &[
 ///
 /// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
 const DOCUMENT_STORE_PROPERTIES: &[PropertySpec] = &[
-    PropertySpec::new(
-        HOST_PROPERTY,
-        "Enter the host name of the document store's server.",
-    )
-    .documented(),
-    PropertySpec::new(
-        PORT_PROPERTY,
-        "Enter the port that server listens on.",
-    )
-    .matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
-    .documented(),
-    PropertySpec::new(
-        "AUTHENTICATION_DATABASE",
-        "Enter the database of the store this connection's credentials are authenticated \
-         against.",
-    )
-    .documented(),
+    PropertySpec::new(HOST_PROPERTY, "Hostname.")
+        .matching(HOST_NAME_PATTERN, HOST_NAME_VALIDATION)
+        .documented(),
+    PropertySpec::new(PORT_PROPERTY, "Port number.")
+        .matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
+        .documented(),
+    // RECORDED: the database the credentials are authenticated against is published as a
+    // property of the data a job reads AND writes through such a store, so the descriptor
+    // carries both operations as the scopes it applies to.
+    PropertySpec::new("AUTHENTICATION_DATABASE", "Authentication database.")
+        .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE])
+        .documented(),
     ENGINE_ENCRYPTION,
     ENGINE_DRIVER_PARAMETERS,
 ];
 
-/// The server a relational engine runs on, as its catalog publishes the descriptor.
-const ENGINE_HOST: PropertySpec = PropertySpec::new(
-    HOST_PROPERTY,
-    "Enter the host name of the database server this connection reaches.",
-)
-.required()
-.documented();
+/// The server a relational engine runs on, as its catalog publishes the descriptor: what the
+/// value IS, in the catalog's own words — the thing asked for rather than a sentence about the
+/// server — and the characters a host name is written with, as the form the catalog publishes
+/// for it ([`HOST_NAME_PATTERN`]).
+const ENGINE_HOST: PropertySpec = PropertySpec::new(HOST_PROPERTY, "Hostname.")
+    .required()
+    .matching(HOST_NAME_PATTERN, HOST_NAME_VALIDATION)
+    .documented();
 
 /// The port that server listens on; see [`ENGINE_HOST`].
-const ENGINE_PORT: PropertySpec = PropertySpec::new(
-    PORT_PROPERTY,
-    "Enter the port that database server listens on.",
-)
-.required()
-.matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
-.documented();
+const ENGINE_PORT: PropertySpec = PropertySpec::new(PORT_PROPERTY, "Port number.")
+    .required()
+    .matching(PORT_NUMBER_PATTERN, PORT_NUMBER_VALIDATION)
+    .documented();
 
 /// The database of that engine a job reads or writes; see [`ENGINE_HOST`].
-const ENGINE_DATABASE: PropertySpec = PropertySpec::new(
-    DATABASE_PROPERTY,
-    "Enter the name of the database a job reads or writes through this connection.",
-)
-.required()
-.documented();
+const ENGINE_DATABASE: PropertySpec = PropertySpec::new(DATABASE_PROPERTY, "Database name.")
+    .required()
+    .documented();
 
 /// The database user a connection reaches such an engine as; see [`ENGINE_HOST`].
-const ENGINE_DATABASE_USER: PropertySpec = PropertySpec::new(
-    "DB_USER",
-    "Enter the database user the engine runs a job's SQL as.",
-)
-.documented();
+const ENGINE_DATABASE_USER: PropertySpec =
+    PropertySpec::new("DB_USER", "Database user.").documented();
 
 /// Whether the connection to the engine is encrypted; see [`ENGINE_HOST`].
 const ENGINE_ENCRYPTION: PropertySpec = PropertySpec::new(
@@ -1112,20 +1102,13 @@ const ENGINE_ENCRYPTION: PropertySpec = PropertySpec::new(
 .documented();
 
 /// The parameters the driver appends to the address it connects with; see [`ENGINE_HOST`].
-const ENGINE_DRIVER_PARAMETERS: PropertySpec = PropertySpec::new(
-    "JDBC_PARAMS",
-    "Enter the parameters the driver appends to the URL it connects to the engine with.",
-)
-.documented();
+const ENGINE_DRIVER_PARAMETERS: PropertySpec =
+    PropertySpec::new("JDBC_PARAMS", "JDBC parameters.").documented();
 
 /// The casing a federated catalog matches the engine's own object names by; see
 /// [`ENGINE_HOST`].
-const ENGINE_CATALOG_CASING: PropertySpec = PropertySpec::new(
-    "CATALOG_CASING_FILTER",
-    "Enter the casing a federated catalog matches this engine's catalog, schema and table \
-     names by.",
-)
-.documented();
+const ENGINE_CATALOG_CASING: PropertySpec =
+    PropertySpec::new("CATALOG_CASING_FILTER", "Catalog casing filter.").documented();
 
 /// The form a port is written in: the number a server listens on, which is a whole number
 /// between one and the highest port a TCP endpoint is served on.
@@ -1134,6 +1117,15 @@ const PORT_NUMBER_PATTERN: &str =
 
 /// What that form requires of the value.
 const PORT_NUMBER_VALIDATION: &str = "Entry must be a port number";
+
+/// The form the catalog publishes for the ADDRESS a connection reaches its source at: the
+/// characters a host name is written with, which is every character but the ones that would
+/// end the host of an address or open a part of one — the separators a query string, a path
+/// and a parameter list are written with.
+pub(super) const HOST_NAME_PATTERN: &str = r"^[^?&=;/\\()]+$";
+
+/// What that form requires of the value.
+pub(super) const HOST_NAME_VALIDATION: &str = "Host contains invalid characters";
 
 /// The key a multi-tenant SaaS product's own subdomain is addressed by.
 const SUBDOMAIN: &str = "SUBDOMAIN";
@@ -2157,32 +2149,36 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // tenant its authorization server is addressed by is what a create of such a connection
     // names, because both endpoints of the exchange are that tenant's own.
     profile("MICROSOFTTEAMS")
-        .properties(&[PropertySpec::new(
-            "TENANT_ID",
-            "Enter the id of the Microsoft Entra tenant this connection authorizes against.",
-        )
-        .required()
-        // The tenant is what the provider's endpoints are addressed by, so it is supplied in
-        // the authorization exchange rather than on the create.
-        .supplied_at_authentication()
-        .documented()])
+        .properties(&[PropertySpec::new("TENANT_ID", "Microsoft Teams Tenant ID")
+            .required()
+            // The tenant is what the provider's endpoints are addressed by, so it is supplied in
+            // the authorization exchange rather than on the create.
+            .supplied_at_authentication()
+            .documented()])
         // The form the catalog publishes for this provider's authorization endpoint: the
         // address of the tenant's own authorize endpoint on the provider's identity host, the
         // tenant being the part of it a create fills in. Recorded per connector, like every
         // other published form of an address ([`PublishedForm`]).
-        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl")
-            .published()
-            .matching(
-                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN,
-                MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION,
-            )])
+        //
+        // The access this connector's token is asked for is the connector's OWN: the caller
+        // reads it rather than stating it, and the catalog publishes it under the name of the
+        // member itself — both recorded on this row, like every other descriptor of it.
+        .oauth2(&[
+            PropertySpec::restating("AuthorizationCodeUrl")
+                .published()
+                .matching(
+                    MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_PATTERN,
+                    MICROSOFT_TEAMS_AUTHORIZATION_CODE_URL_VALIDATION,
+                ),
+            PropertySpec::restating("Scope").published().labelled("Scope"),
+        ])
         .authorization_urls(&[described_value(
             "https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/authorize",
-            "MicrosoftTeams auth code URL.",
+            "Microsoft Teams Authorization code URL",
         )])
         .token_urls(&[described_value(
             "https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/token",
-            "MicrosoftTeams token URL.",
+            "Microsoft Teams Token URL",
         )])
         .asking_for("offline_access https://graph.microsoft.com/.default"),
     profile("MICROSOFTDYNAMICS365CRM")
@@ -2734,30 +2730,28 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // ([`HBASE_ENVIRONMENTS`]).
     profile("HBASE")
         .properties(&[
-            PropertySpec::new(
-                HOST_PROPERTY,
-                "Enter the host name of the HBase master node of the cluster this connection \
-                 reaches.",
-            )
-            .required()
-            .documented(),
+            // RECORDED: the catalog publishes the ADDRESS of the cluster at the second position
+            // of this connector's form, states what the value is in the catalog's own words —
+            // the thing asked for, not a sentence about the cluster — and matches it against
+            // the characters a host name is written with ([`HOST_NAME_PATTERN`]).
+            PropertySpec::new(HOST_PROPERTY, "Hostname.")
+                .required()
+                .at_position(2)
+                .matching(HOST_NAME_PATTERN, HOST_NAME_VALIDATION)
+                .documented(),
             // RECORDED: the catalog publishes no FORM for either of the cluster's two ports —
             // unlike the port a database server listens on ([`ENGINE_PORT`]) — so neither
-            // descriptor carries a pattern a client would match the value against.
-            PropertySpec::new(
-                "HBASE_PORT",
-                "Enter the port the HBase master node of that cluster serves on.",
-            )
-            .required()
-            .labelled("HBase Port")
-            .documented(),
-            PropertySpec::new(
-                "ZOOKEEPER_PORT",
-                "Enter the port the ZooKeeper quorum of that cluster serves on.",
-            )
-            .required()
-            .labelled("ZooKeeper Port")
-            .documented(),
+            // descriptor carries a pattern a client would match the value against. Each is
+            // published under the label its own key composes ([`display_label`]) and described
+            // as the port it is, at the position the catalog presents it at.
+            PropertySpec::new("HBASE_PORT", "Hbase Port number.")
+                .required()
+                .at_position(3)
+                .documented(),
+            PropertySpec::new("ZOOKEEPER_PORT", "Zookeeper Port number.")
+                .required()
+                .at_position(4)
+                .documented(),
         ])
         .in_environments(HBASE_ENVIRONMENTS),
     // The warehouse whose Spark connector WRITES through a staged bulk load
@@ -2995,6 +2989,11 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("DOCUMENTDB")
         .properties(DOCUMENT_STORE_PROPERTIES)
         .listening_on("27017")
+        // The form this row records for the secret its credentials may be held in, as the row
+        // of the other store reached by that same driver records it
+        // ([`ConnectorProfile::secret_form`]): the ARN form of an identity resource, over the
+        // one a row recording none is served.
+        .matching_the_secret(SECRET_ARN_PATTERN, ARN_VALIDATION_DESCRIPTION)
         .in_environments(FEDERATED_DOCUMENT_STORE_ENVIRONMENTS),
     // The search engine reached over its own HTTP API: a create names the endpoint of the
     // domain it serves, and what each runtime is configured with is its own connector's

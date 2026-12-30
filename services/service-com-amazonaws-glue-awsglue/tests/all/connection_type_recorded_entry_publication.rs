@@ -89,15 +89,6 @@ const AUTHORIZATION_CODE: &str = "AUTHORIZATION_CODE";
 /// The grant that obtains a token with the client application's own credentials.
 const CLIENT_CREDENTIALS: &str = "CLIENT_CREDENTIALS";
 
-/// The grants the model declares, which a connector whose catalog records no grant of its own
-/// admits (`smithy_query(query="shape", shape="OAuth2GrantType")`).
-const ALL_MODELLED_GRANTS: &[&str] = &[
-    AUTHORIZATION_CODE,
-    CLIENT_CREDENTIALS,
-    "JWT_BEARER",
-    "REFRESH_TOKEN",
-];
-
 /// One row per shape of recorded OAuth2 entry: the endpoint a connector publishes one address
 /// for, the one it publishes two environments of, the one its create writes with a form of the
 /// connector's own, the scopes each provider asks its token for, the token the exchange obtains,
@@ -175,9 +166,9 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         default_value: Some("https://oauth2.sky.blackbaud.com/token"),
         required: true,
         property_type: "USER_INPUT",
-        // A connector whose catalog records no grant of its own admits the modelled set, and
-        // the token endpoint every one of them obtains its token at is due of each.
-        grants: ALL_MODELLED_GRANTS,
+        // A connector whose catalog records no grant of its own is authorized the way every
+        // such connector is, so its token endpoint is due of a create that states THAT grant.
+        grants: &[AUTHORIZATION_CODE],
         validated: true,
     },
     Oauth2Row {
@@ -554,12 +545,12 @@ const FEDERATED_ROWS: &[FederatedRow] = &[
     FederatedRow {
         connection_type: "DB2",
         case: "a relational engine this service ships both a driver and a connector for",
-        connector_parameters: &[],
+        connector_parameters: DATABASE_QUERY_PARAMETERS,
     },
     FederatedRow {
         connection_type: "DB2AS400",
         case: "the same vendor's engine on its other platform",
-        connector_parameters: &[],
+        connector_parameters: DATABASE_QUERY_PARAMETERS,
     },
     FederatedRow {
         // The connector that queries a document store matches the names of its databases and
@@ -593,6 +584,11 @@ const FEDERATED_QUERY_SPILL: &[&str] = &[
     "spill_kms_key_id",
     "disable_spill_encryption",
 ];
+
+/// The parameters the connector that reads a RELATIONAL ENGINE takes beside that spill: the
+/// version of the engine, the scale a decimal value with none of its own is read at, and whether
+/// the services the connector calls are reached on their FIPS endpoints.
+const DATABASE_QUERY_PARAMETERS: &[&str] = &["database_version", "default_scale", "is_fips_enabled"];
 
 /// A type published as queryable through a federated catalog answers that query's own
 /// configuration: the Athena environment's property map is the spill the federated engine hands

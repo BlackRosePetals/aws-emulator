@@ -341,7 +341,7 @@ const SPILL_ROWS: &[SpillRow] = &[
     },
     SpillRow {
         key: "disable_spill_encryption",
-        display_name: "Disable Spill Encryption",
+        display_name: "Disable Spill Encrpyiton",
         description: "Disable spill encryption.",
         order: 2,
     },
@@ -491,9 +491,9 @@ const SECRET_FORM_ROWS: &[SecretFormRow] = &[
         validation: "Entry must be in IAM ARN format",
     },
     SecretFormRow {
-        case: "the other document store, whose row records none",
+        case: "the other document store, whose row records the same form",
         connection_type: "DOCUMENTDB",
-        validation: "Entry must be in SecretsManager ARN format",
+        validation: "Entry must be in IAM ARN format",
     },
     SecretFormRow {
         case: "a relational engine whose row records none",
