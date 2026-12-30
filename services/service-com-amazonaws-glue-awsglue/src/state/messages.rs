@@ -1955,7 +1955,23 @@ pub const DATABASE_CANNOT_BE_RENAMED: &str = "Database cannot be renamed";
 /// addressed, taken from the request. `Describe` is the Lake Formation permission a
 /// metadata read needs, so it is the permission the sentence names.
 pub fn insufficient_lake_formation_describe(database_name: &str) -> String {
-    format!("Insufficient Lake Formation permission(s): Required Describe on {database_name}")
+    insufficient_lake_formation_permission(DESCRIBE_PERMISSION, database_name)
+}
+
+/// The permission a metadata read needs, in the display form the recorded sentence names it
+/// in — the one variable part of that sentence beside the resource.
+const DESCRIBE_PERMISSION: &str = "Describe";
+
+/// A Data Catalog call the caller holds no Lake Formation permission for, refused as
+/// unauthorized rather than served.
+///
+/// RECORDED template, and the ONE sentence this service words an insufficient Lake Formation
+/// permission with: the fixed text is "Insufficient Lake Formation permission(s): Required "
+/// and the two variable parts are the permission the call needs and the resource it is
+/// required on, both taken from the call. Every refusal of this class is worded here, so the
+/// permission a caller is told it is missing is the permission the decision asked about.
+pub fn insufficient_lake_formation_permission(permission: &str, resource: &str) -> String {
+    format!("Insufficient Lake Formation permission(s): Required {permission} on {resource}")
 }
 
 /// A Data Catalog metadata read of a TABLE the caller holds no Lake Formation permission on
@@ -1987,10 +2003,12 @@ pub fn insufficient_lake_formation_describe_table(table_name: &str) -> String {
 /// targets, named as the request named it. The permission is the one that reaches the data
 /// under a registered location, in the display form the recorded sentence names `Describe` in.
 pub fn insufficient_lake_formation_data_location(location: &str) -> String {
-    format!(
-        "Insufficient Lake Formation permission(s): Required Data Location Access on {location}"
-    )
+    insufficient_lake_formation_permission(DATA_LOCATION_ACCESS_PERMISSION, location)
 }
+
+/// The permission a read under a registered location needs, in the display form the recorded
+/// sentence names it in.
+const DATA_LOCATION_ACCESS_PERMISSION: &str = "Data Location Access";
 
 /// A crawler write naming more Amazon S3 locations than one such decision resolves
 /// ([`super::MAX_CHECKED_DATA_LOCATIONS`]).

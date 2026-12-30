@@ -542,6 +542,7 @@ use crate::ops::types::{
     StartJobRunInput, StorageDescriptor, Table, TableIdentifier, TableInput,
     Statement, StatementOutput,
     TableVersion, TargetRedshiftCatalog,
+    ViewDefinition, ViewDefinitionInput, ViewRepresentation,
     TransformEncryption, TransformFilterCriteria, TransformParameters, TransformSortCriteria,
     Blueprint, BlueprintDetails, BlueprintRun, CreateBlueprintInput, StartBlueprintRunInput,
     Trigger, TriggerNodeDetails,

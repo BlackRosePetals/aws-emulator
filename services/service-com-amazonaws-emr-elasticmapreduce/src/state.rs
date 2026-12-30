@@ -315,6 +315,12 @@ pub use spark_submit_cli::*;
 mod spark_session_sql;
 pub use spark_session_sql::*;
 
+/// The catalog VIEWS such a session DEFINES — the `CREATE … VIEW` and `DROP VIEW` statements it
+/// submits, applied to the Data Catalog that is the cluster's Hive metastore — split out and
+/// re-exported the same way.
+mod spark_catalog_views;
+pub use spark_catalog_views::*;
+
 /// PERFORMING the command a step submitted — the command line its arguments are, and the
 /// status it exits with, answered by a parse and a fixed allow-list of session-local
 /// utilities with no host command, process or shell started — split out and re-exported the
