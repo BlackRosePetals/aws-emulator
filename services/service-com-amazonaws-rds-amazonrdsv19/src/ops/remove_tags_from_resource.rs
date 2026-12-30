@@ -273,6 +273,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .is_none_or(|key| !input.tag_keys.iter().any(|named| named == key))
         });
 
+        // "The green environment … stays in sync with the current production environment":
+        // a tag taken off the database a blue/green deployment serves production from is
+        // taken off the database that deployment cloned into the green environment too
+        // ([`crate::state::ComAmazonawsRdsAmazonrdsv19State::green_environment_of`]), so the
+        // two environments do not drift apart while the deployment stands.
+        if let Some(green) = store.green_environment_of(&region, &target) {
+            if let Some(tags) = store.tags_at_mut(&green) {
+                tags.retain(|tag| {
+                    tag.key
+                        .as_deref()
+                        .is_none_or(|key| !input.tag_keys.iter().any(|named| named == key))
+                });
+            }
+        }
+
         Ok(RemoveTagsFromResourceOutput)
     }
 }

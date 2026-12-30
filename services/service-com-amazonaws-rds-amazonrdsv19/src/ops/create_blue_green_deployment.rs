@@ -391,7 +391,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // replicates from nothing: those are properties of the blue cluster alone.
             green.global_cluster_identifier = None;
             green.replication_source_arn = None;
-            green.tags = tags.clone();
+            // The green database carries the BLUE database's tags, which the clone above
+            // already copied: `Tags` on this request is "tags to assign to the blue/green
+            // deployment", so the caller's list goes on the deployment record alone and
+            // never replaces the tag set the environment was cloned from. A tag-scoped grant
+            // and a cost allocation keyed on those tags therefore reach the green database
+            // exactly as they reach production.
             // The target settings the request asked for are what the GREEN environment is
             // built with — that is what a blue/green deployment is for.
             if let Some(version) = resolve_target_version(&green.engine, &input.target_engine_version)?
@@ -481,7 +486,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             green.pending_status = Some(provisioning);
             green.ready_at = ready_at;
             green.instance_create_time = crate::state::now_as_wire_timestamp();
-            green.tags = tags.clone();
+            // The green database carries the BLUE database's tags (see the cluster branch
+            // above): the clone copied them, and the deployment's own `Tags` stay on the
+            // deployment record.
             // The green database starts its own log, with the reason it exists as its
             // first line.
             green.engine_log = crate::state::InstanceLog::default();

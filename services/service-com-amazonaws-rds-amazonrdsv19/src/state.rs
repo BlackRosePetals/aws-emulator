@@ -283,7 +283,8 @@ pub use snapshots::*;
 pub use sns_topics::*;
 
 pub use blue_green::{
-    blue_green_deployment_identifier_of, blue_green_deployment_not_found_message,
+    blue_green_deployment_arn, blue_green_deployment_identifier_of,
+    blue_green_deployment_not_found_message,
     check_blue_green_deployment_identifier, green_identifier,
     mint_blue_green_deployment_identifier, switched_over_blue_identifier,
     BlueGreenDeploymentRecord, BLUE_GREEN_DEPLOYMENT_QUOTA_PER_REGION,

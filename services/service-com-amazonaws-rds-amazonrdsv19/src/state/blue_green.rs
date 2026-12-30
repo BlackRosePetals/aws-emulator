@@ -81,8 +81,22 @@ const MINTED_IDENTIFIER_TOKEN_LEN: usize = 16;
 /// bound is refused for its length alone.
 const MAX_IDENTIFIER_TOKEN_LEN: usize = 255 - BLUE_GREEN_IDENTIFIER_PREFIX.len();
 
-/// The ARN resource type of a blue/green deployment.
-const ARN_RESOURCE_TYPE: &str = "blue-green-deployment";
+/// The ARN resource type of a blue/green deployment, as "Resource types defined by Amazon RDS"
+/// (IAM Service Authorization Reference) spells it:
+/// `arn:${Partition}:rds:${Region}:${Account}:deployment:${BlueGreenDeploymentIdentifier}`.
+const ARN_RESOURCE_TYPE: &str = "deployment";
+
+/// `arn:aws:rds:<region>:<account>:deployment:<identifier>` — the ARN form Amazon
+/// RDS gives a blue/green deployment, which is also the value
+/// `SwitchoverBlueGreenDeployment$BlueGreenDeploymentIdentifier` and its siblings accept in
+/// place of the identifier, and the resource an IAM decision about such a call is taken over.
+pub fn blue_green_deployment_arn(region: &str, identifier: &str) -> String {
+    emulator_server::emulator_arn(
+        ARN_NAMESPACE,
+        region,
+        &format!("{ARN_RESOURCE_TYPE}:{identifier}"),
+    )
+}
 
 /// The identifier this service assigns a new blue/green deployment: the published
 /// `bgd-<token>` form, with the token minted as every other server-assigned token of this
@@ -267,11 +281,7 @@ impl BlueGreenDeploymentRecord {
 
     /// The deployment's ARN, from the stored region and identifier.
     pub fn arn(&self) -> String {
-        emulator_server::emulator_arn(
-            ARN_NAMESPACE,
-            &self.region,
-            &format!("{ARN_RESOURCE_TYPE}:{}", self.identifier),
-        )
+        blue_green_deployment_arn(&self.region, &self.identifier)
     }
 
     /// Whether a delete has already been accepted for this deployment, so it is on its

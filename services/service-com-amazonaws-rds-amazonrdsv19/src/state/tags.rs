@@ -53,7 +53,7 @@ pub enum TaggedKind {
     GlobalCluster,
     /// `shard-group` — a DB shard group.
     DbShardGroup,
-    /// `blue-green-deployment` — a blue/green deployment.
+    /// `deployment` — a blue/green deployment.
     BlueGreenDeployment,
     /// `integration` — a zero-ETL integration.
     Integration,
@@ -83,7 +83,7 @@ impl TaggedKind {
             "es" => Self::EventSubscription,
             "global-cluster" => Self::GlobalCluster,
             "shard-group" => Self::DbShardGroup,
-            "blue-green-deployment" => Self::BlueGreenDeployment,
+            "deployment" => Self::BlueGreenDeployment,
             "integration" => Self::Integration,
             "db-proxy" => Self::DbProxy,
             "tenant-database" => Self::TenantDatabase,
@@ -130,7 +130,7 @@ impl TaggedKind {
 pub const TAGGABLE_ARN_RESOURCE_TYPES: &str = "db, cluster, snapshot, cluster-snapshot, \
                                                cluster-endpoint, pg, cluster-pg, og, subgrp, \
                                                secgrp, es, global-cluster, shard-group, \
-                                               blue-green-deployment, integration, db-proxy, \
+                                               deployment, integration, db-proxy, \
                                                tenant-database, cev";
 
 /// The stored resource a `ResourceName` resolved to: which family it belongs to, and its
@@ -614,6 +614,39 @@ impl ComAmazonawsRdsAmazonrdsv19State {
                 .get_mut(&target.key)
                 .map(|r| &mut r.tags),
         }
+    }
+
+    /// The database in the GREEN environment that a tag write landing on `target` is written
+    /// to as well, when `target` is the database a blue/green deployment of `region` is
+    /// serving production from.
+    ///
+    /// "The green environment is the staging environment, and it stays in sync with the
+    /// current production environment" (`CreateBlueGreenDeployment`): the tags a caller puts
+    /// on or takes off the production database are part of what the staging environment is
+    /// kept in sync with, which is also what makes the deployment's green database reachable
+    /// by a grant or a cost allocation written about production's tags. The create seeded that
+    /// copy ([`crate::ops::create_blue_green_deployment`]); this keeps it current.
+    ///
+    /// `None` for every resource that is not such a production database: another resource
+    /// family, a database no deployment pairs, and the production database of a deployment
+    /// that has already SWITCHED OVER or is on its way out, where there is no staging
+    /// environment being kept in sync any more.
+    pub fn green_environment_of(&self, region: &str, target: &TagTarget) -> Option<TagTarget> {
+        let blue_arn = match target.kind {
+            TaggedKind::DbInstance => self.db_instances.get(&target.key)?.arn(),
+            TaggedKind::DbCluster => self.db_clusters.get(&target.key)?.arn(),
+            _ => return None,
+        };
+        let deployment = self
+            .blue_green_deployments_in(region)
+            .into_iter()
+            .find(|deployment| {
+                !deployment.switched_over
+                    && !deployment.is_deleting()
+                    && deployment.source_arn.to_ascii_lowercase() == blue_arn
+            })?;
+        let green = self.resolve_tag_target(region, &deployment.target_arn).ok()?;
+        (green.kind == target.kind && green.key != target.key).then_some(green)
     }
 }
 

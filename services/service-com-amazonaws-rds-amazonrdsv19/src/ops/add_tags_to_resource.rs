@@ -278,6 +278,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         crate::state::merge_tags(tags, &input.tags);
 
+        // "The green environment … stays in sync with the current production environment":
+        // a tag written on the database a blue/green deployment serves production from is
+        // written on the database that deployment cloned into the green environment too
+        // ([`crate::state::ComAmazonawsRdsAmazonrdsv19State::green_environment_of`]), so a
+        // grant or a cost allocation keyed on production's tags reaches the green database
+        // as well.
+        if let Some(green) = store.green_environment_of(&region, &target) {
+            if let Some(tags) = store.tags_at_mut(&green) {
+                crate::state::merge_tags(tags, &input.tags);
+            }
+        }
+
         Ok(AddTagsToResourceOutput)
     }
 }
