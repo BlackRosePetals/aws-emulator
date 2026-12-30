@@ -76,3 +76,28 @@ The ports in 1-3 (42491, 46009, 39985) differ per fixture and none is the data p
 3. cloudfront-distribution-tenant-create-and-invalidate#task#5 and cloudfront-connection-function-publish-lifecycle#task#1 - same check on the tenant-invalidation and connection-function create routes.
 4. cfetag-connection-group-etag-chain#task#1 - POST /2020-05-31/connection-group and read ConnectionGroup.RoutingEndpoint: it is a <d-label>.cloudfront.net name; resolve/connect to it and nothing the emulator serves answers.
 5. cloudfront-connection-group-errors#teardown#6 - PUT /2020-05-31/connection-group/<id> and read RoutingEndpoint back: the same unserved name is republished.
+
+## Resolution
+
+Causes 4 and 5 FIXED, causes 1 to 3 DECLINED as per-run server-generated identifiers.
+
+- Causes 4 and 5: a connection group now publishes the address this emulator really answers it
+  on - the authority of the listener opened for that group - through one derivation shared by
+  `CreateConnectionGroup` and by the default group CloudFront mints by itself, so every
+  projection (the create, every read, the read by routing endpoint, and `UpdateConnectionGroup`)
+  reports an endpoint a client of this emulator reaches the group's tenants at. The name
+  CloudFront's own zone would assign stands only where no listener could be opened at all. Both
+  replay keys report `fixed`; `tests/all/published_routing_endpoint.rs` now pins the rule and
+  DIALS the published value.
+- Causes 1 to 3: the three `Location` values differ from the recording only in the identifier
+  the create MINTED for the resource it just made (the invalidation id in causes 1 and 2, the
+  connection function's id inside the ARN in cause 3). The authority claim all three rest on is
+  refuted by the fix above: the same `127.0.0.1:<port>` authority form now PASSES the replay's
+  own host-ownership check on `ConnectionGroup$RoutingEndpoint` in this very corpus, and the
+  resolved 20261126T131820Z-cloudfront-create-responses-announce-a-location-uri-on--r2.md
+  records that rooting the Location at CloudFront's published host left these three keys
+  diverging while regressing two passing ones. The minted identifiers carry CloudFront's own
+  form, are unique, are stable across reads and are the identifier the response body publishes
+  (`tests/all/minted_invalidation_identifier.rs`,
+  `tests/all/announced_location_identifier.rs`, `tests/all/create_location_header.rs`,
+  `tests/all/announced_location_on_a_served_endpoint.rs`).
