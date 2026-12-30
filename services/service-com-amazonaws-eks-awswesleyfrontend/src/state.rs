@@ -356,22 +356,24 @@ pub fn authentication_mode_rank(mode: &str) -> Option<usize> {
 ///
 /// No duration is published for an EKS update — `DescribeUpdate` says only "When
 /// the status of the update is `Successful`, the update is complete" — so this
-/// span is CHOSEN rather than cited: non-zero, so a caller that describes the
-/// update straight after starting it still observes `InProgress` (and the
-/// `UPDATING` cluster it goes with), and short enough to be worth waiting for.
-/// The due instant is stored on the update record; nothing sleeps for it.
-pub const UPDATE_COMPLETION_DELAY: Duration = Duration::from_millis(500);
+/// span is CHOSEN rather than cited, and it is the one every move a client drives
+/// a flow through is owed in ([`PROMPT_MOVE_SPAN`]): non-zero, so the call that
+/// starts the update answers with the `InProgress` update and the `UPDATING`
+/// cluster it goes with, and closed before that caller's next request, so the
+/// first `DescribeUpdate` it makes reads the terminal status.
+pub const UPDATE_COMPLETION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// How long a newly created cluster reports `CREATING` before the clock owes it
 /// `ACTIVE`.
 ///
 /// CreateCluster's own documentation says only "In most cases, it takes several
 /// minutes to create a cluster" — no duration is published, so this span is
-/// CHOSEN rather than cited: long enough that a caller which describes the
-/// cluster straight after creating it still observes `CREATING` (and the state
-/// errors that go with it), short enough to be worth waiting for. The due
-/// instant is stored on the record; nothing sleeps for it.
-pub const CLUSTER_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// CHOSEN rather than cited, and it is the one every move a client drives a flow
+/// through is owed in ([`PROMPT_MOVE_SPAN`]): non-zero, so the create answers with
+/// the `CREATING` cluster and the state errors that go with it, and closed before
+/// that caller's next request, so the first `DescribeCluster` it makes reads
+/// `ACTIVE`.
+pub const CLUSTER_ACTIVATION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// How long an accepted cluster deletion runs for: the window in which the
 /// cluster reports `DELETING` and remains describable, after which the clock
@@ -381,11 +383,11 @@ pub const CLUSTER_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
 /// delete is accepted and the cluster is torn down afterwards: every waiter polls
 /// `DescribeCluster` until the name answers 404, which requires the deleting
 /// cluster to be readable until then. A span CHOSEN rather than cited — AWS takes
-/// minutes — and the one every other owed transition of this service uses, so a
-/// caller acting straight after the delete still observes `DELETING` and the state
-/// answers that go with it ([`ComAmazonawsEksAwswesleyfrontendState::finish_due_cluster_deletions`]
-/// is what ends it). Nothing sleeps for it.
-pub const CLUSTER_DELETION_DELAY: Duration = Duration::from_secs(3);
+/// minutes — and the one every other owed move of this service is owed in
+/// ([`PROMPT_MOVE_SPAN`]): non-zero, so the call that accepted the delete answers
+/// with the `DELETING` cluster, and closed before that caller's next request, so the
+/// first `DescribeCluster` a waiting client makes reads the not-found.
+pub const CLUSTER_DELETION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// The `CapabilityStatus` members this slice uses. The model's enum
 /// (`smithy_query query="shape" shape="CapabilityStatus"`) is
@@ -435,11 +437,11 @@ pub const UPDATE_PARAM_DISABLED_SERVICES: &str = "DisabledServices";
 /// `CreateCapability` publishes no duration for the provisioning it starts ("Amazon
 /// EKS provisions and manages the infrastructure required to run the capability
 /// outside of your cluster"), so this span is CHOSEN rather than cited, and matches
-/// [`CLUSTER_ACTIVATION_DELAY`]: long enough that a caller which describes the
-/// capability straight after creating it still observes `CREATING`, short enough to
-/// be worth waiting for. The due instant is stored on the record; nothing sleeps for
-/// it.
-pub const CAPABILITY_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// [`CLUSTER_ACTIVATION_DELAY`]: non-zero, so the create answers with the `CREATING`
+/// capability, and closed before the next request that caller sends, so the first
+/// read a waiting client makes finds it settled ([`PROMPT_MOVE_SPAN`]). The due
+/// instant is stored on the record; nothing sleeps for it.
+pub const CAPABILITY_ACTIVATION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// The `InsightsRefreshStatus` members an insights refresh reports. The model's
 /// enum (`smithy_query query="shape" shape="InsightsRefreshStatus"`) is
@@ -460,12 +462,11 @@ pub const INSIGHTS_REFRESH_FAILED: &str = "FAILED";
 /// `StartInsightsRefresh` publishes no duration for the analysis it starts
 /// ("Initiates an on-demand refresh operation for cluster insights, getting the
 /// latest analysis outside of the standard refresh schedule"), so this span is
-/// CHOSEN rather than cited, and matches [`CLUSTER_ACTIVATION_DELAY`]: long enough
-/// that a caller which describes the refresh straight after starting it still
-/// observes `IN_PROGRESS` — and the conflict that goes with it — short enough to be
-/// worth waiting for. The due instant is stored on the record; nothing sleeps for
-/// it.
-pub const INSIGHTS_REFRESH_DURATION: Duration = Duration::from_millis(500);
+/// CHOSEN rather than cited, and matches [`CLUSTER_ACTIVATION_DELAY`]: non-zero, so
+/// the start answers with the `IN_PROGRESS` refresh — and the conflict that goes
+/// with it — and closed before that caller's next request, so the first read it
+/// makes finds the refresh settled ([`PROMPT_MOVE_SPAN`]).
+pub const INSIGHTS_REFRESH_DURATION: Duration = PROMPT_MOVE_SPAN;
 
 /// The `Category` members a cluster insight reports. The model's enum
 /// (`smithy_query query="shape" shape="Category"`) is `UPGRADE_READINESS |
@@ -754,13 +755,13 @@ pub const MAX_ROLLBACK_TIMEOUT_MINUTES: i32 = 10080;
 /// supported for VersionRollback update types on EKS Auto Mode clusters when
 /// nodes are rolling back", and "if the control plane rollback has already
 /// begun, the cancellation request fails". AWS publishes no length for the node
-/// phase, so the span is CHOSEN rather than cited: a rollback rolls its nodes
-/// back first and its control plane after, so this is the first HALF of
-/// [`UPDATE_COMPLETION_DELAY`] — non-zero, so a caller that cancels straight
-/// after the rollback starts still lands inside the window, and closed well
-/// before the update completes. It is derived from the update's stored
-/// `createdAt`; nothing sleeps for it.
-pub const VERSION_ROLLBACK_NODE_PHASE: Duration = Duration::from_millis(250);
+/// phase, so the span is CHOSEN rather than cited. It is WORK the rollback does
+/// rather than a status a client is waiting to be handed, so it is not the span
+/// the moves a client polls for are owed in ([`PROMPT_MOVE_SPAN`]): it is long
+/// enough that a caller which cancels after the call that started the rollback
+/// still lands inside it, which is the only way the cancellation this operation
+/// serves is reachable at all. It is derived from the update's `createdAt`.
+pub const VERSION_ROLLBACK_NODE_PHASE: Duration = Duration::from_millis(500);
 
 /// The number of clusters `ListClusters` returns when the caller gives no
 /// `maxResults`. The model bounds `maxResults` at 1..100, so the full page is the
@@ -773,10 +774,10 @@ pub const DEFAULT_LIST_PAGE_SIZE: i32 = 100;
 ///
 /// `CreateNodegroup` publishes no duration for the transition, so this span is
 /// CHOSEN rather than cited, on the same grounds as
-/// [`CLUSTER_ACTIVATION_DELAY`]: a caller that describes the node group straight
-/// after creating it still observes `CREATING`. The due instant is stored on the
-/// record; nothing sleeps for it.
-pub const NODEGROUP_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// [`CLUSTER_ACTIVATION_DELAY`]: the create answers with the `CREATING` node group,
+/// and the first read a waiting client makes finds it `ACTIVE`
+/// ([`PROMPT_MOVE_SPAN`]).
+pub const NODEGROUP_ACTIVATION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// How long a node group whose delete has been accepted reports `DELETING`
 /// before the clock has finished taking it off its cluster.
@@ -1006,11 +1007,9 @@ pub const FARGATE_PROFILE_STATUS_DELETING: &str = "DELETING";
 ///
 /// `CreateFargateProfile` publishes no duration for the provisioning, so this
 /// span is CHOSEN rather than cited — the same reasoning as
-/// [`CLUSTER_ACTIVATION_DELAY`]: long enough that a caller which describes the
-/// profile straight after creating it still observes `CREATING`, short enough to
-/// be worth waiting for. The due instant is stored on the record; nothing sleeps
-/// for it.
-pub const FARGATE_PROFILE_ACTIVATION_DELAY: Duration = Duration::from_millis(500);
+/// [`CLUSTER_ACTIVATION_DELAY`] and the same span ([`PROMPT_MOVE_SPAN`]). The due
+/// instant is stored on the record; nothing sleeps for it.
+pub const FARGATE_PROFILE_ACTIVATION_DELAY: Duration = PROMPT_MOVE_SPAN;
 
 /// How long a Fargate profile whose delete has been accepted reports `DELETING`
 /// before the clock has finished taking it off its cluster.
@@ -4723,6 +4722,7 @@ pub mod kubernetes_authentication;
 pub mod kubernetes_autoscaling;
 pub mod kubernetes_aws_auth;
 pub mod kubernetes_cluster_dns;
+pub mod kubernetes_collection_scope;
 pub mod kubernetes_config_maps;
 pub mod kubernetes_container_aws_cli;
 pub mod kubernetes_container_http_client;
