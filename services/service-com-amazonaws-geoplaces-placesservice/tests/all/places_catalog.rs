@@ -248,18 +248,23 @@ pub(crate) fn field_names(call: &Call) -> Vec<String> {
         .collect()
 }
 
-/// The sentence this service words the COORDINATE rule with for `member`: the
-/// single-quoted member at fault followed by the range it had to be in.
+/// The sentence this service words the COORDINATE rule with for the element at
+/// `index` of `member`: the element at fault, named by its position in the list it
+/// arrived as, and the two degrees bounding the axis that element carries.
 ///
-/// The bounds are the World Geodetic System (WGS 84) ones every coordinate this
-/// model carries is documented in — a `Position` as "[longitude, latitude]"
-/// (`FilterCircle$Center`), a `BoundingBox` as two such corners
-/// (`AutocompleteFilter$BoundingBox`).
-pub(crate) fn coordinate_rule(member: &str) -> String {
-    format!(
-        "'{member}' must be in World Geodetic System (WGS 84) format: longitude \
-         within [-180, 180] and latitude within [-90, 90]"
-    )
+/// Every coordinate this model carries is documented "in World Geodetic System
+/// (WGS 84) format" as `[longitude, latitude]` — a `Position` as one such pair
+/// (`FilterCircle$Center`), a `BoundingBox` as two of them
+/// (`AutocompleteFilter$BoundingBox`) — so an even position carries a longitude,
+/// bounded by the meridians either side of the antimeridian, and an odd one a
+/// latitude, bounded by the two poles.
+pub(crate) fn coordinate_rule(member: &str, index: usize) -> String {
+    let (low, high) = if index.is_multiple_of(2) {
+        (-180, 180)
+    } else {
+        (-90, 90)
+    };
+    format!("'{member}[{index}]' must be between {low} and {high}.")
 }
 
 /// Assert one member-named refusal: HTTP 400, the modelled error code, `rule` as
@@ -291,6 +296,42 @@ pub(crate) fn assert_member_refusal(case: &str, call: &Call, member: &str, rule:
         "case {case}: expected one field entry naming {member} and stating {rule:?}, \
          got {:?}",
         field_entries(call)
+    );
+}
+
+/// Assert a refusal that states SEVERAL rules: HTTP 400, the modelled error code, a
+/// `FieldList` carrying one `(name, message)` entry per rule in the order given, and
+/// a top-level `Message` stating the FIRST of them — the rule the refusal is about,
+/// the rest being the machine-readable enumeration the field list is for.
+pub(crate) fn assert_stated_clauses(case: &str, call: &Call, expected: &[(String, String)]) {
+    assert_eq!(
+        call.status,
+        400,
+        "case {case}: expected the request to be refused with HTTP 400, got {} with {}",
+        call.status,
+        String::from_utf8_lossy(&call.body)
+    );
+    assert_eq!(
+        call.error_code(),
+        VALIDATION_EXCEPTION,
+        "case {case}: expected the modelled ValidationException, got {:?}",
+        call.error_code()
+    );
+    assert_eq!(
+        field_entries(call),
+        expected.to_vec(),
+        "case {case}: expected the field list {expected:?}, got {:?}",
+        field_entries(call)
+    );
+    let stated = expected
+        .first()
+        .map(|(_, message)| message.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        error_message(call),
+        stated,
+        "case {case}: expected the message {stated:?}, got {:?}",
+        error_message(call)
     );
 }
 

@@ -179,9 +179,12 @@ impl From<SearchTextErrorModeled> for SearchTextError {
 
 /// The two ways a request names the query to run, as the model spells them:
 /// "Exactly one of the following fields must be set: QueryText or QueryId"
-/// (`SearchTextRequest$QueryId`). `QueryId` is named first because that is the
-/// member whose presence the rule is stated about.
-const QUERY_GROUP: [&str; 2] = ["QueryId", "QueryText"];
+/// (`SearchTextRequest$QueryId`). The group is written in the order
+/// `SearchTextRequest` DECLARES its members — `QueryText` before `QueryId` — which
+/// is the order the refusal names them in, because a refusal that spans a group of
+/// members states the group as the model presents it rather than in an order of its
+/// own.
+const QUERY_GROUP: [&str; 2] = ["QueryText", "QueryId"];
 
 /// The members a request may not set BESIDE a `QueryId`.
 ///

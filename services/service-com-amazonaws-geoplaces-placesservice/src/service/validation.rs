@@ -99,11 +99,14 @@ pub fn enumerated_shape(operation: &str, member: &str) -> Option<&'static str> {
 /// `operation`'s request violated.
 ///
 /// Every violation contributes one `FieldList` entry naming the request element
-/// at fault — [`crate::state::field_path`], so a constraint broken by one
-/// element of a list names that element by its position — and stating its own
-/// rule, and the top-level `Message` states them all: a caller fixing its
-/// request needs each element named, and the two members the model marks
-/// `@required` are therefore always populated.
+/// at fault — [`crate::state::field_path`], so a constraint broken by one element
+/// of a list names that element by its position — and stating its own rule: that
+/// list is the machine-readable half of the refusal, and a caller fixing its
+/// request needs each rule it broke named.
+///
+/// The top-level `Message` states ONE of them, the rule the refusal is about
+/// ([`crate::state::stated_message`]), so the prose half stays a sentence about a
+/// rule rather than a list of them.
 ///
 /// The enum shape a member targets is keyed by the member's own name
 /// ([`crate::state::member_of_path`]), which is the model's spelling and carries
@@ -134,11 +137,9 @@ pub fn boundary_exception(
             ),
         })
         .collect();
-    let message = field_list
-        .iter()
-        .map(|field| field.message.as_str())
-        .collect::<Vec<_>>()
-        .join("; ");
+    let message = crate::state::stated_message(violations, |violation| {
+        enumerated_shape(operation, &crate::state::member_of_path(&violation.path))
+    })?;
     let reason = violations
         .iter()
         .map(crate::state::violation_reason)

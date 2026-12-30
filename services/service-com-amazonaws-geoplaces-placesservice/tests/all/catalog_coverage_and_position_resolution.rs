@@ -1076,8 +1076,8 @@ async fn a_refusal_names_the_member_at_fault_and_the_rule_it_broke() {
             method: "POST",
             path: "/v2/search-text",
             body: Some(json!({"MaxResults": 5})),
-            expected: "Exactly one of the following fields must be set: 'QueryId', \
-                       'QueryText'.",
+            expected: "Exactly one of the following fields must be set: 'QueryText', \
+                       'QueryId'.",
         },
         MessageRow {
             case: "get-place-unknown-id",
@@ -1159,7 +1159,7 @@ async fn a_refusal_names_the_member_at_fault_and_the_rule_it_broke() {
             method: "POST",
             path: "/v2/geocode",
             body: Some(json!({"QueryText": "Seattle", "Language": "e"})),
-            expected: "'Language' must have a length of at least 2",
+            expected: "'Language' must have length at least 2",
         },
         MessageRow {
             // `QueryPosition` is `Position`, `@length 2..2`.
@@ -1167,14 +1167,14 @@ async fn a_refusal_names_the_member_at_fault_and_the_rule_it_broke() {
             method: "POST",
             path: "/v2/reverse-geocode",
             body: Some(json!({"QueryPosition": [-122.3493]})),
-            expected: "'QueryPosition' must have a length of at least 2",
+            expected: "'QueryPosition' must have length at least 2",
         },
         MessageRow {
             case: "reverse-geocode-three-element-position",
             method: "POST",
             path: "/v2/reverse-geocode",
             body: Some(json!({"QueryPosition": [-122.3493, 47.6205, 10.0]})),
-            expected: "'QueryPosition' must have a length of at most 2",
+            expected: "'QueryPosition' must have length at most 2",
         },
         MessageRow {
             // `QueryPosition` is `@required`.
@@ -1477,7 +1477,7 @@ async fn every_refusal_carries_the_reason_and_the_field_list_the_model_requires(
             path: "/v2/autocomplete",
             body: Some(json!({"QueryText": "Space", "Language": "e"})),
             reason: REASON_FIELD_VALIDATION_FAILED,
-            expected: "'Language' must have a length of at least 2",
+            expected: "'Language' must have length at least 2",
             fields: &["Language"],
         },
         EnvelopeRow {
@@ -2090,17 +2090,18 @@ async fn a_query_named_both_ways_is_refused_on_that_pair() {
     }
 
     // Neither member of the group: the model requires exactly one of them, so the
-    // refusal names both as places the request could have satisfied it.
+    // refusal names both as places the request could have satisfied it, in the order
+    // `SearchTextRequest` declares them.
     let call = emulator.post("/v2/search-text", &json!({"MaxResults": 5})).await;
-    let expected = "Exactly one of the following fields must be set: 'QueryId', 'QueryText'.";
+    let expected = "Exactly one of the following fields must be set: 'QueryText', 'QueryId'.";
     assert_refusal(
         "neither-query-id-nor-query-text",
         &call,
         REASON_FIELD_VALIDATION_FAILED,
         expected,
         &[
-            ("QueryId".to_string(), expected.to_string()),
             ("QueryText".to_string(), expected.to_string()),
+            ("QueryId".to_string(), expected.to_string()),
         ],
     );
 }

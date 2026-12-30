@@ -1153,6 +1153,6 @@ async fn an_id_whose_retained_context_no_request_could_ask_for_is_refused() {
         "past-the-id-ceiling",
         &call,
         "QueryId",
-        &format!("'QueryId' must have a length of at most {QUERY_ID_MAX}"),
+        &format!("'QueryId' must have length at most {QUERY_ID_MAX}"),
     );
 }

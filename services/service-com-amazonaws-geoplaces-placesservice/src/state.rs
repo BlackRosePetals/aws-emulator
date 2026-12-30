@@ -775,13 +775,13 @@ pub fn is_wgs84(position: [f64; 2]) -> bool {
 
 /// The refusal a caller-supplied coordinate member earns: a list of the wrong
 /// length broke the member's modeled `@length`, and a list of the right length
-/// broke the coordinate contract itself, so the message states the rule the value
-/// actually broke.
-fn coordinate_exception(member: &str, length: usize, required: usize) -> ValidationException {
-    let message = if length == required {
-        must_be_wgs84(member)
-    } else {
-        must_be_length(member, length, required)
+/// broke the range one of its coordinates had to be in, so the message states the
+/// rule the value actually broke — and, for a coordinate out of range, the element
+/// that broke it.
+fn coordinate_exception(member: &str, values: &[f64], required: usize) -> ValidationException {
+    let message = match coordinate_out_of_range(values).filter(|_| values.len() == required) {
+        Some(index) => must_be_between(member, index, axis_range(index)),
+        None => must_be_length(member, values.len(), required),
     };
     validation_exception(REASON_FIELD_VALIDATION_FAILED, member, message)
 }
@@ -794,7 +794,7 @@ fn coordinate_exception(member: &str, length: usize, required: usize) -> Validat
 /// position goes through here, so one contract — [`position`]'s — answers a
 /// `QueryPosition`, a `BiasPosition` and a filter circle's centre alike.
 pub fn check_position(member: &str, values: &[f64]) -> Result<[f64; 2], ValidationException> {
-    position(values).ok_or_else(|| coordinate_exception(member, values.len(), 2))
+    position(values).ok_or_else(|| coordinate_exception(member, values, 2))
 }
 
 /// As [`check_position`] for a `BoundingBox` member: the `[west, south, east,
@@ -802,7 +802,7 @@ pub fn check_position(member: &str, values: &[f64]) -> Result<[f64; 2], Validati
 /// coordinate contract (see [`bounding_box`]), or the `ValidationException` the
 /// request is refused with.
 pub fn check_bounding_box(member: &str, values: &[f64]) -> Result<[f64; 4], ValidationException> {
-    bounding_box(values).ok_or_else(|| coordinate_exception(member, values.len(), 4))
+    bounding_box(values).ok_or_else(|| coordinate_exception(member, values, 4))
 }
 
 // ---------------------------------------------------------------------------
@@ -889,21 +889,6 @@ pub fn normalize_tokens(text: &str) -> Vec<String> {
 /// reported `Id` would filter on a token nothing ever compares against.
 pub fn food_type_id(name: &str) -> String {
     normalize_tokens(name).join("_")
-}
-
-/// The `Id` this service reports for the business chain whose name is `name`:
-/// the name with the space between its words written as `_`, which is the one
-/// punctuation-free token a chain is identified by — `BusinessChain$Id` is "the
-/// Business Chain Id" beside the `Name` it is derived from, so a chain named in
-/// several words is identified by one word and a chain named in one is
-/// identified by its name.
-///
-/// Minting an id and filtering on one go through this ONE function, as they do
-/// for a food type ([`food_type_id`]): the id a result hands out has to be the id
-/// a filter derives for the same name, or a client feeding back a reported `Id`
-/// would filter on a token nothing compares against.
-pub fn business_chain_id(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join("_")
 }
 
 /// Where one word sits in the text it was read out of: the `[start, end)` span it
@@ -2912,19 +2897,6 @@ impl PlaceRecord {
         self.has_category(terms) || self.has_food_type(terms)
     }
 
-    /// Does this place belong to one of the named business chains (by id or by
-    /// name)? A chain is reported with its name and the identifier derived from
-    /// it ([`business_chain_id`]), so the one comparison accepts either reported
-    /// form.
-    pub fn has_business_chain(&self, chains: &[String]) -> bool {
-        self.business_chains.iter().any(|chain| {
-            let id = business_chain_id(chain);
-            chains.iter().any(|wanted| {
-                wanted.eq_ignore_ascii_case(chain) || wanted.eq_ignore_ascii_case(&id)
-            })
-        })
-    }
-
     /// Is this place's position inside `[west, south, east, north]`?
     pub fn within_bounding_box(&self, box_: [f64; 4]) -> bool {
         box_contains(box_, self.position)
@@ -3205,12 +3177,12 @@ pub fn must_not_be_greater_than(member: &str, maximum: &str) -> String {
 /// A value shorter than a `@length` minimum. Worded as a LENGTH rather than in
 /// characters or entries, because `@length` applies to both a string and a list.
 pub fn must_be_at_least_long(member: &str, minimum: i64) -> String {
-    member_rule(member, &format!("must have a length of at least {minimum}"))
+    member_rule(member, &format!("must have length at least {minimum}"))
 }
 
 /// A value longer than a `@length` maximum.
 pub fn must_be_at_most_long(member: &str, maximum: i64) -> String {
-    member_rule(member, &format!("must have a length of at most {maximum}"))
+    member_rule(member, &format!("must have length at most {maximum}"))
 }
 
 /// A value whose `@length` pins one exact size (`Position` is `len 2..2`), worded
@@ -3224,22 +3196,56 @@ pub fn must_be_length(member: &str, length: usize, required: usize) -> String {
     }
 }
 
-/// A coordinate outside the World Geodetic System (WGS 84) range every
-/// coordinate the model carries is documented in, or a non-finite one. The rule
-/// is worded as the RANGE the value had to be in, because that — and not the
-/// length of the list it was written as — is what such a value breaks.
-pub fn must_be_wgs84(member: &str) -> String {
+/// A coordinate outside the range the axis it carries is documented in, named by
+/// its POSITION in the list it arrived as.
+///
+/// Every coordinate this model carries is documented "in World Geodetic System
+/// (WGS 84) format" as `[longitude, latitude]`, so each element of a coordinate
+/// list has a range of its own — a longitude's meridians, a latitude's poles — and
+/// it is ONE element that leaves it. The rule is therefore stated about that
+/// element and the two degrees bounding it, rather than about the list: the list
+/// is the right length and says where, and the caller has one number to correct.
+pub fn must_be_between(member: &str, index: usize, range: &std::ops::RangeInclusive<f64>) -> String {
     member_rule(
-        member,
+        &format!("{member}[{index}]"),
         &format!(
-            "must be in World Geodetic System (WGS 84) format: longitude within \
-             [{}, {}] and latitude within [{}, {}]",
-            LONGITUDE_RANGE.start(),
-            LONGITUDE_RANGE.end(),
-            LATITUDE_RANGE.start(),
-            LATITUDE_RANGE.end(),
+            "must be between {} and {}.",
+            degrees(*range.start()),
+            degrees(*range.end())
         ),
     )
+}
+
+/// A degree bound as a message states it: a whole number without a fractional
+/// part, because the bounds this service states are whole degrees.
+fn degrees(bound: f64) -> String {
+    if bound.fract() == 0.0 {
+        format!("{}", bound as i64)
+    } else {
+        format!("{bound}")
+    }
+}
+
+/// The range the element at `index` of a coordinate list has to be in: a
+/// `Position` is `[longitude, latitude]` and a `BoundingBox` is two such corners
+/// written as one list, so an even position carries a longitude and an odd one a
+/// latitude.
+pub fn axis_range(index: usize) -> &'static std::ops::RangeInclusive<f64> {
+    if index.is_multiple_of(2) {
+        &LONGITUDE_RANGE
+    } else {
+        &LATITUDE_RANGE
+    }
+}
+
+/// The position of the first element of a coordinate list outside the range its
+/// axis is documented in — a non-finite one included, which is in no range.
+pub fn coordinate_out_of_range(values: &[f64]) -> Option<usize> {
+    values
+        .iter()
+        .enumerate()
+        .find(|(index, value)| !axis_range(*index).contains(*value))
+        .map(|(index, _)| index)
 }
 
 /// An opaque identifier this service never issued, so it names nothing.
@@ -3482,6 +3488,25 @@ pub fn violation_message(
         // generic constraint-validator sentence.
         _ => member_rule(&member, "must satisfy the constraints the model declares"),
     }
+}
+
+/// The rule a refusal's top-level `Message` STATES, out of every violation the
+/// constraint walk recorded: the FIRST one.
+///
+/// A request can break several rules at once — two members outside their bounds, or
+/// one value outside both its length bound and its pattern — and each of them is
+/// reported as its own `FieldList` entry, which is the machine-readable half of the
+/// refusal. The prose half states ONE of them, the rule the service refused on
+/// first: it is a sentence about a rule, so a second sentence appended to it would
+/// make the `Message` a list and leave it disagreeing with the entry a caller reads
+/// it beside.
+pub fn stated_message(
+    violations: &[::smithy_server_runtime::Violation],
+    enumeration: impl Fn(&::smithy_server_runtime::Violation) -> Option<&'static str>,
+) -> Option<String> {
+    violations
+        .first()
+        .map(|violation| violation_message(violation, enumeration(violation)))
 }
 
 /// The `ValidationExceptionReason` one violation is reported under.
@@ -4529,3 +4554,5 @@ fn crossing_in(
 
 #[cfg(test)]
 mod tests;
+mod business_chains;
+pub use business_chains::*;
