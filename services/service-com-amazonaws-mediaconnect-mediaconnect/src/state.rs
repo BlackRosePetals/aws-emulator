@@ -96,6 +96,10 @@ mod arns;
 mod cidr_blocks;
 mod endpoints;
 mod flow_events;
+/// The connections this service's router outputs hold to MediaLive INPUTS: the reading the
+/// service that OWNS those inputs is answered from, and the refusal a delete of a connected
+/// output carries.
+pub mod media_live_connections;
 mod offerings;
 mod rist_ports;
 mod router_filters;
@@ -109,6 +113,7 @@ pub use cidr_blocks::*;
 pub use endpoints::*;
 pub use flow_events::*;
 pub use flows::*;
+pub use media_live_connections::*;
 pub use source_report_preconditions::*;
 pub use vpc_interface_role::*;
 pub use gateways::*;

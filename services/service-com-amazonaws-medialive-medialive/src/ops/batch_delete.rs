@@ -237,7 +237,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             results.push(delete_channel(&mut state, &id, now)?);
         }
         for id in input.input_ids.unwrap_or_default() {
-            results.push(delete_input(&mut state, &id, now)?);
+            // An input a MediaConnect ROUTER OUTPUT still feeds is in use, exactly as it is
+            // for `DeleteInput`: the connection is the output's to break, so this delete is
+            // refused while it stands. Asked of the service that OWNS the connection
+            // (`crate::state::router_connections`), which reads its own store and no other.
+            let connected = state
+                .inputs
+                .get(&id)
+                .map(|held| held.arn.clone())
+                .and_then(|arn| {
+                    crate::state::router_output_still_connected(&*self.engine, &arn)
+                });
+            results.push(delete_input(&mut state, &id, now, connected)?);
         }
         for id in input.input_security_group_ids.unwrap_or_default() {
             results.push(delete_input_security_group(&mut state, &id)?);
@@ -288,14 +299,16 @@ fn delete_channel(
 }
 
 /// One input's delete, under exactly `DeleteInput`'s rule: an input a channel
-/// still attaches is a conflict, and any other is accepted — a repeated delete
-/// included, since the state it asks for is the one the input is already in or
-/// heading for. An accepted delete puts a detached input in `DELETING`, owing
+/// still attaches — or one a MediaConnect router output still feeds, which is
+/// what `connected` names — is a conflict, and any other is accepted — a repeated
+/// delete included, since the state it asks for is the one the input is already in
+/// or heading for. An accepted delete puts a detached input in `DELETING`, owing
 /// the terminal `DELETED` state the clock then makes due.
 fn delete_input(
     state: &mut State,
     id: &str,
     now: ::std::time::SystemTime,
+    connected: Option<String>,
 ) -> Result<Outcome, BatchDeleteError> {
     let Some(input) = state.inputs.get(id) else {
         return Ok(not_found("Input", id));
@@ -309,6 +322,15 @@ fn delete_input(
             Some(arn),
             failure_code::CONFLICT,
             crate::state::busy_input_message(id),
+        ));
+    }
+
+    if let Some(router_output_arn) = connected {
+        return Ok(refused(
+            id,
+            Some(arn),
+            failure_code::CONFLICT,
+            crate::state::connected_router_output_message(&router_output_arn),
         ));
     }
 

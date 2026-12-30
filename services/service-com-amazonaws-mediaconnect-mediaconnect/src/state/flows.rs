@@ -60,10 +60,15 @@ impl StoredSource {
     /// organize the source" — is stored on the record: the source's ARN is a `ResourceArn`
     /// the tag operations resolve, so those pairs are what a later ListTagsForResource on
     /// that ARN reports.
+    ///
+    /// `flow_id` is the generated id of the flow this source belongs to, which its own ARN
+    /// is minted under ([`source_resource_fragment`]): a source is a sub-resource of its
+    /// flow, so the two ARNs carry one identity.
     pub fn from_set_request(
         request: &SetSourceRequest,
         name: String,
         region: &str,
+        flow_id: &str,
         suffix: u64,
     ) -> Self {
         // The ingest endpoint the source listens on: the address and the port TOGETHER,
@@ -89,7 +94,7 @@ impl StoredSource {
         let source_arn = ::engine::emulator_arn(
             SERVICE_NAMESPACE,
             region,
-            &source_resource_fragment(suffix, &name),
+            &source_resource_fragment(flow_id, &name),
         );
         StoredSource {
             source_arn: source_arn.clone(),

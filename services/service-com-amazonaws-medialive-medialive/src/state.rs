@@ -303,6 +303,16 @@ pub mod input_ingest_entries;
 
 pub use input_ingest_entries::{ingest_entry_error, missing_ingest_member_message};
 
+/// The MEDIACONNECT ROUTER CONNECTION slice: the router output connected to a
+/// router input of this service, read from the service that owns the connection
+/// as each projection of an input is answered, and the refusal a delete of a
+/// still-connected input carries.
+pub mod router_connections;
+
+pub use router_connections::{
+    connected_router_output_message, router_output_still_connected, with_connected_router_outputs,
+};
+
 /// The channel DEFAULTS slice: the values the service applies to a channel's
 /// configuration as it stores it — the log level a request that chose none is
 /// stored with, and the collection members a request supplied nothing for, which
@@ -4036,9 +4046,11 @@ fn described_multicast_settings(
 
 /// `RouterSettings` (request) -> `RouterInputSettings` (response).
 ///
-/// `RouterOutputArn` names the MediaConnect router output the real service
-/// associates with the input, which this emulator does not create, so it stays
-/// absent rather than being invented.
+/// `RouterOutputArn` is "ARN of the output from MediaConnect Router currently
+/// connected to this input", which no request of this service can set, so it is
+/// left unset HERE and filled in from the service that owns the connection as the
+/// description leaves the handler ([`router_connections`]): the value belongs to
+/// the moment of the read, not to the moment the input was stored.
 fn described_router_settings(settings: &RouterSettings) -> RouterInputSettings {
     RouterInputSettings {
         destinations: settings.destinations.as_ref().map(|destinations| {

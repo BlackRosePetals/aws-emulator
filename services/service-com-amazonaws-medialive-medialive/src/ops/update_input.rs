@@ -330,9 +330,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let updated = state
             .input_description(&input.input_id)
             .ok_or_else(unavailable)?;
+        drop(state);
 
+        // The MediaConnect router output connected to a router input is that service's to
+        // report, read with this store's lock released
+        // (`crate::state::router_connections`): this update cannot change the connection,
+        // which is broken by an update of the OUTPUT.
         Ok(UpdateInputOutput {
-            input: Some(updated),
+            input: Some(crate::state::with_connected_router_outputs(
+                &*self.engine,
+                updated,
+            )),
         })
     }
 }

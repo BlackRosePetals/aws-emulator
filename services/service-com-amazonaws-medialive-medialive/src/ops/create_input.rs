@@ -227,8 +227,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .map(str::to_string)
         {
             let created = state.input_description(&existing).ok_or_else(unavailable)?;
+            drop(state);
             return Ok(CreateInputOutput {
-                input: Some(created),
+                input: Some(crate::state::with_connected_router_outputs(
+                    &*self.engine,
+                    created,
+                )),
             });
         }
 
@@ -296,8 +300,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         state.allocate_input_ingest_addresses(&id);
 
         let created = state.input_description(&id).ok_or_else(unavailable)?;
+        drop(state);
+        // The MediaConnect router output connected to a router input is that service's to
+        // report, read with this store's lock released
+        // (`crate::state::router_connections`): a create connects nothing itself, so a new
+        // router input names an output only once one has been pointed at it.
         Ok(CreateInputOutput {
-            input: Some(created),
+            input: Some(crate::state::with_connected_router_outputs(
+                &*self.engine,
+                created,
+            )),
         })
     }
 }

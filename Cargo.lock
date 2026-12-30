@@ -20778,6 +20778,7 @@ dependencies = [
  "serde_json",
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-kms-trentservice",
+ "service-com-amazonaws-mediaconnect-mediaconnect",
  "service-common",
  "sha2 0.10.9",
  "tokio",
