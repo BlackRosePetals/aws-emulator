@@ -1644,7 +1644,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
         self.archive_sequence = self.archive_sequence.wrapping_add(1);
         format!(
             "{ARCHIVE_ID_PREFIX}{}",
-            mint_id(self.archive_sequence, now_millis)
+            mint_id(IdKind::Archive, self.archive_sequence, now_millis)
         )
     }
 
@@ -1653,7 +1653,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// 1..255 length and `^[a-zA-Z0-9-]+$` pattern.
     pub fn mint_address_list_id(&mut self, now_millis: i64) -> String {
         self.address_list_sequence = self.address_list_sequence.wrapping_add(1);
-        mint_id(self.address_list_sequence, now_millis)
+        mint_id(IdKind::AddressList, self.address_list_sequence, now_millis)
     }
 
     /// Mint a fresh import-job `JobId`, the same way [`Self::mint_archive_id`] mints an
@@ -1661,7 +1661,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// length and `^[a-zA-Z0-9-]+$` pattern.
     pub fn mint_import_job_id(&mut self, now_millis: i64) -> String {
         self.import_job_sequence = self.import_job_sequence.wrapping_add(1);
-        mint_id(self.import_job_sequence, now_millis)
+        mint_id(IdKind::ImportJob, self.import_job_sequence, now_millis)
     }
 
     /// The search job `search_id` names, if this store still serves it, and why it does not
@@ -1729,7 +1729,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// shape declares no pattern).
     pub fn mint_search_id(&mut self, now_millis: i64) -> String {
         self.archive_search_sequence = self.archive_search_sequence.wrapping_add(1);
-        mint_id(self.archive_search_sequence, now_millis)
+        mint_id(IdKind::ArchiveSearch, self.archive_search_sequence, now_millis)
     }
 
     /// Mint a fresh `ArchivedMessageId` for a message arriving in an archive, the same way
@@ -1738,7 +1738,11 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// which every archive read takes a message by.
     pub fn mint_archived_message_id(&mut self, now_millis: i64) -> String {
         self.archived_message_sequence = self.archived_message_sequence.wrapping_add(1);
-        mint_id(self.archived_message_sequence, now_millis)
+        mint_id(
+            IdKind::ArchivedMessage,
+            self.archived_message_sequence,
+            now_millis,
+        )
     }
 
     /// Mint a fresh `RuleSetId`, the same way [`Self::mint_archive_id`] mints an archive id:
@@ -1746,7 +1750,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// shape declares no pattern).
     pub fn mint_rule_set_id(&mut self, now_millis: i64) -> String {
         self.rule_set_sequence = self.rule_set_sequence.wrapping_add(1);
-        mint_id(self.rule_set_sequence, now_millis)
+        mint_id(IdKind::RuleSet, self.rule_set_sequence, now_millis)
     }
 
     /// Mint a fresh `TrafficPolicyId`, the same way [`Self::mint_archive_id`] mints an
@@ -1754,7 +1758,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// 1..100 length (the shape declares no pattern).
     pub fn mint_traffic_policy_id(&mut self, now_millis: i64) -> String {
         self.traffic_policy_sequence = self.traffic_policy_sequence.wrapping_add(1);
-        mint_id(self.traffic_policy_sequence, now_millis)
+        mint_id(IdKind::TrafficPolicy, self.traffic_policy_sequence, now_millis)
     }
 
     /// Mint a fresh `RelayId`, the same way [`Self::mint_archive_id`] mints an archive id: 32
@@ -1762,7 +1766,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// `^[a-zA-Z0-9-]+$` pattern.
     pub fn mint_relay_id(&mut self, now_millis: i64) -> String {
         self.relay_sequence = self.relay_sequence.wrapping_add(1);
-        mint_id(self.relay_sequence, now_millis)
+        mint_id(IdKind::Relay, self.relay_sequence, now_millis)
     }
 
     /// Mint a fresh `IngressPointId`, the same way [`Self::mint_archive_id`] mints an archive
@@ -1770,7 +1774,7 @@ impl ComAmazonawsMailmanagerMailmanagersvcState {
     /// (the shape declares no pattern).
     pub fn mint_ingress_point_id(&mut self, now_millis: i64) -> String {
         self.ingress_point_sequence = self.ingress_point_sequence.wrapping_add(1);
-        mint_id(self.ingress_point_sequence, now_millis)
+        mint_id(IdKind::IngressPoint, self.ingress_point_sequence, now_millis)
     }
 
     /// The tags of the Mail Manager resource `resource_arn` addresses, or `None` where this
@@ -1937,15 +1941,39 @@ pub enum TagWriteRefusal {
     QuotaExceeded,
 }
 
-/// The identifier minted for the `sequence`-th resource of its kind: 32 lowercase hex
+/// Which KIND of resource an id is minted for.
+///
+/// Every kind counts its own sequence, so the first archive, the first rule set and the
+/// first ingress point of a store all carry sequence 1: without the kind, two resources of
+/// different kinds created in the same millisecond mint the SAME id — which a read that
+/// takes an id as its continuation token (`ListIngressPoints`) then answers a page for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdKind {
+    Archive = 1,
+    AddressList = 2,
+    ImportJob = 3,
+    ArchiveSearch = 4,
+    ArchivedMessage = 5,
+    RuleSet = 6,
+    TrafficPolicy = 7,
+    Relay = 8,
+    IngressPoint = 9,
+}
+
+/// The identifier minted for the `sequence`-th resource of the kind `kind`: 32 lowercase hex
 /// characters.
 ///
-/// The low half is a bijection of that per-kind sequence number, so two resources can
-/// never share an id; the high half mixes in the creation instant so ids are not
-/// consecutive and a caller cannot derive the next one from the last.
-fn mint_id(sequence: u64, now_millis: i64) -> String {
-    let high = splitmix64((now_millis as u64) ^ sequence.rotate_left(32));
-    let low = splitmix64(sequence);
+/// The low half is a bijection of that kind and its per-kind sequence number — the two are
+/// packed into one integer, the kind above the counter, and [`splitmix64`] is injective — so
+/// two resources can never share an id, whether or not they are of the same kind; the high
+/// half mixes in the creation instant so ids are not consecutive and a caller cannot derive
+/// the next one from the last.
+fn mint_id(kind: IdKind, sequence: u64, now_millis: i64) -> String {
+    // The kind sits in the top sixteen bits, which no per-kind counter of a store this size
+    // can reach, so the packing stays injective.
+    let counted = sequence ^ ((kind as u64) << 48);
+    let high = splitmix64((now_millis as u64) ^ counted.rotate_left(32));
+    let low = splitmix64(counted);
     format!("{high:016x}{low:016x}")
 }
 
@@ -2458,4 +2486,57 @@ pub fn service_state<Eng: Send + Sync + 'static>(
     (engine as &dyn ::std::any::Any)
         .downcast_ref::<::engine::InMemoryEngine>()
         .map(::engine::InMemoryEngine::state::<ComAmazonawsMailmanagerMailmanagersvcState>)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No two resources of this store share an id, whichever KINDS they are and however
+    /// their creations fall against the clock.
+    ///
+    /// The case the kind exists for is the one a reader cannot tell apart: every kind counts
+    /// its own sequence, so the first resource of each kind carries sequence 1, and two
+    /// created in the same millisecond would otherwise mint one id — which
+    /// `ListIngressPoints`, whose continuation token IS an endpoint's id, then answers a page
+    /// for.
+    #[test]
+    fn two_resources_never_share_a_minted_id() {
+        let kinds = [
+            ("Archive", IdKind::Archive),
+            ("AddressList", IdKind::AddressList),
+            ("ImportJob", IdKind::ImportJob),
+            ("ArchiveSearch", IdKind::ArchiveSearch),
+            ("ArchivedMessage", IdKind::ArchivedMessage),
+            ("RuleSet", IdKind::RuleSet),
+            ("TrafficPolicy", IdKind::TrafficPolicy),
+            ("Relay", IdKind::Relay),
+            ("IngressPoint", IdKind::IngressPoint),
+        ];
+        // Every kind, the first few resources of each, and several instants — including one
+        // instant shared by every kind, which is the collision this guards.
+        let mut minted: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for now_millis in [0_i64, 1, 1_700_000_000_000, 1_700_000_000_001] {
+            for (name, kind) in kinds {
+                for sequence in 1..=4_u64 {
+                    let case = format!("{name}/{sequence} at {now_millis}");
+                    let id = mint_id(kind, sequence, now_millis);
+                    assert_eq!(
+                        id.chars().count(),
+                        32,
+                        "case {case}: expected 32 characters, got {id:?}"
+                    );
+                    assert!(
+                        id.chars().all(|character| character.is_ascii_hexdigit()
+                            && !character.is_ascii_uppercase()),
+                        "case {case}: expected lowercase hexadecimal, got {id:?}"
+                    );
+                    if let Some(already) = minted.insert(id.clone(), case.clone()) {
+                        panic!("case {case}: {already} already minted {id:?}");
+                    }
+                }
+            }
+        }
+    }
 }
