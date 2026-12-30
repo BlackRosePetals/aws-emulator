@@ -2691,6 +2691,35 @@ const SDK_PROVIDER_SHAPES: &[(&str, &str, SdkDiagnostic)] = &[
     ("ec2", "ModifySubnetAttribute", SdkDiagnostic::Envelope),
     ("ec2", "DescribeSubnets", SdkDiagnostic::Envelope),
     ("ec2", "DeleteSubnet", SdkDiagnostic::Envelope),
+    // The ENCLAVE CERTIFICATE IAM ROLE ASSOCIATION of Amazon EC2
+    // ([`crate::state::provisioner::enclave_certificate_associations`]) is provisioned by a
+    // provider that words the ATTEMPT-counting shape as well, where that service's entry above
+    // carries the semicolon-separated one its launch template's provider words. Read from the
+    // recorded `ResourceStatusReason` of an `AWS::EC2::EnclaveCertificateIamRoleAssociation`
+    // whose `CertificateArn` names a certificate the certificate manager holds none under (in
+    // the behavioral corpus `simparity-behavioral-aws-v1`, check `acm__cloudformation__ec2__\
+    // iam__s3.deploy-ec2-enclave-certificate-iam-role-association-unknown-certificate-rejected`,
+    // whose reason reads `Resource handler returned message: "<the service's sentence> (Service:
+    // Ec2, Status Code: 400, Request ID: …) (SDK Attempt Count: …)" (RequestToken: …,
+    // HandlerErrorCode: InvalidRequest)` — with no error code and no proxy among the fields).
+    // The rows beside the create are the same provider's other calls — the read its drift
+    // detection makes and the delete that takes the association away — which word the shape it
+    // words, and which no other type this emulator provisions makes.
+    (
+        "ec2",
+        "AssociateEnclaveCertificateIamRole",
+        SdkDiagnostic::Attempts,
+    ),
+    (
+        "ec2",
+        "GetAssociatedEnclaveCertificateIamRoles",
+        SdkDiagnostic::Attempts,
+    ),
+    (
+        "ec2",
+        "DisassociateEnclaveCertificateIamRole",
+        SdkDiagnostic::Attempts,
+    ),
     // The MOUNT TARGET of an Amazon EFS file system ([`provisioning::efs_resources`]) is
     // provisioned by a provider that words NO diagnostic around a refusal of any class but a
     // refused REQUEST, where that service's entry above carries the attempt-counting shape its

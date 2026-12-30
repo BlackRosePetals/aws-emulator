@@ -680,6 +680,23 @@ impl Provisioner {
             // of ([`super::glue_crawler_targets`]) is a declaration naming data that is not
             // there, so it is in the same position.
             Self::GlueCrawler => code == BUCKET_NOT_FOUND,
+            // An enclave certificate IAM role association is ACCESS between two resources of
+            // other services, and the resource this handler manages is that access: a
+            // certificate the certificate manager holds none under
+            // ([`enclave_certificate_associations::INVALID_CERTIFICATE_ARN_NOT_FOUND`], which
+            // Amazon EC2 answers after resolving the declared ARN against the service that owns
+            // the certificate) is a declaration naming a certificate that is not there, so it is
+            // in the same position. Recorded behaviour, read from the reason of the failed
+            // resource of a stack declaring such an association (in the behavioral corpus
+            // `simparity-behavioral-aws-v1`, check `acm__cloudformation__ec2__iam__s3.deploy-\
+            // ec2-enclave-certificate-iam-role-association-unknown-certificate-rejected`, whose
+            // reason closes `HandlerErrorCode: InvalidRequest`), and decided — as everywhere
+            // here — by the CODE that service answered rather than by its message, so every
+            // refusal it answers under that code is reported this way whichever certificate the
+            // declaration named.
+            Self::Ec2EnclaveCertificateIamRoleAssociation => {
+                code == enclave_certificate_associations::INVALID_CERTIFICATE_ARN_NOT_FOUND
+            }
             _ => false,
         };
         if references_another_resource {
