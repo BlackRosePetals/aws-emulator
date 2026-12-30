@@ -34,8 +34,9 @@ use service_com_amazonaws_ecrpublic_spencerfrontendservice::state::{
     performed_only_in_the_api_region, performs_in_region, serves_region, unsupported_for_region,
     API_REGION, ENDPOINT_REGIONS,
 };
+use smithy_server_runtime::MultiServiceRouter;
 
-use crate::repository_image_lifecycle::{call_signed_for, ok, service, ARN_PREFIX};
+use crate::repository_image_lifecycle::{call_signed_for, ok, service, ARN_PREFIX, REGISTRY_ID};
 
 /// Regions no ECR Public endpoint is published in, one per shape an AWS Region name takes
 /// (another `us-` Region, Europe, Asia Pacific, and the China and GovCloud partitions).
@@ -802,4 +803,310 @@ async fn a_refusal_for_the_region_precedes_the_model_s_own_input_validation() {
             );
         }
     }
+}
+
+/// A repository policy this registry stores, in the grammar `SetRepositoryPolicy` admits
+/// (the same shape the policy suite drives): it grants and denies nothing the rows below
+/// need, so what a row is about is the Region and never the policy.
+const HELD_POLICY: &str = r#"{"Version":"2012-10-17","Statement":[{"Sid":"AllowPull","Effect":"Allow","Principal":"*","Action":"ecr-public:BatchGetImage"}]}"#;
+
+/// A second well-formed policy, the one a refused write would put in [`HELD_POLICY`]'s
+/// place.
+const REPLACEMENT_POLICY: &str = r#"{"Version":"2012-10-17","Statement":[{"Sid":"AllowDescribe","Effect":"Allow","Principal":"*","Action":"ecr-public:DescribeImages"}]}"#;
+
+/// The repository this registry really holds for the table below, and the handles the rows
+/// address inside it.
+struct Held {
+    /// A repository of this registry, carrying a policy, a catalog record, a tag and an
+    /// image.
+    repository: String,
+    /// The tag that repository's image carries.
+    tag: String,
+    /// A layer upload open in that repository, expecting the layer's first byte.
+    upload_id: String,
+}
+
+/// Puts a repository, a policy, a catalog record, a tag, an image, an account-global
+/// display name and an open layer upload into this registry, from the Region that performs
+/// every one of those actions.
+async fn hold_state(router: &MultiServiceRouter) -> Held {
+    let repository = "gate-held".to_string();
+    let tag = "held".to_string();
+    ok(
+        router,
+        "CreateRepository",
+        json!({"repositoryName": repository}),
+        "the repository the rows address",
+    )
+    .await;
+    ok(
+        router,
+        "SetRepositoryPolicy",
+        json!({"repositoryName": repository, "policyText": HELD_POLICY}),
+        "the policy the rows would replace",
+    )
+    .await;
+    ok(
+        router,
+        "PutRepositoryCatalogData",
+        json!({
+            "repositoryName": repository,
+            "catalogData": {"description": "the description the rows would replace"},
+        }),
+        "the catalog record the rows would replace",
+    )
+    .await;
+    ok(
+        router,
+        REGION_SCOPED_OPERATION,
+        json!({"displayName": "the display name the rows would replace"}),
+        "the account-global record the rows would replace",
+    )
+    .await;
+    ok(
+        router,
+        "TagResource",
+        json!({
+            "resourceArn": format!("{ARN_PREFIX}{repository}"),
+            "tags": [{"Key": "held", "Value": "yes"}],
+        }),
+        "the tags the rows would change",
+    )
+    .await;
+    ok(
+        router,
+        "PutImage",
+        json!({
+            "repositoryName": repository,
+            "imageManifest": json!({"schemaVersion": 2, "name": "held"}).to_string(),
+            "imageTag": tag,
+        }),
+        "the image the rows would delete",
+    )
+    .await;
+    let opened = ok(
+        router,
+        "InitiateLayerUpload",
+        json!({"repositoryName": repository}),
+        "the upload the rows would append to",
+    )
+    .await;
+    let upload_id = opened["uploadId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an opened upload carries an uploadId, got {opened}"))
+        .to_string();
+    Held {
+        repository,
+        tag,
+        upload_id,
+    }
+}
+
+/// Everything this registry reports about itself, read from the Region that performs every
+/// read: the catalogue, the repository's images and tags, both of its per-repository
+/// records, its tag set and the account-global catalog record.
+///
+/// A call refused for its Region changes none of it, so the same reads answer the same
+/// values after the refusals as before them, whatever each refused write asked for.
+async fn everything_reported(router: &MultiServiceRouter, held: &Held, case: &str) -> Vec<Value> {
+    let repository = held.repository.as_str();
+    let reads: Vec<(&str, Value)> = vec![
+        ("DescribeRepositories", json!({})),
+        ("DescribeImages", json!({"repositoryName": repository})),
+        ("DescribeImageTags", json!({"repositoryName": repository})),
+        ("GetRepositoryPolicy", json!({"repositoryName": repository})),
+        (
+            "GetRepositoryCatalogData",
+            json!({"repositoryName": repository}),
+        ),
+        ("GetRegistryCatalogData", json!({})),
+        (
+            "ListTagsForResource",
+            json!({"resourceArn": format!("{ARN_PREFIX}{repository}")}),
+        ),
+    ];
+    let mut reported = Vec::new();
+    for (reader, body) in reads {
+        reported.push(ok(router, reader, body, &format!("{case}, read by {reader}")).await);
+    }
+    reported
+}
+
+#[tokio::test]
+async fn a_refusal_for_the_region_leaves_every_write_it_carried_unperformed() {
+    let router = service();
+    let held = hold_state(&router).await;
+    let before = everything_reported(&router, &held, "before the refusals").await;
+
+    // Every WRITE this API performs, each addressing state this registry really holds, so
+    // the row's own handler in a Region that performs the action would answer a success that
+    // changes what a later reader sees: a repository created, deleted, re-policied,
+    // un-policied, re-described, re-tagged, an image added or removed, the account-global
+    // record rewritten, and all three legs of a layer push. The rows span that whole write
+    // surface rather than the one operation the gate was first reported on, because the
+    // admission is a fact of the Region and the action alone.
+    //
+    // (case, operation, a body whose every resource exists)
+    let repository = held.repository.as_str();
+    let rows: Vec<(&str, &str, Value)> = vec![
+        (
+            "a repository this registry does not hold yet",
+            "CreateRepository",
+            json!({"repositoryName": "gate-unmade"}),
+        ),
+        (
+            "the held repository, forced past its images",
+            "DeleteRepository",
+            json!({"repositoryName": repository, "force": true}),
+        ),
+        (
+            "a policy over the one the repository carries",
+            "SetRepositoryPolicy",
+            json!({"repositoryName": repository, "policyText": REPLACEMENT_POLICY}),
+        ),
+        (
+            "the policy the repository carries",
+            "DeleteRepositoryPolicy",
+            json!({"repositoryName": repository}),
+        ),
+        (
+            "a catalog record over the one the repository carries",
+            "PutRepositoryCatalogData",
+            json!({
+                "repositoryName": repository,
+                "catalogData": {"description": "should not apply"},
+            }),
+        ),
+        (
+            "a display name over the account-global one",
+            REGION_SCOPED_OPERATION,
+            json!({"displayName": "should not apply"}),
+        ),
+        (
+            "a tag over the one the repository carries",
+            "TagResource",
+            json!({
+                "resourceArn": format!("{ARN_PREFIX}{repository}"),
+                "tags": [{"Key": "held", "Value": "no"}],
+            }),
+        ),
+        (
+            "the tag key the repository carries",
+            "UntagResource",
+            json!({
+                "resourceArn": format!("{ARN_PREFIX}{repository}"),
+                "tagKeys": ["held"],
+            }),
+        ),
+        (
+            "an image the repository does not hold yet",
+            "PutImage",
+            json!({
+                "repositoryName": repository,
+                "imageManifest": json!({"schemaVersion": 2, "name": "unpushed"}).to_string(),
+                "imageTag": "unpushed",
+            }),
+        ),
+        (
+            "the image the repository holds",
+            "BatchDeleteImage",
+            json!({"repositoryName": repository, "imageIds": [{"imageTag": held.tag}]}),
+        ),
+        (
+            "a second upload in the held repository",
+            "InitiateLayerUpload",
+            json!({"repositoryName": repository}),
+        ),
+        (
+            "the first byte the open upload expects",
+            "UploadLayerPart",
+            json!({
+                "repositoryName": repository,
+                "uploadId": held.upload_id,
+                "partFirstByte": 0,
+                "partLastByte": 0,
+                "layerPartBlob": aws_smithy_types::base64::encode([7u8]),
+            }),
+        ),
+        (
+            "the completion of the open upload",
+            "CompleteLayerUpload",
+            json!({
+                "repositoryName": repository,
+                "uploadId": held.upload_id,
+                "layerDigests": [a_layer_digest()],
+            }),
+        ),
+    ];
+
+    for (row, operation, body) in &rows {
+        for region in every_region()
+            .into_iter()
+            .filter(|region| !served_in(region, operation))
+        {
+            let case = format!("{operation} with {row}, signed for {region}");
+            let (status, parsed) =
+                call_signed_for(&router, operation, body.clone(), region).await;
+            assert_eq!(
+                status, 400,
+                "case {case:?}: expected the modelled Region refusal's 400, got {status} \
+                 with {parsed}"
+            );
+            let wire_type = parsed["__type"].as_str().unwrap_or_default().to_string();
+            assert!(
+                wire_type.ends_with("UnsupportedCommandException"),
+                "case {case:?}: expected UnsupportedCommandException before this registry \
+                 is resolved at all, got {wire_type:?} with {parsed}"
+            );
+            let expected = expected_refusal_message(operation, API_REGION);
+            let message = parsed["message"].as_str().unwrap_or_default();
+            assert_eq!(
+                message, expected,
+                "case {case:?}: expected {expected:?}, got {message:?}"
+            );
+            // Nothing of this registry is in the refusal: a call refused for its Region was
+            // never resolved against it, so the body names the action and the Region it is
+            // performed in and nothing else.
+            let rendered = parsed.to_string();
+            for held_value in [repository, held.tag.as_str(), held.upload_id.as_str(), REGISTRY_ID]
+            {
+                assert!(
+                    !rendered.contains(held_value),
+                    "case {case:?}: a refused call reveals nothing of this registry, got \
+                     {held_value:?} in {rendered}"
+                );
+            }
+        }
+    }
+
+    // Every one of those writes was refused before it was performed: the same reads answer
+    // exactly what they answered before them.
+    let after = everything_reported(&router, &held, "after the refusals").await;
+    assert_eq!(
+        after, before,
+        "case \"after the refusals\": a call refused for its Region writes nothing, got \
+         {after:#?}"
+    );
+
+    // Including the upload the part rows addressed, which still expects the layer's first
+    // byte — reported by that same part from the Region that performs the action.
+    let accepted = ok(
+        &router,
+        "UploadLayerPart",
+        json!({
+            "repositoryName": repository,
+            "uploadId": held.upload_id,
+            "partFirstByte": 0,
+            "partLastByte": 0,
+            "layerPartBlob": aws_smithy_types::base64::encode([7u8]),
+        }),
+        "the part the refused calls did not append",
+    )
+    .await;
+    assert_eq!(
+        accepted["lastByteReceived"],
+        json!(0),
+        "case \"the part the refused calls did not append\": the upload held no bytes \
+         before it, got {accepted}"
+    );
 }
