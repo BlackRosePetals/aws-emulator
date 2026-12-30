@@ -423,10 +423,12 @@ impl Owner {
             Self::IdentityStoreResource(kind) => {
                 identitystore_resources::create(ctx, region, kind, resource).await
             }
-            // An access point takes no tags on the way in: `CreateAccessPoint`'s own `Tags`
-            // list is the point's, and CloudFormation propagates none of the stack's tags to
-            // it ([`s3_access_point::create`]).
-            Self::S3AccessPoint => s3_access_point::create(ctx, region, resource).await,
+            // An access point IS taggable: `CreateAccessPoint`'s own `Tags` list is the
+            // point's, and the set a point is to carry is the declaration's beside the tags
+            // CloudFormation gives the resources it manages ([`s3_access_point::create`]).
+            Self::S3AccessPoint => {
+                s3_access_point::create(ctx, region, resource, propagated).await
+            }
             // A Storage Lens group and the three Access Grants resources are each taggable:
             // the `Tags` list their creates take is the `Tags` property each type publishes,
             // so the resource a stack creates carries the tags CloudFormation gives it beside
@@ -1561,10 +1563,13 @@ impl Owner {
             Self::IdentityStoreResource(kind) => {
                 identitystore_resources::update(ctx, region, kind, resource, declared).await
             }
-            // Every property of an access point is one `CreateAccessPoint` takes and no call of
-            // that service changes, so a changed declaration is reported as not applied and the
-            // algorithm above replaces the point instead.
-            Self::S3AccessPoint => Ok(None),
+            // Everything `CreateAccessPoint` fixed is create-only and replaces the point
+            // instead ([`crate::state::template::replacement_properties`] records them); its
+            // TAG SET is the one property a point that exists takes anew, and that travels
+            // through its own arm ([`s3_access_point::retag`]), so a declaration whose only
+            // change is its tags is applied in place and the point keeps its identity
+            // ([`s3_access_point::update`]).
+            Self::S3AccessPoint => s3_access_point::update(resource, declared),
             // Every property of these types is one its create takes and no call of that
             // service changes in place — a Multi-Region Access Point's buckets are the set it
             // was created over, an Access Grants location's scope and role are create-only,
@@ -1975,9 +1980,15 @@ impl Owner {
             // Neither identity-store type is taggable at all: neither publishes a tag property
             // and that API publishes no tagging call, so nothing is asked about their tags.
             Self::IdentityStoreResource(_) => Ok(()),
-            // CloudFormation propagates no tag to an access point, so nothing is asked about
-            // its tags.
-            Self::S3AccessPoint => Ok(()),
+            // The tags of an access point that already exists ARE reconciled: the create's
+            // `Tags` list applies to the point that call created and to no point that already
+            // exists, and no other call of that service about one carries a tag — so the set it
+            // is to end up carrying is reconciled through that service's own `TagResource` and
+            // `UntagResource` on the point's ARN ([`s3_access_point::retag`]).
+            Self::S3AccessPoint => {
+                s3_access_point::retag(ctx, region, resource, declared, propagated, applied_before)
+                    .await
+            }
             // The tags of a Storage Lens group and of the Access Grants resources that already
             // exist are reconciled by no arm here yet, and a Multi-Region Access Point and the
             // policy on one are not taggable at all, so nothing is asked about any of them.

@@ -616,6 +616,22 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // resource, while the DOCUMENT itself is what `PutFileSystemPolicy` "creates or
         // replaces" in place.
         s3files_resources::S3FILES_FILE_SYSTEM_POLICY => &["FileSystemId"],
+        // An Amazon S3 ACCESS POINT keeps everything `CreateAccessPoint` fixed: the BUCKET it
+        // fronts, the account that bucket lives under, the VPC configuration that confines it
+        // and the Block Public Access settings it was created with are members of that create
+        // and of no call that changes a point afterwards — Amazon S3 Control publishes no update
+        // of an access point at all, its only calls on one being the policy puts, the scope puts
+        // and the tagging calls (`smithy_query(query="digest")` on that model) — so a
+        // declaration restating one of them asks for a DIFFERENT access point, which
+        // CloudFormation replaces. Its TAG SET is not among them: `TagResource` and
+        // `UntagResource` address the point's own ARN, so the set one carries is changed in
+        // place ([`crate::state::provisioning::s3_access_point::retag`]).
+        crate::state::provisioning::s3_access_point::S3_ACCESS_POINT => &[
+            "Bucket",
+            "BucketAccountId",
+            "PublicAccessBlockConfiguration",
+            "VpcConfiguration",
+        ],
         // An Amazon S3 BUCKET keeps the NAMESPACE it was created in: `BucketNamespace` is what
         // `CreateBucket` takes as the namespace the bucket's name is allocated from
         // (`smithy_query(query="shape", shape="BucketNamespace")` of the `s3` model), and Amazon
