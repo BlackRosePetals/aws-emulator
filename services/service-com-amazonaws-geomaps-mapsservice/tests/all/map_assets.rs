@@ -21,8 +21,9 @@
 //!   computed body under its own catalog record's type — and its `Cache-Control`
 //!   and `PricingBucket` come from the catalog in engine state, not from the
 //!   handler;
-//! * an address the catalog does not carry is a `ResourceNotFoundException`,
-//!   and a parameter outside a documented rule is a `ValidationException`.
+//! * an address the catalog does not carry and a parameter outside a documented
+//!   rule are both `ValidationException`s; the refusal envelope itself is pinned
+//!   by `refusal_envelope.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -148,13 +149,23 @@ pub(crate) fn glyph_address(stack: &str, start: u32, end: u32) -> String {
     )
 }
 
-/// The media type the asset at `path` is delivered under. Every stored asset
-/// shares it, so the address only has to BE one of the asset routes.
+/// The media type the asset at `path` is delivered under.
+///
+/// A glyph range is a binary blob, so it takes the bucket's generic object
+/// media type; a sprite file is announced under the document the modelled
+/// `FileName` selected (`GetSpritesResponse$Blob`: \"image/png or
+/// application/json, depending on input\").
 fn expected_asset_media_type(emulator: &Emulator, path: &str) -> String {
     debug_assert!(
         path.starts_with("/v2/glyphs/") || path.contains("/sprites/"),
         "case {path:?}: not an asset route"
     );
+    if path.ends_with(".png") {
+        return "image/png".to_string();
+    }
+    if path.ends_with(".json") {
+        return "application/json".to_string();
+    }
     stored_asset_media_type(emulator)
 }
 
@@ -1172,14 +1183,16 @@ async fn additional_features_add_their_own_tile_layers() {
     }
 }
 
-/// An address the catalog does not carry is a `ResourceNotFoundException`, and
-/// a coordinate outside the tileset's own grid is a `ValidationException`.
+/// An address the catalog does not carry and a coordinate outside the tileset's
+/// own grid are both `ValidationException`s: `Tileset` is a closed set, so an
+/// unlisted name is a field that cannot be satisfied rather than a resource that
+/// might appear later.
 #[tokio::test]
 async fn tile_addresses_outside_the_catalog_are_refused() {
     let emulator = Emulator::new();
     // Row = (path, expected status, expected error code).
     let cases: [(&str, u16, &str); 9] = [
-        ("/v2/tiles/no-such-tileset/3/4/5", 404, "ResourceNotFoundException"),
+        ("/v2/tiles/no-such-tileset/3/4/5", 400, "ValidationException"),
         ("/v2/tiles/vector.basemap/999/0/0", 400, "ValidationException"),
         ("/v2/tiles/vector.basemap/18/0/0", 400, "ValidationException"),
         ("/v2/tiles/raster.dem/15/0/0", 400, "ValidationException"),
@@ -1261,13 +1274,13 @@ async fn the_sprite_index_describes_the_sheet_it_is_paired_with() {
                 assert_ok(&case, &index);
                 assert_eq!(
                     header(&sheet, "content-type"),
-                    stored_asset_media_type(&emulator),
-                    "case {case:?}: the sheet reports the asset bucket's object media type"
+                    "image/png",
+                    "case {case:?}: the sheet reports the media type of the document it is"
                 );
                 assert_eq!(
                     header(&index, "content-type"),
-                    stored_asset_media_type(&emulator),
-                    "case {case:?}: the index reports the asset bucket's object media type"
+                    "application/json",
+                    "case {case:?}: the index reports the media type of the document it is"
                 );
                 assert_eq!(
                     header(&sheet, "etag"),
@@ -1487,13 +1500,14 @@ async fn misaligned_glyph_ranges_are_refused() {
 
 /// Every documented way of framing a static map renders an image of the
 /// requested size, in the catalog's media type, with the required pricing
-/// bucket — and a repeat of the same request is byte-identical.
+/// bucket, and a repeat of the same request is byte-identical.
 #[tokio::test]
 async fn static_maps_render_every_documented_framing() {
     let emulator = Emulator::new();
     // Rows: each framing form, each file name (pixel ratio), and the styling
-    // knobs that change the render.
-    let cases: [(&str, u32, u32, u32); 7] = [
+    // knobs that change the render — including both overlay notations, whose
+    // geometry is drawn on the image the row asks for.
+    let cases: [(&str, u32, u32, u32); 8] = [
         ("/v2/static/map?width=600&height=400&center=-123.1,49.3&zoom=10", 600, 400, 1),
         ("/v2/static/map?width=256&height=256&center=0,0&radius=5000", 256, 256, 1),
         (
@@ -1517,6 +1531,12 @@ async fn static_maps_render_every_documented_framing() {
         ),
         (
             "/v2/static/map?width=400&height=400&center=-0.12,51.5&zoom=9&geojson-overlay=%7B%22type%22%3A%22Point%22%2C%22coordinates%22%3A%5B-0.12%2C51.5%5D%7D",
+            400,
+            400,
+            1,
+        ),
+        (
+            "/v2/static/map?width=400&height=400&center=-122.41,37.8&zoom=14&compact-overlay=line%3A-122.407653%2C37.798557%2C-122.413291%2C37.802443%3Bcolor%3D%2523DD0000%3Bwidth%3D7%7Cpoint%3A-122.40572%2C37.80004%3Blabel%3DFog%20Hill%20Market",
             400,
             400,
             1,
@@ -1857,7 +1877,9 @@ async fn responses_follow_the_catalog_in_engine_state() {
     for (path, status) in [
         ("/v2/tiles/vector.custom/1/0/0", 400),
         ("/v2/tiles/vector.custom/5/0/0", 400),
-        ("/v2/tiles/vector.traffic/3/1/1", 404),
+        // Removed from the catalog, so its name is no longer one of the
+        // published tilesets: a field the request cannot satisfy.
+        ("/v2/tiles/vector.traffic/3/1/1", 400),
     ] {
         let response = emulator.get(path).await;
         assert_eq!(

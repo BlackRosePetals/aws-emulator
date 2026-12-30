@@ -28,6 +28,7 @@ pub mod canvas;
 pub mod glyph_pbf;
 pub mod labels;
 pub mod style_layers;
+pub mod validation;
 pub mod vector_tile;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -622,6 +623,14 @@ pub struct FontRecord {
 /// glyph protobuf, the JSON object.
 pub const ASSET_OBJECT_MEDIA_TYPE: &str = "binary/octet-stream";
 
+/// The cache directive the published static-asset store answers with.
+///
+/// One directive for the whole store, stated on the object it hands back and on
+/// a refusal of an asset address alike: an asset's identity is its key, so a
+/// client may keep the answer — object or refusal — for as long as the store
+/// says, and must revalidate rather than serve it stale.
+pub const ASSET_CACHE_CONTROL: &str = "max-age=86400,must-revalidate";
+
 /// How the asset-delivery plane hands back a STORED map asset — a glyph range
 /// or a sprite file.
 ///
@@ -645,11 +654,17 @@ pub struct AssetDeliveryRecord {
     /// The media type a stored object of the asset bucket is delivered with,
     /// the same for every kind of asset the bucket serves.
     pub object_content_type: String,
+    /// The cache directive the asset routes answer with — on an object they
+    /// serve and on a refusal of an asset address alike.
+    pub cache_control: String,
 }
 
 /// What `GetStaticMap` reports around the image it renders.
 #[derive(Debug, Clone)]
 pub struct StaticMapRecord {
+    /// The media type a static-map render is announced under. A map's flat
+    /// colour areas, exact strokes and label glyphs are what a lossy encoder
+    /// smears, so it is encoded losslessly; see [`assets::render_static_map`].
     pub content_type: String,
     pub cache_control: String,
     /// The bucket `GetStaticMap` reports; `None` falls back to
@@ -760,6 +775,7 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
         asset_delivery: AssetDeliveryRecord {
             server_side_encryption: "AES256".to_string(),
             object_content_type: ASSET_OBJECT_MEDIA_TYPE.to_string(),
+            cache_control: ASSET_CACHE_CONTROL.to_string(),
         },
         static_maps: StaticMapRecord {
             // The media type a static-map render is served under. The model
@@ -771,7 +787,7 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
             // announces (see `assets::render_static_map`).
             content_type: "image/png".to_string(),
             cache_control: "max-age=300".to_string(),
-            pricing_bucket: Some("StaticMaps".to_string()),
+            pricing_bucket: Some("Core".to_string()),
         },
         // The label languages are the modeled ones: the set `Language`'s own
         // documentation lists, not a shorter one chosen here.
@@ -1096,7 +1112,7 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
         TilesetRecord {
             id: "vector.basemap".to_string(),
             format: TileFormat::VectorMvt,
-            content_type: "application/vnd.mapbox-vector-tile".to_string(),
+            content_type: "application/x-protobuf".to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: VECTOR_MAX_ZOOM,
@@ -1117,7 +1133,7 @@ fn seed_tilesets() -> Vec<TilesetRecord> {
         TilesetRecord {
             id: "vector.traffic".to_string(),
             format: TileFormat::VectorMvt,
-            content_type: "application/vnd.mapbox-vector-tile".to_string(),
+            content_type: "application/x-protobuf".to_string(),
             attribution: attribution(),
             min_zoom: 0,
             max_zoom: VECTOR_MAX_ZOOM,
@@ -1204,7 +1220,9 @@ fn seed_style(style: MapStyleKind, scheme: ColorSchemeKind) -> StyleRecord {
             _ => vec!["Amazon Ember Regular".to_string()],
         },
         content_type: "application/json".to_string(),
-        cache_control: "max-age=3600".to_string(),
+        // A style descriptor is published static content of the asset store, so
+        // it is answered with that store's own directive.
+        cache_control: ASSET_CACHE_CONTROL.to_string(),
     }
 }
 
@@ -1495,7 +1513,9 @@ fn seed_sprite_sheet(
         color_scheme: scheme,
         variant,
         icons: place_icons_on_sheet(in_published_order(icons)),
-        cache_control: "max-age=86400".to_string(),
+        // A sheet is an object of the published static-asset store, so it is
+        // answered with that store's own directive.
+        cache_control: ASSET_CACHE_CONTROL.to_string(),
     }
 }
 

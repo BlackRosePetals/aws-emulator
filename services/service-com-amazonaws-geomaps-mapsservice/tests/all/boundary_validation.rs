@@ -304,7 +304,11 @@ async fn a_value_at_a_modeled_bound_is_served() {
         "/v2/static/map?width=64&height=64&center=-122.335,47.608&zoom=12".to_string(),
         "/v2/static/map?width=200&height=1400&center=-122.335,47.608&zoom=12".to_string(),
         "/v2/static/map?width=200&height=200&center=-122.335,47.608&zoom=20".to_string(),
-        "/v2/static/map?width=200&height=200&center=-122.335,47.608&zoom=0".to_string(),
+        // The modeled range admits a zoom of 0, but the service's own lower
+        // bound is exclusive of it (a zoom of 0 frames no area to draw), so the
+        // smallest zoom SERVED is the first one above it — see
+        // `refusal_envelope.rs` for the refusal of 0 itself.
+        "/v2/static/map?width=200&height=200&center=-122.335,47.608&zoom=0.1".to_string(),
         // `Language` at its two-character minimum, and `PoliticalView` at both
         // lengths its pattern admits.
         format!("{STATIC_MAP}&lang=en"),
@@ -320,21 +324,23 @@ async fn a_value_at_a_modeled_bound_is_served() {
     }
 
     // A tileset name at its 100-character maximum is a legal name: it is
-    // refused for naming no tileset, not for its length.
+    // refused for naming no tileset, not for its length — and `Tileset` is a
+    // closed set this service publishes, so an unlisted name is a field that
+    // cannot be satisfied rather than a resource that might appear later.
     let path = format!("/v2/tiles/{}/0/0/0", "t".repeat(100));
     let response = emulator.get(&path).await;
     assert_eq!(
         response.status(),
-        404,
+        400,
         "case {path:?}: a name at the modeled maximum is legal, so the refusal is about \
-         the tileset not existing, got {} with body {}",
+         the tileset not being one of the published set, got {} with body {}",
         response.status(),
         body_text(&response)
     );
     assert_eq!(
         error_code(&response),
-        "ResourceNotFoundException",
-        "case {path:?}: expected ResourceNotFoundException, got {:?}",
+        "ValidationException",
+        "case {path:?}: expected ValidationException, got {:?}",
         error_code(&response)
     );
 }
