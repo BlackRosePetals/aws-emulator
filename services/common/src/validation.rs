@@ -1351,6 +1351,43 @@ pub fn refusing_violations_with_printed_mapped_echoes_redacting_over<O: Operatio
     )
 }
 
+/// [`refusing_violations_with_printed_mapped_echoes_redacting_over`], with the ceiling one
+/// value a clause QUOTES is kept up to stated by the SERVICE instead of taken from this
+/// module's own [`MAX_RESTORED_ECHO`].
+///
+/// For a service whose recordings show a clause quoting a collection whose PRINTED form is
+/// longer than that: the rendering of a list is as long as the printed form of every entry
+/// in it, so a service whose recordings show the whole of such a list echoed states the
+/// ceiling its own wording needs. One ceiling covers both halves of that quoting — the
+/// composite's rendering as it is built, and the value one clause restores from it — because
+/// a rendering kept and then dropped by the second bound would state a count where the
+/// service's own recordings state the collection. It is a constant of that service, so the
+/// text one clause holds is still bounded by the service and never sized by the request:
+/// past the ceiling the framework's own count summary stands, exactly as it does under every
+/// other mode. Everything else is
+/// [`refusing_violations_with_printed_mapped_echoes_redacting_over`]'s: the same collecting
+/// walk, the same violations, the same printed structure form, the same `@sensitive` marker
+/// and the same per-MESSAGE budget.
+#[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
+pub fn refusing_violations_with_printed_mapped_echoes_redacting_quoting_up_to<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+    max_positions: usize,
+    printed: PrintedMembers,
+    max_quoted: usize,
+) -> (Vec<(Violation, SubmittedEcho)>, HashMap<String, String>) {
+    violations_echoed_with_collections(
+        read_of::<O>(),
+        <O as Operation>::INPUT_SCHEMA,
+        protocol,
+        req,
+        Echoes::PrintedMappedRenderingsRedactingQuotingUpTo(max_positions, printed, max_quoted),
+    )
+}
+
 /// The members one or more SHAPES are printed with inside a clause, in the order they are
 /// printed: one entry per shape, naming the shape and its printed member list.
 ///
@@ -1568,6 +1605,12 @@ pub(crate) enum Echoes {
     /// holds rather than reported as a value no clause states
     /// ([`refusing_violations_with_printed_mapped_echoes_redacting_over`]).
     PrintedMappedRenderingsRedactingOver(usize, PrintedMembers),
+    /// As [`Self::PrintedMappedRenderingsRedactingOver`], with the ceiling one value a
+    /// clause QUOTES is kept up to — one leaf's own text and one composite's whole
+    /// rendering alike — stated by the SERVICE
+    /// ([`refusing_violations_with_printed_mapped_echoes_redacting_quoting_up_to`]) instead
+    /// of [`MAX_RESTORED_ECHO`].
+    PrintedMappedRenderingsRedactingQuotingUpTo(usize, PrintedMembers, usize),
     /// As [`Self::DeclaredRenderingsOver`], with the ceiling ONE COMPOSITE's rendering is
     /// kept up to stated by the SERVICE
     /// ([`refusing_violations_with_declared_echoes_rendering_up_to`]) instead of
