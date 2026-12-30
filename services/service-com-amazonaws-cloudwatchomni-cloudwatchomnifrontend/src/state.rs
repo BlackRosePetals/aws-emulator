@@ -1818,14 +1818,22 @@ pub use experiment_run_report::{
     RUN_SOURCE_REPORTED, RUN_TARGET_KIND_MISMATCH, RUN_TERMINAL,
 };
 
+/// The RULE a run is judged by: the hash that identifies its content, and the gates a
+/// completion checks it against — its own, plus the one the service applies to a rule that
+/// bounds the unscored share in no other way.
+mod experiment_run_rule;
+
+pub use experiment_run_rule::{
+    checked_gates, rule_content_hash, rule_with_content_hash, DEFAULT_NOT_SCORED_RATE_MAX,
+};
+
 /// What a run's cases make of it: the case summary and the evaluator metrics every read of a
 /// run reports, and the verdict its rule's gates decide when it ends. A reading of the cases
 /// the run holds, like the readings an experiment takes off its runs.
 mod experiment_run_outcome;
-
 pub use experiment_run_outcome::{
-    case_summary, evaluator_metrics, run_verdict, RunOutcome, VERDICT_DID_NOT_FINISH,
-    VERDICT_FAILED, VERDICT_PASSED, VERDICT_REASON_STOPPED,
+    case_summary, evaluator_metrics, run_checks, run_verdict, RunOutcome, VERDICT_DID_NOT_FINISH,
+    VERDICT_FAILED, VERDICT_PASSED, VERDICT_REASON_STOPPED, VERDICT_REASON_TEXT_PASSED,
 };
 
 /// The records a completed run writes to its experiment's results log group, rendered off the
