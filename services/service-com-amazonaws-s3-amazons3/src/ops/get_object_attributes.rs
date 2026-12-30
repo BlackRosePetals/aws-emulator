@@ -267,6 +267,26 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
+        // "The account ID of the expected bucket owner. If the account ID that you provide
+        // does not match the actual owner of the bucket, the request fails with the HTTP
+        // status code 403 Forbidden (access denied)"
+        // (`GetObjectAttributesRequest$ExpectedBucketOwner`). This emulator serves one
+        // account, so that account owns every bucket it holds.
+        //
+        // Judged BEFORE the encryption parameters below, which is where it stood before those
+        // parameters were read here at all: who may ask about this bucket does not depend on
+        // the headers the request carried.
+        if crate::service::authorization::names_another_bucket_owner(
+            crate::service::holds_addressed_bucket(&*self.engine, &input.bucket),
+            input.expected_bucket_owner.as_deref(),
+        ) {
+            return Err(crate::scaffolded::Scaffolded::unmodeled(
+                ACCESS_DENIED_CODE,
+                ACCESS_DENIED_STATUS,
+                ACCESS_DENIED_MESSAGE,
+            ));
+        }
+
         // The ENCRYPTION HEADERS a WRITE names the configuration of the object it stores in
         // are not this operation's input: so a read that CARRIES one is refused for the
         // header, through the one rule every read of this service is judged by
@@ -281,41 +301,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
-        // "The account ID of the expected bucket owner. If the account ID that you provide
-        // does not match the actual owner of the bucket, the request fails with the HTTP
-        // status code 403 Forbidden (access denied)"
-        // (`GetObjectAttributesRequest$ExpectedBucketOwner`). This emulator serves one
-        // account, so that account owns every bucket it holds.
-        if crate::service::authorization::names_another_bucket_owner(
-            crate::service::holds_addressed_bucket(&*self.engine, &input.bucket),
-            input.expected_bucket_owner.as_deref(),
-        ) {
-            return Err(crate::scaffolded::Scaffolded::unmodeled(
-                ACCESS_DENIED_CODE,
-                ACCESS_DENIED_STATUS,
-                ACCESS_DENIED_MESSAGE,
-            ));
-        }
-
-        // The SSE-C members are the key an encrypted object would be decrypted with;
-        // `PutObject` refuses to store one, so no object here was encrypted with it and a
-        // read presenting one is asking about something this emulator cannot hold.
-        for (member, present) in [
-            (
-                "x-amz-server-side-encryption-customer-algorithm",
-                input.sse_customer_algorithm.is_some(),
-            ),
-            (
-                "x-amz-server-side-encryption-customer-key",
-                input.sse_customer_key.is_some(),
-            ),
-        ] {
-            if present {
-                return Err(crate::scaffolded::Scaffolded::not_implemented(&format!(
-                    "GetObjectAttributes with {member}"
-                )));
-            }
-        }
+        // The CUSTOMER-PROVIDED key this read presents, read off the three SSE-C members
+        // through the one rule every READ of this service reads such a key by
+        // ([`crate::state::read_customer_key`]): "the key must be appropriate for use with the
+        // algorithm specified in the x-amz-server-side-encryption-customer-algorithm header"
+        // (`GetObjectAttributesRequest$SSECustomerKey`). The FORM of those members, and the
+        // integrity check the digest member exists for, are statements about the REQUEST,
+        // judged here before the address is resolved, exactly where `GetObject` and
+        // `HeadObject` judge their own; what they are AGAINST the version this read resolves is
+        // asked once that version has been read, below.
+        let presented_key = crate::state::read_customer_key(
+            input.sse_customer_algorithm.as_deref(),
+            input.sse_customer_key.as_deref(),
+            input.sse_customer_key_md5.as_deref(),
+            crate::state::ManagedEncryptionAsk::default(),
+        )
+        .map_err(crate::scaffolded::Scaffolded::customer_key)?;
 
         // The KEY this request addresses, judged on its bytes alone before anything is looked
         // up: a name S3 cannot store names no object this call could address, so the request is
@@ -395,6 +396,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 None => GetObjectAttributesErrorModeled::NoSuchKey(NoSuchKey {}).into(),
             });
         };
+
+        // What this read REPORTS — the object's size, its checksum, its entity tag and its
+        // parts — is computed from the object's own representation, which for an object stored
+        // under a CUSTOMER-PROVIDED key comes of that key: "GetObjectAttributes combines the
+        // functionality of HeadObject and ListParts" (this operation's own documentation), so
+        // the key such a version is reported to is decided by the one rule every read of this
+        // service is decided by ([`crate::state::checked_against`]) — a caller holding no key
+        // is told the object was stored under a form of server-side encryption rather than
+        // served its attributes, and one presenting a key that is not the object's is refused
+        // for the key. The members' own form was judged against the request above; what is
+        // asked here is what they are against the version the address resolved to.
+        if let Err(refusal) = crate::state::checked_against(
+            &object.encryption,
+            presented_key,
+            crate::state::KeyUse::Read,
+        ) {
+            return Err(crate::scaffolded::Scaffolded::customer_key_refusal(refusal));
+        }
 
         // "Specifies the fields at the root level that you want returned in the response.
         // Fields that you do not specify are not returned" (`…Request$ObjectAttributes`),

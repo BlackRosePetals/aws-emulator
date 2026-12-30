@@ -33,7 +33,10 @@
 //! * "Specifies the byte range of the object to get" (`GetObjectRequest$Range`): the SPAN a
 //!   read asks for is resolved before the key it presents, so a request that both asks for
 //!   bytes outside the object and presents encryption parameters that do not apply to it is
-//!   answered with the 416 for the span — recorded behaviour for that pair.
+//!   answered with the 416 for the span — recorded behaviour for that pair. WHEN each of the
+//!   other questions about those parameters is answered — against the request, or against the
+//!   version the address holds — is pinned by
+//!   [`super::read_encryption_parameter_precedence`], which drives this suite's three reads.
 
 use ::base64::Engine as _;
 use ::md5::Digest as _;
@@ -93,8 +96,13 @@ async fn get_object_attributes_with(
 }
 
 /// Which of the three reads of an object a case drives.
+///
+/// `pub(crate)`, with [`READS`] and [`drive`]: the suite that pins WHEN each question about a
+/// read's encryption parameters is answered
+/// ([`super::read_encryption_parameter_precedence`]) drives all three reads through these
+/// rather than keeping a second harness for the same three calls.
 #[derive(Debug, Clone, Copy)]
-enum Read {
+pub(crate) enum Read {
     /// `GET /<bucket>/<key>` — the object itself.
     Object,
     /// `HEAD /<bucket>/<key>` — its metadata.
@@ -104,12 +112,12 @@ enum Read {
 }
 
 /// Every read of an object this service serves, as a case names it.
-const READS: [Read; 3] = [Read::Object, Read::Metadata, Read::Attributes];
+pub(crate) const READS: [Read; 3] = [Read::Object, Read::Metadata, Read::Attributes];
 
 /// Drive `read` against `key`, carrying `headers` — plus, for the attributes read, the
 /// `x-amz-object-attributes` that read requires, so what the case varies is the encryption
 /// header alone.
-async fn drive(
+pub(crate) async fn drive(
     router: &MultiServiceRouter,
     read: Read,
     name: &str,

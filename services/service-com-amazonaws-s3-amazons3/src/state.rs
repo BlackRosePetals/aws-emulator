@@ -4939,8 +4939,9 @@ pub use renames::*;
 pub use sessions::*;
 pub use sse_customer::{
     checked_against, customer_key_encryption, customer_key_use_refusal, presented_customer_key,
-    requested_customer_key, CustomerKey, CustomerKeyRejection, KeyUse, ManagedEncryptionAsk,
-    PresentedCustomerKey, SSE_CUSTOMER_ALGORITHM,
+    read_customer_key, requested_customer_key, supplied_customer_key, CustomerKey,
+    CustomerKeyRejection, KeyUse, ManagedEncryptionAsk, PresentedCustomerKey, SuppliedCustomerKey,
+    SSE_CUSTOMER_ALGORITHM,
 };
 pub use source_address::*;
 pub use store::*;
