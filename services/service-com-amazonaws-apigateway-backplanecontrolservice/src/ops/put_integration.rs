@@ -1084,6 +1084,9 @@ pub fn validate_integration(
         if !is_integration_request_parameter(destination) {
             return Err(super::put_method::invalid_mapping_expression(destination));
         }
+        if !is_integration_request_mapping_value(source) {
+            return Err(super::put_method::invalid_mapping_expression(source));
+        }
         if super::put_method::is_method_request_parameter(source)
             && !declares_method_request_parameter(method, resource_path, source)
         {
@@ -1121,6 +1124,49 @@ pub const INTEGRATION_REQUEST_PARAMETER_PREFIX: &str = "integration.request.";
 /// ([`super::put_method::names_a_request_parameter`]), with this side's prefix.
 pub fn is_integration_request_parameter(key: &str) -> bool {
     super::put_method::names_a_request_parameter(key, INTEGRATION_REQUEST_PARAMETER_PREFIX)
+}
+
+/// Whether `value` is one of the SOURCES an integration request parameter may be mapped from:
+/// "a method request parameter value or static value that must be enclosed within single
+/// quotes" (`Integration$requestParameters`) — the static value, a
+/// `method.request.{location}.{name}` parameter of the method, the client's BODY whole or by a
+/// JSON expression over it ([`super::put_method::METHOD_REQUEST_BODY_SOURCE`]), one value of
+/// the call's context (`context.{variable}`) or one variable of the invoked stage
+/// (`stageVariables.{name}`).
+///
+/// An expression outside that grammar names nothing at any invocation, so it is refused here
+/// rather than deployed to fail or to pass an unknown value on; the forms are the ones the data
+/// plane resolves, so one grammar is read in one place on both sides
+/// (`crate::service::invoke::integration_mapping::mapped_request_parameter`). The two sources
+/// that are values of the CALL rather than of the method (`context.`, `stageVariables.`) are
+/// the same two a RESPONSE parameter may name
+/// ([`super::put_integration_response::is_integration_response_mapping_value`]), because API
+/// Gateway's parameter-mapping grammar accepts them wherever it accepts a mapping expression.
+///
+/// `pub` because `UpdateIntegration` patches the same member under the same rule.
+pub fn is_integration_request_mapping_value(value: &str) -> bool {
+    use super::put_integration_response::{CONTEXT_MAPPING_PREFIX, STAGE_VARIABLE_MAPPING_PREFIX};
+    use super::put_method::{METHOD_REQUEST_BODY_PREFIX, METHOD_REQUEST_BODY_SOURCE};
+
+    if super::put_integration_response::is_static_mapping_value(value)
+        || super::put_method::is_method_request_parameter(value)
+        || value == METHOD_REQUEST_BODY_SOURCE
+    {
+        return true;
+    }
+    // A JSON expression over the body, "without the `$` prefix", as the response side's own
+    // body source is written.
+    if let Some(expression) = value.strip_prefix(METHOD_REQUEST_BODY_PREFIX) {
+        return !expression.is_empty() && !expression.starts_with('$');
+    }
+    // A context variable is addressed by its member path and a stage variable by its name, so
+    // the only rule either spelling carries is that it names something at all.
+    for prefix in [CONTEXT_MAPPING_PREFIX, STAGE_VARIABLE_MAPPING_PREFIX] {
+        if let Some(name) = value.strip_prefix(prefix) {
+            return !name.is_empty();
+        }
+    }
+    false
 }
 
 /// Whether the mapping expression `source` names a method request parameter the method at

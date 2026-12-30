@@ -1897,6 +1897,11 @@ async fn serving<Eng: Send + Sync + 'static>(
             // empty map to resolve against — with the canary's `stageVariableOverrides`
             // applied over it where the canary is serving this request ([`canary_release`]).
             let stage_variables = release.stage_variables.clone();
+            // WHICH release this request was served out of travels to what the stage REPORTS
+            // about it, because the decision is drawn per request and nothing in the answer
+            // names it ([`stage_logs::Recorded::served_deployment_id`]).
+            recorded.served_deployment_id = Some(release.deployment_id.clone());
+            recorded.canary_request = release.canary;
 
             // WHERE this call arrived, read ONCE: the endpoint the request was addressed to,
             // which every value naming that endpoint is read from — `$context.domainName`,
@@ -1912,6 +1917,12 @@ async fn serving<Eng: Send + Sync + 'static>(
                     // the id the deployment holds the resource under, which is the one
                     // `CreateResource` reported for it.
                     resource_id: deployed_resource.map_or("", |resource| resource.id.as_str()),
+                    // The DEPLOYMENT this request is served out of, and whether the canary
+                    // served it: the release decided for this very request
+                    // ([`canary_release`]), which is what `$context.deploymentId` and
+                    // `$context.isCanaryRequest` report.
+                    deployment_id: &release.deployment_id,
+                    canary: release.canary,
                     // The path the CLIENT addressed within the api, which `$context.path`
                     // reports stage-qualified: the template `matched_path` carries a
                     // parameter's name, and the path asked for carries its value.
@@ -3880,7 +3891,27 @@ fn mapped_response_value(
             .and_then(|(_, values)| values.first().cloned());
     }
     if let Some(expression) = value.strip_prefix(INTEGRATION_RESPONSE_BODY_PREFIX) {
-        return integration_body_value(expression, document?);
+        // A JSON expression naming no field of what the backend answered carries the EMPTY
+        // value, so the header is SENT and carries nothing: the mapping named a source the
+        // answer has, a field of it that this answer does not, which is a value of this call
+        // rather than a mapping that resolves nothing.
+        return Some(
+            document
+                .and_then(|document| integration_body_value(expression, document))
+                .unwrap_or_default(),
+        );
+    }
+    // The WHOLE body the backend answered, which the prefixed form above is the one-field
+    // case of: the header carries that payload as the text it is, and nothing for an answer
+    // that carried none.
+    if value == crate::ops::put_integration_response::INTEGRATION_RESPONSE_BODY_SOURCE {
+        return Some(
+            answer
+                .payload
+                .as_deref()
+                .map(|payload| String::from_utf8_lossy(payload).into_owned())
+                .unwrap_or_default(),
+        );
     }
     if let Some(variable) = value.strip_prefix(CONTEXT_MAPPING_PREFIX) {
         return inputs.context.get(variable).cloned();

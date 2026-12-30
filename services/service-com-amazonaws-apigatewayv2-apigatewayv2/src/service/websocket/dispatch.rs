@@ -604,9 +604,11 @@ mod tests {
             ("$stageVariables.tenant", Some("acme")),
             ("$input.json('$.action')", Some("\"ping\"")),
             ("price $9", Some("price $9")),
+            // A stage variable the stage does not define renders as the empty string, the
+            // value the language binds an unassigned reference to.
+            ("$stageVariables.where", Some("")),
             // Not rendered: a reference this call has no value for, and a directive this
             // emulator does not perform.
-            ("$stageVariables.where", None),
             ("$context.nothing", None),
             ("#macro(wrap)x#end", None),
         ];
