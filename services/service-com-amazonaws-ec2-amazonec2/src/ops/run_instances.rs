@@ -3097,6 +3097,74 @@ const NO_INTERFACE_AT_THE_PRIMARY_DEVICE_INDEX: &str =
 /// caller may send is unbounded and this is the ceiling that bounds it.
 const MAX_LAUNCH_INTERFACES: usize = 15;
 
+/// How many network interfaces a launch of `instance_type` may name.
+///
+/// The interfaces the type's cards hold and the ones they take beyond those, both read off the
+/// one reading of what the type publishes ([`crate::state::published_network_interface_counts`]).
+/// The second figure is published for the case where those interfaces' ENA queue counts are given
+/// ("the number of additional network interfaces that can be attached to an instance when using
+/// flexible Elastic Network Adapter (ENA) queues",
+/// `NetworkCardInfo$AdditionalFlexibleNetworkInterfaces`), and it is counted for EVERY launch
+/// rather than only for one whose entries name a count: the recorded contract admits a launch
+/// that names those interfaces without naming counts, and what the queue counts bear on is the
+/// other bound — the queues the interfaces of one card ask for together, which hold to that
+/// card's pool ([`refuse_ena_queue_pool_overrun`], where an entry that names no count takes the
+/// card's default). A type this service derives no interface figures for is held to
+/// [`MAX_LAUNCH_INTERFACES`], the list itself carrying no modelled length.
+///
+/// Read in ONE place: the length of the list and the device index an entry names are two
+/// readings of the same count, and both are held to this ceiling.
+fn launch_interface_ceiling(instance_type: &str) -> usize {
+    crate::state::published_network_interface_counts(instance_type)
+        .map(|(held, additional)| held.saturating_add(additional))
+        .and_then(|limit| usize::try_from(limit).ok())
+        .unwrap_or(MAX_LAUNCH_INTERFACES)
+}
+
+/// Refuse a launch whose interfaces ask ONE network card for more ENA queues than that card
+/// hands out.
+///
+/// "The maximum number of the ENA queues" (`NetworkCardInfo$MaximumEnaQueueCount`) is the POOL a
+/// card hands its interfaces out of, so the counts of every interface a launch places on one card
+/// add up to no more than it: an interface that names a count takes that count, and one that
+/// names none takes the queues the card gives an interface by default
+/// ("the default number of the ENA queues for each interface",
+/// `$DefaultEnaQueueCountPerInterface`), which is what the attach of an interface to a running
+/// instance charges against the same pool. Refused as a bad parameter value, naming the CARD and
+/// the total it publishes ([`crate::state::ena_queue_pool_exhausted`], the one definition of that
+/// sentence), and asked with the rest of the request's own parameter validation — before the
+/// `DryRun` verdict — so a probe of a launch the card has no queues for is told that rather than
+/// told it would have succeeded. A card that publishes no total has no pool to exhaust.
+fn refuse_ena_queue_pool_overrun(
+    requests: &[InterfaceRequest],
+    instance_type: &str,
+) -> Result<(), RunInstancesError> {
+    // The cards the launch places its interfaces on, in the order the entries name them, so the
+    // refusal is about the first card the request overruns rather than about whichever card the
+    // type publishes first.
+    let mut cards: Vec<i32> = Vec::new();
+    for request in requests {
+        if !cards.contains(&request.network_card_index) {
+            cards.push(request.network_card_index);
+        }
+    }
+    for card in cards {
+        let Some(pool) = crate::state::ena_queue_pool_per_card(instance_type, card) else {
+            continue;
+        };
+        let default = crate::state::card_default_ena_queue_count(instance_type, card);
+        let asked = requests
+            .iter()
+            .filter(|request| request.network_card_index == card)
+            .map(|request| request.ena_queue_count.or(default).unwrap_or_default())
+            .fold(0, i32::saturating_add);
+        if asked > pool {
+            return Err(crate::state::ena_queue_pool_exhausted(card, pool));
+        }
+    }
+    Ok(())
+}
+
 /// What ONE entry of a launch's `NetworkInterfaces` asks for, read off the request alone.
 ///
 /// Everything here is decided without the store, so a launch is refused for what it ASKED
@@ -3256,11 +3324,10 @@ fn read_interface_specifications(
     refuse_unwritten_interface_members(interfaces)?;
     // The list a caller may send carries no modelled length, so it is bounded HERE, before any
     // work proportional to its length — reading each entry, and the scan for a device index
-    // another entry already took — is done. The ceiling is the number of interfaces the
-    // instance type can hold, read off the one derivation of a type's facts.
-    let held_at_most = crate::state::network_interface_limit(instance_type)
-        .and_then(|limit| usize::try_from(limit).ok())
-        .unwrap_or(MAX_LAUNCH_INTERFACES);
+    // another entry already took — is done. The ceiling is the number of interfaces the instance
+    // type publishes for a launch, read off the one derivation of a type's facts
+    // ([`launch_interface_ceiling`]).
+    let held_at_most = launch_interface_ceiling(instance_type);
     if interfaces.len() > held_at_most {
         return Err(crate::state::attachment_limit_exceeded(format!(
             "Interface count {} exceeds the limit for {instance_type}",
@@ -3537,6 +3604,11 @@ fn read_interface_specifications(
             NO_INTERFACE_AT_THE_PRIMARY_DEVICE_INDEX,
         ));
     }
+    // And what the entries ask ONE network card for TOGETHER: a per-interface count within the
+    // card's ceiling can still take the card past the queues it hands out across its interfaces
+    // ([`refuse_ena_queue_pool_overrun`]), which is a fact of the SET rather than of one entry,
+    // so it is asked once every entry has been read — and still before the `DryRun` verdict.
+    refuse_ena_queue_pool_overrun(&requests, instance_type)?;
     // In attachment order, which is what a device index is: the instance's interfaces are
     // then created in that order whatever order the request listed them in.
     requests.sort_by_key(|request| request.device_index);
@@ -3706,18 +3778,16 @@ fn refuse_interfaces_outside_zone(
 
 /// Refuse a launch that asks for more interfaces than its instance type can hold.
 ///
-/// Read off the one derivation of an instance type's facts
-/// ([`crate::state::network_interface_limit`]), so the limit a launch is refused by is the one
-/// `DescribeInstanceTypes` publishes — and a device index is a POSITION, so an interface at
-/// index N gives the instance N+1 interfaces: the count and the highest index are two
-/// readings of the same number and the larger decides, exactly as an attach reads them.
+/// Read off the one reading of what a launch's interface set is held to
+/// ([`launch_interface_ceiling`], which is the figures `DescribeInstanceTypes` publishes for the
+/// type's cards) — and a device index is a POSITION, so an interface at index N gives the
+/// instance N+1 interfaces: the count and the highest index are two readings of the same number
+/// and the larger decides, exactly as an attach reads them.
 fn refuse_too_many_interfaces(
     planned: &[PlannedInterface],
     instance_type: &str,
 ) -> Result<(), RunInstancesError> {
-    let Some(limit) = crate::state::network_interface_limit(instance_type) else {
-        return Ok(());
-    };
+    let limit = i32::try_from(launch_interface_ceiling(instance_type)).unwrap_or(i32::MAX);
     let highest_index = planned
         .iter()
         .map(|interface| interface.request.device_index)

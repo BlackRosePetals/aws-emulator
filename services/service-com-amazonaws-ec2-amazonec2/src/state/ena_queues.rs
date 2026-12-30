@@ -23,18 +23,62 @@
 
 use super::*;
 
+/// Every network card an instance of `instance_type` holds, or an empty list for a type this
+/// service derives no facts for.
+///
+/// The ONE lookup the readings below project from, so a card's published figures are read in one
+/// place rather than once per figure.
+fn published_network_cards(instance_type: &str) -> Vec<NetworkCardInfo> {
+    instance_type_info(instance_type)
+        .and_then(|info| info.network_info)
+        .and_then(|network| network.network_cards)
+        .unwrap_or_default()
+}
+
 /// What the network card `network_card_index` of an instance of `instance_type` publishes, or
 /// `None` for a type this service derives no facts for and for a card index the type has no
 /// card at.
-///
-/// The ONE lookup every reading below projects from, so a card's published figures are read in
-/// one place rather than once per figure.
 fn published_network_card(instance_type: &str, network_card_index: i32) -> Option<NetworkCardInfo> {
-    instance_type_info(instance_type)?
-        .network_info?
-        .network_cards?
+    published_network_cards(instance_type)
         .into_iter()
         .find(|card| card.network_card_index == Some(network_card_index))
+}
+
+/// How many network interfaces an instance of `instance_type` may hold, and how many MORE it may
+/// hold once the ENA queue counts of those interfaces are given — or `None` for a type this
+/// service derives no facts for.
+///
+/// Two published figures, read the way each is published. The interfaces of the instance are the
+/// counts of its cards added up ("the maximum number of network interfaces for the network card",
+/// `NetworkCardInfo$MaximumNetworkInterfaces`, a figure of ONE card: an interface is attached to
+/// one card or another, so the cards' counts add up to the instance's). The additional ones are
+/// "the number of additional network interfaces that can be attached to an INSTANCE when using
+/// flexible Elastic Network Adapter (ENA) queues. This number is in addition to the base number
+/// specified by `maximumNetworkInterfaces`" (`$AdditionalFlexibleNetworkInterfaces`) — a figure of
+/// the INSTANCE, which every card of it reports alike, so the largest any card publishes IS that
+/// figure and adding one card's to another's would count it twice.
+///
+/// The two are answered apart because only the second is conditional: the queues those interfaces
+/// hold together are still the card's pool ([`ena_queue_pool_per_card`]), and the caller decides
+/// whether the launch it is reading uses flexible queues at all.
+///
+/// A type whose cards publish no interface count of their own falls back to the instance's own
+/// published total ([`network_interface_limit`]), the two being one figure read two ways.
+pub fn published_network_interface_counts(instance_type: &str) -> Option<(i32, i32)> {
+    let cards = published_network_cards(instance_type);
+    let held = cards
+        .iter()
+        .filter_map(|card| card.maximum_network_interfaces)
+        .fold(0, i32::saturating_add);
+    let base = (held > 0)
+        .then_some(held)
+        .or_else(|| network_interface_limit(instance_type))?;
+    let additional = cards
+        .iter()
+        .filter_map(|card| card.additional_flexible_network_interfaces)
+        .max()
+        .unwrap_or_default();
+    Some((base, additional))
 }
 
 /// The most ENA queues ONE network interface on the network card `network_card_index` of an
