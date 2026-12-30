@@ -27,7 +27,7 @@ use service_com_amazonaws_lambdaweb_lambdaweb::ops::types::{
 };
 use service_com_amazonaws_lambdaweb_lambdaweb::state::endpoint_plane::serve_request;
 use service_com_amazonaws_lambdaweb_lambdaweb::state::{
-    is_a_published_endpoint_domain, service_state, FunctionKey, MAX_ENDPOINTS_PER_FUNCTION,
+    is_a_served_endpoint_address, service_state, FunctionKey, MAX_ENDPOINTS_PER_FUNCTION,
     MAX_MAX_RESULTS, PROVISIONING_DELAY,
 };
 
@@ -57,17 +57,16 @@ fn endpoint_settle_delay() -> Duration {
     PROVISIONING_DELAY + PROVISIONING_DELAY + Duration::from_millis(250)
 }
 
-/// Whether `value` is a `domainName` this emulator PUBLISHES the endpoint under — "the domain
+/// Whether `value` is a `domainName` this emulator PUBLISHES the endpoint at — "the domain
 /// name assigned to the endpoint" (source: `smithy_query(query="shape", shape="DomainName")`),
-/// which a client reads off the endpoint, resolves and dials, so it has to be a DNS host name
-/// that leads back to this emulator.
+/// which a client reads off the endpoint and DIALS, so it has to be an address that leads back
+/// to this emulator.
 ///
 /// Read through the service's own predicate for that member
-/// ([`is_a_published_endpoint_domain`]): a value of the modelled `DomainName` carrying this
-/// service's own label, in a zone of this emulator's own
-/// (`src/state/endpoint_domain.rs`).
+/// ([`is_a_served_endpoint_address`]): the `host:port` of the listener this emulator answers
+/// that endpoint's own HTTP requests on (`src/state/endpoint_domain.rs`).
 fn is_a_published_domain_name(value: &str) -> bool {
-    is_a_published_endpoint_domain(value)
+    is_a_served_endpoint_address(value)
 }
 
 /// A `revisionConfig` good enough to create the initial revision an endpoint

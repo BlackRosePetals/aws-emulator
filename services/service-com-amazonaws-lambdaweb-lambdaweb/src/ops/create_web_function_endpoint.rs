@@ -596,8 +596,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     revision_weights,
                 },
                 &region,
-                plane.domain_name(),
                 plane.authority(),
+                plane.published_host(),
                 now,
             )
             .expect("the function found above is in the store");

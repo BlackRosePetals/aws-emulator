@@ -5,12 +5,14 @@
 //! `FunctionEndpointSummary$domainName` and `GetWebFunctionEndpointResponse$domainName` are
 //! "The domain name assigned to the endpoint", and that domain is the whole DATA PLANE of a
 //! web function endpoint: a client reads it off the endpoint and issues its HTTP request to
-//! it. The NAME this emulator publishes for it is composed where that one reading lives
-//! ([`super::endpoint_domain`]) — a DNS host name of the form the member's own shape declares,
-//! in a zone this emulator may announce a name of its own in rather than one AWS publishes its
-//! endpoints in. This module opens the SOCKET behind that name: a listener the core owns
-//! (`engine.listeners()`, which owns the socket, the bind interface and the TLS), whose
-//! `host:port` is kept beside the published name because the name carries no port of its own.
+//! it. So the value published there is the one address a client of THIS emulator can reach
+//! the endpoint at ([`super::endpoint_domain`], which carries that reading): the `host:port`
+//! of the endpoint's OWN listener, a socket the core owns (`engine.listeners()`, which owns
+//! the socket, the bind interface and the TLS). The NAME this service would give the endpoint
+//! in a zone of its own is composed beside it and kept beside it, because nothing on the
+//! machine this emulator runs on resolves such a name — it is what a resolver OF this emulator
+//! answers for and what a request carrying it as its host is served as, never the value a
+//! client is handed.
 //!
 //! ONE listener per endpoint, and one NAME per endpoint, so either identifies it: a client
 //! that was handed `domainName` dials it with the endpoint's own path and nothing else, so
@@ -31,7 +33,8 @@
 //! through `engine.listeners()`, so this plane binds the interface the operator chose
 //! (loopback unless they asked otherwise) and never names an address of its own.
 //!
-//! WHAT answers at the published name and at that address is recorded where any service of
+//! WHAT answers at the published address and at the name kept beside it is recorded where any
+//! service of
 //! this emulator can read it (`service_common::published_data_planes` and
 //! `service_common::dialable_data_planes`), for as long as the port is open: the first label
 //! of a name in this emulator's own zone names no service and a `host:port` names none
@@ -246,15 +249,18 @@ const PLANE_KIND: &str = ::service_common::published_data_planes::LAMBDA_WEB_END
 /// One endpoint's data-plane listener: the address it answers on, and the handle that keeps
 /// it open.
 pub struct EndpointPlane {
-    /// The `host:port` the CORE says this listener is dialable at, which the endpoint keeps
-    /// beside the address it published ([`super::Endpoint::published_authority`]).
+    /// The `host:port` the CORE says this listener is dialable at, which is what the endpoint
+    /// PUBLISHES as its `domainName` ([`super::Endpoint::domain_name`]): the one address a
+    /// client handed the endpoint can reach it at.
     authority: String,
-    /// The NAME this endpoint is PUBLISHED under, which is what it reports as its
-    /// `domainName` ([`super::endpoint_domain`]): the DNS host name of this very endpoint,
-    /// which a resolver answers with the interface this listener is bound on.
-    domain_name: String,
+    /// The NAME this service gives this endpoint in a zone of its own
+    /// ([`super::endpoint_domain`]), kept BESIDE the address it published: a resolver of this
+    /// emulator answers it with the interface this listener is bound on, and a request
+    /// addressed to it is served as this endpoint's
+    /// ([`crate::service::published_endpoint_host`]).
+    published_host: String,
     /// The engine-wide records of WHAT answers at [`EndpointPlane::authority`] and at
-    /// [`EndpointPlane::domain_name`], held for as long as this plane is: a `host:port` says
+    /// [`EndpointPlane::published_host`], held for as long as this plane is: a `host:port` says
     /// which service answers there to nobody, so an in-process client handed this endpoint's
     /// `domainName` resolves it through those records. Never read: they are held because
     /// dropping them withdraws the addresses, exactly as dropping the listener closes the
@@ -274,29 +280,29 @@ pub struct EndpointPlane {
 
 impl EndpointPlane {
     /// The `host:port` of the listener this emulator answers this endpoint's own HTTP
-    /// requests on.
+    /// requests on — the address the endpoint publishes as its `domainName`.
     #[must_use]
     pub fn authority(&self) -> &str {
         &self.authority
     }
 
-    /// The name this endpoint is published under — its `domainName`.
+    /// The name this service gives this endpoint in a zone of its own, kept beside the
+    /// address it published.
     #[must_use]
-    pub fn domain_name(&self) -> &str {
-        &self.domain_name
+    pub fn published_host(&self) -> &str {
+        &self.published_host
     }
 }
 
-/// The port a client that dials a PUBLISHED NAME as it stands addresses it at: the default
-/// port of `https`, the scheme a web function endpoint is reached over ("an HTTPS request to
-/// `https://<domainName>/<path>` reaches the revision's HTTP server"), since the name carries
-/// no port of its own — `DomainName` admits none — and this emulator cannot bind the port a
-/// scheme is served on.
+/// The port a client that dials the NAME kept beside the published address as it stands
+/// addresses it at: the default port of `https`, the scheme a web function endpoint is reached
+/// over ("an HTTPS request to the endpoint's domain reaches the revision's HTTP server"), since
+/// a bare host name carries no port of its own and this emulator cannot bind the port a scheme
+/// is served on.
 ///
-/// It is the port the engine-wide register of dialable planes records the published name
-/// under, so a client of this emulator that resolves `domainName` and connects to it — a
-/// running function's code, a distribution whose origin is this endpoint — reaches this
-/// endpoint's own handler.
+/// It is the port the engine-wide register of dialable planes records that name under, so a
+/// client of this emulator that resolves it and connects to it — a running function's code, a
+/// distribution whose origin is this endpoint — reaches this endpoint's own handler.
 const PUBLISHED_NAME_PORT: u16 = 443;
 
 /// Written by hand rather than derived: an [`EndpointPlane`] holds a core
@@ -306,7 +312,7 @@ impl std::fmt::Debug for EndpointPlane {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("EndpointPlane")
-            .field("domain_name", &self.domain_name)
+            .field("published_host", &self.published_host)
             .field("authority", &self.authority)
             .finish()
     }
@@ -391,13 +397,13 @@ pub async fn open_endpoint_plane<Eng: Send + Sync + 'static>(
         &listener,
         reached.as_deref(),
     );
-    // The NAME this endpoint is PUBLISHED under — its `domainName`
-    // ([`super::endpoint_domain`]): the DNS host name of this very endpoint, written over the
-    // zone this emulator may announce a name of its own in, which a resolver answers with the
-    // interface this listener is bound on. The ARN it is derived from is this endpoint's own
-    // identity, minted the same way the store mints it ([`super::endpoint_arn`]), so the name
-    // the create publishes is the name every later reader of the endpoint reports.
-    let domain_name = super::endpoint_domain_name(
+    // The NAME this service gives this endpoint in a zone of its own
+    // ([`super::endpoint_domain`]), kept BESIDE the address published below: a resolver of
+    // this emulator answers it with the interface this listener is bound on. The ARN it is
+    // derived from is this endpoint's own identity, minted the same way the store mints it
+    // ([`super::endpoint_arn`]), so the name the create records is the name every later reader
+    // of the endpoint resolves it by.
+    let published_host = super::endpoint_domain_name(
         &super::endpoint_arn(
             &super::function_arn(&function.region, &function.name),
             endpoint_name,
@@ -413,7 +419,7 @@ pub async fn open_endpoint_plane<Eng: Send + Sync + 'static>(
     // say which kind of `lambda` plane an address serves.
     let announced = ::service_common::published_data_planes::PublishedPlanes::of(engine)
         .map(|planes| {
-            [authority.as_str(), domain_name.as_str()]
+            [authority.as_str(), published_host.as_str()]
                 .into_iter()
                 .map(|address| planes.announcing_plane_kind(address, SIGNING_NAME, PLANE_KIND))
                 .collect()
@@ -431,14 +437,14 @@ pub async fn open_endpoint_plane<Eng: Send + Sync + 'static>(
         );
         let dialled_as = vec![
             authority.clone(),
-            domain_name.clone(),
-            format!("{domain_name}:{PUBLISHED_NAME_PORT}"),
+            published_host.clone(),
+            format!("{published_host}:{PUBLISHED_NAME_PORT}"),
         ];
         planes.opening(dialled_as, SIGNING_NAME, &plane)
     });
     Some(EndpointPlane {
         authority,
-        domain_name,
+        published_host,
         _announced: announced,
         _dialable: dialable,
         _listener: listener,
