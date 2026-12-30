@@ -41,22 +41,19 @@
 
 use std::time::Instant;
 
-use serde_json::{json, Value};
+use std::time::Duration;
+
+use serde_json::Value;
 use service_com_amazonaws_kafka_kafka::state::{
     CHANNEL_UPDATE_DELAY, MAX_DATA_FRESHNESS_SECONDS, MIN_DATA_FRESHNESS_SECONDS,
 };
 
 use crate::kafka_harness::{
-    pct, poll_until_channel_active, poll_until_operation_complete, ChannelDestination,
-    ClusterRequest, Emulator, Reply, REGION,
+    channel_create_body, channel_not_updatable_message as not_updatable_message, hold_until,
+    listed_channel, pct, poll_until_channel_active, poll_until_operation_complete,
+    update_channel_freshness as update_channel, ChannelDestination, ClusterRequest, Emulator, Owed,
+    Reply, HELD_WINDOW,
 };
-
-/// The role a channel assumes to write to its destination; any role ARN does.
-const ROLE_ARN: &str = "arn:aws:iam::000000000000:role/service-role/msk-channel-races";
-/// The dead-letter bucket every row below points at.
-const DLQ_BUCKET_ARN: &str = "arn:aws:s3:::msk-race-dlq";
-/// The destination bucket the S3 rows deliver into.
-const RECORDS_BUCKET_ARN: &str = "arn:aws:s3:::msk-race-records";
 
 /// One row: the channel to create, the value the first accepted update carries, the
 /// value each call behind it carries, and how many of those follow.
@@ -111,80 +108,15 @@ fn rows() -> Vec<Row> {
     ]
 }
 
-/// The `CreateChannel` body this row submits.
-fn channel_body(row: &Row) -> Value {
-    let destination = match row.destination {
-        ChannelDestination::S3 => json!({
-            "dataFreshnessInSeconds": row.created,
-            "deadLetterQueueS3": { "bucketArn": DLQ_BUCKET_ARN },
-            "serviceExecutionRoleArn": ROLE_ARN,
-            "storage": {
-                "bucketArn": RECORDS_BUCKET_ARN,
-                "compressionType": "NONE",
-                "storageClass": "STANDARD",
-                "outputPrefix": "records/",
-            },
-        }),
-        ChannelDestination::Iceberg => json!({
-            "dataFreshnessInSeconds": row.created,
-            "appendOnly": true,
-            "deadLetterQueueS3": { "bucketArn": DLQ_BUCKET_ARN },
-            "destinationTableList": [{
-                "destinationDatabaseName": "records",
-                "destinationTableName": "events",
-                "partitionSpec": {
-                    "partitionStrategy": "TIME_HOUR",
-                    "sourceList": [{ "sourceName": "event_time" }],
-                },
-            }],
-            "schemaEvolution": { "enableSchemaEvolution": true },
-            "serviceExecutionRoleArn": ROLE_ARN,
-            "tableCreation": { "enableTableCreation": true },
-        }),
-    };
-    let mut body = json!({
-        "channelName": row.name,
-        "topicConfigurationList": [{
-            "recordConverter": { "valueConverter": "JSON" },
-            "topicArn": format!("arn:aws:kafka:{REGION}:000000000000:topic/races/orders"),
-        }],
-    });
-    body[row.destination.configuration_member()] = destination;
-    body
-}
-
-/// `UpdateChannel` on `channel_arn`, asking `destination` for `seconds`.
-async fn update_channel(
-    emulator: &Emulator,
-    cluster_arn: &str,
-    channel_arn: &str,
-    destination: ChannelDestination,
-    seconds: i32,
-) -> Reply {
-    emulator
-        .call(
-            "PUT",
-            &format!(
-                "/v1/clusters/{}/channels/{}",
-                pct(cluster_arn),
-                pct(channel_arn)
-            ),
-            Some(json!({ destination.update_member(): { "dataFreshnessInSeconds": seconds } })),
-        )
-        .await
-}
-
-/// What the service answers an `UpdateChannel` on a channel whose status is
-/// `status`: fixed text, with the status the channel's own record is in between its
-/// two halves.
-fn not_updatable_message(status: &str) -> String {
-    format!("Channel cannot be updated in state {status}. Channel must be in ACTIVE state to be updated.")
-}
-
 /// The channel this row describes, created under `cluster_arn` and settled, with
 /// its ARN handed back.
 async fn settled_channel(emulator: &Emulator, cluster_arn: &str, row: &Row) -> String {
-    let created = emulator.create_channel(cluster_arn, channel_body(row)).await;
+    let created = emulator
+        .create_channel(
+            cluster_arn,
+            channel_create_body(row.destination, row.name, row.created),
+        )
+        .await;
     assert_eq!(
         created.status, 200,
         "case {}: expected CreateChannel to be accepted, got {} {}",
@@ -197,26 +129,6 @@ async fn settled_channel(emulator: &Emulator, cluster_arn: &str, row: &Row) -> S
         .to_string();
     poll_until_channel_active(emulator, cluster_arn, &arn, row.case).await;
     arn
-}
-
-/// The entry `ListChannels` reports for `channel_arn`, which must be exactly one.
-async fn listed_channel(emulator: &Emulator, cluster_arn: &str, channel_arn: &str, case: &str) -> Value {
-    let listed = emulator.list_channels(cluster_arn, "").await;
-    let entries: Vec<Value> = listed
-        .at("/channels")
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|entry| entry.get("channelArn").and_then(Value::as_str) == Some(channel_arn))
-        .collect();
-    assert_eq!(
-        entries.len(),
-        1,
-        "case {case}: expected the listing to hold the channel exactly once, got {}",
-        listed.body
-    );
-    entries[0].clone()
 }
 
 /// The operation ARN an accepted `UpdateChannel` answered, which is what the caller
@@ -253,6 +165,11 @@ async fn an_update_made_behind_another_is_refused_while_the_window_holds() {
             row.case, accepted.status, accepted.body
         );
         let operation = operation_of(&accepted, row.case);
+
+        // The window the accepted call opened is held open by the instant the
+        // service stored for it, so every call below is made inside it however long
+        // the calls before it take.
+        hold_until(&emulator, Owed::ChannelPhase(&channel), HELD_WINDOW);
 
         // The FIRST read after the accepting call: the channel is rolling the
         // change out, under the operation that call answered, with the value it
@@ -360,6 +277,7 @@ async fn an_update_made_behind_another_is_refused_while_the_window_holds() {
 
         // The accepted value stands once the channel is back in service: every
         // refused call behind it changed nothing.
+        hold_until(&emulator, Owed::ChannelPhase(&channel), Duration::ZERO);
         let settled = poll_until_channel_active(&emulator, &cluster, &channel, row.case).await;
         assert_eq!(
             settled.at(row.destination.freshness_pointer()).as_i64(),

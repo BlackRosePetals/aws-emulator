@@ -21,12 +21,15 @@
 //! it starts from — whose encryption setting and authentication mechanism decide
 //! which endpoints the new configuration exposes.
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 use service_com_amazonaws_kafka_kafka::state::authorization::caller_principal;
 
 use crate::cluster_lifecycle::BOOTSTRAP_MEMBERS;
 use crate::kafka_harness::{
-    pct, poll_until_active, sleep_past_activation, ClusterRequest, Emulator, Reply, ACCOUNT, REGION,
+    hold_until, pct, poll_until_active, sleep_past_activation, ClusterRequest, Emulator, Owed,
+    Reply, ACCOUNT, REGION,
 };
 
 /// `PUT /v1/clusters/{ClusterArn}/connectivity`, signed for `region`.
@@ -556,11 +559,15 @@ async fn an_absent_cluster_gets_one_wording_from_every_operation() {
 #[tokio::test]
 async fn update_connectivity_refuses_what_it_cannot_apply() {
     let emulator = Emulator::new();
-    let arn = emulator.create_ok(&ClusterRequest::named("refusals")).await;
+    let arn = emulator
+        .create_held_creating(&ClusterRequest::named("refusals"))
+        .await;
     let connectivity = json!({ "publicAccess": { "type": "SERVICE_PROVIDED_EIPS" } });
 
     // A cluster still being provisioned has no settled configuration to update,
-    // whatever version the caller names.
+    // whatever version the caller names. The phase is held open by the instant the
+    // service stored for the activation, so the update is made inside it however
+    // long the read before it takes.
     let creating = described(&emulator, "creating", &arn).await;
     assert_eq!(
         member(&creating, "/state"),
@@ -586,7 +593,8 @@ async fn update_connectivity_refuses_what_it_cannot_apply() {
         reply.body
     );
 
-    sleep_past_activation();
+    hold_until(&emulator, Owed::ClusterActivation(&arn), Duration::ZERO);
+    poll_until_active(&emulator, &arn, "settled").await;
     let settled = described(&emulator, "settled", &arn).await;
     let version = member(&settled, "/currentVersion")
         .as_str()

@@ -20,7 +20,7 @@
 //! count the single `ALL` entry stands for, the number of entries in the target
 //! list, the broker id those entries name, and the cluster's own state and version.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use service_com_amazonaws_kafka_kafka::state::{
@@ -679,12 +679,6 @@ async fn a_cluster_that_is_not_active_takes_no_storage_update() {
     // Rows: a cluster with a recorded size and one without, so the state gate does
     // not depend on the stored configuration.
     for (name, recorded) in [("still-creating", Some(100_i64)), ("creating-bare", None)] {
-        // Read BEFORE the create, so the span measured here starts no later than the
-        // instant the handler set the cluster's activation at: a clock read taken
-        // after the answer came back can sit well past that instant on a loaded
-        // machine, which would make the window below look open while the cluster had
-        // already settled.
-        let started = Instant::now();
         let created = emulator
             .call("POST", "/v1/clusters", Some(create_body(name, 3, recorded)))
             .await;
@@ -692,40 +686,30 @@ async fn a_cluster_that_is_not_active_takes_no_storage_update() {
             .as_str()
             .unwrap_or_else(|| panic!("case {name:?}: no clusterArn in {}", created.body))
             .to_string();
+        // The phase is held open by the instant the service stored for the
+        // activation, so the update below is made inside it however long the read
+        // before it takes.
+        hold_until(&emulator, Owed::ClusterActivation(&arn), HELD_WINDOW);
         let version = current_version(&emulator, &arn).await;
         let reply = update(&emulator, &arn, &version, json!([target("ALL", Some(200), None)])).await;
-        let within_the_creating_span = started.elapsed() < CLUSTER_ACTIVATION_DELAY;
-        if within_the_creating_span {
-            assert_eq!(
-                (reply.status, reply.error_code()),
-                (400, "BadRequestException"),
-                "case {name:?}: expected a 400 BadRequestException while the cluster is CREATING, got {} {}",
-                reply.status,
-                reply.body
-            );
-        } else {
-            // The provisioning span may have elapsed on a loaded machine, in which
-            // case the cluster was ACTIVE by the time the update ran and the update
-            // is the accepted one — never a success against a CREATING cluster, and
-            // never any other error.
-            assert!(
-                reply.status == 200 || (reply.status, reply.error_code()) == (400, "BadRequestException"),
-                "case {name:?}: expected the state refusal or an accepted update, got {} {}",
-                reply.status,
-                reply.body
-            );
-        }
-        // The cluster finishes provisioning either way, and only an ACCEPTED update
-        // may have changed its storage.
+        assert_eq!(
+            (reply.status, reply.error_code()),
+            (400, "BadRequestException"),
+            "case {name:?}: expected a 400 BadRequestException while the cluster is CREATING, got {} {}",
+            reply.status,
+            reply.body
+        );
+        // The cluster finishes provisioning once that instant is due, and the
+        // refused update changed nothing.
+        hold_until(&emulator, Owed::ClusterActivation(&arn), Duration::ZERO);
         poll_until_active(&emulator, &arn, name).await;
         let described = emulator.describe(&arn).await;
-        let expected_size = if reply.status == 200 { Some(200) } else { recorded };
         assert_eq!(
             (
                 described.at("/clusterInfo/state").as_str(),
                 described.at(VOLUME_SIZE_POINTER).as_i64()
             ),
-            (Some("ACTIVE"), expected_size),
+            (Some("ACTIVE"), recorded),
             "case {name:?}: a refused update must not change the provisioning cluster, got {}",
             described.body
         );

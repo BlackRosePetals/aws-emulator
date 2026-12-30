@@ -498,6 +498,27 @@ impl Emulator {
         arn
     }
 
+    /// Create `request` and HOLD the cluster in the `CREATING` phase the create
+    /// left it in, handing back the minted ARN.
+    ///
+    /// The phase is held open by moving the instant the service STORED for the
+    /// activation ahead ([`hold_until`]), so every call a suite takes next reads a
+    /// cluster that is still being provisioned however long those calls take —
+    /// instead of racing a span that is deliberately under the round trip of a
+    /// client's next read ([`CLIENT_NEXT_READ_ROUND_TRIP`]). A suite that then
+    /// wants the cluster settled makes the activation due
+    /// (`hold_until(.., Duration::ZERO)`) and reads it back.
+    pub async fn create_held_creating(&self, request: &ClusterRequest) -> String {
+        assert!(
+            !request.asks_for_a_network_type_a_create_refuses(),
+            "case {request:?}: a request whose network type a create refuses reaches the registry \
+             through an update, which leaves no cluster in CREATING to hold"
+        );
+        let arn = self.create_ok(request).await;
+        hold_until(self, Owed::ClusterActivation(&arn), HELD_WINDOW);
+        arn
+    }
+
     /// Move the cluster `arn` to the network type `request` asked for, through the
     /// operation that changes it.
     ///
@@ -1629,6 +1650,11 @@ pub enum Owed<'a> {
     /// accepted `DeleteCluster` left owed, after which the cluster is no cluster of
     /// this endpoint at all.
     ClusterRemoval(&'a str),
+    /// A channel's own phase, by channel ARN: the instant the clock owes the
+    /// channel its return to `ACTIVE` — out of the `CREATING` a create left it in
+    /// or the `UPDATING` an accepted destination change left it in, whichever the
+    /// record is in.
+    ChannelPhase(&'a str),
 }
 
 /// Write the instant `owed` comes due `window` ahead of now: a window holds the
@@ -1691,6 +1717,25 @@ pub fn hold_until(emulator: &Emulator, owed: Owed<'_>, window: Duration) {
                 .unwrap_or_else(|| panic!("the registry holds the cluster {arn}"));
             held.removal_due = Some(due);
         }
+        Owed::ChannelPhase(arn) => {
+            let held = store
+                .channels
+                .get_mut(arn)
+                .unwrap_or_else(|| panic!("the registry holds the channel {arn}"));
+            held.active_due = due;
+            // The operation carrying this phase out RECORDS the same instant, so
+            // moving one without the other would leave the two halves of one piece
+            // of work disagreeing about when it finished: the update's own
+            // operation while a destination change rolls out, the create's
+            // otherwise.
+            let operation_arn = held
+                .update_operation_arn
+                .clone()
+                .unwrap_or_else(|| held.cluster_operation_arn.clone());
+            if let Some(operation) = store.cluster_operations.get_mut(&operation_arn) {
+                operation.end_due = due;
+            }
+        }
     }
 }
 
@@ -1733,6 +1778,11 @@ pub fn owed_due(emulator: &Emulator, owed: Owed<'_>) -> SystemTime {
         Owed::ClusterRemoval(arn) => cluster(arn)
             .removal_due
             .unwrap_or_else(|| panic!("the cluster {arn} is being removed")),
+        Owed::ChannelPhase(arn) => store
+            .channels
+            .get(arn)
+            .unwrap_or_else(|| panic!("the registry holds the channel {arn}"))
+            .active_due,
     }
 }
 
@@ -1914,10 +1964,125 @@ impl ChannelDestination {
     }
 }
 
-/// How long [`poll_until_channel_active`] and [`poll_until_operation_complete`]
-/// wait for the value the clock owes a channel or its cluster operation before a
-/// suite calls it a failure: far longer than any span this service owes a
-/// transition, so the deadline says nothing about how fast the host runs.
+/// The role a channel assumes to write to its destination; any role ARN does.
+///
+/// The three values below and [`channel_create_body`] are shared by every suite
+/// that creates a channel from a destination kind and a freshness, so one wording
+/// or one member name lives in one place.
+pub const CHANNEL_ROLE_ARN: &str = "arn:aws:iam::000000000000:role/service-role/msk-channel";
+/// The dead-letter bucket such a channel points at.
+pub const CHANNEL_DLQ_BUCKET_ARN: &str = "arn:aws:s3:::msk-channel-dlq";
+/// The destination bucket an S3 channel delivers into.
+pub const CHANNEL_RECORDS_BUCKET_ARN: &str = "arn:aws:s3:::msk-channel-records";
+
+/// The `CreateChannel` body for a channel called `name` delivering to
+/// `destination` with `data_freshness_in_seconds`, every other member one the
+/// operation accepts — so the only thing a suite's rows vary is what its rule is
+/// about.
+pub fn channel_create_body(
+    destination: ChannelDestination,
+    name: &str,
+    data_freshness_in_seconds: i32,
+) -> Value {
+    let configuration = match destination {
+        ChannelDestination::S3 => json!({
+            "dataFreshnessInSeconds": data_freshness_in_seconds,
+            "deadLetterQueueS3": { "bucketArn": CHANNEL_DLQ_BUCKET_ARN },
+            "serviceExecutionRoleArn": CHANNEL_ROLE_ARN,
+            "storage": {
+                "bucketArn": CHANNEL_RECORDS_BUCKET_ARN,
+                "compressionType": "NONE",
+                "storageClass": "STANDARD",
+                "outputPrefix": "records/",
+            },
+        }),
+        ChannelDestination::Iceberg => json!({
+            "dataFreshnessInSeconds": data_freshness_in_seconds,
+            "appendOnly": true,
+            "deadLetterQueueS3": { "bucketArn": CHANNEL_DLQ_BUCKET_ARN },
+            "destinationTableList": [{
+                "destinationDatabaseName": "records",
+                "destinationTableName": "events",
+                "partitionSpec": {
+                    "partitionStrategy": "TIME_HOUR",
+                    "sourceList": [{ "sourceName": "event_time" }],
+                },
+            }],
+            "schemaEvolution": { "enableSchemaEvolution": true },
+            "serviceExecutionRoleArn": CHANNEL_ROLE_ARN,
+            "tableCreation": { "enableTableCreation": true },
+        }),
+    };
+    let mut body = json!({
+        "channelName": name,
+        "topicConfigurationList": [{
+            "recordConverter": { "valueConverter": "JSON" },
+            "topicArn": format!("arn:aws:kafka:{REGION}:{ACCOUNT}:topic/{name}/orders"),
+        }],
+    });
+    body[destination.configuration_member()] = configuration;
+    body
+}
+
+/// `UpdateChannel`, which the model binds to
+/// `PUT /v1/clusters/{ClusterArn}/channels/{ChannelArn}`, asking `destination` for
+/// `seconds`.
+pub async fn update_channel_freshness(
+    emulator: &Emulator,
+    cluster_arn: &str,
+    channel_arn: &str,
+    destination: ChannelDestination,
+    seconds: i32,
+) -> Reply {
+    emulator
+        .call(
+            "PUT",
+            &format!(
+                "/v1/clusters/{}/channels/{}",
+                pct(cluster_arn),
+                pct(channel_arn)
+            ),
+            Some(json!({ destination.update_member(): { "dataFreshnessInSeconds": seconds } })),
+        )
+        .await
+}
+
+/// What Amazon MSK answers an `UpdateChannel` on a channel whose status is
+/// `status`: fixed text, with the status the channel's own record is in between its
+/// two halves. Written out here rather than read from the service, so a suite
+/// asserting it cannot agree with a constant that is wrong.
+pub fn channel_not_updatable_message(status: &str) -> String {
+    format!(
+        "Channel cannot be updated in state {status}. Channel must be in ACTIVE state to be \
+         updated."
+    )
+}
+
+/// The entry `ListChannels` reports for `channel_arn`, which must be exactly one.
+pub async fn listed_channel(
+    emulator: &Emulator,
+    cluster_arn: &str,
+    channel_arn: &str,
+    case: &str,
+) -> Value {
+    let listed = emulator.list_channels(cluster_arn, "").await;
+    let entries: Vec<Value> = listed
+        .at("/channels")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.get("channelArn").and_then(Value::as_str) == Some(channel_arn))
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "case {case}: expected the listing to hold the channel exactly once, got {}",
+        listed.body
+    );
+    entries[0].clone()
+}
+
 pub const CHANNEL_SETTLED_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The cadence an unsettled channel or operation is re-read at — a probing
