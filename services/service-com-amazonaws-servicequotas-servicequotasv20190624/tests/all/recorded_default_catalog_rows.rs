@@ -1388,8 +1388,9 @@ const ROWS: &[Row] = &[
     },
     // The Direct Connect GATEWAY plane of the ACCOUNT: a count of the account's own
     // gateways, so it carries no resource scope, metered with the service's resource count
-    // over the window those counts are published over. CLASS-DERIVED: its sentence is the
-    // counted voice this service's per-account rows are published in rather than a cited one.
+    // over the window those counts are published over, under the series the gateways are
+    // counted as and with the sentence the recording states under the code, which names the
+    // service in full.
     Row {
         service_code: "directconnect",
         service_name: "AWS Direct Connect",
@@ -1398,11 +1399,11 @@ const ROWS: &[Row] = &[
         value: 200.0,
         unit: "None",
         adjustable: false,
-        description: "The maximum number of Direct Connect gateways per account.",
+        description: "The maximum number of AWS Direct Connect gateways per account.",
         period: Some((5, "MINUTE")),
         metric: Metric::Resources {
             usage_service: "Direct Connect",
-            resource: "DirectConnectGatewaysPerAccount",
+            resource: "DirectConnectGateway",
         },
         context: None,
     },

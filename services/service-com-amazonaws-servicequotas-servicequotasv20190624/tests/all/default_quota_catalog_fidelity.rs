@@ -382,10 +382,10 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     ("glacier", "Glacier"),
     ("glue", "Glue"),
     ("imagebuilder", "EC2 Image Builder"),
-    // `AWS/Usage` publishes Amazon IVS Chat's resource counts under the service's own display
-    // name, which is the dimension value the recorded default-quota listing of `ivschat`
-    // carries on its metered row.
-    ("ivschat", "IVS Chat"),
+    // `AWS/Usage` publishes Amazon IVS Chat's resource counts under the service's name as ONE
+    // word, which is the dimension value the recorded default-quota listing of `ivschat`
+    // carries on its metered row — a dimension value with a space in it selects no data at all.
+    ("ivschat", "IVSChat"),
     ("kinesis", "Kinesis Data Streams"),
     ("kms", "KMS"),
     ("lambda", "Lambda"),
