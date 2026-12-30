@@ -332,6 +332,10 @@ pub fn check_max_records(max_records: Option<i32>) -> Result<usize, String> {
 /// The message is built from the request and the member's own documented window: the value
 /// rejected, the member it was sent for and the bounds it must lie between, in the wording
 /// Amazon RDS states that refusal with, so a caller can fix the request from the text alone.
+///
+/// The sentence carries NO terminating period: the wording is `Invalid value <value> for
+/// MaxRecords. Must be between <min> and <max>`, so a client matching the text exactly
+/// matches it.
 pub fn check_max_records_in(
     max_records: Option<i32>,
     range: &std::ops::RangeInclusive<i32>,
@@ -340,7 +344,7 @@ pub fn check_max_records_in(
         None => Ok(DEFAULT_MAX_RECORDS),
         Some(value) if range.contains(&value) => Ok(value as usize),
         Some(value) => Err(format!(
-            "Invalid value {value} for MaxRecords. Must be between {} and {}.",
+            "Invalid value {value} for MaxRecords. Must be between {} and {}",
             range.start(),
             range.end()
         )),

@@ -27,6 +27,14 @@ Issue-Commit: f4940c32886d758e921d6233495eb405705331a1
 
 > _Note: this issue was identified against the code base at commit `f4940c32886d758e921d6233495eb405705331a1`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+> _Resolution: causes 1, 4, 5, 6, 7, 8, 9 and 10 are fixed. Causes 2 and 3 — the endpoint HOST a
+> served engine publishes, and the PORT its members publish — are NOT fixed: they are gated on a
+> core change (`vendor/server/src/listeners.rs` lets no service request the port a resource's
+> listener is bound on, and the core answers no name service, so a minted DNS name reaches nothing a
+> client can dial), so they are re-filed as
+> `issues/things-that-do-not-work/20261230T080000Z-rds-a-served-engines-published-endpoint-is-the-core-listeners-address-and-port.md`
+> rather than recorded as working, and their four behavioural `Issue-Key`s moved with them._
+
 ## Operation
 ModifyDBCluster
 

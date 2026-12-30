@@ -6,8 +6,8 @@
 //! The first rule: every paginated report of this front door publishes "Constraints: Minimum
 //! 20, maximum 100" on its own `MaxRecords` member, and a value outside that window is refused
 //! with the Query API's `InvalidParameterValue` carrying ONE complete sentence pair —
-//! `Invalid value <n> for MaxRecords. Must be between <low> and <high>.` — whose fixed text
-//! ends in a terminal period and whose variable parts are the value the REQUEST carried and
+//! `Invalid value <n> for MaxRecords. Must be between <low> and <high>` — whose fixed text
+//! carries no terminating period and whose variable parts are the value the REQUEST carried and
 //! the bounds the member publishes. A client that distinguishes a paging-argument refusal from
 //! the other causes of `InvalidParameterValue` by matching that text exactly finds it.
 //!
@@ -29,10 +29,10 @@ use smithy_server_runtime::MultiServiceRouter;
 use crate::db_instances::{call, emulator, expect_error, expect_ok, text, texts, wait_for_settle};
 
 /// How this front door words a `MaxRecords` outside the window: fixed text around the value
-/// the request sent and the bounds the member publishes, ending in a period.
+/// the request sent and the bounds the member publishes, with no terminating period.
 fn out_of_range_message(value: i32) -> String {
     format!(
-        "Invalid value {value} for MaxRecords. Must be between {} and {}.",
+        "Invalid value {value} for MaxRecords. Must be between {} and {}",
         MAX_RECORDS_RANGE.start(),
         MAX_RECORDS_RANGE.end()
     )

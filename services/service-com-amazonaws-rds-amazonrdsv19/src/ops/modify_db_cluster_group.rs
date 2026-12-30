@@ -562,8 +562,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 input.apply_immediately.unwrap_or(false),
             );
         }
+        let modified = record.clone();
         Ok(ModifyDBClusterGroupOutput {
-            db_cluster_group: Some(record.to_wire()),
+            db_cluster_group: Some(store.db_cluster_group_to_wire(&modified)),
         })
     }
 }
