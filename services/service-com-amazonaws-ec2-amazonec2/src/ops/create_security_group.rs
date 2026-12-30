@@ -207,11 +207,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )));
         }
         if group_name.starts_with(state::SECURITY_GROUP_ID_PREFIX) {
-            return Err(state::invalid_parameter_value(format!(
-                "Value ({group_name}) for parameter groupName is invalid. \
-                 Group name cannot start with {prefix}",
-                prefix = state::SECURITY_GROUP_ID_PREFIX,
-            )));
+            return Err(state::invalid_parameter_value(
+                state::security_group_name_in_id_form_message(group_name),
+            ));
         }
 
         // "A description for the security group. Constraints: Up to 255 characters in

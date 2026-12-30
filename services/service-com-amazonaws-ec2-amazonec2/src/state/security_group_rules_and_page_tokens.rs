@@ -2222,6 +2222,27 @@ pub fn reserved_security_group_name<E>(group_name: &str) -> Scaffolded<E> {
     ))
 }
 
+/// How EC2 states a `GroupName` that is in the form of a security group ID: `Value (<name>)
+/// for parameter GroupName is invalid. Group names may not be in the format sg-*.`
+///
+/// RECORDED. The head is the one template every refused parameter value of this API is stated
+/// in ([`length_exceeded_parameter_message`] carries the same head with the other tail), so the
+/// parameter is spelled the way the refusals of THIS member are recorded spelling it
+/// ([`SECURITY_GROUP_NAME_PARAMETER`]) rather than in the wire's lowerCamel, and the tail is
+/// AWS's own sentence for this class — the rule is about the FORM a name may not take, so it
+/// names that form ([`SECURITY_GROUP_ID_PREFIX`] with the wildcard the published constraint
+/// writes it with) rather than restating it in words of this crate's own. The echo is the name
+/// the REQUEST sent, held to the ceiling every caller-chosen value is repeated back under
+/// ([`echoed_resource_id`]).
+pub fn security_group_name_in_id_form_message(group_name: &str) -> String {
+    format!(
+        "Value ({echoed}) for parameter {parameter} is invalid. Group names may not be in the \
+         format {SECURITY_GROUP_ID_PREFIX}*.",
+        echoed = echoed_resource_id(group_name),
+        parameter = SECURITY_GROUP_NAME_PARAMETER,
+    )
+}
+
 /// Whether `text` is within the alphabet a security group name and description are
 /// documented to accept (see [`SECURITY_GROUP_PUNCTUATION`]).
 pub fn is_security_group_text(text: &str) -> bool {

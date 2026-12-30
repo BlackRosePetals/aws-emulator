@@ -17,10 +17,15 @@
 //!    the ec2Query wire carries the member under.
 //! 3. A value carrying a character beyond ASCII is refused with the ONE sentence this API
 //!    words for a parameter whose characters it does not take, naming the same parameter.
+//! 4. "Can't start with sg-" (`$GroupName`): a name in the form of a security group ID is
+//!    refused `InvalidParameterValue`, `Value (<name>) for parameter GroupName is invalid. Group
+//!    names may not be in the format sg-*.`, while a name that merely carries that prefix
+//!    elsewhere is a name of its own.
 //!
 //! The rows differ along what those generalise over: which member carries the value, how the
 //! reserved name is spelled, whether a name contains it or is it, the length either side of the
-//! published bound, and which script the beyond-ASCII character comes from.
+//! published bound, which script the beyond-ASCII character comes from, and how much follows the
+//! `sg-` prefix a name may not open with.
 
 use service_com_amazonaws_ec2_amazonec2 as ec2;
 use smithy_server_runtime::MultiServiceRouter;
@@ -158,6 +163,71 @@ async fn a_name_another_group_holds_is_the_duplicate_refusal() {
         ec2::state::INVALID_GROUP_DUPLICATE,
         "case {case:?}: expected InvalidGroup.Duplicate, got {code:?} in {body}"
     );
+}
+
+/// RULE 4: "Can't start with sg-" (`CreateSecurityGroupRequest$GroupName`) — a name in the form
+/// of a security group ID is refused `InvalidParameterValue` in this API's own parameter
+/// template, naming the member as the API spells it and stating the FORM the name may not take:
+/// `Value (<name>) for parameter GroupName is invalid. Group names may not be in the format
+/// sg-*.` A name that merely carries that prefix elsewhere is a name of its own and is created.
+///
+/// The rows differ along what the rule generalises over: how much follows the prefix (nothing, a
+/// word, a whole 17-hex-digit id suffix), and the near misses — the prefix without its hyphen,
+/// the prefix in the middle of a name and at its end.
+#[tokio::test]
+async fn a_group_name_in_the_id_form_is_refused_naming_the_form() {
+    let (router, _engine) = emulator();
+
+    // (case, the name the create asks for, whether EC2 refuses it for its form)
+    let rows: [(&str, &str, bool); 7] = [
+        ("the id prefix alone", "sg-", true),
+        ("the id prefix and a word", "sg-payments", true),
+        (
+            "the id prefix and a whole id suffix",
+            "sg-0123456789abcdef0",
+            true,
+        ),
+        ("the id prefix and a space", "sg- payments", true),
+        ("the prefix without its hyphen", "sgpayments", false),
+        ("the prefix inside the name", "my-sg-payments", false),
+        ("the prefix at the end of the name", "payments-sg-", false),
+    ];
+
+    for (case, group_name, refused) in rows {
+        let held = groups_named(case, &router, group_name).await;
+        let (status, body) = create(&router, &named(group_name, "a group of this name")).await;
+        if refused {
+            assert_refusal(
+                case,
+                status,
+                &body,
+                ec2::state::INVALID_PARAMETER_VALUE,
+                &format!(
+                    "Value ({group_name}) for parameter GroupName is invalid. Group names may \
+                     not be in the format sg-*."
+                ),
+            );
+            let after = groups_named(case, &router, group_name).await;
+            assert_eq!(
+                after, held,
+                "case {case:?}: the refused create must add no group named {group_name:?}, \
+                 held {held} and now holds {after}"
+            );
+            continue;
+        }
+        assert_eq!(
+            status, 200,
+            "case {case:?}: expected the name {group_name:?} to be served, got {status} with \
+             body {body}"
+        );
+        let after = groups_named(case, &router, group_name).await;
+        assert_eq!(
+            after,
+            held + 1,
+            "case {case:?}: expected the group {group_name:?} to be created, held {held} and \
+             now holds {after}"
+        );
+    }
 }
 
 /// One row of the text table: the case, which member carries the value, the value itself, and
