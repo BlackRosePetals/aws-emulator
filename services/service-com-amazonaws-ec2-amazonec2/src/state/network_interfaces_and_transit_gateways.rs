@@ -1413,6 +1413,37 @@ pub fn network_interface_cannot_be_shared<E>(network_interface_id: &str) -> Scaf
     ))
 }
 
+/// Whether a cross-account network interface permission may be granted to the account
+/// `aws_account_id` at all.
+///
+/// "Grants an Amazon Web Services-AUTHORIZED account permission to attach the specified network
+/// interface to an instance in their account" (`CreateNetworkInterfacePermission`): the grantee
+/// is not any account id a request can name but one Amazon Web Services has enabled to receive
+/// such a grant, and an account outside that set is refused
+/// ([`account_cannot_receive_cross_account_permissions`]) with nothing recorded. This emulator
+/// serves ONE account ([`::engine::emulator_account_id`]) and can establish nothing about any
+/// other, so that account is the only one a grant here resolves to — a grant to it being no
+/// cross-account grant at all.
+#[must_use]
+pub fn account_may_receive_network_interface_permissions(aws_account_id: &str) -> bool {
+    aws_account_id == ::engine::emulator_account_id()
+}
+
+/// Refuse a grant to an account that is not authorized to receive a cross-account network
+/// interface permission: HTTP 400 `OperationNotPermitted`, naming the account the request asked
+/// to grant to.
+///
+/// Fixed text around the ONE thing it varies in — the account id the request named
+/// ([`account_may_receive_network_interface_permissions`] is what decides it) — and the grant is
+/// refused before anything is recorded, so a client told the account may not receive the
+/// permission finds none.
+pub fn account_cannot_receive_cross_account_permissions<E>(aws_account_id: &str) -> Scaffolded<E> {
+    Scaffolded::operation_not_permitted(format!(
+        "The account {account} is not permitted to receive cross account permissions.",
+        account = echoed_resource_id(aws_account_id),
+    ))
+}
+
 /// What one network interface permission is granted with, beyond everything the service
 /// itself derives ([`ComAmazonawsEc2Amazonec2State::insert_network_interface_permission`]
 /// mints the id and the state the clock then moves).

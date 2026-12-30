@@ -490,6 +490,13 @@ impl ComAmazonawsEc2Amazonec2State {
     /// first and the rest in the order they were ATTACHED — which is the order the names the
     /// guest's kernel gives them are allocated in.
     ///
+    /// A name once allocated is HELD: the kernel gives a namespace its node as it discovers it
+    /// and keeps it for as long as the machine runs, so a volume attached after the guest came up
+    /// takes the next free node rather than renumbering the devices the machine already has. The
+    /// instance type's own local devices are there from the boot, so they sit between the volumes
+    /// the guest booted with and everything attached since ([`Self::guest_came_up_at`] is what
+    /// tells the two apart).
+    ///
     /// Read off [`Self::instance_block_device_mappings`] — the one reading of which volumes an
     /// instance holds — and the volume store's own size for each of them, so nothing here is a
     /// second notion of the machine's storage. A volume whose attachment is still `attaching`
@@ -536,10 +543,62 @@ impl ComAmazonawsEc2Amazonec2State {
                 .is_some_and(|root| root == device_name);
             (!root, *attached_at, device_name.clone())
         });
-        let mut devices: Vec<super::guest_block_devices::GuestBlockDevice> = attached
+        // WHICH of those volumes the guest's kernel enumerated when it CAME UP, and which arrived
+        // after it. A device node is given to a namespace as the kernel discovers it and is held
+        // for as long as the machine runs, so a volume attached later takes the next free node
+        // rather than pushing the machine's existing devices along. The machine's LOCAL devices
+        // are its own hardware, there from the instant the guest came up, so they are enumerated
+        // after the volumes it booted with and BEFORE every volume attached afterwards — which is
+        // what keeps an instance store's node the same across a later `AttachVolume`. The root
+        // device is the machine's first whatever its attachment says, the instance being carried
+        // up on it.
+        let came_up = self.guest_came_up_at(instance);
+        let booted_with = attached
+            .iter()
+            .take_while(|(attached_at, device_name, _)| {
+                root_device_name
+                    .as_deref()
+                    .is_some_and(|root| root == device_name)
+                    || attached_at.is_none_or(|at| at <= came_up)
+            })
+            .count();
+        // ... and the LOCAL devices of the instance TYPE, which every guest of a type that has an
+        // instance store sees beside its volumes ([`super::guest_instance_store`]): they are the
+        // machine's own hardware rather than anything attached to it, so they are presented
+        // whatever the instance holds, numbered after the volumes the guest booted with.
+        let local = super::guest_instance_store::local_devices(
+            &instance.instance_id,
+            super::instance_type_record(&instance.instance_type)
+                .and_then(|record| record.instance_storage)
+                .as_ref(),
+            booted_with,
+            nitro,
+        );
+        // How many nodes of the NVMe driver's own sequence those devices hold, which is what a
+        // volume attached after the boot is numbered past: none on a machine whose volumes that
+        // driver does not present, and none for a local store it does not present either.
+        let local_namespaces = match nitro {
+            true => local
+                .iter()
+                .filter(|device| device.is_nvme_namespace())
+                .count(),
+            false => 0,
+        };
+        let mut built: Vec<(bool, super::guest_block_devices::GuestBlockDevice)> = attached
             .into_iter()
             .enumerate()
-            .filter_map(|(index, (_attached_at, device_name, volume_id))| {
+            .map(|(position, entry)| {
+                // The node this volume holds: its own position among the devices the guest
+                // booted with, or that position past the machine's local devices for one
+                // attached after the boot.
+                let at_boot = position < booted_with;
+                let index = match at_boot {
+                    true => position,
+                    false => position.saturating_add(local_namespaces),
+                };
+                (at_boot, index, entry)
+            })
+            .filter_map(|(at_boot, index, (_attached_at, device_name, volume_id))| {
                 let volume = self.volumes.get(&volume_id)?;
                 let size_gib = volume.view.size?;
                 // The IOPS the volume PROVISIONS, read off the one record of it this store
@@ -548,22 +607,34 @@ impl ComAmazonawsEc2Amazonec2State {
                 let iops = volume.view.iops;
                 let node =
                     super::guest_block_devices::guest_device_node(&device_name, index, nitro);
-                Some(super::guest_block_devices::GuestBlockDevice {
-                    major_minor: super::guest_block_devices::guest_device_numbers(
-                        &node, index, nitro,
-                    ),
-                    node,
-                    root: root_device_name
-                        .as_deref()
-                        .is_some_and(|root| root == device_name),
-                    device_name,
-                    volume_id,
-                    size_gib,
-                    iops,
-                    kind: super::guest_block_devices::GuestDeviceKind::Ebs,
-                })
+                Some((
+                    at_boot,
+                    super::guest_block_devices::GuestBlockDevice {
+                        major_minor: super::guest_block_devices::guest_device_numbers(
+                            &node, index, nitro,
+                        ),
+                        node,
+                        root: root_device_name
+                            .as_deref()
+                            .is_some_and(|root| root == device_name),
+                        device_name,
+                        volume_id,
+                        size_gib,
+                        iops,
+                        kind: super::guest_block_devices::GuestDeviceKind::Ebs,
+                    },
+                ))
             })
             .collect();
+        // The machine's devices in the order its kernel enumerated them: the volumes the guest
+        // booted with first, then its own local devices, then every volume attached since.
+        let attached_since: Vec<super::guest_block_devices::GuestBlockDevice> = built
+            .split_off(built.partition_point(|(at_boot, _)| *at_boot))
+            .into_iter()
+            .map(|(_at_boot, device)| device)
+            .collect();
+        let mut devices: Vec<super::guest_block_devices::GuestBlockDevice> =
+            built.into_iter().map(|(_at_boot, device)| device).collect();
         // ... and the PARTITION the guest's root filesystem is on, which is what the kernel
         // presents and what the mount table reports: a published image is a partitioned disk, so
         // the device mounted at `/` is the first partition of the root device and not the whole
@@ -573,27 +644,34 @@ impl ComAmazonawsEc2Amazonec2State {
             .iter()
             .position(|device| device.root)
             .map(|at| (at, super::guest_block_devices::root_partition_of(&devices[at])));
-        // How many devices the NVMe driver presents BEFORE the machine's local ones, which is
-        // the whole disks it has and never the partitions of them.
-        let volumes = devices.len();
         if let Some((at, partition)) = root_partition {
             devices.insert(at.saturating_add(1), partition);
         }
-        // ... and the LOCAL devices of the instance TYPE, which every guest of a type that has an
-        // instance store sees beside its volumes ([`super::guest_instance_store`]): they are the
-        // machine's own hardware rather than anything attached to it, so they are presented
-        // whatever the instance holds, and they are enumerated after the volumes the same driver
-        // presents.
-        let local = super::guest_instance_store::local_devices(
-            &instance.instance_id,
-            super::instance_type_record(&instance.instance_type)
-                .and_then(|record| record.instance_storage)
-                .as_ref(),
-            volumes,
-            nitro,
-        );
         devices.extend(local);
+        devices.extend(attached_since);
         devices
+    }
+
+    /// WHEN the guest of `instance` came up, as the attachment times of its volumes are read
+    /// against — `(seconds, nanoseconds)` of the same clock an attachment's `AttachTime` is
+    /// stamped on.
+    ///
+    /// The instant the machine's own devices were enumerated: the latest boot its guest has had
+    /// ([`super::instance_boots`], each stamped with the instant it fell due), and — for a machine
+    /// whose guest has not come up yet — the boot the launch still owes it
+    /// ([`InstanceRecord::boot_due`]), which is the instant the instance finishes starting. A
+    /// record carrying neither falls back to the launch itself.
+    ///
+    /// A READ: it derives the instant and writes nothing.
+    fn guest_came_up_at(&self, instance: &InstanceRecord) -> (i64, u32) {
+        let came_up = super::instance_boots(instance)
+            .iter()
+            .map(|boot| boot.booted_at)
+            .max()
+            .or(instance.boot_due)
+            .unwrap_or(instance.launch_time);
+        let stamped = super::system_time_to_date_time(came_up);
+        (stamped.secs(), stamped.subsec_nanos())
     }
 
     /// The RELEASE METADATA the guest of a machine launched from `image_id` publishes about
