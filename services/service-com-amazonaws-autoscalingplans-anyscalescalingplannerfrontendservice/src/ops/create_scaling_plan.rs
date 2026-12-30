@@ -192,9 +192,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .map_err(validation)?;
 
             if state.scaling_plans.contains_key(&input.scaling_plan_name) {
-                return Err(validation(format!(
-                    "A scaling plan named '{}' already exists",
-                    input.scaling_plan_name
+                return Err(validation(crate::state::duplicate_plan_name_message(
+                    &input.scaling_plan_name,
                 )));
             }
 

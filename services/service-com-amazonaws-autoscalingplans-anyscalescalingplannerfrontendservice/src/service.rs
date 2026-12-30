@@ -110,15 +110,18 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
     fn override_refusal(&self, refusal: &Refusal) -> Option<Refused> {
         // The centralized walk calls this on a framework-level refusal (an absent
         // required member, or a value outside a declared bound) to let this
-        // service reword it. Returning `None` keeps the framework's default
-        // wording. To state a refusal the way the emulated service states it,
-        // replace this body with a `match refusal { .. }` that returns
-        // `Some(Refused { code, message })` for the cases you reword and `None`
-        // for the rest. Replace BOTH the code and the message: a client branches
-        // on the code, so a message without its matching code is worse than
-        // leaving both alone.
-        let _ = refusal;
-        None
+        // service reword it. Everything about those sentences is already the one
+        // AWS states but the ORDER an enum's value set is listed in: the schema
+        // the framework validates against carries an enum's values as the on-disk
+        // model does, alphabetically, while the API lists them in its own value
+        // order. So a refusal that states a value set this service knows the order
+        // of is restated in that order, code and message together, and every other
+        // refusal keeps the framework's own wording
+        // (`crate::state::enum_value_order`).
+        match refusal {
+            Refusal::Invalid(violations) => crate::state::enum_value_order::reworded(violations),
+            _ => None,
+        }
     }
 
     fn override_routing_error(

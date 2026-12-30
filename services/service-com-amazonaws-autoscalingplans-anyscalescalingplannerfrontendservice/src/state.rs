@@ -15,6 +15,9 @@ pub mod wire_refusals;
 /// The target tracking scaling policies a plan installs in the service that owns them.
 pub mod application_auto_scaling;
 
+/// The order an enum's value set is listed in when a refusal states it.
+pub mod enum_value_order;
+
 /// The load metric history a predictive-scaling forecast is computed from, and the metric
 /// identity a scaling instruction's load metric specification names.
 pub mod load_metric_history;
@@ -227,6 +230,38 @@ const REPORTED_STATUS: &[(&str, ReportedStatus)] = &[
 /// The only `PolicyType` the model lists, and so the type of every policy a scaling
 /// instruction's target tracking configuration produces.
 pub const POLICY_TYPE_TARGET_TRACKING: &str = POLICY_TYPE_VALUES[0];
+
+/// The `ScalingPolicyUpdateBehavior` value that keeps a resource's externally created
+/// scaling policies: "The default value is KeepExternalPolicies"
+/// (`smithy_query(query="doc",shape="ScalingInstruction",member="ScalingPolicyUpdateBehavior")`),
+/// so an instruction that carries no behavior at all behaves as this one.
+pub const KEEP_EXTERNAL_POLICIES: &str = SCALING_POLICY_UPDATE_BEHAVIOR_VALUES[0];
+
+/// The `ScalingPolicyUpdateBehavior` value that replaces them: "If the parameter is set to
+/// ReplaceExternalPolicies, any scaling policies that are external to AWS Auto Scaling are
+/// deleted and new target tracking scaling policies created."
+pub const REPLACE_EXTERNAL_POLICIES: &str = SCALING_POLICY_UPDATE_BEHAVIOR_VALUES[1];
+
+/// The most external policies one instruction will replace: "Condition: The number of
+/// existing policies to be replaced must be less than or equal to 50. If there are more
+/// than 50 policies to be replaced, AWS Auto Scaling keeps all existing policies and does
+/// not create new ones" (the same member's documentation).
+pub const MAX_REPLACED_EXTERNAL_POLICIES: usize = 50;
+
+/// Whether `instruction` asks for the policies already on its resource to be replaced.
+///
+/// The member is "Only valid when configuring dynamic scaling", and what it replaces them
+/// with is the target tracking scaling policies the instruction configures — so an
+/// instruction that configures no dynamic scaling replaces nothing, whatever it carries
+/// here. `pub` because the one predicate is read where the policies are installed
+/// ([`application_auto_scaling`]).
+pub fn replaces_external_policies(instruction: &ScalingInstruction) -> bool {
+    configures_dynamic_scaling(instruction)
+        && instruction
+            .scaling_policy_update_behavior
+            .as_deref()
+            .is_some_and(|behavior| behavior == REPLACE_EXTERNAL_POLICIES)
+}
 
 /// Which mutation a plan's APPLIED status is the result of.
 ///
@@ -2021,7 +2056,9 @@ fn validate_predictive_scaling(
 /// Refuse a value the model's own enum does not list, naming the member and the values
 /// it accepts.
 ///
-/// `pub` so every handler refuses an off-enum value with the same sentence.
+/// `pub` so every handler refuses an off-enum value with the same sentence. The values are
+/// listed in the API's own value order ([`enum_value_order`]), which is the order the
+/// refusal the framework words for the same member states them in.
 pub fn one_of(member: &str, value: &str, allowed: &[&str]) -> Result<(), String> {
     if allowed.contains(&value) {
         return Ok(());
@@ -2029,7 +2066,7 @@ pub fn one_of(member: &str, value: &str, allowed: &[&str]) -> Result<(), String>
     Err(format!(
         "{member}: Value '{value}' failed to satisfy constraint: Member must satisfy enum \
          value set: [{}]",
-        allowed.join(", ")
+        enum_value_order::listed_order(allowed).join(", ")
     ))
 }
 
@@ -2128,6 +2165,17 @@ pub fn plan_not_found_message(name: &str, version: i64) -> String {
 /// source was about to be claimed.
 pub fn application_source_covered_message(covered_by: &str) -> String {
     format!("The application source is already covered by the scaling plan '{covered_by}'")
+}
+
+/// AWS's wording for "a scaling plan of this name already exists", built from the
+/// request's own `ScalingPlanName`.
+///
+/// A plan is keyed by its name, so a create that asks for a name a stored plan already
+/// holds is refused with this sentence: fixed text either side of the name, and the name
+/// as the request spelled it, unquoted. It lives here beside this service's other refusal
+/// wording so the one sentence is stated in one place.
+pub fn duplicate_plan_name_message(name: &str) -> String {
+    format!("A scaling plan with name {name} already exists")
 }
 
 /// Encode a pagination cursor as an opaque token.
