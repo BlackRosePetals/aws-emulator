@@ -757,7 +757,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> Subscribe<Eng> {
         }
         // The filter policy and its scope are judged against EACH OTHER, which neither
         // per-attribute rule above can do on its own.
-        if let Some(message) = state::filter_policy_pair_refusal(&would_hold) {
+        if let Some(message) = state::filter_policy_pair_refusal(
+            &would_hold,
+            state::AttributeMember::Map,
+        ) {
             return Err(SubscribeErrorModeled::InvalidParameterException(
                 InvalidParameterException {
                     message: Some(message),
