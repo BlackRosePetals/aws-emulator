@@ -1162,7 +1162,7 @@ async fn a_member_cluster_carries_the_groups_encryption_settings() {
     // using Redis OSS"), in-transit encryption to "false", and the in-transit
     // encryption MODE is reported by every resource that encrypts in transit:
     // the mode the request named, or the one the service resolves for it.
-    let cases: [EncryptionCase; 5] = [
+    let cases: [EncryptionCase; 6] = [
         ("enc-default-rg", &[], "false", "false", None),
         (
             "enc-valkey-rg",
@@ -1183,6 +1183,19 @@ async fn a_member_cluster_carries_the_groups_encryption_settings() {
             &[
                 ("TransitEncryptionEnabled", "true"),
                 ("TransitEncryptionMode", "preferred"),
+            ],
+            "false",
+            "true",
+            Some("preferred"),
+        ),
+        (
+            "enc-token-rg",
+            &[
+                ("TransitEncryptionEnabled", "true"),
+                // "Transit encryption preferred is not supported with access control
+                // enabled clusters", so a password goes with the mode that admits no
+                // clear-text connection.
+                ("TransitEncryptionMode", "required"),
                 // "AuthToken can be specified only on replication groups where
                 // TransitEncryptionEnabled is true", and it must be at least 16
                 // printable ASCII characters.
@@ -1190,7 +1203,7 @@ async fn a_member_cluster_carries_the_groups_encryption_settings() {
             ],
             "false",
             "true",
-            Some("preferred"),
+            Some("required"),
         ),
         (
             "enc-kms-rg",

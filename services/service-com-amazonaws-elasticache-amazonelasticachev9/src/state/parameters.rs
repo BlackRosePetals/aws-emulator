@@ -213,6 +213,29 @@ pub fn parameter_group_engine_mismatch_message(group_engine: &str, engine: &str)
     format!("{group_engine} parameter group is not applicable to engine {engine}")
 }
 
+/// How ElastiCache words a request whose cache parameter group belongs to
+/// another FAMILY than the one the engine version it asks for belongs to:
+/// `Expected a parameter group of family <expected> but found one of family
+/// <found>`.
+///
+/// A family covers one engine version line, and a group's parameters are that
+/// line's, so a group of another family carries settings the version the request
+/// named does not have. The variable parts are the family the request's engine
+/// and engine version belong to and the family the named group is of; the rest
+/// is fixed text, with no trailing stop.
+/// ([`crate::state::parameter_group_family`] is that selection.)
+pub fn parameter_group_family_mismatch_message(expected: &str, found: &str) -> String {
+    format!("Expected a parameter group of family {expected} but found one of family {found}")
+}
+
+/// How ElastiCache refuses a cluster mode enabled replication group whose named
+/// cache parameter group does not turn cluster mode on: cluster mode is that
+/// group's `cluster-enabled` parameter, so a group holding any other value for
+/// it cannot run one. Wholly fixed text, naming neither the group nor the value
+/// it holds.
+pub const CLUSTER_ENABLED_MUST_BE_YES_MESSAGE: &str =
+    "The cluster-enabled parameter must also be set to 'yes'.";
+
 /// `version` as the `(major, minor)` pair a family line is compared against, so
 /// a parameter's `MinimumEngineVersion` ("2.6.13", "6.2.6") and a family's line
 /// are ordered by the same rule. A part that is not a number counts as 0, which
