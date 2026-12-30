@@ -3290,6 +3290,12 @@ pub use guest_network_devices::*;
 pub mod guest_network_configuration;
 pub use guest_network_configuration::*;
 
+/// The TUNABLE PARAMETERS of that guest's kernel — the values published under `/proc/sys` and
+/// the `sysctl` utility a forwarding instance's own bootstrap script sets the IPv4 forwarding
+/// flag with. A SUBMODULE for the same reason [`image_usage_reports`] is one.
+pub mod guest_kernel_parameters;
+pub use guest_kernel_parameters::*;
+
 /// The AWS CLI an instance's guest provides — the `aws ec2 create-tags` a boot program records
 /// what it computed with, performed against this service's own resources as the instance's
 /// role. A SUBMODULE for the same reason [`image_usage_reports`] is one.

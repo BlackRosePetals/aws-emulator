@@ -1333,8 +1333,14 @@ pub(super) fn guest_volume(
     storage_bytes: usize,
 ) -> ShellVolume {
     let published = guest_published_files(machine, boot_id, booted_at);
+    // The tunable parameters of this boot's kernel, which a program of the guest SETS as well as
+    // reads ([`super::guest_kernel_parameters`]): accounted for with the published seed above
+    // and put into the tree below rather than sealed, so what `sysctl` wrote is what the file
+    // the kernel publishes it at holds from then on.
+    let tunables = super::guest_kernel_parameters::published_kernel_parameter_files(machine, runtime);
     let published_bytes: usize = published
         .iter()
+        .chain(tunables.iter())
         .map(|(path, contents)| path.len().saturating_add(contents.len()))
         .sum();
     // The directories the seed IMPLIES — a machine that holds the file holds the path above
@@ -1342,6 +1348,7 @@ pub(super) fn guest_volume(
     // directory budget its own program had.
     let published_directories: usize = published
         .iter()
+        .chain(tunables.iter())
         .flat_map(|(path, _)| directories_above(path))
         .collect::<::std::collections::BTreeSet<String>>()
         .len();
@@ -1349,7 +1356,9 @@ pub(super) fn guest_volume(
     // files, bytes and directories are not charged against the budget the guest's own —
     // the caller-supplied — files are bounded by.
     let mut volume = ShellVolume::new(VolumeLimits {
-        files: MAX_GUEST_FILES.saturating_add(published.len()),
+        files: MAX_GUEST_FILES
+            .saturating_add(published.len())
+            .saturating_add(tunables.len()),
         bytes: storage_bytes.saturating_add(published_bytes),
         directories: VolumeLimits::default()
             .directories
@@ -1385,6 +1394,13 @@ pub(super) fn guest_volume(
     }
     volume.add_keeping_device(GUEST_CONSOLE_DEVICE);
     volume.add_discarding_device(GUEST_NULL_DEVICE);
+    // What the kernel publishes about its own TUNABLE PARAMETERS is not sealed either: `sysctl`
+    // sets them, and the file the kernel publishes each at holds what it set from then on
+    // ([`super::guest_kernel_parameters`]). Put after the machine's stored files, so the value
+    // this boot holds is what a program reads rather than whatever an earlier boot left.
+    for (path, contents) in &tunables {
+        volume.put_file(path, contents);
+    }
     // What the kernel publishes about the machine's own SOCKETS is not sealed: a program of
     // this guest that opens or closes a listener publishes the table again
     // ([`super::guest_cloudwatch_agent::publish_socket_tables`]), the way the kernel does when

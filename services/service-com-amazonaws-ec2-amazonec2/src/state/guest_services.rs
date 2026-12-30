@@ -383,6 +383,15 @@ pub struct GuestRuntime {
     /// secondary private address configured by hand one a client has to configure again after a
     /// restart.
     pub configured_addresses: BTreeMap<String, Vec<String>>,
+    /// The TUNABLE PARAMETERS of this boot's kernel, by the name the kernel publishes each at
+    /// — what `sysctl` set and what the file under `/proc/sys` then holds
+    /// ([`super::guest_kernel_parameters`]). A parameter no program of this boot set is not in
+    /// here at all: it holds the value the kernel starts it at.
+    ///
+    /// A fact of the BOOT, so it does not survive one ([`Self::restarted`]): "changes made
+    /// using `sysctl` are not persistent across reboots", which is why every documented
+    /// procedure that sets one also writes it into a configuration file.
+    pub kernel_parameters: BTreeMap<String, String>,
     /// The PATH MTU this boot's own programs DISCOVERED, by the address each was discovered
     /// for: what a packet too large for a link on the way was answered with, which is the MTU
     /// the kernel then holds in its route cache for that destination
@@ -453,6 +462,10 @@ impl GuestRuntime {
             // ... and so is what it DISCOVERED about the paths it sent on: a route cache does
             // not survive the boot it was filled in ([`Self::discovered_path_mtu`]).
             discovered_path_mtu: BTreeMap::new(),
+            // ... and the kernel parameters a program of the earlier boot set are back at the
+            // values the kernel starts them at: "changes made using `sysctl` are not persistent
+            // across reboots".
+            kernel_parameters: BTreeMap::new(),
         };
         for unit in &self.enabled {
             if let Some(package) = package_named(unit) {
@@ -1358,6 +1371,14 @@ pub fn installed_programs(
         Some(network) => ::service_common::posix_shell_session::layered(own, network),
         None => own,
     };
+    // ... and the one it reads and SETS the tunable parameters of its own kernel with
+    // ([`super::guest_kernel_parameters`]), which every machine has: it answers out of what
+    // this boot holds at the instant the program runs, asked after the programs above so
+    // nothing here can shadow one of them.
+    let own = ::service_common::posix_shell_session::layered(
+        own,
+        super::guest_kernel_parameters::kernel_parameter_programs(machine, services),
+    );
     // ... and the one it queries its own PACKAGE DATABASE with
     // ([`super::guest_cloudwatch_agent::package_query_programs`]), which answers out of what
     // this machine has installed at the instant the query runs, asked after the programs above
