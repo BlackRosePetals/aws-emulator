@@ -140,7 +140,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::service::invoke::{
     integration_response, matched_path_parameters, parameters_refusal, pending_body_check,
     refusal_rendering, sent_query_parameters, with_stage_variables, MethodRequest,
-    JSON_CONTENT_TYPE,
+    ValidatedAgainst, JSON_CONTENT_TYPE,
 };
 use crate::service::invoke::lambda_proxy::ProxyInputs;
 use crate::service::invoke::{simulated_integration, simulated_request};
@@ -798,12 +798,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // simulated request omits, is refused with the integration never performed. Both
         // halves are the data plane's own ([`parameters_refusal`], [`pending_body_check`]),
         // so one validator decides a call that reached a socket and one that never did.
-        let body_check = pending_body_check(&api, Some(&method), &call);
-        let refused_by_validator = parameters_refusal(&api, Some(&method), &call).or_else(|| {
-            body_check
-                .as_ref()
-                .and_then(|pending| pending.refusal(call.payload()))
-        });
+        //
+        // The validator and the model are the api's as it NOW stands — the configuration this
+        // operation tests — rather than the ones a deployment captured, which is what a call
+        // that reached a stage is decided by ([`ValidatedAgainst`]).
+        let validated_against = ValidatedAgainst::live(&api);
+        let body_check = pending_body_check(&validated_against, Some(&method), &call);
+        let refused_by_validator = parameters_refusal(&validated_against, Some(&method), &call)
+            .or_else(|| {
+                body_check
+                    .as_ref()
+                    .and_then(|pending| pending.refusal(call.payload()))
+            });
         // The method's own REQUEST VALIDATOR's finding for a request it ADMITTED: a validator
         // that checked the payload against the model the method maps the request's content
         // type to and found it admissible states that, naming that content type, so a

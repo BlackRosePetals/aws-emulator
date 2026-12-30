@@ -67,7 +67,9 @@
 //! about a member's length. [`property_count_refusal`] states that one, for a service
 //! whose recordings show it, and is asked before the envelope.
 //!
-//! [`too_many_properties`], [`missing_required_properties`], [`instance_type_mismatch`],
+//! [`too_many_properties`], [`too_few_properties`], [`missing_required_properties`],
+//! [`properties_not_allowed`], [`missing_property_dependencies`],
+//! [`instance_matched_excluded_schema`], [`instance_type_mismatch`],
 //! [`array_too_short`], [`array_too_long`], [`array_contains_duplicates`],
 //! [`pattern_mismatch`],
 //! [`string_too_long`], [`string_too_short`], [`numeric_above_maximum`],
@@ -1838,6 +1840,78 @@ fn states_one_number(declared: &str, rendered: &str) -> bool {
         (Ok(declared), Ok(rendered)) => declared == rendered,
         _ => false,
     }
+}
+
+/// The sentence a JSON-schema layer states for an object carrying FEWER properties than the
+/// schema requires — the count the request submitted and the minimum the schema declares, the
+/// mirror of [`too_many_properties`] and nothing else.
+#[must_use]
+pub fn too_few_properties(found: usize, min: i64) -> String {
+    format!("object has too few properties (found {found} but schema requires at least {min})")
+}
+
+/// The finding that layer states for an instance that satisfies a schema its own schema
+/// EXCLUDES — the `not` rule, whose whole content is that the instance must not match.
+///
+/// The rule is about the match rather than about one value, so the finding states neither the
+/// value the instance held nor the members the excluded schema admits: the instance matched
+/// something it had to miss, which is all there is to report.
+#[must_use]
+pub fn instance_matched_excluded_schema() -> String {
+    "instance matched a schema which it should not have".to_string()
+}
+
+/// The finding that layer states for an OBJECT carrying properties its schema does not admit:
+/// every such property, each double-quoted and separated by a bare comma inside one pair of
+/// brackets.
+///
+/// Each property is named as the INSTANCE carried it — the name that was sent and that the
+/// schema admits no place for — so the caller reads back the members it has to drop. The
+/// caller hands the names over in the order the finding is to list them.
+#[must_use]
+pub fn properties_not_allowed<S: AsRef<str>>(properties: &[S]) -> String {
+    let quoted: Vec<String> = properties
+        .iter()
+        .map(|property| format!("\"{}\"", property.as_ref()))
+        .collect();
+    format!(
+        "object instance has properties which are not allowed by the schema: [{}]",
+        quoted.join(",")
+    )
+}
+
+/// The finding that layer states for an object carrying a property whose schema makes OTHER
+/// properties a requirement, and which leaves one of them out: the property that carries the
+/// requirement, then the properties its schema requires, then the ones the instance is
+/// missing.
+///
+/// `required` is the whole set the schema makes a requirement of that property and `missing`
+/// the subset the instance left out, each double-quoted and separated by a bare comma inside
+/// one pair of brackets, and both in the order the caller hands them over — the schema's own
+/// for the requirement and the instance's for what is missing.
+#[must_use]
+pub fn missing_property_dependencies<S: AsRef<str>, M: AsRef<str>>(
+    property: &str,
+    required: &[S],
+    missing: &[M],
+) -> String {
+    let quoted = |names: Vec<String>| format!("[{}]", names.join(","));
+    let required = quoted(
+        required
+            .iter()
+            .map(|name| format!("\"{}\"", name.as_ref()))
+            .collect(),
+    );
+    let missing = quoted(
+        missing
+            .iter()
+            .map(|name| format!("\"{}\"", name.as_ref()))
+            .collect(),
+    );
+    format!(
+        "property \"{property}\" of object has missing property dependencies (schema requires \
+         {required}; missing: {missing})"
+    )
 }
 
 /// The findings of one refusal as that layer LISTS them: `[<finding>, <finding>]`.

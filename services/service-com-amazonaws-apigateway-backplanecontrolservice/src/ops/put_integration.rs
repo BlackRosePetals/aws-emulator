@@ -561,6 +561,26 @@ pub fn complete_integration(integration: &mut GetIntegrationOutput) {
 /// "The valid value is one of the following: WHEN_NO_MATCH … WHEN_NO_TEMPLATES … NEVER".
 pub const PASSTHROUGH_BEHAVIORS: &[&str] = &["WHEN_NO_MATCH", "WHEN_NO_TEMPLATES", "NEVER"];
 
+/// The value of that set `requested` names, in the set's OWN spelling, or `None` for a value
+/// the set does not hold.
+///
+/// `Integration$passthroughBehavior` is a bare `String` in the model with a documented value
+/// set, and API Gateway recognises a value of that set however it is CASED — the member names
+/// a behaviour rather than carrying free text — and stores and reports it in the set's own
+/// spelling. Only a value no entry of the set matches is outside it, which is what
+/// [`invalid_passthrough_behavior`] is the sentence for.
+///
+/// One reading for every call that sets the member — the integration `PutIntegration` creates,
+/// the one `UpdateIntegration` patches, and the one an imported definition materialises — so
+/// no two of them disagree about which values are known or how a known one is stored.
+#[must_use]
+pub fn canonical_passthrough_behavior(requested: &str) -> Option<&'static str> {
+    PASSTHROUGH_BEHAVIORS
+        .iter()
+        .copied()
+        .find(|known| known.eq_ignore_ascii_case(requested))
+}
+
 /// The refusal for a `passthroughBehavior` outside that set.
 ///
 /// API Gateway's own sentence for it: ENTIRELY FIXED text — it names the member in the
@@ -826,7 +846,15 @@ fn integration_of(
         passthrough_behavior: Some(
             input
                 .passthrough_behavior
-                .clone()
+                .as_deref()
+                // Stored in the value set's own spelling whatever case the request sent it
+                // in ([`canonical_passthrough_behavior`]); a value the set does not hold at
+                // all is kept as sent, so the record is refused below for the value it
+                // actually named.
+                .map(|requested| {
+                    canonical_passthrough_behavior(requested)
+                        .map_or_else(|| requested.to_string(), str::to_string)
+                })
                 .unwrap_or_else(|| DEFAULT_PASSTHROUGH_BEHAVIOR.to_string()),
         ),
         content_handling: input.content_handling.clone(),
