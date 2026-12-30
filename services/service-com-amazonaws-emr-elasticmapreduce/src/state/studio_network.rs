@@ -72,10 +72,12 @@ pub(super) const INVALID_SUBNET_ID: &str = "InvalidSubnetID.";
 /// resolves to no security group.
 const INVALID_GROUP: &str = "InvalidGroup";
 
-/// The service principal an EMR Studio's `ServiceRole` has to trust: the Studio "assumes"
-/// that role (`CreateStudio$ServiceRole` doc), and what assumes it is Amazon EMR, so the
-/// trust policy on the role has to admit the Amazon EMR service principal.
-const STUDIO_SERVICE_PRINCIPAL: &str = "elasticmapreduce.amazonaws.com";
+/// This service's OWN service principal: the one an EMR Studio's `ServiceRole` has to trust,
+/// since the Studio "assumes" that role (`CreateStudio$ServiceRole` doc) and what assumes it
+/// is Amazon EMR — and the one a caller hands a role TO when it names a role Amazon EMR will
+/// act as ([`crate::service::request_authorization::PASSED_ROLES`]), on the cluster plane as
+/// much as on the Studio plane.
+pub const SERVICE_PRINCIPAL: &str = "elasticmapreduce.amazonaws.com";
 
 /// The input member a Studio names its VPC under.
 pub const VPC_ID_MEMBER: &str = "VpcId";
@@ -273,7 +275,7 @@ pub async fn unassumable_service_role(
         ctx,
         region,
         service_role,
-        STUDIO_SERVICE_PRINCIPAL,
+        SERVICE_PRINCIPAL,
     )
     .await
     .then(|| unassumable_service_role_message(service_role))
