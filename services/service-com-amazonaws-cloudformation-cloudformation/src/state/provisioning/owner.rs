@@ -116,6 +116,12 @@ impl Owner {
             Self::RumAppMonitor => {
                 rum_app_monitor::create(ctx, region, resource, propagated).await
             }
+            // A connection alias and an IP access control group are each taggable: `Tags` is the
+            // tag list their creates take, so each carries the tags CloudFormation gives the
+            // resource beside its own ([`workspaces_resources::create`]).
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::create(ctx, region, kind, resource, propagated).await
+            }
             // A THING carries no tags of its own: `AWS::IoT::Thing` publishes no `Tags`
             // property and AWS IoT's tagging calls address no thing, so CloudFormation
             // propagates none to it ([`iot_thing::create`]).
@@ -585,6 +591,9 @@ impl Owner {
             // An APP MONITOR is in the terminal state RUM reports the moment its create
             // answers ([`rum_app_monitor::ready`]).
             Self::RumAppMonitor => Ok(rum_app_monitor::ready()),
+            // An alias and an IP access control group each EXIST from the moment their own
+            // create answers ([`workspaces_resources::readiness`]).
+            Self::WorkSpacesResource(_) => Ok(workspaces_resources::readiness()),
             // A thing EXISTS from the moment `CreateThing` answers ([`iot_thing::ready`]).
             Self::IotThing => Ok(iot_thing::ready()),
             // A rule is LIVE the moment `CreateTopicRule` answers
@@ -924,6 +933,9 @@ impl Owner {
             // An app monitor's `Id` is the one its own create answered, so there is nothing
             // left to read once it is up.
             Self::RumAppMonitor => Ok(BTreeMap::new()),
+            // Neither Amazon WorkSpaces type publishes an attribute its own create did not
+            // already answer ([`workspaces_resources::ready_attributes`]).
+            Self::WorkSpacesResource(_) => Ok(workspaces_resources::ready_attributes()),
             // A topic rule's `Arn` is the one its create read back from the service that
             // minted it, and a thing's `Arn` and `Id` are the ones `CreateThing` answered, so
             // there is nothing left to read once either is up.
@@ -1215,6 +1227,12 @@ impl Owner {
             // `DeleteAppMonitor` takes the monitor away as it answers too
             // ([`rum_app_monitor::removal`]).
             Self::RumAppMonitor => Ok(rum_app_monitor::removal()),
+            // `DeleteIpGroup` takes the group away as it answers; a connection alias is the one
+            // that has a removal to come out of, which that arm asks that service about
+            // ([`workspaces_resources::removal`]).
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::removal(ctx, region, kind, physical_resource_id).await
+            }
             // `DeleteTopicRule` takes the rule away as it answers too
             // ([`iot_topic_rule::removal`]).
             Self::IotTopicRule => Ok(iot_topic_rule::removal()),
@@ -1590,6 +1608,12 @@ impl Owner {
             // the monitor it addresses by name, so a changed declaration is applied in place
             // and the monitor keeps its identity, its id and its ARN
             // ([`rum_app_monitor::update`]).
+            // A GROUP takes its rules anew through `UpdateRulesOfIpGroup`, the one call that
+            // service publishes for changing a resource of this family; an ALIAS is the string it
+            // redirects and is replaced instead ([`workspaces_resources::update`]).
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::update(ctx, region, kind, resource, declared).await
+            }
             Self::RumAppMonitor => rum_app_monitor::update(ctx, region, resource, declared)
                 .await
                 .map(Some),
@@ -2272,6 +2296,21 @@ impl Owner {
             // And so are a custom image's: `CreateImage`'s tag list applies to the image that
             // call creates, and that service's `AddTags`/`DeleteTags` are not asked here.
             Self::SageMakerImage => Ok(()),
+            // An alias and an IP access control group that already exist are reconciled through
+            // Amazon WorkSpaces' own `CreateTags`/`DeleteTags`, which address either by the
+            // identifier that service minted ([`workspaces_resources::retag`]).
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::retag(
+                    ctx,
+                    region,
+                    kind,
+                    resource,
+                    declared,
+                    propagated,
+                    applied_before,
+                )
+                .await
+            }
         }
     }
 
@@ -2398,6 +2437,12 @@ impl Owner {
             // monitor with no snapshot invented for it, and a refusal of that delete fails the
             // resource ([`rum_app_monitor::delete`]).
             Self::RumAppMonitor => rum_app_monitor::delete(ctx, region, resource).await,
+            // Amazon WorkSpaces takes no snapshot of an alias or an IP access control group on
+            // the way out: there is no such call, so a `Snapshot` deletion policy on either type
+            // deletes the resource with no snapshot invented for it.
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::delete(ctx, region, kind, resource).await
+            }
             // CloudFront takes no snapshot of a distribution or an origin access control on
             // the way out: there is no such call, so a `Snapshot` deletion policy on either
             // deletes the resource with no snapshot invented for it. A distribution is
@@ -2723,6 +2768,9 @@ impl Owner {
             Self::RumAppMonitor => {
                 rum_app_monitor::actual_configuration(ctx, region, resource).await?
             }
+            Self::WorkSpacesResource(kind) => {
+                workspaces_resources::actual_configuration(ctx, region, kind, resource).await?
+            }
             Self::IotTopicRule => {
                 iot_topic_rule::actual_configuration(ctx, region, resource).await?
             }
@@ -2987,6 +3035,8 @@ impl Owner {
             // CloudWatch RUM's resource provider reports that service's own message as it
             // came too.
             Self::RumAppMonitor => message.to_string(),
+            // Amazon WorkSpaces' resource providers report that service's own message as it came.
+            Self::WorkSpacesResource(_) => message.to_string(),
             // The two other AWS IoT providers report that service's own message as it came
             // too.
             Self::IotProvisioningResource(_) => message.to_string(),
@@ -3612,6 +3662,11 @@ pub(in crate::state) enum Owner {
     /// IAM Identity Center identity store: the group, and the membership that puts a member in
     /// one. Which of them it is travels with the owner, so the algorithm resolves the type once.
     IdentityStoreResource(identitystore_resources::Kind),
+    /// One of the two `AWS::WorkSpaces::*` types [`workspaces_resources`] creates in Amazon
+    /// WorkSpaces: the connection alias a client is redirected through, and the IP access
+    /// control group that bounds the addresses a user may reach a WorkSpace from. Which of them
+    /// it is travels with the owner, so the algorithm resolves the type once.
+    WorkSpacesResource(workspaces_resources::Kind),
 }
 
 /// The owner of a template resource type, or `None` for a type this emulator leaves
@@ -3810,6 +3865,9 @@ pub(in crate::state) fn owner_for(resource_type: &str) -> Option<Owner> {
     }
     if resource_type == rum_app_monitor::RUM_APP_MONITOR {
         return Some(Owner::RumAppMonitor);
+    }
+    if let Some(kind) = workspaces_resources::kind_of(resource_type) {
+        return Some(Owner::WorkSpacesResource(kind));
     }
     provisioner_for(resource_type).map(Owner::Builtin)
 }

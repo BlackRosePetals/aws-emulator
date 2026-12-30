@@ -3880,6 +3880,11 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     "AWS::RDS::DBCluster",
     "AWS::RDS::DBInstance",
     "AWS::RUM::AppMonitor",
+    // The two Amazon WorkSpaces types a stack creates in that service: the connection alias,
+    // publishing the identifier it minted and the state it reports the alias in, and the IP
+    // access control group, publishing the ARN its `Ref` returns and the `GroupId` inside it.
+    crate::state::provisioning::workspaces_resources::WORKSPACES_CONNECTION_ALIAS,
+    crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP,
     RESOURCE_GROUPS_GROUP,
     ROUTE53_HEALTH_CHECK,
     ROUTE53_HOSTED_ZONE,

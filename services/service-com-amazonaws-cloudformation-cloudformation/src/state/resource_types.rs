@@ -1970,6 +1970,7 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     // Amazon WorkSpaces
     "AWS::WorkSpaces::ConnectionAlias",
     "AWS::WorkSpaces::Workspace",
+    crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP,
     // AWS X-Ray
     "AWS::XRay::Group",
     "AWS::XRay::ResourcePolicy",

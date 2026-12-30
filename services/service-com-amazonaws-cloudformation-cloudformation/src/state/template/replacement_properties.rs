@@ -1577,6 +1577,20 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // `UpdateSignalingChannel` takes only the channel's `SingleMasterConfiguration`.
         KINESISVIDEO_STREAM => &["KmsKeyId"],
         KINESISVIDEO_SIGNALING_CHANNEL => &["Type"],
+        // An Amazon WorkSpaces CONNECTION ALIAS is the connection string it redirects:
+        // `CreateConnectionAlias` takes it and that service publishes no call that re-points an
+        // alias at all, and the string "is globally reserved for your account" once an alias has
+        // carried it — so a declaration restating it asks for a DIFFERENT alias.
+        crate::state::provisioning::workspaces_resources::WORKSPACES_CONNECTION_ALIAS => {
+            &["ConnectionString"]
+        }
+        // An IP ACCESS CONTROL GROUP keeps the DESCRIPTION its create gave it: `GroupDesc` is a
+        // member of `CreateIpGroup` and of no call that changes a group — `UpdateRulesOfIpGroup`
+        // takes the group's rules and nothing else — so a declaration restating it asks for a
+        // group this stack can only make by creating it again. (Its `GroupName` is in that
+        // position too, which [`name_is_create_only`] already holds every type to, and its
+        // `UserRules` are the one property a group that exists takes anew.)
+        crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP => &["GroupDesc"],
         // Each of the records a REST API is built out of is addressed BY the api that holds
         // it: `restApiId` is an `@httpLabel` of every call API Gateway publishes for a
         // resource, a method, a deployment and a stage — the create included — and that

@@ -135,6 +135,20 @@ fn parented_identity(resource_type: &str) -> Option<&'static [&'static str]> {
 pub(crate) fn identifying_return_value(resource_type: &str) -> Option<&'static str> {
     use super::template::*;
 
+    // Either Amazon WorkSpaces type, identified by what its `Ref` returns: the `AliasId` every
+    // call on a connection alias takes, and the ARN an IP access control group is addressed as a
+    // tagged resource by. A group's own `GroupName` is only what the group is called, and an alias
+    // declares no name at all.
+    if let Some(kind) = crate::state::provisioning::workspaces_resources::kind_of(resource_type) {
+        return Some(match kind {
+            crate::state::provisioning::workspaces_resources::Kind::ConnectionAlias => {
+                crate::state::provisioning::workspaces_resources::ALIAS_ID_ATTRIBUTE
+            }
+            crate::state::provisioning::workspaces_resources::Kind::IpGroup => {
+                crate::state::provisioning::workspaces_resources::IP_GROUP_ARN_ATTRIBUTE
+            }
+        });
+    }
     // Each of the rest of the Amazon Bedrock AgentCore estate whose identity that control
     // plane MINTS is identified by the attribute carrying it, which lives beside the arms
     // that read it off the create's own answer — a resource of one whose identity is its NAME

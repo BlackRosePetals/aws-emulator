@@ -376,6 +376,15 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
             return true;
         }
     }
+    // Both `AWS::WorkSpaces::*` types this emulator creates are in that position: Amazon
+    // WorkSpaces MINTS the `AliasId` of a connection alias and the `GroupId` of an IP access
+    // control group — `CreateConnectionAlias` takes no identifier at all and `CreateIpGroup` only
+    // the name the group is CALLED by — and each type's `Ref` returns what that service minted,
+    // which is the handle its every later call on the resource takes
+    // ([`crate::state::provisioning::workspaces_resources`]).
+    if crate::state::provisioning::workspaces_resources::kind_of(resource_type).is_some() {
+        return true;
+    }
     // Every `AWS::DataZone::*` type is one: that control plane MINTS the `DomainId` of a
     // governance domain and the identifier of each resource a domain holds, every create
     // taking the name the resource is CALLED by and no identifier of its own, and each

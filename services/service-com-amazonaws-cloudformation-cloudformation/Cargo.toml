@@ -258,6 +258,13 @@ service-com-amazonaws-scheduler-awschronosservice = { workspace = true }
 # everything inside it back through that service's own wire — deliberately NOT by the shared
 # harness, which no other suite needs it in.
 service-com-amazonaws-networkmanager-networkmanager = { workspace = true }
+# Amazon WorkSpaces, which OWNS the `AWS::WorkSpaces::ConnectionAlias` and the
+# `AWS::WorkSpaces::WorkspaceIpGroup` a stack really creates there
+# (`state::provisioning::workspaces_resources`). It is mounted by ONE suite's own router
+# (`workspaces_resource_providers`), which reads the alias and the IP access control group back
+# through that service's own wire — deliberately NOT by the shared harness, which no other suite
+# needs it in.
+service-com-amazonaws-workspaces-workspacesservice = { workspace = true }
 # Amazon DynamoDB, for the `AWS::DynamoDB::Table` a stack really creates there — including
 # the one an `AWS::Serverless::SimpleTable` becomes — so a suite that deploys one reads the
 # table, and the stream its specification enabled, back through DynamoDB's own wire.

@@ -14320,6 +14320,7 @@ dependencies = [
  "service-com-amazonaws-sts-awssecuritytokenservicev20110615",
  "service-com-amazonaws-translate-awsshinefrontendservice-20170701",
  "service-com-amazonaws-vpclattice-mercurycontrolplane",
+ "service-com-amazonaws-workspaces-workspacesservice",
  "service-common",
  "sha2 0.10.9",
  "tokio",

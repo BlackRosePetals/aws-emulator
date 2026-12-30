@@ -593,6 +593,13 @@ mod step_functions_state_machine;
 /// provision them (the naming rules fit the alias's generated name to that service's bound,
 /// and the return-value rules name the two whose identity their create answers).
 pub(in crate::state) mod step_functions_versions_and_aliases;
+/// The two `AWS::WorkSpaces::*` types a stack declares — the CONNECTION ALIAS it redirects a
+/// client through and the IP ACCESS CONTROL GROUP it bounds a user's addresses with: created in
+/// Amazon WorkSpaces itself ([`workspaces_resources`]). Visible to the rest of this service's
+/// state because more than one module answers about those types (the identity in force is the
+/// one that service minted, the return-value catalogue publishes each type's attributes, and the
+/// replacement rules name the properties a resource of one cannot take anew).
+pub(in crate::state) mod workspaces_resources;
 
 /// Custom resources: the provider a template names in a resource's `ServiceToken`, the
 /// request CloudFormation sends it on every stack operation touching the resource, and the

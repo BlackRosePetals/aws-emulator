@@ -1115,6 +1115,16 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         }
         "AWS::BedrockAgentCore::WorkloadIdentity" => &["Name", "WorkloadIdentityArn"],
         "AWS::RUM::AppMonitor" => &["Id"],
+        // An Amazon WorkSpaces connection alias publishes the identifier that service minted for
+        // it beside the state it reports the alias in, and an IP access control group the ARN its
+        // `Ref` returns beside the `GroupId` inside it; both catalogues live beside the arms that
+        // read them off each create's own answer.
+        crate::state::provisioning::workspaces_resources::WORKSPACES_CONNECTION_ALIAS => {
+            crate::state::provisioning::workspaces_resources::WORKSPACES_CONNECTION_ALIAS_ATTRIBUTES
+        }
+        crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP => {
+            crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP_ATTRIBUTES
+        }
         "AWS::CloudWatch::Alarm" => &["Arn"],
         crate::state::provisioner::cloudwatch_composite_alarms::CLOUDWATCH_COMPOSITE_ALARM => {
             &["Arn"]

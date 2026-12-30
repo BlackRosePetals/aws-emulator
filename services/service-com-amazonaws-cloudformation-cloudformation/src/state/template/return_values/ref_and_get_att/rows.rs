@@ -50,6 +50,8 @@ mod support_authz;
 /// The two IAM Identity Center identity-store rows, carried in a file of their own for the same
 /// reason.
 mod identity_store;
+/// The two Amazon WorkSpaces rows, carried in a file of their own for the same reason.
+mod workspaces;
 
 // The four Clean Rooms COLLABORATION-CONTENT type names, under a short alias: the rows they
 // take live in a file of their own beside this one ([`super::cleanrooms_tables`]), whose own
@@ -4257,6 +4259,10 @@ pub(crate) fn return_values(
         "AWS::RUM::AppMonitor" => {
             attributes.insert("Id".to_string(), generated_uuid("rum/appmonitor", name));
             (name.to_string(), attributes)
+        }
+        crate::state::provisioning::workspaces_resources::WORKSPACES_CONNECTION_ALIAS
+        | crate::state::provisioning::workspaces_resources::WORKSPACES_IP_GROUP => {
+            workspaces::row(resource_type, region, name, attributes)
         }
         // "Ref returns the association ID"; Fn::GetAtt: AssociationId. Systems Manager ASSIGNS
         // that id — `CreateAssociation` takes no identifier for the association, only the
