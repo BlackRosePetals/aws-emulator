@@ -2857,8 +2857,10 @@ pub const JSON_MESSAGE_STRUCTURE: &str = "json";
 /// structure value SNS defines nothing for is SERVED, so the member's value is not a
 /// closed set this emulator may refuse outside of.
 ///
-/// ONE definition, shared by the message rules and the fan-out, so a body judged as
-/// structured is the body delivered as structured.
+/// ONE definition, shared by the fan-out and by the branch selection, so a body judged as
+/// structured is the body delivered as structured. Whether a publish DECLARED the structure
+/// at all — the question the parse rule asks, which reads the name without regard to case —
+/// is [`declares_json_message_structure`].
 pub fn is_json_message_structure(structure: &str) -> bool {
     structure == JSON_MESSAGE_STRUCTURE
 }
@@ -3073,10 +3075,12 @@ pub fn message_refusal(request: MessageRequest<'_>) -> Option<String> {
     // The one structure SNS defines for a message body is `json`, and the model
     // constrains the member to no value set at all (`messageStructure` is a plain
     // string): a value that names no structure SNS reads leaves the message ONE body for
-    // every protocol rather than failing the publish.
+    // every protocol rather than failing the publish. The name is read without regard to
+    // case here ([`declares_json_message_structure`]), because this stage judges whether
+    // the body IS the document the publish declared.
     if request
         .message_structure
-        .is_some_and(is_json_message_structure)
+        .is_some_and(declares_json_message_structure)
     {
         if !is_json_message_document(request.message) {
             return Some(JSON_MESSAGE_PARSE_REFUSAL.to_string());
