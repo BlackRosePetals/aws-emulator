@@ -126,6 +126,18 @@ pub fn at_most(member: &str, maximum: impl std::fmt::Display) -> String {
     sentence(member, &format!("must not be greater than {maximum}"))
 }
 
+/// Both ends of a closed interval the SERVICE serves, for a member whose
+/// admissible values are narrowed by the resource the request addressed rather
+/// than by a bound the model declares: what the caller has to learn is the
+/// interval the value must land in, so the sentence states it.
+pub fn between(
+    member: &str,
+    minimum: impl std::fmt::Display,
+    maximum: impl std::fmt::Display,
+) -> String {
+    sentence(member, &format!("must be between {minimum} and {maximum}."))
+}
+
 // ---------------------------------------------------------------------------
 // The clauses no CONSTRAINT TRAIT states: a rule this service enforces that its
 // model cannot express. Each is the sentence the service itself states for it,
@@ -218,24 +230,45 @@ pub fn not_supported_for_style(member: &str, value: Option<&str>) -> String {
     }
 }
 
-/// The documentation page the political-view refusal sends a caller to.
-const POLITICAL_VIEWS_GUIDE: &str =
-    "https://docs.aws.amazon.com/location/latest/developerguide/map-political-views.html";
+/// Where the country codes themselves are published: the standard's own
+/// register, which is the list a caller checks a code against.
+const ISO_COUNTRY_CODES: &str = "https://www.iso.org/iso-3166-country-codes.html";
+
+/// The documentation page that lists the political views the service publishes.
+const POLITICAL_VIEWS_GUIDE: &str = "https://docs.aws.amazon.com/location/latest/developerguide/\
+     maps-localization-internationalization.html";
 
 /// A country-code member whose value is not an ISO 3166 country code.
 ///
 /// The member carries a country code — two or three capitals, which is what its
 /// `@length` and `@pattern` together say — so the refusal states the standards
 /// the code has to comply with, names the token that does not, and points at
-/// the list of codes the service supports.
+/// the register those standards publish the codes in: it is the CODE that was
+/// not recognised, so the citation is the code list rather than this service's
+/// own documentation.
 pub fn invalid_country_code(member: &str, value: &str) -> String {
     sentence(
         member,
         &format!(
             "must contain a valid country code in compliance with ISO-3166-1-Alpha-2 or \
              ISO-3166-1-Alpha-3 standards. {value} is not a valid country code. For more \
-             information on the supported country codes, see {POLITICAL_VIEWS_GUIDE}."
+             information on the supported country codes, see {ISO_COUNTRY_CODES}."
         ),
+    )
+}
+
+/// A country code that names none of the political views published for `style`.
+///
+/// A second, independent rule on the same member: a value may be a well-formed
+/// country code and still not be a view the service draws, and a value that
+/// breaks both rules earns both sentences. Stated against the STYLE, like a
+/// colour scheme, because which views are published is a property of the style
+/// that was asked for, and it quotes the token as it was sent, because the
+/// published codes are case-sensitive.
+pub fn unsupported_political_view(value: &str, style: &str) -> String {
+    format!(
+        "{value} is not a supported political view for style {style}. For more information \
+         about the list of supported political views, see {POLITICAL_VIEWS_GUIDE}."
     )
 }
 

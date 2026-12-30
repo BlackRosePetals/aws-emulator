@@ -149,14 +149,17 @@ const REFUSAL_CASES: &[(&str, &str, &str)] = &[
         "PoiDensity 'Medium' is not supported for style.",
     ),
     // A country code, stated as the standards it must comply with rather than as
-    // the regular expression its member models.
+    // the regular expression its member models. A value that is not a country
+    // code is also not one of the published political views, so the refusal
+    // carries a second entry for that rule — pinned, with the rest of the
+    // family, by `validation_message_text.rs`.
     (
         "/v2/styles/Standard/descriptor?political-view=tur",
         "PoliticalView",
         "'PoliticalView' must contain a valid country code in compliance with \
          ISO-3166-1-Alpha-2 or ISO-3166-1-Alpha-3 standards. tur is not a valid country code. \
          For more information on the supported country codes, see \
-         https://docs.aws.amazon.com/location/latest/developerguide/map-political-views.html.",
+         https://www.iso.org/iso-3166-country-codes.html.",
     ),
 ];
 

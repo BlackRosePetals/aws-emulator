@@ -200,13 +200,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let x = parse_coordinate("X", &input.x).map_err(refuse)?;
         let y = parse_coordinate("Y", &input.y).map_err(refuse)?;
         if z < tileset.min_zoom || z > tileset.max_zoom {
-            return Err(refuse(FieldFault::new(
+            // The zoom the request addressed is outside the pyramid the
+            // addressed tileset serves. The sentence names the MEMBER and the
+            // interval its value had to land in — the tileset is what narrowed
+            // the interval, not what the caller got wrong.
+            return Err(refuse(validation::field_validation_failed(
                 "Z",
-                "FieldValidationFailed",
-                format!(
-                    "tileset `{}` has tiles for zoom {}..={}",
-                    tileset.id, tileset.min_zoom, tileset.max_zoom
-                ),
+                validation::between("Z", tileset.min_zoom, tileset.max_zoom),
             )));
         }
         // A zoom level is a 2^z by 2^z grid of tiles, so the highest tile a

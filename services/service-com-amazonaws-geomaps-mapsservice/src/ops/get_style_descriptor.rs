@@ -132,7 +132,7 @@
 use super::types::*;
 use crate::service::validation;
 use crate::state::assets::{self, FieldFault, StyleOptions};
-use crate::state::{ColorSchemeKind, MapStyleKind};
+use crate::state::{boundaries, ColorSchemeKind, MapStyleKind};
 
 /// `GetStyleDescriptorRequest$PoliticalView`'s modeled `@length` bounds, read
 /// with `smithy_query(query="operation", operation="GetStyleDescriptor")`. The
@@ -342,11 +342,14 @@ fn resolved_style(
         }
     };
     if let Some(view) = input.political_view.as_deref() {
-        // Two or three capitals, which is what the member's `@length` and
-        // `@pattern` together say an ISO country code is. A value that is not
-        // one is stated as the country code the member has to carry, so a caller
-        // reads the standards it must comply with and the list of codes that
-        // exist rather than a regular expression.
+        // TWO rules hold of this one member, so a value is checked against both
+        // and a value that breaks both earns a field entry for each.
+        //
+        // The first is what the value has to BE: two or three capitals, which is
+        // what the member's `@length` and `@pattern` together say an ISO country
+        // code is. A value that is not one is stated as the country code the
+        // member has to carry, so a caller reads the standards it must comply
+        // with rather than a regular expression.
         let width = view.chars().count();
         if !(POLITICAL_VIEW_LENGTH.0..=POLITICAL_VIEW_LENGTH.1).contains(&width)
             || !view.chars().all(|character| character.is_ascii_uppercase())
@@ -354,6 +357,17 @@ fn resolved_style(
             faults.push(validation::field_validation_failed(
                 "PoliticalView",
                 validation::invalid_country_code("PoliticalView", view),
+            ));
+        }
+        // The second is which codes the service actually draws a view for: the
+        // published set, which the catalog of disputed territories carries and
+        // the member's own documentation names. A code outside it asks for a
+        // view no document can be composed in, and the match is case-sensitive,
+        // so a correctly spelled code in the wrong case breaks this rule too.
+        if !boundaries::supported_views().contains(&view) {
+            faults.push(validation::field_validation_failed(
+                "PoliticalView",
+                validation::unsupported_political_view(view, &input.style),
             ));
         }
     }
