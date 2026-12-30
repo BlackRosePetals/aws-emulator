@@ -1,36 +1,35 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The backup a client has just asked for is still being taken when that client's NEXT request
+//! The backup a client has just asked for has been TAKEN by the time that client's next request
 //! arrives.
 //!
-//! RULE under test: **the terminal state the clock owes a started backup job falls due a span
-//! after the call that accepted it that is wide enough for the caller's NEXT request to land
-//! inside it, so the FIRST `DescribeBackupJob` after a `StartBackupJob` reports a
-//! non-terminal `BackupJobState` with no progress and no completion instant, and the stop such
-//! a job accepts (200) is refused 400 `InvalidRequestException` on the same job once it has
-//! come to rest.**
+//! RULE under test: **the backup a `StartBackupJob` accepts is performed by the call that accepts
+//! it, so the completion the clock owes the job is due at the instant that call answers: the
+//! FIRST `DescribeBackupJob` after the start reports the terminal `COMPLETED` state with all of
+//! the backup transferred and the completion instant it was owed at, and the stop of a job that
+//! has come to rest is refused 400 `InvalidRequestException` naming the state it would have moved
+//! the job into.**
 //!
 //! Member and value source: `smithy_query(query="shape", shape="BackupJobState")` -> `CREATED |
 //! PENDING | RUNNING | ABORTING | ABORTED | COMPLETED | FAILED | EXPIRED | PARTIAL`, and
 //! `smithy_query(query="operation", operation="DescribeBackupJob,StopBackupJob")` for the
 //! members the read reports and the errors the stop declares.
 //!
-//! What this suite pins that its siblings do not: the WIDTH of that span, and the two halves of
-//! the stop observed over the wire ALONE. `backup_job_in_flight_window.rs` pins that the due
-//! instant is later than the creation instant — which a span of one microsecond satisfies, and
-//! which no client's next request could ever land inside — and `backup_job_cancellation.rs`
-//! pins the stop's outcomes with the backup held open in the store
-//! (`crate::vault_and_backup_job::hold_backup_in_flight`). Here nothing is held: a client that
-//! reads, and then stops, straight after its start is the case, and it has to reach the
-//! stoppable half of the state machine through the wire.
+//! What this suite pins that its siblings do not: the DUE INSTANT the start recorded, read
+//! straight off the store beside what the caller's very next request is told — so a completion
+//! that is only owed a span later cannot pass here — and the refusal half of the stop observed
+//! over the wire ALONE. `backup_job_cancellation.rs` pins the stop's accepted half with a backup
+//! held open in the store (`crate::vault_and_backup_job::hold_backup_in_flight`), which is the
+//! only way a backup this emulator has already performed can be observed in flight;
+//! `core/router/tests/all/backup_ec2_artefact_is_ready_when_the_job_completes.rs` pins the one
+//! backup that IS still outstanding when the start answers — the one whose recovery point is an
+//! artefact Amazon EC2 is still writing.
 //!
 //! The rows differ along what the rule generalises over: the type of the protected resource the
 //! backup is taken of, including an ARN form that names neither region nor account.
 //!
-//! No case is decided by how fast the host runs: the in-flight assertions are made only when
-//! the instant the store itself owes the completion at is still ahead of the clock AFTER the
-//! read returned, and the refusal half waits for the CONDITION (the job reporting a terminal
-//! state) rather than for a span.
+//! No case is decided by how fast the host runs: every assertion is about the state the store
+//! itself recorded, and nothing here waits for a span.
 
 use std::time::SystemTime;
 
@@ -38,32 +37,21 @@ use serde_json::Value;
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::vault_and_backup_job::{
-    call, create_vault, error_code, router_with_engine, settled_backup_job, start_job, string_at,
-    ACCOUNT, REGION,
+    call, create_vault, error_code, router_with_engine, start_job, string_at, ACCOUNT, REGION,
 };
 
-/// The `BackupJobState` values a job whose backup is still being taken is in, and the states a
-/// cancelled job passes into. Spelled out here rather than imported, so a wrong constant in the
-/// implementation cannot make this suite pass.
-const NON_TERMINAL_JOB_STATES: &[&str] = &["CREATED", "PENDING", "RUNNING", "ABORTING"];
+/// The `BackupJobState` a backup that was performed comes to rest in, the progress it reports
+/// there, and the state a stop would move a job into. Spelled out here rather than imported, so a
+/// wrong constant in the implementation cannot make this suite pass.
+const JOB_COMPLETED: &str = "COMPLETED";
+const PERCENT_DONE_COMPLETE: &str = "100.0";
 const ABORTING: &str = "ABORTING";
-const ABORTED: &str = "ABORTED";
 
 /// The refusal a stop of a job that has come to rest answers with: the modelled
 /// `InvalidRequestException`, whose sentence names the state the stop would have moved the job
 /// into.
 const REFUSED_STATUS: u16 = 400;
 const REFUSED_CODE: &str = "InvalidRequestException";
-
-/// The narrowest span that still leaves a window a CALLER can land a request in. A lower bound,
-/// not the span the service chose: an in-process request of this emulator takes orders of
-/// magnitude less than this, so a job whose completion is owed at least this long after its
-/// start is one the caller's next request observes in flight, while a job settled by the start
-/// itself — or a span too narrow to be addressed — fails it.
-const LEAST_OBSERVABLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// `PercentDone` of a backup that has not been taken yet is below the whole of it.
-const PERCENT_DONE_COMPLETE: f64 = 100.0;
 
 /// One row: the protected resource the backup is taken of, and the vault it is taken into.
 struct Row {
@@ -128,10 +116,10 @@ async fn stop_job(router: &MultiServiceRouter, job_id: &str) -> (u16, Value) {
     call(router, "POST", &format!("/backup-jobs/{job_id}"), None).await
 }
 
-/// RULE: the very next request after a start observes the backup being taken, the stop is
-/// accepted there, and the same stop on the job that has come to rest is refused.
+/// RULE: the very next request after a start is told the backup it asked for has been taken, and
+/// the stop of that job, which has come to rest, is refused.
 #[tokio::test]
-async fn the_request_after_a_start_sees_the_backup_still_being_taken() {
+async fn the_request_after_a_start_sees_the_backup_already_taken() {
     for row in rows() {
         let case = row.case;
         let (router, engine) = router_with_engine();
@@ -153,118 +141,67 @@ async fn the_request_after_a_start_sees_the_backup_still_being_taken() {
         );
         let job_id = string_at(&started, "BackupJobId");
 
-        // THE WIDTH OF THE WINDOW, read off the store the start wrote: the completion is owed
-        // far enough after the creation that a caller's next request arrives inside it.
+        // THE DUE INSTANT THE START RECORDED, read off the store the start wrote: the backup was
+        // performed by that call, so its completion is owed at the instant the call answered and
+        // not a span later.
         let (created_at, due_at) = stored_instants(&engine, &job_id);
-        let window = due_at
-            .duration_since(created_at)
-            .unwrap_or(std::time::Duration::ZERO);
-        assert!(
-            window >= LEAST_OBSERVABLE_WINDOW,
-            "case {case:?}: a started backup is owed its terminal state far enough after the \
-             start for the caller's next request to observe it in flight, expected at least \
-             {LEAST_OBSERVABLE_WINDOW:?}, got {window:?} (created {created_at:?}, \
-             due {due_at:?})"
+        assert_eq!(
+            due_at, created_at,
+            "case {case:?}: a backup this service performs inside the start is owed its terminal \
+             state at the instant that call answered, got created {created_at:?} due {due_at:?}"
         );
 
-        // THE NEXT REQUEST, with nothing held open: the job is still being performed.
-        let (status, in_flight) = describe_job(&router, &job_id).await;
+        // THE NEXT REQUEST, with nothing held open: the job reports the backup that was taken.
+        let (status, taken) = describe_job(&router, &job_id).await;
         assert_eq!(
             status, 200,
-            "case {case:?}: expected DescribeBackupJob 200, got {status} {in_flight:?}"
-        );
-        let still_owed = SystemTime::now() < due_at;
-        if !still_owed {
-            // The host stalled past the window the store itself recorded, so this pass of the
-            // loop has nothing to say about the in-flight half; the refusal half below is
-            // judged either way.
-            let settled = settled_backup_job(&router, case, &job_id).await;
-            assert_refused_once_at_rest(&router, case, &job_id, &settled).await;
-            continue;
-        }
-
-        let state = string_at(&in_flight, "State");
-        assert!(
-            NON_TERMINAL_JOB_STATES.contains(&state.as_str()),
-            "case {case:?}: the request after the start reports the backup still being taken, \
-             one of {NON_TERMINAL_JOB_STATES:?}, got {state:?} in {in_flight:?}"
-        );
-        let percent_done: f64 = string_at(&in_flight, "PercentDone").parse().unwrap_or(f64::NAN);
-        assert!(
-            percent_done < PERCENT_DONE_COMPLETE,
-            "case {case:?}: a backup still being taken is not complete, got PercentDone {:?} \
-             in {in_flight:?}",
-            in_flight.get("PercentDone")
+            "case {case:?}: expected DescribeBackupJob 200, got {status} {taken:?}"
         );
         assert_eq!(
             (
-                in_flight.get("CompletionDate"),
-                in_flight.get("BytesTransferred").and_then(Value::as_i64),
+                taken.get("State").and_then(Value::as_str),
+                taken.get("PercentDone").and_then(Value::as_str),
+                taken.get("CompletionDate").and_then(Value::as_f64),
+                taken.get("ExpectedCompletionDate"),
             ),
-            (None, Some(0)),
-            "case {case:?}: a backup still being taken has completed at no instant and moved \
-             nothing, got {in_flight:?}"
+            (
+                Some(JOB_COMPLETED),
+                Some(PERCENT_DONE_COMPLETE),
+                taken.get("CreationDate").and_then(Value::as_f64),
+                None,
+            ),
+            "case {case:?}: the request after the start reports the backup already taken, \
+             completed at the instant it was created at, got {taken:?}"
+        );
+        assert_eq!(
+            taken.get("BytesTransferred"),
+            taken.get("BackupSizeInBytes"),
+            "case {case:?}: a completed job has moved the whole backup, got {taken:?}"
         );
 
-        // THE STOPPABLE HALF, reached over the wire alone: a job that has not come to rest
-        // accepts the cancellation.
-        let (status, stopped) = stop_job(&router, &job_id).await;
+        // AND THE STOP OF A JOB AT REST IS REFUSED, in the one sentence that condition carries,
+        // leaving the job exactly as it was.
+        let resting = string_at(&taken, "State");
+        let (status, refused) = stop_job(&router, &job_id).await;
         assert_eq!(
-            status, 200,
-            "case {case:?}: expected StopBackupJob 200 for a job still being performed, \
-             got {status} {stopped:?}"
+            (
+                status,
+                error_code(&refused),
+                string_at(&refused, "Message")
+            ),
+            (
+                REFUSED_STATUS,
+                REFUSED_CODE.to_string(),
+                format!("Cannot update the backup job to {ABORTING} state")
+            ),
+            "case {case:?}: expected the stop of a job at rest in {resting:?} to be refused, \
+             got {status} {refused:?}"
         );
-        let (status, cancelling) = describe_job(&router, &job_id).await;
+        let (status, described) = describe_job(&router, &job_id).await;
         assert_eq!(
-            status, 200,
-            "case {case:?}: expected DescribeBackupJob 200, got {status} {cancelling:?}"
+            (status, string_at(&described, "State")),
+            (200, resting.clone()),
+            "case {case:?}: a refused stop leaves the job as it was, got {status} {described:?}"
         );
-        let state = string_at(&cancelling, "State");
-        assert!(
-            state == ABORTING || state == ABORTED,
-            "case {case:?}: an accepted stop puts the job out of the state it was running in, \
-             got {state:?} in {cancelling:?}"
-        );
-
-        // THE OTHER HALF: once the job has come to rest the identical stop is refused.
-        let settled = settled_backup_job(&router, case, &job_id).await;
-        assert_eq!(
-            string_at(&settled, "State"),
-            ABORTED,
-            "case {case:?}: a cancelled backup comes to rest cancelled, got {settled:?}"
-        );
-        assert_refused_once_at_rest(&router, case, &job_id, &settled).await;
     }
-}
-
-/// The stop of a job that has come to rest is refused, and the refusal writes nothing: the job
-/// still reports the state it had.
-async fn assert_refused_once_at_rest(
-    router: &MultiServiceRouter,
-    case: &str,
-    job_id: &str,
-    settled: &Value,
-) {
-    let resting = string_at(settled, "State");
-    let (status, refused) = stop_job(router, job_id).await;
-    assert_eq!(
-        (
-            status,
-            error_code(&refused),
-            string_at(&refused, "Message")
-        ),
-        (
-            REFUSED_STATUS,
-            REFUSED_CODE.to_string(),
-            format!("Cannot update the backup job to {ABORTING} state")
-        ),
-        "case {case:?}: expected the stop of a job at rest in {resting:?} to be refused, \
-         got {status} {refused:?}"
-    );
-    let (status, described) = describe_job(router, job_id).await;
-    assert_eq!(
-        (status, string_at(&described, "State")),
-        (200, resting.clone()),
-        "case {case:?}: a refused stop leaves the job as it was, got {status} {described:?}"
-    );
 }

@@ -864,22 +864,32 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> StartBackupJob<En
         // The ARN the recovery point is addressed by: the artefact's own where the service that
         // owns the protected resource created one, since the point IS that artefact, and this
         // service's own identifier for every other backup.
+        let artefact_backed = native_recovery_point_arn.is_some();
         let point_arn = native_recovery_point_arn
             .unwrap_or_else(|| crate::state::recovery_point_arn(region, &point_id));
         let resource_type = crate::state::resource_type_of(&input.resource_arn);
         // WHEN THE BACKUP IS DONE, which is what the job's terminal state and the
-        // status of the point it wrote are owed at: `StartBackupJob` answers a job
-        // in the NON-TERMINAL `CREATED` state whose recovery point is still
-        // `CREATING`, so the completion the clock owes it falls due a span after
-        // this call rather than at the instant of it, and a client that reads,
-        // stops or deletes straight after the start still sees the backup being
-        // taken (`crate::state::BACKUP_JOB_SETTLE_AFTER`). That span also covers
-        // the artefact the service owning the protected resource mints for this
-        // backup, which settles on its own clock, so a job reported COMPLETED
-        // never names an artefact that service still reports as pending.
-        let settles_at = now
-            .checked_add(crate::state::BACKUP_JOB_SETTLE_AFTER)
-            .unwrap_or(now);
+        // status of the point it wrote are owed at.
+        //
+        // The backup is PERFORMED BY THE CALL THAT STARTS IT: the protected resource's
+        // configuration, its contents, its size and its tags are read from the service
+        // that owns it above, and the recovery point carrying all of it is written here.
+        // Nothing of that backup is outstanding once this call answers, so the completion
+        // the clock owes the job and the point it wrote is due at that instant, and the
+        // first read that follows reports the state the job is really in.
+        //
+        // The ONE backup still outstanding then is the one whose recovery point IS an
+        // artefact another service minted for it: that artefact settles on ITS owner's
+        // clock, so such a job stays in the non-terminal state `StartBackupJob` answered
+        // in until that service reports the artefact ready, and a job reported COMPLETED
+        // never names an artefact that service still reports as pending
+        // (`crate::state::NATIVE_ARTEFACT_SETTLE_AFTER`).
+        let settles_at = if artefact_backed {
+            now.checked_add(crate::state::NATIVE_ARTEFACT_SETTLE_AFTER)
+                .unwrap_or(now)
+        } else {
+            now
+        };
         let backup_options: ::std::collections::BTreeMap<String, String> = input
             .backup_options
             .unwrap_or_default()

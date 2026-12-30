@@ -334,9 +334,10 @@ async fn a_stored_recovery_point_reads_back_through_describe() {
             "case {name:?}: a stored point reports its creation instant, got {read:?}"
         );
         assert!(
-            completion.is_some_and(|completion| creation.is_some_and(|creation| completion > creation)),
-            "case {name:?}: the backup is taken over a span, so a finished point completed \
-             after it was created, got {read:?}"
+            completion
+                .is_some_and(|completion| creation.is_some_and(|creation| completion == creation)),
+            "case {name:?}: the backup was performed by the call that started it, so the point it \
+             wrote reports completing at the instant it was created, got {read:?}"
         );
         // Nothing in this slice copies a point from another Region or account,
         // and `SourceBackupVaultArn` is `null` exactly then (its model doc).
