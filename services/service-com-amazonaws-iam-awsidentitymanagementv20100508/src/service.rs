@@ -134,6 +134,9 @@ mod audited_resources;
 /// principal of this account at all.
 mod data_plane_credential;
 mod element_clauses;
+/// The class this service's own validator APPLIES to a POLICY DOCUMENT, which the expression
+/// the model declares for one is wider than and the request-boundary walk cannot find.
+pub(crate) mod published_document_class;
 #[cfg(test)]
 mod quoted_submitted_values;
 mod refusal_clauses;
@@ -282,7 +285,7 @@ fn self_taken_sentence(violation: &Violation) -> Option<String> {
 /// walk's violations ([`refusal_clauses::stated_clause`]) through the shared reader of that
 /// envelope's own count word and separator
 /// ([`::service_common::validation_message::envelope_over`]), so neither is spelled here.
-fn stated_refusal(violations: &[Violation]) -> Option<Refused> {
+pub(crate) fn stated_refusal(violations: &[Violation]) -> Option<Refused> {
     let (self_taken, modeled): (Vec<Violation>, Vec<Violation>) = violations
         .iter()
         .cloned()

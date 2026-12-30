@@ -129,6 +129,20 @@ enum Collect {
         read: crate::validation::ReadInput,
         schema: &'static aws_smithy_schema::Schema,
     },
+    /// The mode that answers ONLY the refusal of a value outside the CLASS this service's
+    /// request-body validator applies where the model declares a wider expression
+    /// ([`QuotedRefusals::over_applying_the_class`]).
+    ///
+    /// Held as the values the two walks need — the read of the request's body, the input
+    /// schema, the class keyed by the expression the model declares, and the nested body
+    /// shapes that class reaches inside — rather than as a body compiled once per operation,
+    /// for the reason [`Self::RestoringElidedValues`] states.
+    ApplyingTheClass {
+        read: crate::validation::ReadInput,
+        schema: &'static aws_smithy_schema::Schema,
+        applied: crate::unapplied_patterns::AppliedClass,
+        nested: crate::unapplied_patterns::NestedBodyShapes,
+    },
     /// The mode that states the WHOLE refusal itself, because its clauses need the
     /// COLLECTIONS the request carried
     /// ([`QuotedRefusals::over_grouping_elements_quoting_up_to`]).
@@ -243,6 +257,49 @@ impl Collect {
                     true => quoted,
                     false => Vec::new(),
                 }
+            }
+            // The class this service's validator APPLIES where the model declares a wider
+            // expression, measured over the SAME built input the walk validates
+            // ([`crate::unapplied_patterns::violations_outside_the_applied_class_read`]).
+            // Nothing outside it is nothing for this wrapper to answer: an empty set is what
+            // [`QuotedRefusals::refusal`] reads as "leave this request to the operation", so
+            // every OTHER refusal of this operation is still stated by the framework's own
+            // sequence, with the clauses that walk wrote, exactly as it was before the wrapper.
+            Self::ApplyingTheClass {
+                read,
+                schema,
+                applied,
+                nested,
+            } => {
+                let outside: Vec<Violation> =
+                    crate::unapplied_patterns::violations_outside_the_applied_class_read(
+                        *read, schema, protocol, req, *applied, nested,
+                    )
+                    .into_iter()
+                    // The violation already carries the value a clause of the service quotes,
+                    // so the echo beside it is dropped.
+                    .map(|(violation, _echo)| violation)
+                    .collect();
+                if outside.is_empty() {
+                    return Vec::new();
+                }
+                // Both sets state ONE refusal: a request breaking a constraint the walk
+                // applied and one it does not apply at all is one counted refusal with a
+                // clause for each, the clauses placed where their members are declared and
+                // otherwise in the order they were collected. The walk's own clauses are
+                // taken as the framework wrote them, so a clause this service already states
+                // one way is unchanged by the set added beside it.
+                let walked = crate::validation::violations_read(
+                    *read,
+                    schema,
+                    protocol,
+                    req,
+                    crate::validation::Echoes::Rendered,
+                )
+                .violations;
+                crate::unapplied_patterns::stated_together_keeping_clause_order(
+                    schema, walked, outside,
+                )
             }
             // The mode that STATES its own refusal is read through
             // [`Self::stated_violations`], which hands back the collections its clauses need
@@ -557,6 +614,36 @@ impl QuotedRefusals {
                 read: crate::validation::read_of::<S>(),
                 schema: <S as Operation>::INPUT_SCHEMA,
             },
+        }
+    }
+
+    /// [`Self::over`] for a service whose request-body validator holds a member to a CLASS the
+    /// model does not declare — typically one the published expression merely GENERALISES, so
+    /// a value the modelled constraint walk admits is refused as invalid input all the same
+    /// ([`crate::unapplied_patterns`], which owns that rule and finds the positions off the
+    /// operation's own input schema).
+    ///
+    /// The class arrives keyed by the expression the model declares for the member
+    /// ([`crate::unapplied_patterns::AppliedClass`]) and is measured AFTER the modelled
+    /// violations, so a request breaking a constraint the model DOES declare keeps that
+    /// clause; the two sets are stated as ONE refusal, worded through the service's own
+    /// refusal channel exactly as the walk's own set is. A request carrying no value outside
+    /// the class is left to the operation behind the wrapper untouched, so this mode changes
+    /// nothing about any other refusal of the operations it wraps.
+    pub fn over_applying_the_class<S: Operation>(
+        operation: Box<dyn ErasedOperation>,
+        applied: crate::unapplied_patterns::AppliedClass,
+        nested: crate::unapplied_patterns::NestedBodyShapes,
+    ) -> Self {
+        Self {
+            operation,
+            collect: Collect::ApplyingTheClass {
+                read: crate::validation::read_of::<S>(),
+                schema: <S as Operation>::INPUT_SCHEMA,
+                applied,
+                nested,
+            },
+            answered_as: crate::submitted_collections::as_rendered,
         }
     }
 

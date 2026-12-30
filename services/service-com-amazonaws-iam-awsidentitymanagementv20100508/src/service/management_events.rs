@@ -431,7 +431,9 @@ macro_rules! audited_quoting_the_submitted_value {
 
 /// Serve one operation of this service audited, exactly as
 /// [`audited_quoting_the_submitted_value`] does, with the clause about a COLLECTION member
-/// quoting the collection the request carried as well.
+/// quoting the collection the request carried as well, and with the CLASS this service's own
+/// validator holds a policy document to applied beside both
+/// ([`audited_applying_the_policy_document_class`], which states that half).
 ///
 /// It is for the rows carrying a member whose clause quotes a LIST of structures: the
 /// framework's own walk checks a `@length` on the member before it descends into the
@@ -441,6 +443,12 @@ macro_rules! audited_quoting_the_submitted_value {
 /// stays [`super::stated_refusal`]'s, and WHICH members' clauses carry a value at all is
 /// still the per-member table ([`crate::state::clause_quotes_the_submitted_value`]), so a
 /// clause about any other member of these operations is unchanged.
+///
+/// The class layer sits OUTSIDE the restoring one, so a request that carries a document
+/// outside the class AND breaks a constraint the boundary applies is answered with a clause
+/// for each; a request that carries no such document reaches the restoring layer exactly as
+/// it did before, since the class layer leaves a request it finds nothing in to the operation
+/// behind it.
 ///
 /// Both ceilings the walk is given are read off the model
 /// ([`MAX_RENDERED_POSITIONS`], [`MAX_RENDERED_COLLECTION`]), because a composite renders
@@ -457,12 +465,61 @@ macro_rules! audited_quoting_the_submitted_collection {
                 $kind(),
                 |audited, _| {
                     XmlCarriageReturns::new(
-                        QuotedRefusals::over_restoring_elided_values_and_declared_collections_rendering_up_to::<
-                            MAX_RENDERED_POSITIONS,
-                            MAX_RENDERED_COLLECTION,
+                        QuotedRefusals::over_applying_the_class::<
                             crate::ops::$module::$operation<Eng>,
-                        >(::std::boxed::Box::new(audited)),
+                        >(
+                            ::std::boxed::Box::new(
+                                QuotedRefusals::over_restoring_elided_values_and_declared_collections_rendering_up_to::<
+                                    MAX_RENDERED_POSITIONS,
+                                    MAX_RENDERED_COLLECTION,
+                                    crate::ops::$module::$operation<Eng>,
+                                >(::std::boxed::Box::new(audited)),
+                            ),
+                            crate::service::published_document_class::applied_class,
+                            crate::service::published_document_class::NESTED_DOCUMENT_SHAPES,
+                        ),
                     )
+                },
+            );
+        )*
+    }};
+}
+
+/// Serve one operation of this service audited, exactly as [`audited`] does, behind ONE more
+/// wrapper: the shared layer that applies the CLASS this service's own validator holds a policy
+/// document to, which the expression the model declares for one is wider than
+/// ([`crate::service::published_document_class`]).
+///
+/// It is for the rows whose input carries a policy document — the two SIMULATIONS, whose every
+/// member declaring that expression is a document. The walk at the request boundary takes the
+/// DECLARED expression, so a document carrying a character the service refuses and that
+/// expression admits reaches no refusal at all; the shared entry point for that gap
+/// (`service_common::unapplied_patterns`) finds the positions off the operation's own input
+/// schema and reports each as the member's declared expression, and the wrapper hands the
+/// violations to [`super::stated_refusal`] through the same seam the boundary walk's own go
+/// through — so the envelope, the code and the clause are the ones this service already answers
+/// a refused value with. A request carrying no such value is left to the operation untouched.
+///
+/// The audited call stays INSIDE the wrapper ([`AuditedTable::serve_behind`]), and the wire's
+/// own writer ([`XmlCarriageReturns`]) stays outside it, exactly as every other row of this
+/// table.
+macro_rules! audited_applying_the_policy_document_class {
+    (
+        $table:expr, $engine:expr,
+        $( $module:ident :: $operation:ident => $kind:ident ),* $(,)?
+    ) => {{
+        $(
+            $table.serve_behind(
+                crate::ops::$module::$operation::new(::std::sync::Arc::clone($engine)),
+                $kind(),
+                |audited, _| {
+                    XmlCarriageReturns::new(QuotedRefusals::over_applying_the_class::<
+                        crate::ops::$module::$operation<Eng>,
+                    >(
+                        ::std::boxed::Box::new(audited),
+                        crate::service::published_document_class::applied_class,
+                        crate::service::published_document_class::NESTED_DOCUMENT_SHAPES,
+                    ))
                 },
             );
         )*
@@ -708,7 +765,6 @@ pub fn audited_table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> Operation
         send_delegation_token::SendDelegationToken => mutates,
         set_default_policy_version::SetDefaultPolicyVersion => mutates,
         set_security_token_service_preferences::SetSecurityTokenServicePreferences => mutates,
-        simulate_custom_policy::SimulateCustomPolicy => reports,
         tag_instance_profile::TagInstanceProfile => mutates,
         tag_mfa_device::TagMFADevice => mutates,
         tag_open_id_connect_provider::TagOpenIDConnectProvider => mutates,
@@ -749,6 +805,14 @@ pub fn audited_table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> Operation
         upload_server_certificate::UploadServerCertificate => mutates,
         upload_signing_certificate::UploadSigningCertificate => mutates,
         upload_ssh_public_key::UploadSSHPublicKey => mutates,
+    );
+    // The operation whose input carries a policy document in every member declaring the
+    // expression a document's shape states, and nothing else: it reports state, exactly as its
+    // row above would have said, and is audited the same way — only the layer that admits its
+    // documents differs.
+    audited_applying_the_policy_document_class!(
+        table, engine,
+        simulate_custom_policy::SimulateCustomPolicy => reports,
     );
     // The two operations addressed by a `PolicySourceArn`, the member whose clause quotes the
     // value the request carried: both report state, exactly as their rows above would have
