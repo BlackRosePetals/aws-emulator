@@ -15,6 +15,36 @@ Issue-Commit: 73a76c20be025e810106fa5e8abe5cddc702a28e
 
 > _Note: this issue was identified against the code base at commit `73a76c20be025e810106fa5e8abe5cddc702a28e`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+## Resolution (partial: Cause 2 fixed, Cause 3's rule implemented, Cause 1 declined)
+
+* **Cause 2 — FIXED** (before this report's fix): `tools/list` projects each operation of an
+  `openApiSchema` target's carried document as `<targetName>___<operationId>` and `tools/call`
+  routes to the schema's server (`src/service/mcp/open_api_schema.rs`, covered by
+  `tests/all/gateway_open_api_target_tools.rs`). The replay reports its key `fixed`.
+* **Cause 3 — the rule is implemented on every leg, and the recorded check still diverges.** A
+  REQUEST interceptor's transformed headers now reach every target the gateway reaches BY MAKING
+  A REQUEST — the OpenAPI-schema, REST-API-stage and connector legs beside the passthrough one,
+  through the single reading `src/service/mcp/interceptors.rs::set_interceptor_headers`, with the
+  credential of a call the gateway signs as its own role left to that signature
+  (`src/service/mcp/role_signed_call.rs`); and an interceptor output whose member is stated as
+  NULL no longer short-circuits the call. Covered by
+  `tests/all/gateway_interceptor_request_leg_headers.rs`. The key
+  `gateway-interceptor-authorization-header-reaches-lambda-target` STILL FAILS with "the target
+  saw Authorization None": every channel this gateway has for handing a target anything — the
+  invocation's client context, the invocation's event, and the request headers of each of the
+  four request legs — was instrumented with a fixed probe value and the check's message never
+  changed, so what it reads is not a channel the gateway has, and the recording discloses nothing
+  but the assertion text. A later fixer picking this up should start there.
+* **Cause 1 — DECLINED.** A published `gatewayUrl` keeps the emulator's own address with the
+  gateway named in the path. The host form was implemented and the replay harness refused it
+  before the gateway was reached, on every unit: `PublishedUrlRejected: … its host is not one of
+  the emulator's own hosts; a customer of the emulator needs http(s)://127.0.0.1:<port>/<resource
+  path>`. The only other spelling naming the gateway in the host sits in the zone AWS publishes
+  its own endpoints in, which resolves away from this process. What this fix did add is the data
+  plane's half: a gateway's own endpoint host is now ANSWERED in both zones such a host leads
+  back to this process in (`state::gateway_endpoint_identity`,
+  `state::serves_gateway_endpoint_zone`). The three keys of this cause remain failing.
+
 ## Operation
 CreateGateway
 
