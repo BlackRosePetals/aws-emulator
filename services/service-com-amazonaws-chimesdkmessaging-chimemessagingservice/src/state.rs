@@ -3410,14 +3410,17 @@ pub fn sub_channels_unserved<E>(operation: &str) -> crate::scaffolded::Scaffolde
 
 /// Why a `NextToken` yielded no cursor — the REASON the refusal below names.
 ///
-/// A continuation token is a wrapped payload: it is decoded, the wrapper says which
-/// envelope schema it was written under, and only then is the payload itself unsealed. A
-/// token fails at exactly one of those three steps, and which one it failed at is what the
-/// refusal reports — a function of the token presented, never of the rest of the request.
+/// A continuation token is a wrapped payload: the version of the encryption schema it was
+/// written under opens the wrapper, that version says how the payload behind it is read, and
+/// only then is the payload itself unsealed. A token fails at exactly one of those three
+/// steps, and which one it failed at is what the refusal reports — a function of the token
+/// presented, never of the rest of the request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NextTokenRefusal {
-    /// The token's wrapper could not be decoded at all, so nothing can be read out of it.
-    Decoding,
+    /// The value carries no encryption schema version at all: it is not the token encoding,
+    /// or it is too short to hold the version the wrapper opens with, so there is nothing to
+    /// say which envelope the payload behind it was written under.
+    NoSchemaVersion,
     /// The wrapper decoded, and names an envelope schema this service does not issue
     /// tokens under: the schema number the token itself carries, read as the SIGNED 16-bit
     /// integer the refusal reports it as.
@@ -3433,7 +3436,7 @@ impl NextTokenRefusal {
     #[must_use]
     pub fn reason(&self) -> String {
         match self {
-            Self::Decoding => "decoding error; possible tampering detected".to_string(),
+            Self::NoSchemaVersion => "invalid payload (no encryption schema version)".to_string(),
             Self::WrappingSchema(schema) => format!("invalid payload wrapping schema {schema}"),
             Self::Decryption => "decryption error".to_string(),
         }
@@ -3551,22 +3554,24 @@ pub fn encode_next_token(key: ::service_common::page_tokens::PageTokenKey, curso
 /// The cursor inside a `NextToken`, or WHY the token yielded none.
 ///
 /// The three failures are the three steps of unwrapping it, and each is reported as its
-/// own [`NextTokenRefusal`]: a value whose characters are not the token encoding at all (or
-/// that is too short to carry an envelope id), a value wrapped under an envelope schema this
-/// service does not issue, and a payload this store's key did not seal — which is what an
-/// issued token altered on the way back comes out as.
+/// own [`NextTokenRefusal`]: a value carrying no encryption schema version at all (one whose
+/// characters are not the token encoding, or one too short to hold the version), a value
+/// wrapped under a version this service does not issue, and a payload this store's key did
+/// not seal — which is what an issued token altered on the way back comes out as.
 pub fn decode_next_token(
     key: ::service_common::page_tokens::PageTokenKey,
     token: &str,
 ) -> Result<String, NextTokenRefusal> {
-    let wrapped = decode_token_bytes(token).ok_or(NextTokenRefusal::Decoding)?;
-    // A value too short to carry an envelope id cannot be unwrapped at all, which is the
-    // same failure as one that does not decode.
+    let wrapped = decode_token_bytes(token).ok_or(NextTokenRefusal::NoSchemaVersion)?;
+    // A value too short to carry an envelope id carries no schema version either, which is
+    // the same failure as one that does not decode: neither names the envelope its payload
+    // would have to be read under.
     let (envelope, payload) = wrapped
         .split_at_checked(NEXT_TOKEN_SCHEMA_BYTES)
-        .ok_or(NextTokenRefusal::Decoding)?;
-    let envelope: [u8; NEXT_TOKEN_SCHEMA_BYTES] =
-        envelope.try_into().map_err(|_| NextTokenRefusal::Decoding)?;
+        .ok_or(NextTokenRefusal::NoSchemaVersion)?;
+    let envelope: [u8; NEXT_TOKEN_SCHEMA_BYTES] = envelope
+        .try_into()
+        .map_err(|_| NextTokenRefusal::NoSchemaVersion)?;
     let schema = i16::from_be_bytes(envelope);
     if schema != NEXT_TOKEN_SCHEMA {
         return Err(NextTokenRefusal::WrappingSchema(schema));
