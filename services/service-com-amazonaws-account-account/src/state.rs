@@ -665,7 +665,10 @@ impl AlternateContactType {
 /// The ONE statement of that rule — the counterpart of [`region_opt_target`]
 /// and [`validated_contact_information`] — so `PutAlternateContact`,
 /// `GetAlternateContact` and `DeleteAlternateContact` all decide through it,
-/// each keeping only the mapping into its own operation's error enum. Which
+/// each after the account-target rule, which is one decision taken whole before
+/// a handler decides anything of its own, and before the store is written, so a
+/// refused put stores nothing. Each caller keeps only the mapping into its own
+/// operation's error enum. Which
 /// values name a contact type, and which refusal every other value earns,
 /// changes here alone and cannot drift between the three operations.
 pub fn alternate_contact_type_target(
