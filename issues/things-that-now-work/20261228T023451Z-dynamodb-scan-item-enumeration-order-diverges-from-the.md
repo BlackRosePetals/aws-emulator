@@ -21,6 +21,38 @@ Issue-Commit: 4ad7a969d9285f934df58be0d4fb1ba64567b4ab
 
 > _Note: this issue was identified against the code base at commit `4ad7a969d9285f934df58be0d4fb1ba64567b4ab`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+> _Resolution: all four causes are DECLINED, and the one place the rule behind them was still
+> broken is FIXED. The shared fault this report names — "the emulator enumerates a table's items
+> for Scan in the order the items were written (store/insertion order)" — is not what this
+> checkout does: `src/ops/scan.rs` places every row by `crate::state::partition_hash` and walks
+> the key space in `(hash, position)` order BEFORE the segment filter, the `ExclusiveStartKey`
+> cut, the `Limit` and the `FilterExpression`, which `tests/all/scan_unfiltered_walk_order.rs`,
+> `tests/all/scan_filtered_walk_order_and_limit.rs`, `tests/all/scan_parallel_paging_contract.rs`,
+> `tests/all/scan_key_space_walk.rs` and `tests/all/scan_segment_partitions.rs` pin. What the four
+> causes still ask for is WHICH POSITION a given partition key takes in that walk (causes 1 and 2
+> as a sequence, cause 3 as which survivor is `Items[0]`, cause 4 as which rows a `Limit`-cut page
+> holds), and that placement is the output of the service's own internal hash function over the
+> partition key: published nowhere, stated by no trait of `Scan` -> `ScanOutput$Items : ItemList`,
+> and derivable from neither the request nor the stored state, so the recorded sequence can be
+> served only by fitting the recording. This is the seventh re-file of the same ask on the same
+> four fixtures; the previous resolutions
+> (`20261219T221849Z-dynamodb-scan-enumerates-items-in-an-order-other.md`,
+> `20261216T234538Z-dynamodb-scan-and-partiql-select-return-items-in.md`,
+> `20261204T135837Z-dynamodb-scan-serves-items-in-the-wrong-order.md`) record 576, 456 and 1380
+> candidate placements — hash families over serializations of a key value and orderings of the
+> digest, read in both directions — scored against the handful of positions these fixtures pin,
+> with none reproducing either, so the placement was not re-derived here._
+>
+> _What this change DID fix is the other sweeping read of the same key space: a PartiQL `SELECT`
+> whose `WHERE` pins no partition key of its source is a full scan of that source, yet
+> `src/ops/execute_statement.rs` enumerated the store's own ASCENDING key order for it — the very
+> kind of order the walk is not — so one table answered two different orders depending on whether
+> a client read it with `Scan` or with a statement, and a paged statement cut its pages on that
+> other order. It now places its rows by the same `(partition_hash, position in the source)` walk
+> before the page is cut, which leaves a keyed statement (one partition) and an index's own
+> entry order untouched, and `tests/all/partiql_select_reads_the_key_space_walk.rs` reads it over
+> four sources, three clause forms and four page sizes._
+
 ## Operation
 Scan
 
