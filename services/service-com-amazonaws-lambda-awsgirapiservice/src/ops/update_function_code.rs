@@ -367,6 +367,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(crate::scaffolded::Scaffolded::validation(message));
         }
 
+        // "`AccountLimit$CodeSizeZipped`: The maximum size of a deployment package when it's
+        // uploaded directly to Lambda" — a package past it is too big to accept in ONE call,
+        // so it is refused on its SIZE (`413 RequestEntityTooLargeException`) on the REQUEST,
+        // before the record is read or any reference is followed, and nothing is stored
+        // ([`crate::state::direct_upload_size_refusal`], the one reading every write that
+        // carries an archive inline shares).
+        if let Some(message) = crate::state::direct_upload_size_refusal(input.zip_file.as_deref())
+        {
+            return Err(crate::scaffolded::RequestEntityTooLargeException::new(message).into());
+        }
+
         // A Lambda function is a REGIONAL resource, so a `FunctionName` given as an ARN of
         // another Region names no function at this endpoint and is refused exactly as a
         // name no function is held under is

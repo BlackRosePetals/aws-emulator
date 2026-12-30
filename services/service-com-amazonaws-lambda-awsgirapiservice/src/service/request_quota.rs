@@ -59,7 +59,12 @@
 //! do about the refusal — switch invocation type, or send less in one request.
 //!
 //! The RESPONSE-STREAMING invocation carries a payload too, and is held to the synchronous
-//! payload quota in that same payload sentence ([`refusing_streamed_payload`]).
+//! payload quota in that same payload sentence ([`refusing_streamed_payload`]). So is the
+//! ASYNCHRONOUS one, whose whole request body IS the event it carries (`InvokeArgs` is its
+//! `@httpPayload`): there is no envelope around that payload for an envelope quota to bound,
+//! so the quota it passes is the payload quota published for it and the sentence is the
+//! payload one, naming the `Event` invocation type its call is for
+//! ([`refusing_async_invocation`]).
 //!
 //! # What this emulator can and cannot refuse here
 //!
@@ -192,16 +197,12 @@ const BODY_QUOTAS: &[BodyQuota] = &[
     // payload limit is 256KB. For larger payloads, for up to 1MB, use Invoke", the model's own
     // `InvokeAsync` documentation). The whole request body IS that payload — `InvokeArgs` is
     // this operation's `@httpPayload` — so the request quota and the payload quota are one
-    // number here, which is why the invocation's two-ceiling reading
-    // ([`refusing_invocation`]) is not what this entry point is held to: there is no envelope
-    // around the payload for a second ceiling to bound.
-    BodyQuota {
-        operation: "InvokeAsync",
-        named: "InvokeAsync",
-        max_bytes: 256 * 1024,
-    },
-    // The INVOCATION is NOT a row here: its request is held to the two ceilings of its own
-    // ([`refusing_invocation`]) — the serialized-request-entity ceiling of the invoke action
+    // number here, and what the request passed is a PAYLOAD quota rather than the envelope
+    // quota the sentence below states: it is refused in the payload sentence of the invocation
+    // type it is for ([`refusing_async_invocation`]) rather than from a row here.
+    //
+    // The INVOCATION is NOT a row here either: its request is held to the two ceilings of its
+    // own ([`refusing_invocation`]) — the serialized-request-entity ceiling of the invoke action
     // and the payload quota of its invocation type — and each of those is stated in its own
     // sentence.
     //
@@ -247,6 +248,9 @@ pub(super) fn refusing_body(operation: &str, req: &RtRequest) -> Option<RtRespon
     if let Some(refusal) = refusing_invocation(operation, req, body_bytes) {
         return Some(refusal);
     }
+    if let Some(refusal) = refusing_async_invocation(operation, body_bytes) {
+        return Some(refusal);
+    }
     let quota = BODY_QUOTAS
         .iter()
         .find(|quota| quota.operation == operation)?;
@@ -256,6 +260,41 @@ pub(super) fn refusing_body(operation: &str, req: &RtRequest) -> Option<RtRespon
     Some(too_large_response(&too_large_message(
         quota.named,
         quota.max_bytes,
+    )))
+}
+
+/// The operation whose whole request body IS the event one asynchronous invocation carries:
+/// `InvokeArgs` is its `@httpPayload`
+/// (`smithy_query(query="operation",operation="InvokeAsync")`), so there is no envelope around
+/// the payload for a second ceiling to bound.
+const INVOKE_ASYNC: &str = "InvokeAsync";
+
+/// The payload quota AWS publishes for that operation: "The payload limit is 256KB. For larger
+/// payloads, for up to 1MB, use Invoke" (the model's own `InvokeAsync` documentation).
+///
+/// It is the quota of the EVENT the call carries, which is why it is not
+/// [`MAX_ASYNCHRONOUS_PAYLOAD_BYTES`]: that is the quota the invoke action's own `Event` type
+/// is held to, and this deprecated entry point publishes a narrower one of its own.
+const MAX_INVOKE_ASYNC_PAYLOAD_BYTES: usize = 256 * 1024;
+
+/// How an ASYNCHRONOUS INVOCATION whose request is past the payload quota published for it is
+/// refused.
+///
+/// What such a request passed is a PAYLOAD quota — the body is the event itself, handed to a
+/// run of the function — so it is refused in the sentence every invocation payload is refused
+/// in ([`payload_too_large_message`]): the size submitted, the invocation type that imposed the
+/// quota, and the quota. The type is [`INVOCATION_TYPE_EVENT`] whatever the request said,
+/// because this operation "[i]nvokes a function asynchronously" and carries no invocation type
+/// of its own — the caller acts on the refusal by invoking synchronously instead, which is what
+/// the quota's own documentation says.
+fn refusing_async_invocation(operation: &str, body_bytes: usize) -> Option<RtResponse> {
+    if operation != INVOKE_ASYNC || body_bytes <= MAX_INVOKE_ASYNC_PAYLOAD_BYTES {
+        return None;
+    }
+    Some(too_large_response(&payload_too_large_message(
+        body_bytes,
+        INVOCATION_TYPE_EVENT,
+        MAX_INVOKE_ASYNC_PAYLOAD_BYTES,
     )))
 }
 
@@ -924,11 +963,83 @@ mod tests {
         }
     }
 
+    /// RULE: an asynchronous invocation's request body IS the event it carries, so what a
+    /// request past the quota published for it passed is a PAYLOAD quota — and it is refused in
+    /// the sentence every invocation payload is refused in: the size submitted, the `Event`
+    /// invocation type whose quota it passed, and that quota.
+    ///
+    /// The rows span the size, at and around that quota, and the sentence is written out
+    /// rather than built from the formatter under test.
+    #[test]
+    fn an_asynchronous_invocation_is_refused_past_its_published_payload_quota() {
+        // (case, the body size, the sentence it is refused with)
+        let cases: &[(&str, usize, Option<String>)] = &[
+            ("an empty body", 0, None),
+            (
+                "one byte under the quota",
+                MAX_INVOKE_ASYNC_PAYLOAD_BYTES - 1,
+                None,
+            ),
+            ("exactly the quota", MAX_INVOKE_ASYNC_PAYLOAD_BYTES, None),
+            (
+                "one byte over the quota",
+                MAX_INVOKE_ASYNC_PAYLOAD_BYTES + 1,
+                Some(
+                    "262145 byte payload is too large for the Event invocation type (limit \
+                     262144 bytes)"
+                        .to_string(),
+                ),
+            ),
+            (
+                "far over the quota",
+                MAX_INVOKE_ASYNC_PAYLOAD_BYTES * 2,
+                Some(
+                    "524288 byte payload is too large for the Event invocation type (limit \
+                     262144 bytes)"
+                        .to_string(),
+                ),
+            ),
+        ];
+        for (case, body_bytes, expected) in cases {
+            let stated = refusing_body(INVOKE_ASYNC, &request(*body_bytes, None));
+            match (stated, expected) {
+                (None, None) => {}
+                (Some(response), Some(expected)) => {
+                    assert_eq!(
+                        response.status().as_u16(),
+                        REQUEST_TOO_LARGE_STATUS,
+                        "case {case:?}: expected the status the model declares, got {}",
+                        response.status().as_u16()
+                    );
+                    assert_eq!(
+                        response.headers().get("x-amzn-errortype"),
+                        Some(REQUEST_TOO_LARGE),
+                        "case {case:?}: expected the error code AWS answers, got {:?}",
+                        response.headers().get("x-amzn-errortype")
+                    );
+                    let document = decoded(&response);
+                    assert_eq!(
+                        document
+                            .get(MESSAGE_MEMBER)
+                            .and_then(::serde_json::Value::as_str),
+                        Some(expected.as_str()),
+                        "case {case:?}: expected {expected:?}, got {document}"
+                    );
+                }
+                (stated, expected) => panic!(
+                    "case {case:?}: expected {expected:?}, got {:?}",
+                    stated.map(|response| response.status().as_u16())
+                ),
+            }
+        }
+    }
+
     /// An operation this emulator knows no request quota for is never refused for its
     /// size, however large the body.
     ///
     /// `InvokeAsync` is no longer one of them: its whole body IS the event it carries, so it
-    /// is held to the payload quota AWS publishes for it ([`BODY_QUOTAS`]).
+    /// is held to the payload quota AWS publishes for it
+    /// ([`MAX_INVOKE_ASYNC_PAYLOAD_BYTES`]).
     #[test]
     fn an_operation_with_no_quota_is_never_refused_here() {
         for case in ["GetPolicy", "PutResourcePolicy", "ListFunctions", ""] {

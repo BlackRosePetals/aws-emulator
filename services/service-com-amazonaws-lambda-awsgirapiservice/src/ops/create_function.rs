@@ -1441,6 +1441,16 @@ fn package_code(
         }
     }
 
+    // "`AccountLimit$CodeSizeZipped`: The maximum size of a deployment package when it's
+    // uploaded directly to Lambda" — a package past it is too big to accept in ONE call, so
+    // it is refused on its SIZE (`413 RequestEntityTooLargeException`) before the package is
+    // resolved at all and nothing is created
+    // ([`crate::state::direct_upload_size_refusal`], the one reading every write that
+    // carries an archive inline shares).
+    if let Some(message) = crate::state::direct_upload_size_refusal(code.zip_file.as_deref()) {
+        return Err(crate::scaffolded::RequestEntityTooLargeException::new(message).into());
+    }
+
     crate::state::resolve_package_code(
         package_type,
         crate::state::PackageCall::Creating,
