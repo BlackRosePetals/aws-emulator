@@ -72,12 +72,23 @@
 //! * PROVISIONED CONCURRENCY, which keeps initialised environments of one qualifier warm for
 //!   whatever invocation arrives next — environments no tenant's invocation may be served in;
 //! * SNAPSTART, which serves every invocation from one snapshot of an initialised
-//!   environment, which is the opposite of an environment built per tenant.
+//!   environment, which is the opposite of an environment built per tenant;
+//! * an EVENT SOURCE MAPPING, which is "a Lambda resource that reads from an event source and
+//!   invokes a Lambda function" (`EventSourceMappingConfiguration`): its poller invokes the
+//!   function with the records it read and names no tenant at all, so every delivery it makes
+//!   would have to enter an environment dedicated to none — which is the same refusal an
+//!   invocation carrying no tenant gets ([`ABSENT_TENANT_ID_MESSAGE`]), answered where the
+//!   mapping is configured rather than left to a trigger that could never deliver. Its sentence
+//!   NAMES the function and the isolation mode in force on it
+//!   ([`event_source_mapping_tenancy_refusal`]), because the mapping being configured addresses
+//!   the mapping rather than the function, so which function cannot be its target is the thing
+//!   the caller has to be told.
 //!
 //! Each is a property of the FUNCTION rather than of one operation, so the question is asked
 //! here and the operations that would configure one of them ask it — `CreateFunctionUrlConfig`,
-//! `PutProvisionedConcurrencyConfig`, and `CreateFunction`/`UpdateFunctionConfiguration` for
-//! the configuration that applies SnapStart.
+//! `PutProvisionedConcurrencyConfig`, `CreateEventSourceMapping`/`UpdateEventSourceMapping`
+//! for the mapping that targets the function, and `CreateFunction`/`UpdateFunctionConfiguration`
+//! for the configuration that applies SnapStart.
 
 use super::*;
 
@@ -165,6 +176,58 @@ pub const PROVISIONED_CONCURRENCY_FEATURE: &str = "Provisioned concurrency";
 /// SNAPSTART, as the refusal below names it — the model's own name for the setting
 /// (`FunctionConfiguration$SnapStart`).
 pub const SNAP_START_FEATURE: &str = "SnapStart";
+
+/// An EVENT SOURCE MAPPING, as the refusal below names the feature a tenant-isolated function
+/// may not be the target of: "a Lambda resource that reads from an event source and invokes a
+/// Lambda function" (`smithy_query(query="shape",shape="EventSourceMappingConfiguration")`),
+/// which is the resource the create and the update that name such a function would leave
+/// behind.
+pub const EVENT_SOURCE_MAPPING_FEATURE: &str = "Event source mapping";
+
+/// The refusal a create or an update that would make `function_name` the TARGET of an event
+/// source mapping owes when that function is tenant-isolated, and `None` when it is not.
+///
+/// Its variable parts are read from the addressed function and the emulator's state: the
+/// function the mapping would invoke, and the `TenantIsolationMode` its stored `TenancyConfig`
+/// holds — never a value the request carried.
+///
+/// A READ of both: it decides, and changes neither.
+#[must_use]
+pub fn event_source_mapping_tenancy_refusal(
+    tenancy_config: Option<&TenancyConfig>,
+    function_name: &str,
+) -> Option<String> {
+    let tenancy_config = tenancy_config?;
+    tenant_isolated(Some(tenancy_config)).then(|| {
+        event_source_mapping_tenancy_message(function_name, &tenancy_config.tenant_isolation_mode)
+    })
+}
+
+/// The sentence [`event_source_mapping_tenancy_refusal`] answers: the feature, the function it
+/// is not supported for, and the isolation mode in force on that function.
+///
+/// Worded as AWS words a feature one configuration of a function rules out for it (see
+/// [`tenant_isolated_feature_message`], the sentence the three features of the function ITSELF
+/// carry), with the two values this refusal is about taken from the function the mapping would
+/// invoke rather than from the request.
+///
+/// Recorded behaviour: corpus `simparity-behavioral-aws-v1`, units
+/// `lambda.sqs-mapping-onto-tenant-isolated-function-rejected` and
+/// `lambda.retarget-sqs-mapping-onto-tenant-isolated-function-rejected`, which record that both
+/// calls are REFUSED — `400 InvalidParameterValueException` rather than a mapping created or
+/// moved — and whose issue report states that the refusal NAMES the function and its tenancy
+/// mode; the replay harness discloses the emulator's own answer alone, so the whole sentence AWS
+/// words it with is not recorded anywhere this emulator can read. The STATUS, the CODE and the
+/// variable parts are therefore the recording's, and the fixed text around them is the one this
+/// service already words for this error class. Whoever reads AWS's own fixed text for this
+/// refusal should replace it here.
+#[must_use]
+pub fn event_source_mapping_tenancy_message(function_name: &str, mode: &str) -> String {
+    format!(
+        "{EVENT_SOURCE_MAPPING_FEATURE} is not supported for function {function_name}, which is \
+         enabled with tenancy configuration TenantIsolationMode {mode}."
+    )
+}
 
 /// The refusal a request that would give the function `feature` owes when that function is
 /// tenant-isolated, and `None` when it is not.

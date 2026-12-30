@@ -11,6 +11,16 @@
 //! versions) and the ARN and message helpers it reads; the recursive-loop bookkeeping kept
 //! on the record is [`crate::state::recursion`], which implements its own methods on it.
 
+/// WHICH qualifier of a function may carry a provisioned concurrency allocation — the overlap
+/// with another qualifier's allocation, and the weighted alias that carries none — lives in
+/// [`provisioned_qualifier`]; see the module's own header. Its rules are methods on the
+/// record, so a handler asks them of the record it resolved.
+pub mod provisioned_qualifier;
+pub use provisioned_qualifier::{
+    ALIAS_ON_PROVISIONED_VERSION_MESSAGE, VERSION_POINTED_BY_PROVISIONED_ALIAS_MESSAGE,
+    WEIGHTED_ALIAS_PROVISIONED_MESSAGE,
+};
+
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, SystemTime};
 

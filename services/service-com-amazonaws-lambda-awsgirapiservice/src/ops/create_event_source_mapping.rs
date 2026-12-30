@@ -930,6 +930,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             };
             let function_name = function.config.name.clone();
             let function_arn = function.versioned_arn(&version);
+            // "Tenant isolation mode allows for invocation to be sent to a corresponding
+            // execution environment dedicated to a specific tenant ID": a mapping's poller
+            // invokes its target with the records it read and names no tenant, so a
+            // tenant-isolated function is a target no delivery of this mapping could ever
+            // reach — the create is refused here, before anything is persisted, rather than
+            // standing up a trigger that can never fire
+            // (`crate::state::event_source_mapping_tenancy_refusal`). The configuration read is
+            // the one the mapping's own reference RESOLVED to, and the refusal names that
+            // function and the isolation mode in force on it.
+            if let Some(message) = crate::state::event_source_mapping_tenancy_refusal(
+                function
+                    .config_of(&version)
+                    .unwrap_or(&function.config)
+                    .tenancy_config
+                    .as_ref(),
+                &function.config.name,
+            ) {
+                return Err(invalid_parameter(message));
+            }
             // The `Timeout` of the version this mapping invokes: "The amount of time in
             // seconds that Lambda allows a function to run before stopping it." The
             // resolution above refuses a version this store holds no configuration for, so a

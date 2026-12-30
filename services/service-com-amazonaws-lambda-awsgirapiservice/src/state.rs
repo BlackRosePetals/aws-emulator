@@ -4889,9 +4889,11 @@ pub use package_signature::{verified_package_signature, DeploymentSignature, Sig
 /// which features it rules out for the function; see the module's own header.
 mod tenant_isolation;
 pub use tenant_isolation::{
+    event_source_mapping_tenancy_message, event_source_mapping_tenancy_refusal,
     tenancy_invocation_refusal, tenant_isolated, tenant_isolated_feature_message,
-    tenant_isolated_feature_refusal, ABSENT_TENANT_ID_MESSAGE, FUNCTION_URL_FEATURE,
-    PROVISIONED_CONCURRENCY_FEATURE, SNAP_START_FEATURE, UNEXPECTED_TENANT_ID_MESSAGE,
+    tenant_isolated_feature_refusal, ABSENT_TENANT_ID_MESSAGE, EVENT_SOURCE_MAPPING_FEATURE,
+    FUNCTION_URL_FEATURE, PROVISIONED_CONCURRENCY_FEATURE, SNAP_START_FEATURE,
+    UNEXPECTED_TENANT_ID_MESSAGE,
 };
 /// The LAYER records: a layer, its versions and where each version's archive came from; see
 /// the module's own header.
@@ -4962,9 +4964,10 @@ pub use durable_execution_arn::*;
 /// invocation entry point it is not invoked through; see the module's own header.
 mod durable_function_support;
 pub use durable_function_support::{
-    durable_config_addition_refusal, durable_destination_refusal, durable_invoke_async_refusal,
+    durable_async_only, durable_async_only_message, durable_config_addition_refusal,
+    durable_destination_refusal, durable_invocation_mode_refusal, durable_invoke_async_refusal,
     DURABLE_CONFIG_NOT_ADDABLE_MESSAGE, DURABLE_DESTINATION_UNSUPPORTED_MESSAGE,
-    DURABLE_INVOKE_ASYNC_UNSUPPORTED_MESSAGE,
+    DURABLE_INVOKE_ASYNC_UNSUPPORTED_MESSAGE, MAX_SINGLE_INVOCATION_SECONDS,
 };
 
 /// The settings a function the CREATE configures for DURABLE EXECUTION starts at — the
