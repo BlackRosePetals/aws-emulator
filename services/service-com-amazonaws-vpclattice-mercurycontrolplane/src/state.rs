@@ -43,11 +43,19 @@
 //! ComAmazonawsVpclatticeMercurycontrolplaneState::tags_of), [`add_tags`](
 //! ComAmazonawsVpclatticeMercurycontrolplaneState::add_tags), [`remove_tags`](
 //! ComAmazonawsVpclatticeMercurycontrolplaneState::remove_tags)).
+//!
+//! What a DOMAIN VERIFICATION holds, the TXT record challenge its owner is asked to publish
+//! and the status a read of it derives live in the `domain_verifications` child module, which
+//! the domain-verification operations share ([`DomainVerification`],
+//! [`domain_verification`](ComAmazonawsVpclatticeMercurycontrolplaneState::domain_verification),
+//! [`insert_domain_verification`](
+//! ComAmazonawsVpclatticeMercurycontrolplaneState::insert_domain_verification)).
 
 mod access_log_subscriptions;
 mod announced_dns;
 mod auth_policies;
 mod data_plane_addresses;
+mod domain_verifications;
 mod resource_access;
 mod tags;
 mod targets;
@@ -63,6 +71,13 @@ pub use announced_dns::{
     announced_dns_entry, announced_dns_host, announced_dns_hosts, service_label,
 };
 pub use data_plane_addresses::{published_listener_addresses, ListenerAddresses};
+pub use domain_verifications::{
+    domain_verification_delete_not_found, domain_verification_key, folded_domain_name,
+    mint_challenge_value, txt_record_name, DomainVerification,
+    DOMAIN_VERIFICATION_DELETE_MESSAGE_NAME, DOMAIN_VERIFICATION_QUOTA_CODE,
+    KIND_DOMAIN_VERIFICATION, MAX_DOMAIN_VERIFICATIONS, PREFIX_DOMAIN_VERIFICATION,
+    TXT_CHALLENGE_LABEL, VERIFICATION_STATUS_PENDING, VERIFICATION_STATUS_VERIFIED,
+};
 pub use auth_policies::{
     auth_policy_target, check_auth_policy_document, AuthPolicy, AUTH_POLICY_MEMBER,
     AUTH_POLICY_STATE_ACTIVE, AUTH_POLICY_STATE_INACTIVE, AUTH_TYPE_AWS_IAM,
@@ -183,11 +198,13 @@ pub enum ResourceKind {
     ResourceGateway,
     /// A service-network/resource association (`snra-…`).
     ResourceAssociation,
+    /// A domain verification (`dv-…`).
+    DomainVerification,
 }
 
 impl ResourceKind {
     /// How many kinds there are, so a per-kind cache can hold one slot each.
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
 
     /// This kind's slot in a per-kind array ([`Self::COUNT`] wide).
     pub const fn slot(self) -> usize {
@@ -203,6 +220,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => 8,
             Self::ResourceGateway => 9,
             Self::ResourceAssociation => 10,
+            Self::DomainVerification => 11,
         }
     }
 
@@ -221,6 +239,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => KIND_ACCESS_LOG_SUBSCRIPTION,
             Self::ResourceGateway => KIND_RESOURCE_GATEWAY,
             Self::ResourceAssociation => KIND_RESOURCE_ASSOCIATION,
+            Self::DomainVerification => KIND_DOMAIN_VERIFICATION,
         }
     }
 
@@ -238,6 +257,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => PREFIX_ACCESS_LOG_SUBSCRIPTION,
             Self::ResourceGateway => PREFIX_RESOURCE_GATEWAY,
             Self::ResourceAssociation => PREFIX_RESOURCE_ASSOCIATION,
+            Self::DomainVerification => PREFIX_DOMAIN_VERIFICATION,
         }
     }
 
@@ -264,6 +284,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => "ACCESS_LOG_SUBSCRIPTION",
             Self::ResourceGateway => "RESOURCE_GATEWAY",
             Self::ResourceAssociation => "SERVICE_NETWORK_RESOURCE_ASSOCIATION",
+            Self::DomainVerification => "DOMAIN_VERIFICATION",
         }
     }
 
@@ -278,6 +299,11 @@ impl ResourceKind {
     /// listener takes the same rule the other three follow: the Smithy resource name,
     /// `com.amazonaws.vpclattice#Listener`. A listener RULE follows it too, over
     /// `com.amazonaws.vpclattice#Rule`.
+    ///
+    /// A DOMAIN VERIFICATION follows it too — a READ of one the account does not hold is
+    /// refused over `DomainVerification` — while the DELETE of one words its refusal its own
+    /// way ([`domain_verification_delete_not_found`]), as this service words a not-found
+    /// refusal per the PATH that raises it.
     pub const fn message_name(self) -> &'static str {
         match self {
             Self::ServiceNetwork => "ServiceNetwork",
@@ -290,6 +316,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => "AccessLogSubscription",
             Self::ResourceGateway => "ResourceGateway",
             Self::ResourceAssociation => "ServiceNetworkResourceAssociation",
+            Self::DomainVerification => "DomainVerification",
         }
     }
 
@@ -309,6 +336,7 @@ impl ResourceKind {
             Self::AccessLogSubscription => "access log subscription",
             Self::ResourceGateway => "resource gateway",
             Self::ResourceAssociation => "service network resource association",
+            Self::DomainVerification => "domain verification",
         }
     }
 
@@ -359,11 +387,13 @@ impl ResourceKind {
             Self::ResourceConfiguration => Some(RESOURCE_CONFIGURATION_NAME_PATTERN),
             Self::ResourceGateway => Some(RESOURCE_GATEWAY_NAME_PATTERN),
             // Neither an association nor an access log subscription has a name: each is
-            // named by what it binds.
+            // named by what it binds. A domain verification is named by the DOMAIN it
+            // verifies, which the model constrains by length alone.
             Self::ServiceAssociation
             | Self::VpcAssociation
             | Self::AccessLogSubscription
-            | Self::ResourceAssociation => None,
+            | Self::ResourceAssociation
+            | Self::DomainVerification => None,
         }
     }
 }
@@ -1765,6 +1795,11 @@ pub struct ComAmazonawsVpclatticeMercurycontrolplaneState {
     /// subscription of a deleted service network or service goes with it
     /// ([`ComAmazonawsVpclatticeMercurycontrolplaneState::remove_access_log_subscriptions_of`]).
     pub access_log_subscriptions: HashMap<String, AccessLogSubscription>,
+    /// Keyed by `dv-…` id. At most [`MAX_DOMAIN_VERIFICATIONS`] entries, each holding one
+    /// claim in `name_index` on the domain name it verifies, released by the delete that
+    /// removes the record
+    /// ([`ComAmazonawsVpclatticeMercurycontrolplaneState::remove_domain_verification`]).
+    pub domain_verifications: HashMap<String, DomainVerification>,
     /// `<operation>/<clientToken>` -> the id the first call created, so a retry with the
     /// same `@idempotencyToken` returns that resource instead of creating a second one.
     pub idempotency_tokens: IdempotencyTokens,
@@ -2208,6 +2243,7 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
             }
             ResourceKind::ResourceGateway => self.resource_gateways.contains_key(id),
             ResourceKind::ResourceAssociation => self.resource_associations.contains_key(id),
+            ResourceKind::DomainVerification => self.domain_verifications.contains_key(id),
         }
     }
 
@@ -2680,6 +2716,7 @@ pub fn check_resource_name(
 /// one slot per kind.
 fn compiled_pattern(kind: ResourceKind) -> Option<&'static ::fancy_regex::Regex> {
     static COMPILED: [::std::sync::OnceLock<::fancy_regex::Regex>; ResourceKind::COUNT] = [
+        ::std::sync::OnceLock::new(),
         ::std::sync::OnceLock::new(),
         ::std::sync::OnceLock::new(),
         ::std::sync::OnceLock::new(),

@@ -28,8 +28,9 @@ use super::{
 /// Each one models a `tags` member on its create (`CreateServiceNetwork`,
 /// `CreateService`, both association creates, `CreateListener`, `CreateRule`,
 /// `CreateTargetGroup`, `CreateResourceConfiguration`, `CreateAccessLogSubscription`,
-/// `CreateResourceGateway`, `CreateServiceNetworkResourceAssociation`), so each one carries
-/// tags and an ARN of any of them is a tag operation's target.
+/// `CreateResourceGateway`, `CreateServiceNetworkResourceAssociation`,
+/// `StartDomainVerification`), so each one carries tags and an ARN of any of them is a tag
+/// operation's target.
 pub const TAGGABLE_KINDS: [ResourceKind; ResourceKind::COUNT] = [
     ResourceKind::ServiceNetwork,
     ResourceKind::Service,
@@ -42,6 +43,7 @@ pub const TAGGABLE_KINDS: [ResourceKind; ResourceKind::COUNT] = [
     ResourceKind::AccessLogSubscription,
     ResourceKind::ResourceGateway,
     ResourceKind::ResourceAssociation,
+    ResourceKind::DomainVerification,
 ];
 
 /// How a tag operation refuses a `resourceArn` that names no resource it can tag.
@@ -110,6 +112,9 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
             ResourceKind::ResourceAssociation => {
                 self.resource_associations.get(id).map(|held| &held.tags)
             }
+            ResourceKind::DomainVerification => {
+                self.domain_verifications.get(id).map(|held| &held.tags)
+            }
         }
     }
 
@@ -147,6 +152,10 @@ impl ComAmazonawsVpclatticeMercurycontrolplaneState {
             }
             ResourceKind::ResourceAssociation => self
                 .resource_associations
+                .get_mut(id)
+                .map(|held| &mut held.tags),
+            ResourceKind::DomainVerification => self
+                .domain_verifications
                 .get_mut(id)
                 .map(|held| &mut held.tags),
         }
