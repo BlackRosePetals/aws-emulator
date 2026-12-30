@@ -675,12 +675,32 @@ impl QuotedRefusals {
     pub fn over_restoring_elided_values_keeping_withheld<S: Operation>(
         operation: Box<dyn ErasedOperation>,
     ) -> Self {
+        Self::over_restoring_elided_values_keeping_withheld_read(
+            operation,
+            crate::validation::read_of::<S>(),
+            <S as Operation>::INPUT_SCHEMA,
+        )
+    }
+
+    /// [`Self::over_restoring_elided_values_keeping_withheld`] for a caller holding the
+    /// operation's READ and input schema as VALUES rather than as a type.
+    ///
+    /// What a table that wraps EVERY operation it serves needs
+    /// ([`crate::front_door::FrontDoorTable::restoring_elided_values`]): a constructor named
+    /// with the operation's type is a body compiled once per operation of every service that
+    /// wraps one, which is what the test binary linking every service cannot afford — the same
+    /// reason [`Collect`] holds the walk as values.
+    pub(crate) fn over_restoring_elided_values_keeping_withheld_read(
+        operation: Box<dyn ErasedOperation>,
+        read: crate::validation::ReadInput,
+        schema: &'static aws_smithy_schema::Schema,
+    ) -> Self {
         Self {
             operation,
             answered_as: crate::submitted_collections::as_rendered,
             collect: Collect::Restoring {
-                read: crate::validation::read_of::<S>(),
-                schema: <S as Operation>::INPUT_SCHEMA,
+                read,
+                schema,
                 echoes: crate::validation::Echoes::Renderings,
                 restored: Restored::WholeValuesKeepingWithheld,
             },

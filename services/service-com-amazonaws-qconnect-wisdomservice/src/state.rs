@@ -4585,13 +4585,20 @@ pub fn idempotency_key(scope: &str, token: &str) -> String {
 /// refused rather than read as some position by accident.
 const CURSOR_SCOPE: &str = "qconnect-assistants\u{1f}";
 
-/// The sentence every paginated read of this endpoint refuses a `nextToken` it cannot
-/// resume with — one it did not issue, or one issued for another sequence.
+/// The sentence a paginated read of this endpoint refuses a `nextToken` it cannot resume
+/// with — one it did not issue, or one issued for another sequence — on the reads whose
+/// recorded answer carries a sentence at all.
 ///
 /// It is the fixed text the recorded wire answer of this endpoint carries for that class:
 /// it names neither the member nor the token, so a caller learns only that the parameter
 /// it sent cannot be used — the one sentence this endpoint words every unusable parameter
 /// with ([`MESSAGE_INVALID_PARAMETER`]).
+///
+/// WHICH wording answers such a token is a property of the OPERATION, recorded per
+/// operation, exactly as it is for a refused request BODY (`crate::service::body_door`): the
+/// AI-agent version listing's recorded refusal states no sentence at all, so that listing
+/// answers the shape and the status alone
+/// (`crate::ops::list_ai_agent_versions`) rather than this text.
 pub const MESSAGE_NEXT_TOKEN_INVALID: &str = MESSAGE_INVALID_PARAMETER;
 
 /// The identity of ONE paginated sequence, as a cursor of it carries it: the operation

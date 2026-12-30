@@ -51,14 +51,28 @@
 //! search quoting the list a filter or a query carried and nesting the element shape's whole
 //! declared set at the list member ([`stated_search_refusal`]), the create naming the member
 //! path inside its attributes document and, those members being `@sensitive`, no value — while
-//! a token outside an enumerated type's value set is still the door's own fixed sentence.
+//! a token outside an enumerated type's value set is still the door's own fixed sentence. The
+//! message-template UPDATE and RENDER split them the same way, and for the same reason: the
+//! bound a value in a message-template ATTRIBUTES document breaks is the one that shape
+//! declares, so it is stated alike wherever such a document travels — the recorded answer to a
+//! render whose customer-profile attribute is past that maximum is the operation's own modelled
+//! `ValidationException` naming the member path and, those members being `@sensitive`, no
+//! value.
 //!
 //! And two carry a SUB-DOCUMENT the other way round ([`PARSED_SUB_DOCUMENTS`]): the
 //! knowledge-base create's vector-ingestion configuration and the assistant-association
 //! create's association input are validated by this service's own body parser, so a value
 //! inside either that breaks ANY constraint — a `@range` on a chunking buffer, a `@pattern` on
 //! an access role's ARN — is refused with the body validator's fixed sentence, while the same
-//! classes broken elsewhere in those two bodies stay the service's own.
+//! classes broken elsewhere in those two bodies stay the service's own. An AI AGENT's own
+//! configuration document is parsed that way too ([`PARSED_AI_AGENT_CONFIGURATION`]), on both
+//! writes that carry one.
+//!
+//! Behind whichever of those layers answers for it, every operation of this table is served
+//! over the one that states a clause's value half as the request carried it, WHOLE
+//! ([`FrontDoorTable::restoring_elided_values`] and [`restoring_elided_values`]): the
+//! framework's own walk renders a refused value through a ceiling of its own, which is text AWS
+//! never emits, and a value the walk WITHHELD stays withheld.
 //!
 //! Everything else stays with the service, which states it in the modelled
 //! `ValidationException` with AWS's constraint-violation sentence
@@ -205,7 +219,17 @@ pub(super) fn inside_member(path: &str, member: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('.'))
 }
 
-/// The members this model carries a message-template ATTRIBUTES document at
+/// Whether a violation's `path` names something nested INSIDE `member` — not the member
+/// itself — as the walk spells a path.
+///
+/// The distinction a document whose own absence is not a value inside it needs: a `@required`
+/// document the request left out is refused as the member it is, with the clause this endpoint
+/// states for a member that must not be null, while a value WITHIN one is the document's own
+/// parser's to refuse.
+pub(super) fn strictly_inside_member(path: &str, member: &str) -> bool {
+    path.strip_prefix(member)
+        .is_some_and(|rest| rest.starts_with('.'))
+}
 /// (`smithy_query(query="operation",operation="CreateMessageTemplate,UpdateMessageTemplate,RenderMessageTemplate")`:
 /// the two writes carry it as `defaultAttributes` and the render as `attributes`), as a
 /// violation path spells one. The `@length` MINIMUM of a value inside either is the one
@@ -280,6 +304,60 @@ fn reported_sub_document_body(
         .or_else(|| length_or_enum_body(refused))
 }
 
+/// The member an AI AGENT's own configuration document travels at
+/// (`smithy_query(query="operation",operation="CreateAIAgent,UpdateAIAgent")`: both writes
+/// carry it as `configuration`, targeting the `AIAgentConfiguration` union), as a violation
+/// path spells one.
+///
+/// That document is one this service parses itself, exactly as the two in
+/// [`PARSED_SUB_DOCUMENTS`] are: the recorded answer to a `configuration` whose
+/// `answerGenerationAIGuardrailId` is outside the `@pattern` `UuidWithQualifier` declares is
+/// the body validator's fixed sentence, which names neither the member nor the value nor the
+/// expression — not the per-member constraint sentence the service states for a `@pattern`
+/// broken ELSEWHERE in the same body. So the subtree is what decides it, not the class and not
+/// the depth, and the rule is the configuration document's wherever one travels.
+///
+/// What that parser answers for is a value WITHIN the document ([`strictly_inside_member`]):
+/// the document is `@required`, and a request that carries none broke a rule about the member
+/// rather than about anything inside it, so it keeps the clause this endpoint states for a
+/// member that must not be null.
+const PARSED_AI_AGENT_CONFIGURATION: &[&str] = &["configuration"];
+
+/// How the door words a refused body whose every violation sits INSIDE one of
+/// `sub_documents`: the body validator's error code and its one fixed sentence, whichever
+/// constraint class was broken.
+///
+/// [`parsed_sub_document_body`] narrowed to the values within such a document — see
+/// [`PARSED_AI_AGENT_CONFIGURATION`] for why that narrowing is the document's own fact.
+fn parsed_sub_document_value(
+    refused: &[(Violation, SubmittedEcho)],
+    sub_documents: &[&str],
+) -> Option<Refused> {
+    let answered = !refused.is_empty()
+        && refused.iter().all(|(violation, _)| {
+            sub_documents
+                .iter()
+                .any(|member| strictly_inside_member(&violation.path, member))
+        });
+    answered.then(|| Refused {
+        code: BAD_REQUEST_EXCEPTION.to_string(),
+        message: INVALID_REQUEST_BODY.to_string(),
+    })
+}
+
+/// The report of the two AI-agent writes, which carry that document: the tagging layer's
+/// clause, then the configuration document's own refusal, then the shared wording for the two
+/// classes the body validator answers for everywhere else in the same body.
+fn reported_ai_agent_configuration_body(
+    refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
+    _input_schema: &'static Schema,
+) -> Option<Refused> {
+    super::tag_entry_bounds::tag_value_report(refused, req)
+        .or_else(|| parsed_sub_document_value(refused, PARSED_AI_AGENT_CONFIGURATION))
+        .or_else(|| length_or_enum_body(refused))
+}
+
 /// Serve one operation behind a door this table words differently, under the same modelled
 /// name [`FrontDoorTable::serve`] would file it under.
 fn serve_reporting<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
@@ -287,7 +365,30 @@ fn serve_reporting<O: Operation + ::smithy_server_runtime::ErasedOperation + 'st
     operation: O,
     report: ::service_common::front_door::BodyReport,
 ) {
-    table.add_operation(O::NAME, Box::new(FrontDoor::reporting(operation, report)));
+    table.add_operation(
+        O::NAME,
+        Box::new(FrontDoor::over_reporting::<O>(
+            restoring_elided_values(operation),
+            report,
+        )),
+    );
+}
+
+/// `operation` behind the layer that states a clause's value half as the request carried it,
+/// WHOLE, leaving a `@sensitive` member's withheld — the one every door of [`table`] is served
+/// over ([`FrontDoorTable::restoring_elided_values`]), for the operations this module serves by
+/// hand rather than through that table.
+///
+/// Needed wherever an operation is served: the framework's own walk renders a refused value
+/// through a ceiling of its own (a byte-bounded prefix plus a marker naming the byte count),
+/// which is text AWS never emits, and that is a fact about the ENDPOINT rather than about one
+/// of its operations.
+fn restoring_elided_values<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
+    operation: O,
+) -> Box<dyn ErasedOperation> {
+    Box::new(
+        QuotedRefusals::over_restoring_elided_values_keeping_withheld::<O>(Box::new(operation)),
+    )
 }
 
 /// Serve one operation IN FRONT of the door, under the same modelled name
@@ -304,7 +405,7 @@ fn serve_modelled<O: Operation + ::smithy_server_runtime::ErasedOperation + 'sta
     table: &mut OperationRoutingTable,
     operation: O,
 ) {
-    table.add_operation(O::NAME, Box::new(operation));
+    table.add_operation(O::NAME, restoring_elided_values(operation));
 }
 
 /// Serve one content operation behind the authorization stage ahead of its door
@@ -315,10 +416,9 @@ fn serve_authorized<O: Operation + ::smithy_server_runtime::ErasedOperation + 's
 ) {
     table.add_operation(
         O::NAME,
-        Box::new(ContentRouteAuthorized::<O, _>::new(FrontDoor::reporting(
-            operation,
-            reported_body,
-        ))),
+        Box::new(ContentRouteAuthorized::<O, _>::new(
+            FrontDoor::over_reporting::<O>(restoring_elided_values(operation), reported_body),
+        )),
     );
 }
 
@@ -349,13 +449,14 @@ fn serve_authorized_quoting<O: Operation + ::smithy_server_runtime::ErasedOperat
 fn serve_admitting_empty_attributes<O: Operation + ::smithy_server_runtime::ErasedOperation + 'static>(
     table: &mut OperationRoutingTable,
     document: &'static str,
+    report: ::service_common::front_door::BodyReport,
     operation: impl Fn() -> O,
 ) {
     table.add_operation(
         O::NAME,
         Box::new(EmptyAttributeValuesAdmitted::new(
             operation(),
-            FrontDoor::reporting(operation(), reported_body),
+            FrontDoor::over_reporting::<O>(restoring_elided_values(operation()), report),
             document,
         )),
     );
@@ -551,11 +652,10 @@ fn serve_quoting<O: Operation + ::smithy_server_runtime::ErasedOperation + 'stat
 /// with AWS's constraint-violation sentence. They are the only ones listed by hand, each
 /// beside the recording that puts it there.
 pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingTable {
-    let mut door = FrontDoorTable::reporting(reported_body);
+    let mut door = FrontDoorTable::reporting(reported_body).restoring_elided_values();
     door.serve(crate::ops::activate_message_template::ActivateMessageTemplate::new(Arc::clone(
         engine,
     )))
-    .serve(crate::ops::create_ai_agent::CreateAIAgent::new(Arc::clone(engine)))
     .serve(crate::ops::create_ai_agent_version::CreateAIAgentVersion::new(Arc::clone(engine)))
     .serve(crate::ops::create_ai_guardrail::CreateAIGuardrail::new(Arc::clone(engine)))
     .serve(crate::ops::create_ai_guardrail_version::CreateAIGuardrailVersion::new(Arc::clone(
@@ -666,7 +766,6 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     .serve(crate::ops::start_content_upload::StartContentUpload::new(Arc::clone(engine)))
     .serve(crate::ops::tag_resource::TagResource::new(Arc::clone(engine)))
     .serve(crate::ops::untag_resource::UntagResource::new(Arc::clone(engine)))
-    .serve(crate::ops::update_ai_agent::UpdateAIAgent::new(Arc::clone(engine)))
     .serve(crate::ops::update_ai_guardrail::UpdateAIGuardrail::new(Arc::clone(engine)))
     .serve(crate::ops::update_ai_prompt::UpdateAIPrompt::new(Arc::clone(engine)))
     .serve(crate::ops::update_assistant_ai_agent::UpdateAssistantAIAgent::new(Arc::clone(
@@ -737,10 +836,10 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     // The other two operations carrying such a document, each behind the shared door with that
     // same stage in front of it: the requirement the endpoint does not apply is the ATTRIBUTE
     // VALUE shape's, so it goes unapplied wherever a document built from that shape travels.
-    serve_admitting_empty_attributes(&mut table, DEFAULT_ATTRIBUTES, || {
+    serve_admitting_empty_attributes(&mut table, DEFAULT_ATTRIBUTES, reported_enum_body, || {
         crate::ops::update_message_template::UpdateMessageTemplate::new(Arc::clone(engine))
     });
-    serve_admitting_empty_attributes(&mut table, RENDER_ATTRIBUTES, || {
+    serve_admitting_empty_attributes(&mut table, RENDER_ATTRIBUTES, reported_enum_body, || {
         crate::ops::render_message_template::RenderMessageTemplate::new(Arc::clone(engine))
     });
 
@@ -759,6 +858,21 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
             engine,
         )),
         reported_sub_document_body,
+    );
+
+    // The two AI-agent writes, each carrying the configuration document this service parses
+    // itself ([`PARSED_AI_AGENT_CONFIGURATION`]): a constraint broken INSIDE it is refused by
+    // the body validator whichever class it was, while the same body's other members keep the
+    // two classes that layer answers for everywhere else.
+    serve_reporting(
+        &mut table,
+        crate::ops::create_ai_agent::CreateAIAgent::new(Arc::clone(engine)),
+        reported_ai_agent_configuration_body,
+    );
+    serve_reporting(
+        &mut table,
+        crate::ops::update_ai_agent::UpdateAIAgent::new(Arc::clone(engine)),
+        reported_ai_agent_configuration_body,
     );
 
     // The quick-response search, served behind a door narrowed to the enumerated class and, in

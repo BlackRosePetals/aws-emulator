@@ -392,9 +392,9 @@ async fn a_body_value_outside_a_modelled_length_bound_is_refused_by_the_same_lay
 
 /// RULE: a refused value cannot forge the error envelope around it, whichever layer
 /// refuses it — the body layer states nothing of the value at all, and the service's own
-/// refusal quotes it only as the clause's value half, under the framework's ceiling on how
-/// much of one value a message states — and a request breaking SEVERAL constraints is
-/// stated as that many validation errors, one clause each.
+/// refusal quotes it only as the clause's value half, as the request carried it and bounded
+/// by the shared ceiling on how much of one value a message states — and a request breaking
+/// SEVERAL constraints is stated as that many validation errors, one clause each.
 #[tokio::test]
 async fn a_refused_value_cannot_forge_the_error_envelope() {
     let router = router();
@@ -422,9 +422,10 @@ async fn a_refused_value_cannot_forge_the_error_envelope() {
          request, got {parsed}"
     );
 
-    // An over-long value carrying the same metacharacters is quoted back under the
-    // framework's own ceiling on how much of one value a message states, so the request
-    // cannot choose the response's length either.
+    // An over-long value carrying the same metacharacters is quoted back as the clause's
+    // value half — an AWS constraint clause states the value that broke the constraint as the
+    // request carried it — and the metacharacters are ESCAPED rather than interpreted, so the
+    // request cannot write a member of the envelope.
     let long_spoof = spoof.repeat(NAME_MAX);
     let (status, code, parsed) = call(
         &router,
@@ -447,8 +448,14 @@ async fn a_refused_value_cannot_forge_the_error_envelope() {
         message.contains(&format!(
             "at 'name' failed to satisfy constraint: Member must have length less than or \
              equal to {NAME_MAX}"
-        )) && !message.contains(long_spoof.as_str()),
-        "case {case:?}: expected the bounded length clause for 'name', got {message:?}"
+        )) && message.contains(long_spoof.as_str()),
+        "case {case:?}: expected the length clause for 'name' quoting the whole value, got \
+         {message:?}"
+    );
+    assert!(
+        parsed.get("Spoofed").is_none()
+            && parsed.get("__type").and_then(Value::as_str) != Some("Spoofed"),
+        "case {case:?}: the refused value may not forge a member of the envelope, got {parsed}"
     );
 
     // Two constraints broken by one request: two clauses, under the envelope's own plural
