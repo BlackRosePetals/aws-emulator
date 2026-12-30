@@ -459,6 +459,12 @@ service-com-amazonaws-eks-awswesleyfrontend = { workspace = true }
 # through that service's own wire beside the Amazon EKS cluster it is registered against —
 # deliberately NOT by the shared harness, which no other suite needs it in.
 service-com-amazonaws-emrcontainers-awschicagowebservice = { workspace = true }
+# Amazon EMR, which OWNS the `AWS::EMR::Cluster` a stack really creates there
+# (`state::provisioner::data_and_storage::run_job_flow`). It is mounted by ONE suite's own router
+# (`emr_cluster_estate_failure_names_the_refused_resource`), which reads the cluster back through
+# that service's own wire beside the bucket the cluster logs into — deliberately NOT by the shared
+# harness, which no other suite needs it in.
+service-com-amazonaws-emr-elasticmapreduce = { workspace = true }
 # Neptune Analytics, for the `AWS::NeptuneGraph::Graph` and the
 # `AWS::NeptuneGraph::GraphSnapshot` of one a stack really creates there
 # (`state::provisioner::neptune_graphs`): a suite that deploys one must have its owning
