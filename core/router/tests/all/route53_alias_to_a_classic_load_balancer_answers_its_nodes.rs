@@ -3,8 +3,9 @@
 //! A Route 53 ALIAS record set pointed at a CLASSIC load balancer, and the addresses the zone
 //! answers it with.
 //!
-//! The rule under test: **an `A`-type alias record set whose `AliasTarget` names what a Classic
-//! load balancer published as its `DNSName`, under that load balancer's own
+//! The rule under test: **an `A`-type alias record set whose `AliasTarget` names the DNS NAME a
+//! Classic load balancer publishes — the value kept beside the address its `DNSName` carries,
+//! which is what `CanonicalHostedZoneName` reports — under that load balancer's own
 //! `CanonicalHostedZoneNameID`, is answered with that load balancer's own NODE addresses — the
 //! addresses of the service-managed elastic network interfaces EC2 reports for it, in the family
 //! its `Scheme` gives them — and never with an address of the emulator serving the alias. With
@@ -16,7 +17,11 @@
 //! `AliasTarget$DNSName` is "the DNS domain name for another resource with which you want to
 //! route traffic to … the DNS name that is associated with the load balancer", while
 //! `RecordDataEntry` documents the answer for an alias to an Amazon Web Services resource as "an
-//! IP address or a domain name for the … resource". `CreateLoadBalancer$Scheme` says which
+//! IP address or a domain name for the … resource". An alias target is a NAME, so what it carries
+//! here is the name this service publishes for the load balancer beside the address a client
+//! dials (`state::load_balancer_endpoint`), read off that service's own store because an
+//! `internal` load balancer reports no `CanonicalHostedZoneName` at all.
+//! `CreateLoadBalancer$Scheme` says which
 //! addresses those are — "an Internet-facing load balancer with a DNS name that resolves to
 //! public IP addresses" against one "with a DNS name that resolves to private IP addresses" — and
 //! `AliasTarget$EvaluateTargetHealth` is what makes the health of the referenced resource the
@@ -73,8 +78,9 @@ const INSYNC: &str = "INSYNC";
 const NOERROR: &str = "NOERROR";
 
 /// The emulator with the three services this suite exercises, mounted on ONE engine exactly as
-/// `core/router/src/lib.rs` mounts them.
-fn emulator() -> MultiServiceRouter {
+/// `core/router/src/lib.rs` mounts them, and that engine — which is where the NAME a load
+/// balancer publishes beside its address is read from ([`published_name`]).
+fn emulator() -> (MultiServiceRouter, Arc<engine::InMemoryEngine>) {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
     router.set_request_authentication(false);
@@ -87,9 +93,28 @@ fn emulator() -> MultiServiceRouter {
         ),
     );
     router.register_service(
-        service_com_amazonaws_route53_awsdnsv20130401::EmulatedService::new(engine),
+        service_com_amazonaws_route53_awsdnsv20130401::EmulatedService::new(Arc::clone(&engine)),
     );
-    router
+    (router, engine)
+}
+
+/// The NAME the Classic service publishes for the load balancer `name` in [`REGION`] — the value
+/// kept beside the address its `DNSName` carries, which `CanonicalHostedZoneName` reports for a
+/// load balancer whose scheme gives it an alias target and which every resolver of this emulator
+/// answers with that load balancer's nodes.
+///
+/// Read off that service's own store because an `internal` load balancer reports no
+/// `CanonicalHostedZoneName` on the wire, and the rows below span both schemes.
+fn published_name(engine: &Arc<engine::InMemoryEngine>, case: &str, name: &str) -> String {
+    use service_com_amazonaws_elasticloadbalancing_elasticloadbalancing_v7::state as elb;
+
+    let state = elb::service_state(&**engine).expect("the Classic service's own store");
+    let guard = state.lock();
+    guard
+        .load_balancers_in(REGION)
+        .and_then(|records| records.get(name))
+        .map(|record| record.published_host.clone())
+        .unwrap_or_else(|| panic!("case {case:?}: no load balancer named {name:?} in {REGION}"))
 }
 
 /// A SigV4 `Authorization` header whose credential scope names `service`, which is what routes
@@ -390,7 +415,7 @@ const ROWS: &[Row] = &[
 
 #[tokio::test]
 async fn an_alias_to_a_classic_load_balancer_answers_its_node_addresses() {
-    let router = emulator();
+    let (router, engine) = emulator();
     let subnets = seed_network(&router).await;
     let zone_id = hosted_zone(&router, ZONE, "classic-alias-nodes").await;
 
@@ -409,15 +434,17 @@ async fn an_alias_to_a_classic_load_balancer_answers_its_node_addresses() {
         }
         elb(&router, "CreateLoadBalancer", &create).await;
 
-        // What the load balancer PUBLISHED, read back the way a client reads it: the value an
-        // alias target carries and the zone id it has to be declared under.
+        // What the load balancer PUBLISHED, read back the way a client reads it: the NAME an
+        // alias target carries — the value kept beside the address its `DNSName` carries, since
+        // an alias target is a name rather than an address — and the zone id it has to be
+        // declared under.
         let described = elb(
             &router,
             "DescribeLoadBalancers",
             &[p("LoadBalancerNames.member.1", row.name)],
         )
         .await;
-        let published = element(&described, "DNSName");
+        let published = published_name(&engine, case, row.name);
         let canonical_zone = element(&described, "CanonicalHostedZoneNameID");
 
         // And what the load balancer's own NODES are, as EC2 reports them for it: the addresses
