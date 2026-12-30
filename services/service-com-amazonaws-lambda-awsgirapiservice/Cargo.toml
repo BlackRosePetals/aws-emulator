@@ -646,6 +646,11 @@ service-com-amazonaws-sns-amazonsimplenotificationservice = { workspace = true }
 # lambda on ONE engine: a parameter a handler wrote is asserted where a client reads it,
 # through that service's own GetParameter.
 service-com-amazonaws-ssm-amazonssm = { workspace = true }
+# The Cloud Extensions control plane, mounted beside lambda on ONE engine for the suite that
+# drives the extension interface its runtime serves inside an execution environment: the profile
+# and the profile entry the runtime loads are created with that service's own operations, so what
+# the interface serves follows from what a client configured.
+service-com-amazonaws-cloudextensions-controlplane = { workspace = true }
 # The bus a publication made with an invocation's own credential is decided by, mounted
 # beside lambda on ONE engine: the event is asserted where a client sees it — off the queue
 # the matching rule targets — and the role policies that decide the publication are written

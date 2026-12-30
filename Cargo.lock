@@ -19810,6 +19810,7 @@ dependencies = [
  "service-com-amazonaws-athena-amazonathena",
  "service-com-amazonaws-bedrockagent-amazonbedrockagentbuildtimelambda",
  "service-com-amazonaws-bedrockagentruntime-amazonbedrockagentruntimeservice",
+ "service-com-amazonaws-cloudextensions-controlplane",
  "service-com-amazonaws-cloudtrail-cloudtrail-20131101",
  "service-com-amazonaws-cloudwatch-graniteserviceversion20100801",
  "service-com-amazonaws-cloudwatchlogs-logs-20140328",
