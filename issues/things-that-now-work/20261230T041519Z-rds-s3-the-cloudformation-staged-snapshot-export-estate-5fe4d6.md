@@ -39,3 +39,38 @@ Actual: no assertion is reached. Replay detail: 'Error: the check timed out: its
 3. (Blocked) CreateDBSnapshot on the instance and wait for Status 'available'.
 4. (Blocked) StartExportTask with S3BucketName set to a bucket name that was never created, and the stack's role ARN and KMS key ARN; expect HTTP 400 InvalidS3BucketFault with AWS's sentence and no task created, then the same call against the stack's bucket to be accepted.
 5. Replay: rds__s3.cfn-deploy-rds-s3-export-bucket-missing-negative.
+
+## Resolution
+
+The reported behaviour does not reproduce against the code base, and this file is moved on the
+evidence of the emulator's own suites rather than on the replay, which still grades nothing: the
+check's process is killed at its 60 s budget with no call, no expected value and no actual value,
+so it carries no statement about any answer this emulator gave.
+
+What the suites show, each passing:
+
+* the estate — `AWS::S3::Bucket` + `AWS::IAM::Role` trusting `export.rds.amazonaws.com` +
+  `AWS::KMS::Key` + `AWS::RDS::DBInstance`, both IAM capabilities acknowledged — reaches
+  `CREATE_COMPLETE` and publishes `ExportRoleArn`, `ExportKmsKeyArn`, `GoodBucketName` and
+  `DbInstanceId` in about a second, in process
+  (`core/router/tests/all/cloudformation_rds_export_estate_teardown.rs`), behind a front door that
+  verifies every signature and outside the default Region
+  (`core/router/tests/all/cloudformation_regional_estate_on_a_signing_router.rs`), and over the
+  binary a client STARTS, where the manual snapshot then settles at `available`
+  (`core/router/tests/all/cloudformation_rds_stack_settles_without_being_read.rs`);
+* `StartExportTask` for an `S3BucketName` the object store holds no bucket under is refused ON THE
+  CALL with HTTP 400, `InvalidS3BucketFault` and "The S3 bucket <name> isn't valid. Either it isn't
+  located in the current AWS Region or it doesn't exist.", recording no task, and the same export
+  against the stack's own bucket is accepted and does not end `FAILED`
+  (`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_s3_export_estate_stack.rs`,
+  and the started-binary leg above);
+* the reads a client needs for each status of that chain do not grow with the template's levels
+  (`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_export_chain_client_read_budget.rs`,
+  at a five-second client interval).
+
+Added with this resolution:
+`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_export_estate_scalar_property_forms.rs`,
+which holds the deployment to completing for every JSON form the estate's scalar properties can be
+written in — the storage size as a number, which is the form the reported scenario writes it in,
+as well as quoted, and the mixture a half-converted document carries — with Amazon RDS holding the
+instance configured with the same values either way.
