@@ -285,6 +285,38 @@ pub fn authorize<Eng: Send + Sync + 'static>(
     Ok(())
 }
 
+/// Who a request speaks for, as the resource-based policy of ANOTHER service would name it.
+///
+/// The same resolution [`authorize`] decides this service's own actions from, reported for the
+/// one question a handler asks about a resource this service does not own: whether that
+/// resource's own policy admits the call this service would make for the request (the export
+/// destination of a workflow definition, [`crate::state::export_config`]).
+#[derive(Debug, Clone)]
+pub struct RequestPrincipal {
+    /// The principal's ARN, as `sts:GetCallerIdentity` reports it — what a refusal names.
+    pub arn: String,
+    /// Every spelling of that principal a `Principal` element may name it by: the session ARN
+    /// STS reports, and the ARN of the IAM role behind an assumed-role session.
+    pub spellings: Vec<String>,
+}
+
+/// The principal this request speaks for ([`RequestPrincipal`]).
+///
+/// Resolved through the same stores [`authorize`] reads, so one request is judged under one
+/// identity wherever this service asks about it. Call it with NO guard of this service's store
+/// held: the STS and IAM stores it reads are never reached while that guard is taken.
+#[must_use]
+pub fn request_principal<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    ctx: &::smithy_server_runtime::OperationContext<'_>,
+) -> RequestPrincipal {
+    let caller = caller(engine, ctx);
+    RequestPrincipal {
+        arn: caller.arn,
+        spellings: caller.principals,
+    }
+}
+
 /// The refusal IAM states an authorization failure with: who was refused, which action, on
 /// which resource, and which of IAM's rules refused it. Every value in it comes from the
 /// request and from the stored policies — the principal from the credential the request

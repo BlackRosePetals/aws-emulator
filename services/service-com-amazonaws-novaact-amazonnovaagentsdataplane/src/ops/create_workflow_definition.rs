@@ -9,7 +9,8 @@
 //! them instead of creating the definition:
 //!
 //! * the `exportConfig` destination, if the request carries one, has to be a bucket this
-//!   account's object store holds (`crate::state::export_config`), else the create is
+//!   account's object store holds and one whose own policy does not deny this service the
+//!   write under the configured prefix (`crate::state::export_config`), else the create is
 //!   refused 400;
 //! * the `name` has to be one no definition of this account holds yet, else the create
 //!   conflicts with that resource's current state and is refused 409 — whatever the rest
@@ -197,11 +198,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // PRECONDITION — the export destination. An `exportConfig` names a bucket this
         // service would export the definition's workflow data to, so it is resolved
         // against the emulator's own Amazon S3 before anything is stored: a destination
-        // the account does not hold is refused here rather than accepted into a definition
-        // that could never export. Resolved with NO store guard held (see the module).
-        if let Some(refusal) = crate::state::export_config::unusable_export_bucket(
+        // the account does not hold, and one whose own policy denies this service the write
+        // under the configured prefix, are refused here rather than accepted into a
+        // definition that could never export. Resolved with NO store guard held (see the
+        // module), and so is the principal the write is decided for.
+        let principal = crate::service::authorization::request_principal(&*self.engine, ctx);
+        if let Some(refusal) = crate::state::export_config::unusable_export_destination(
             ctx,
             &region,
+            &principal,
             input.export_config.as_ref(),
         )
         .await
