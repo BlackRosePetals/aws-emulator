@@ -2227,6 +2227,33 @@ fn inventory_configuration_id_wording(
     Some(s3_refusal(&restored))
 }
 
+/// The refusal a listing earns for a PAGE BOUND whose text states no count at all, with the
+/// members S3's document names it by — or `None` for a request that stated none.
+///
+/// The page bound is judged BEFORE every other parameter of the same request
+/// (`crate::ops::list_objects_v2` states that order, and the listings judge it for themselves
+/// through [`wire::rejected_max_keys`] and its siblings), so this is answered ahead of the
+/// wording the boundary chose for another value of the same listing — a listing carrying an
+/// unusable page bound beside an unusable `encoding-type` is refused for the bound.
+///
+/// Worded from the one sentence this service states for an integer argument that is no integer
+/// ([`crate::state::not_an_integer_argument_message`]) and named by the pair every refused
+/// argument carries, so the answer is the same one the handler gives when the boundary has
+/// nothing to say.
+fn unreadable_page_bound_refusal() -> Option<(Refused, crate::scaffolded::ErrorDetail)> {
+    let (parameter, value) = wire::unreadable_page_bound()?;
+    Some((
+        Refused {
+            code: crate::state::INVALID_ARGUMENT_CODE.to_string(),
+            message: crate::state::not_an_integer_argument_message(parameter),
+        },
+        crate::scaffolded::ErrorDetail::Argument {
+            name: parameter.to_string(),
+            value: Some(value),
+        },
+    ))
+}
+
 /// The DETAIL members S3's document carries for the request field `violation` names, or `None`
 /// for a field whose refusal carries no member of its own.
 ///
@@ -4459,6 +4486,16 @@ impl ErasedServiceDefinition for EmulatedService<::engine::InMemoryEngine> {
         // names the refused argument by ([`refused_argument`]); everything else keeps the
         // entry's rendering of the code and message alone.
         if let ProtocolError::Invalid(violations) = &error {
+            // A listing whose PAGE BOUND states no count at all is refused for the page bound,
+            // before whatever the boundary found wrong with another parameter of the same
+            // request ([`unreadable_page_bound_refusal`] carries that order): the bound was
+            // withheld from the codec, so this is the only layer that can still speak for it
+            // when another value of the same listing is refused here.
+            if let Some((refused, detail)) = unreadable_page_bound_refusal() {
+                if let Some(response) = self.detailed_refusal(&refused, detail) {
+                    return response;
+                }
+            }
             // The wording this service chose for the refusal, derived ONCE: both renderers
             // below carry the same code and message, and only the document's members differ.
             // A wording that came with the refusal is what it carries — including one that

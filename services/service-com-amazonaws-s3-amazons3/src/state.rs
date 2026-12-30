@@ -4099,15 +4099,66 @@ pub fn metadata_table_encryption_beside_a_disable_refusal(
 pub fn metadata_record_expiration_refusal(
     expiration: &crate::ops::types::RecordExpiration,
 ) -> Option<&'static str> {
+    metadata_record_expiration_fault(expiration).map(RecordExpirationFault::message)
+}
+
+/// WHY the journal table record expiration settings `expiration` cannot be carried out, or
+/// `None` when there is nothing wrong with them — the one reading
+/// [`metadata_record_expiration_refusal`] words its sentences from.
+///
+/// The ways the pair can fail are told apart because the requests that carry one word them
+/// differently: a create that settles a whole configuration states this family's terse sentence
+/// where the day count is BELOW ZERO — a figure that states no span of days at all — where the
+/// journal table's own update states the member's published sentence for every fault alike
+/// (recorded behaviour on each), and WHICH pairs are servable is this one rule either way.
+pub fn metadata_record_expiration_fault(
+    expiration: &crate::ops::types::RecordExpiration,
+) -> Option<RecordExpirationFault> {
     let enabled = expiration.expiration == METADATA_RECORD_EXPIRATION_ENABLED;
     match (enabled, expiration.days) {
-        (true, None) => Some(INVALID_RECORD_EXPIRATION_MESSAGE),
+        (true, None) => Some(RecordExpirationFault::RetentionUnstated),
+        (true, Some(days)) if days < 0 => Some(RecordExpirationFault::RetentionBelowZero),
         (true, Some(days)) => (!(MIN_METADATA_RECORD_EXPIRATION_DAYS
             ..=MAX_METADATA_RECORD_EXPIRATION_DAYS)
             .contains(&days))
-            .then_some(INVALID_RECORD_EXPIRATION_MESSAGE),
-        (false, Some(_)) => Some(DISABLED_RECORD_EXPIRATION_DAYS_MESSAGE),
+        .then_some(RecordExpirationFault::RetentionOutsideThePublishedRange),
+        (false, Some(_)) => Some(RecordExpirationFault::RetentionBesideADisabledExpiration),
         (false, None) => None,
+    }
+}
+
+/// How a journal table's `RecordExpiration` fails to state a retention its own state admits —
+/// see [`metadata_record_expiration_fault`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordExpirationFault {
+    /// `ENABLED` with no day count at all: "if you enable journal table record expiration, you
+    /// can set the number of days to retain your journal table records"
+    /// (`RecordExpiration$Days`) is a retention the enabled state requires.
+    RetentionUnstated,
+    /// `ENABLED` with a day count BELOW ZERO, which is no count of days at all: the member
+    /// carries "the number of days to retain your journal table records" (the same member), a
+    /// span that runs forward from the record it keeps, so a negative figure states no span.
+    RetentionBelowZero,
+    /// `ENABLED` with a count of days outside the published range — "journal table records must
+    /// be retained for a minimum of 7 days. To set this value, specify any whole number from
+    /// `7` to `2147483647`" (the same member).
+    RetentionOutsideThePublishedRange,
+    /// `DISABLED` beside a day count, which asks for a state the configuration cannot be in.
+    RetentionBesideADisabledExpiration,
+}
+
+impl RecordExpirationFault {
+    /// The `<Message>` the journal table's own UPDATE states this fault in: the member's two
+    /// published sentences ([`INVALID_RECORD_EXPIRATION_MESSAGE`] for every retention an
+    /// ENABLED expiration cannot be given, [`DISABLED_RECORD_EXPIRATION_DAYS_MESSAGE`] for one
+    /// stated beside a disabled expiration), each fixed text with nothing of the request in it.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::RetentionUnstated
+            | Self::RetentionBelowZero
+            | Self::RetentionOutsideThePublishedRange => INVALID_RECORD_EXPIRATION_MESSAGE,
+            Self::RetentionBesideADisabledExpiration => DISABLED_RECORD_EXPIRATION_DAYS_MESSAGE,
+        }
     }
 }
 

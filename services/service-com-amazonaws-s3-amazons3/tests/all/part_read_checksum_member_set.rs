@@ -7,13 +7,16 @@
 //! behaviour (status and bound headers) rather than any handler's internals.
 //!
 //! The rule under test, asserted over a SET of inputs rather than one request: a read of stored
-//! bytes advertises the digest of the ONE algorithm those bytes are stored under and no other —
-//! each `Checksum*` member is "the Base64 encoded, … checksum of the part … present if the
+//! bytes advertises the digest of the ONE algorithm those bytes are stored under — each
+//! `Checksum*` member is "the Base64 encoded, … checksum of the part … present if the
 //! multipart upload request was created with the <algorithm> checksum algorithm"
 //! (`CompletedPart`'s members, and `GetPartOutput`'s), so the answer names the algorithm the
-//! part really carries rather than every algorithm the service can compute. A response that
-//! carries fewer bytes than the part describes nothing the digest covers and so advertises none
-//! at all.
+//! part really carries rather than every algorithm the service can compute — and beside it the
+//! full-object `CRC64NVME` digest of the bytes it serves, the one S3 protects every part by and
+//! reports to every read of a whole part (`Part$ChecksumCRC64NVME`, and "the CRC64NVME checksum
+//! is always a full object checksum"). A response that
+//! carries fewer bytes than the part describes nothing either digest covers and so advertises
+//! none at all.
 //!
 //! The rows differ along what the rule generalises over:
 //!
@@ -218,8 +221,9 @@ fn read_cases(length: usize) -> Vec<ReadCase> {
     ]
 }
 
-/// RULE: a part read advertises the digest of the ONE algorithm the part is stored under and no
-/// other member beside it — and nothing at all to a response carrying fewer bytes than the part.
+/// RULE: a part read advertises the digest of the algorithm the part is stored under beside the
+/// default digest S3 protects every part by, and nothing at all to a response carrying fewer
+/// bytes than the part.
 #[tokio::test]
 async fn a_part_read_advertises_only_the_digest_the_part_is_stored_under() {
     let router = router();
@@ -284,8 +288,22 @@ async fn a_part_read_advertises_only_the_digest_the_part_is_stored_under() {
                      {served:?}"
                 );
                 let carried = reported_members(&answer);
+                // The member the part is stored under, and the default digest of the same bytes
+                // beside it, in the order the catalog lists them.
                 let wanted: Vec<(String, String)> = match read.advertises_the_digest {
-                    true => vec![(member.clone(), expected.clone())],
+                    true => CHECKSUM_HEADERS
+                        .iter()
+                        .filter_map(|carried| {
+                            let value = if *carried == member {
+                                expected.clone()
+                            } else if *carried == checksum_header(DEFAULT_ALGORITHM) {
+                                digest(DEFAULT_ALGORITHM, &body)
+                            } else {
+                                return None;
+                            };
+                            Some(((*carried).to_string(), value))
+                        })
+                        .collect(),
                     false => Vec::new(),
                 };
                 assert_eq!(
