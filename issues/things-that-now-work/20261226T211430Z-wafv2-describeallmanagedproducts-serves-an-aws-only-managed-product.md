@@ -46,3 +46,43 @@ Cause 2 — fixture wafv2-catalog-describe-all-managed-products-cloudfront, step
 1. Replay fixture wafv2-catalog-describe-all-managed-products, step task#1: call DescribeAllManagedProducts with Scope=REGIONAL. The response is 200 but ManagedProducts[11..48] do not match the recording — every entry is an AWS-vendor Managed Rules product and none carries ProductLink; no F5/ThreatSTOP or other Marketplace vendor product appears in the list.
 2. Replay fixture wafv2-catalog-describe-all-managed-products-cloudfront, step task#1: call DescribeAllManagedProducts with Scope=CLOUDFRONT. Same AWS-only list; ManagedProducts[11..49] diverge, with the final recorded position absent from the emulator's response.
 3. Compare the two emulator responses to each other: they carry the same membership, where WAF's CLOUDFRONT catalog has one more entry than its REGIONAL one.
+
+## Resolution
+
+Causes 1 and 2 — FIXED as to the rule and as to every product a source available here states the
+published identity of; the catalogue's remaining MEMBERSHIP, and the one-entry difference between
+the two recorded scopes, stay DECLINED as the reference data they are.
+
+The report's claim that the emulator "publishes AWS-vendor entries only, so no Marketplace product
+appears anywhere in the list and no entry carries ProductLink at all" is stale: both vendor
+families were already published, each Marketplace listing with the link to its own product page and
+with the published no-topic value where its seller announces nothing for it. What stopped the
+catalogue was its own policy, not the vendor family: `src/state/managed_products.rs` made a stated
+display name AND a stated summary a precondition for cataloguing a product at all, so a product
+whose publishing identity, vendor-assigned identifier and product page a source states — but whose
+seller-authored summary none does — could not be published, and with it its whole seller was absent
+from both describes.
+
+The rule now implemented: the catalogue carries one descriptor per product each publisher
+publishes, keyed on that publisher's `(VendorName, ManagedRuleSetName)` pair, and a descriptor
+carries every member a source available here states for that product and NO member for one it does
+not. Neither `ProductTitle` nor `ProductDescription` is a required member of
+`ManagedProductDescriptor` (each is constrained only once present), so a published product whose
+publisher's display text is not stated is reported without that member rather than dropped from the
+catalogue a subscriber discovers it on, or reported with a text nobody published. Two such products
+are now published on that basis, with the identity, identifier, product page and flags the evidence
+above states for them — one of a seller the catalogue already published and one of a seller it
+published nothing of, which is now discoverable by name — so both describes report them, and a rule
+that runs either is refused as the subscription this account lacks rather than as a pair nobody
+publishes.
+
+What remains divergent is reference DATA no rule of the service produces: which FURTHER third-party
+sellers' listings exist, and per listing the UUID `ProductId` its vendor assigns, the Marketplace
+listing code its page is published under and the seller-authored `ProductTitle` and
+`ProductDescription` its catalogue entry carries — including the summary of the two products added
+here, which is why their recorded positions still differ by that one member. The same holds for the
+single entry by which the recorded CLOUDFRONT catalogue is longer than the REGIONAL one: no source
+available here states WHICH product it is, and the Amazon Web Services Managed Rules family is
+published identically in both scopes (both `ListAvailableManagedRuleGroups` recordings replay
+clean), so nothing here can say what membership a scope would narrow. Adding a seller's listing
+remains a one-entry data change in that one list.
