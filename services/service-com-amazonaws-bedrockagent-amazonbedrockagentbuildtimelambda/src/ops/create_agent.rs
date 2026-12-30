@@ -230,6 +230,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let region = crate::state::request_region(ctx.parts());
 
+        // `agentResourceRoleArn` is optional, and a request that supplies one
+        // hands Amazon Bedrock that role: the IAM action `iam:PassRole` performed
+        // on that ROLE, a permission of the CALLER separate from the permission to
+        // make this call. A principal the account's documents do not allow to lend
+        // it out is refused before anything is resolved or written; a request that
+        // names no role hands nothing over and is decided by nothing here
+        // (`crate::service::authorization::pass_role_denial`).
+        if let Some(message) = input.agent_resource_role_arn.as_deref().and_then(|role_arn| {
+            crate::service::authorization::pass_role_denial(&*self.engine, ctx, role_arn)
+        }) {
+            return Err(CreateAgentErrorModeled::AccessDeniedException(
+                AccessDeniedException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+
         // An agent names the key its own material is encrypted under, so the agent can only be
         // created if that key can really seal it: the data key is DRAWN from the key before
         // anything is written (`crate::state::customer_managed_key`), and a key the key service

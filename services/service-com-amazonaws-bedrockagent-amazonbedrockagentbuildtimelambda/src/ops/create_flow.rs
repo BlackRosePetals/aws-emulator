@@ -211,6 +211,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let region = crate::state::request_region(ctx.parts());
 
+        // Handing Amazon Bedrock the execution role the request names is the IAM
+        // action `iam:PassRole` performed on that ROLE — a permission of the
+        // CALLER, separate from the permission to make this call — so a principal
+        // the account's documents do not allow to lend that role out is refused
+        // before anything is resolved or written, so a refused create leaves no
+        // flow behind (`crate::service::authorization::pass_role_denial`).
+        if let Some(message) = crate::service::authorization::pass_role_denial(
+            &*self.engine,
+            ctx,
+            &input.execution_role_arn,
+        ) {
+            return Err(CreateFlowErrorModeled::AccessDeniedException(
+                AccessDeniedException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+
         // A flow names the key its definition is encrypted under, so the flow can only be
         // created if that key can really seal it: the data key the flow's material would be
         // sealed under is DRAWN from the key before anything is written

@@ -202,6 +202,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         };
 
+        // Handing Amazon Bedrock the execution role the request names is the IAM
+        // action `iam:PassRole` performed on that ROLE — a permission of the
+        // CALLER, separate from the permission to make this call — so a principal
+        // the account's documents do not allow to lend that role out is refused
+        // before anything is resolved or written
+        // (`crate::service::authorization::pass_role_denial`).
+        if let Some(message) = crate::service::authorization::pass_role_denial(
+            &*self.engine,
+            ctx,
+            &input.execution_role_arn,
+        ) {
+            return Err(UpdateFlowErrorModeled::AccessDeniedException(
+                AccessDeniedException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+
         // The modelled `FlowIdentifier` admits a flow ARN or a bare flow id and
         // nothing else. The boundary validator lets other values through — the
         // pattern's top-level alternation leaves the second branch anchored only
