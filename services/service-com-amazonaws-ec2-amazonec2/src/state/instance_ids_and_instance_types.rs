@@ -3935,31 +3935,77 @@ pub(super) const PRE_ENA_QUEUES_PER_INTERFACE: i32 = 1;
 /// every such size.
 pub(super) const MIN_ENA_QUEUES_PER_INTERFACE: i32 = 1;
 
-/// The most ENA queues one interface is given by DEFAULT: the queues the adapter hands an
-/// interface without being reconfigured, which is where the per-vCPU count below stops
-/// (`NetworkInfo$FlexibleEnaQueuesSupport` is what says a type's count can be changed, and
-/// `NetworkCardInfo$MaximumEnaQueueCountPerInterface` what it can be changed to).
+/// The most ENA queues one interface is given by DEFAULT on a size that shares its host: the
+/// queues the adapter hands an interface without being reconfigured, which is where the per-vCPU
+/// count below stops (`NetworkInfo$FlexibleEnaQueuesSupport` is what says a type's count can be
+/// changed, and `NetworkCardInfo$MaximumEnaQueueCountPerInterface` what it can be changed to).
 pub(super) const MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE: i32 = 8;
 
+/// The widest size whose interfaces are given that count: from the next step of the ladder up,
+/// the adapter hands an interface more of its queues by default.
+const SHARED_HOST_DEFAULT_ENA_QUEUES_VCPUS: i32 = 32;
+
+/// The ENA queues one interface of a WIDE size is given by default — the step the published
+/// ladders of these adapters take from the size that holds three quarters of a host's vCPUs down
+/// to the one that holds a quarter of them.
+const WIDE_SIZE_DEFAULT_ENA_QUEUES: i32 = 16;
+
+/// And the widest size given that count: a size above it holds a whole host of vCPUs, whose
+/// interfaces are given the whole adapter's own count.
+const WIDE_SIZE_DEFAULT_ENA_QUEUES_VCPUS: i32 = 96;
+
+/// The ENA queues one interface of a size that holds a WHOLE host is given by default: the count
+/// of the adapter itself.
+const WHOLE_HOST_DEFAULT_ENA_QUEUES: i32 = 32;
+
 /// The ENA queues one interface of an ENA type the catalog publishes no count for is given by
-/// default: a queue per vCPU, never fewer than [`MIN_ENA_QUEUES_PER_INTERFACE`] and never
-/// more than the [`MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE`] the adapter hands out by default.
+/// default: a queue per vCPU up to the [`MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE`] the adapter hands
+/// out, and — on the x86 hosts of the hardware generation whose published rows STEP that count up
+/// with the width of the size ([`FIRST_STEPPED_DEFAULT_ENA_QUEUE_GENERATION`]) — the
+/// [`WIDE_SIZE_DEFAULT_ENA_QUEUES`] of a wide size and the [`WHOLE_HOST_DEFAULT_ENA_QUEUES`] of
+/// one that holds a whole host.
+///
+/// Every published row of those adapters climbs that ladder — the sizes up to a quarter of a host
+/// publish eight, those from a quarter to three quarters of one publish sixteen, and a size that
+/// holds a host publishes thirty-two — while the generations before them, and the AWS Graviton
+/// hosts of that same generation, publish the one count at every width up to a whole host. So a
+/// type the catalog holds no row for is answered off the ladder of its OWN host rather than off
+/// another's.
 ///
 /// AWS reports the member for EVERY instance type, so it is answered for every type rather
 /// than left absent: a published count where the catalog holds the type's row
 /// ([`PublishedInstanceTypeFacts::ena_queues_per_interface`]), one queue on a type that
 /// predates the adapter ([`PRE_ENA_QUEUES_PER_INTERFACE`]), and this otherwise.
-pub(super) fn default_ena_queues_per_interface(vcpus: i32) -> i32 {
-    vcpus.clamp(
-        MIN_ENA_QUEUES_PER_INTERFACE,
-        MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE,
-    )
+pub(super) fn default_ena_queues_per_interface(name: &InstanceTypeName<'_>, vcpus: i32) -> i32 {
+    let stepped = name
+        .generation
+        .is_some_and(|generation| generation >= FIRST_STEPPED_DEFAULT_ENA_QUEUE_GENERATION)
+        && !name.graviton();
+    if vcpus <= MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE {
+        // A queue per vCPU while the size has fewer vCPUs than the adapter hands out queues.
+        return vcpus.max(MIN_ENA_QUEUES_PER_INTERFACE);
+    }
+    if !stepped || vcpus <= SHARED_HOST_DEFAULT_ENA_QUEUES_VCPUS {
+        return MAX_DEFAULT_ENA_QUEUES_PER_INTERFACE;
+    }
+    if vcpus <= WIDE_SIZE_DEFAULT_ENA_QUEUES_VCPUS {
+        return WIDE_SIZE_DEFAULT_ENA_QUEUES;
+    }
+    WHOLE_HOST_DEFAULT_ENA_QUEUES
 }
+
+/// The hardware generation from which the count one interface is given by DEFAULT climbs with the
+/// width of the size: the eighth, whose x86 hosts give a wide size sixteen queues per interface
+/// and a size that holds a whole host thirty-two, where every generation before it publishes the
+/// same count at every width.
+const FIRST_STEPPED_DEFAULT_ENA_QUEUE_GENERATION: u32 = 8;
 
 /// Whether the number of ENA queues of one instance type can be CHANGED
 /// (`NetworkInfo$FlexibleEnaQueuesSupport`): the published answer where the catalog holds the
 /// type's row, else the adapter feature of the Nitro hardware generation named by
-/// [`FIRST_NITRO_CLOCK_GENERATION`].
+/// [`FIRST_NITRO_CLOCK_GENERATION`] — on a BARE METAL size of that generation, from the
+/// generation named by [`FIRST_FLEXIBLE_ENA_QUEUE_METAL_GENERATION`], whose guest drives the
+/// adapter itself and reconfigures the count on it with no hypervisor in between.
 ///
 /// The ONE reading of that member, so the report of it and everything that follows from it —
 /// the queue ceilings the type's cards publish ([`network_cards`]) — cannot disagree about
@@ -3970,8 +4016,20 @@ pub(super) fn flexible_ena_queues_supported(
 ) -> bool {
     facts
         .and_then(|facts| facts.flexible_ena_queues_supported)
-        .unwrap_or_else(|| has_nitro_feature(name, FIRST_NITRO_CLOCK_GENERATION))
+        .unwrap_or_else(|| {
+            has_nitro_feature(name, FIRST_NITRO_CLOCK_GENERATION)
+                || (name.nitro()
+                    && name.generation.is_some_and(|generation| {
+                        generation >= FIRST_FLEXIBLE_ENA_QUEUE_METAL_GENERATION
+                    }))
+        })
 }
+
+/// The hardware generation whose BARE METAL sizes take a configurable ENA queue count: the
+/// eighth, whose published rows report the queue ceilings for a size that IS its host as well as
+/// for the virtualized sizes beside it — where the generations before it publish them for the
+/// virtualized sizes alone.
+const FIRST_FLEXIBLE_ENA_QUEUE_METAL_GENERATION: u32 = 8;
 
 /// The queues ONE network card of a size holds for each of that size's vCPUs
 /// (`NetworkCardInfo$MaximumEnaQueueCount`): the count the published ladders of the adapters
@@ -4166,7 +4224,7 @@ pub(super) fn network_cards(
                 (reported_ena_support(name, facts) == ENA_SUPPORT_UNSUPPORTED)
                     .then_some(PRE_ENA_QUEUES_PER_INTERFACE)
             })
-            .unwrap_or_else(|| default_ena_queues_per_interface(vcpus)),
+            .unwrap_or_else(|| default_ena_queues_per_interface(name, vcpus)),
     );
     // The queue LIMITS of that adapter, where the type's row publishes them: a card holds the
     // queues its row states and gives one interface at most the count it states. The two are

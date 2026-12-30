@@ -3323,10 +3323,10 @@ fn read_interface_specifications(
     // made of the entries ([`refuse_unwritten_interface_members`]).
     refuse_unwritten_interface_members(interfaces)?;
     // The list a caller may send carries no modelled length, so it is bounded HERE, before any
-    // work proportional to its length — reading each entry, and the scan for a device index
-    // another entry already took — is done. The ceiling is the number of interfaces the instance
-    // type publishes for a launch, read off the one derivation of a type's facts
-    // ([`launch_interface_ceiling`]).
+    // work proportional to its length — reading each entry, the queue counts its entries ask for,
+    // and the scan for a device index another entry already took — is done. The ceiling is the
+    // number of interfaces the instance type publishes for a launch, read off the one derivation of
+    // a type's facts ([`launch_interface_ceiling`]).
     let held_at_most = launch_interface_ceiling(instance_type);
     if interfaces.len() > held_at_most {
         return Err(crate::state::attachment_limit_exceeded(format!(
@@ -3334,6 +3334,32 @@ fn read_interface_specifications(
             interfaces.len()
         )));
     }
+    // "The number of ENA queues to be created with the instance" (`EnaQueueCount`): a count of
+    // hardware queues, so each entry's count is held to what the CARD it names publishes about its
+    // queues — the type's queues are configurable at all
+    // (`NetworkInfo$FlexibleEnaQueuesSupport`), the count is a power of two, and it is no more than
+    // one interface of that card may be given ("the maximum number of the ENA queues for each
+    // interface", `NetworkCardInfo$MaximumEnaQueueCountPerInterface`). Asked through the ONE check
+    // of the counts a request writes ([`crate::state::validate_ena_queue_counts`], which the attach
+    // of an interface to a running instance and the attachment's own modify ask for their single
+    // count), in the order a LAUNCH reports the readings in: the card's published ceiling first, so
+    // a count above it is held to that figure whatever its own shape. That check reads the type's
+    // published facts ONCE, so the whole set costs one derivation and one walk of the entries.
+    //
+    // What the entries ask ONE card for TOGETHER is a fact of the SET rather than of one entry, so
+    // it is asked once every entry has been read ([`refuse_ena_queue_pool_overrun`], below) — both
+    // before the `DryRun` verdict, with the rest of the request's own parameter validation, so a
+    // probe of a launch the hardware could not serve is told that rather than told it would have
+    // succeeded.
+    let requested_queues: Vec<(i32, Option<i32>)> = interfaces
+        .iter()
+        .map(|interface| (network_card_of(interface), interface.ena_queue_count))
+        .collect();
+    crate::state::validate_ena_queue_counts(
+        instance_type,
+        &requested_queues,
+        crate::state::EnaQueueCountReading::CardCeiling,
+    )?;
     // "The public IP address can only be assigned to a network interface for eth0 … You
     // cannot specify more than one network interface in the request"
     // (`InstanceNetworkInterfaceSpecification$AssociatePublicIpAddress`): the rule is about
@@ -3376,25 +3402,6 @@ fn read_interface_specifications(
                 "Value ({network_card_index}) for parameter networkCardIndex is invalid. A \
                  network card index is zero or above"
             )));
-        }
-        // "The number of ENA queues to be created with the instance" (`EnaQueueCount`): a count
-        // of hardware queues, so an entry's count is held to what the CARD it names publishes
-        // about its queues — a power of two, and no more than one interface of that card may be
-        // given ("the maximum number of the ENA queues for each interface",
-        // `NetworkCardInfo$MaximumEnaQueueCountPerInterface`). Asked through the ONE check of a
-        // requested count ([`crate::state::validate_ena_queue_count`], which the attach of an
-        // interface to a running instance and the attachment's own modify ask too), in the order a
-        // LAUNCH reports the two in: the card's published ceiling first, so a count above it is
-        // held to that figure whatever its own shape — and asked HERE, with the rest of the
-        // request's own parameter validation and BEFORE the DryRun verdict, so a probe of a launch
-        // the hardware could not serve is told that rather than told it would have succeeded.
-        if let Some(requested_queues) = interface.ena_queue_count {
-            crate::state::validate_ena_queue_count(
-                instance_type,
-                network_card_index,
-                requested_queues,
-                crate::state::EnaQueueCountReading::CardCeiling,
-            )?;
         }
         // "The position of the network interface in the attachment order. A primary network
         // interface has a device index of 0" (`DeviceIndex`). A position cannot be below zero,
