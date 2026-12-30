@@ -29,13 +29,21 @@
 //!
 //! Every wait here polls for the CONDITION under a deadline far longer than any
 //! span the service owes a transition, never for a fixed time, so nothing below
-//! depends on how fast the host runs. The harness — `Emulator`, `Reply`, `pct`,
-//! `poll_until_channel_active`, `poll_until_operation_complete` — is the shared one
-//! in `all/kafka_harness.rs`.
+//! depends on how fast the host runs. Which of the two outcomes a call inside the
+//! window may have is decided by the clock, so the strict halves below are asked
+//! only where the span measured from BEFORE the call that opened that window is
+//! still shorter than the one the store owes it: that span can only be longer than
+//! the store's own, so a strict assertion runs exactly where the window was
+//! certainly still open when the call it grades was served, and a host slow enough
+//! to close it meets the other outcome the rule allows rather than a false failure.
+//! The harness — `Emulator`, `Reply`, `pct`, `poll_until_channel_active`,
+//! `poll_until_operation_complete` — is the shared one in `all/kafka_harness.rs`.
+
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use service_com_amazonaws_kafka_kafka::state::{
-    MAX_DATA_FRESHNESS_SECONDS, MIN_DATA_FRESHNESS_SECONDS,
+    CHANNEL_UPDATE_DELAY, MAX_DATA_FRESHNESS_SECONDS, MIN_DATA_FRESHNESS_SECONDS,
 };
 
 use crate::kafka_harness::{
@@ -234,6 +242,9 @@ async fn an_update_made_behind_another_is_refused_while_the_window_holds() {
     for row in rows() {
         let channel = settled_channel(&emulator, &cluster, &row).await;
 
+        // Taken BEFORE the accepting call, so what it measures can only be LONGER
+        // than the window the store measures from the instant it SERVED that call.
+        let started = Instant::now();
         let accepted =
             update_channel(&emulator, &cluster, &channel, row.destination, row.accepted).await;
         assert_eq!(
@@ -248,59 +259,103 @@ async fn an_update_made_behind_another_is_refused_while_the_window_holds() {
         // carried already in the record — which is what makes the overlapping
         // call below a refusal rather than a lost write.
         let described = emulator.describe_channel(&cluster, &channel).await;
+        let read_inside_the_window = started.elapsed() < CHANNEL_UPDATE_DELAY;
         assert_eq!(
-            (
-                described.at("/status").as_str(),
-                described.at(row.destination.freshness_pointer()).as_i64(),
-                described.at("/clusterOperationArn").as_str(),
-            ),
-            (
-                Some("UPDATING"),
-                Some(i64::from(row.accepted)),
-                Some(operation.as_str()),
-            ),
-            "case {}: expected the channel inside its update window at the accepted value under \
-             the operation rolling it out, got {}",
+            described.at(row.destination.freshness_pointer()).as_i64(),
+            Some(i64::from(row.accepted)),
+            "case {}: expected the accepting call's value to be in the record, got {}",
             row.case,
             described.body
         );
+        if read_inside_the_window {
+            assert_eq!(
+                (
+                    described.at("/status").as_str(),
+                    described.at("/clusterOperationArn").as_str(),
+                ),
+                (Some("UPDATING"), Some(operation.as_str())),
+                "case {}: expected the channel inside its update window under the operation \
+                 rolling it out, got {}",
+                row.case,
+                described.body
+            );
+        }
 
         // Each call made straight behind it meets a channel that is not `ACTIVE`,
         // so each is refused on that status and leaves the record exactly as the
         // accepted call left it: neither the value nor the in-flight operation
         // moves, and no operation of its own is filed.
         let mut operations = vec![operation.clone()];
+        // The value and the operation of the last ACCEPTED call, which are what every
+        // reader must find in the record: a call the window refused moves neither, and a
+        // call served past a window that had closed is itself an acceptance and moves
+        // both.
+        let mut standing = row.accepted;
+        let mut in_flight = operation.clone();
+        let mut window_opened_at = started;
         for attempt in 1..=row.overlaps {
             let case = format!("{} (behind {attempt})", row.case);
             let behind =
                 update_channel(&emulator, &cluster, &channel, row.destination, row.behind).await;
-            assert_eq!(
-                (
-                    behind.status,
-                    behind.error_code(),
-                    behind.error_message()
-                ),
-                (
-                    400,
-                    "BadRequestException",
-                    not_updatable_message("UPDATING").as_str()
-                ),
-                "case {case}: expected an update inside the window to be refused on the \
-                 channel's status, got {} {}",
+            let made_inside_the_window = window_opened_at.elapsed() < CHANNEL_UPDATE_DELAY;
+            let refused = (
                 behind.status,
-                behind.body
+                behind.error_code(),
+                behind.error_message(),
+            ) == (
+                400,
+                "BadRequestException",
+                not_updatable_message("UPDATING").as_str(),
             );
+            if made_inside_the_window {
+                assert!(
+                    refused,
+                    "case {case}: expected an update inside the window to be refused on the \
+                     channel's status, got {} {}",
+                    behind.status,
+                    behind.body
+                );
+            } else {
+                // The window the clock owes may have closed before this call was served,
+                // in which case the channel was back in service and this call is the
+                // accepted one — never a second acceptance inside one window, and never
+                // any other error.
+                assert!(
+                    refused || behind.status == 200,
+                    "case {case}: expected the status refusal or an update accepted past the \
+                     window, got {} {}",
+                    behind.status,
+                    behind.body
+                );
+            }
+            if behind.status == 200 {
+                let later = operation_of(&behind, &case);
+                assert!(
+                    !operations.contains(&later),
+                    "case {case}: every accepted update is its own operation, got {later:?} again"
+                );
+                operations.push(later.clone());
+                in_flight = later;
+                standing = row.behind;
+                window_opened_at = Instant::now();
+            }
             let after = emulator.describe_channel(&cluster, &channel).await;
+            let read_inside_the_window = window_opened_at.elapsed() < CHANNEL_UPDATE_DELAY;
             assert_eq!(
-                (
-                    after.at(row.destination.freshness_pointer()).as_i64(),
-                    after.at("/clusterOperationArn").as_str(),
-                ),
-                (Some(i64::from(row.accepted)), Some(operation.as_str())),
-                "case {case}: a refused update must leave the stored value and the in-flight \
-                 operation alone, got {}",
+                after.at(row.destination.freshness_pointer()).as_i64(),
+                Some(i64::from(standing)),
+                "case {case}: the record must carry the value of the last accepted call, got {}",
                 after.body
             );
+            if read_inside_the_window {
+                assert_eq!(
+                    after.at("/clusterOperationArn").as_str(),
+                    Some(in_flight.as_str()),
+                    "case {case}: the record must carry the operation of the last accepted \
+                     call while that call's window holds, got {}",
+                    after.body
+                );
+            }
         }
 
         // The accepted value stands once the channel is back in service: every
@@ -308,7 +363,7 @@ async fn an_update_made_behind_another_is_refused_while_the_window_holds() {
         let settled = poll_until_channel_active(&emulator, &cluster, &channel, row.case).await;
         assert_eq!(
             settled.at(row.destination.freshness_pointer()).as_i64(),
-            Some(i64::from(row.accepted)),
+            Some(i64::from(standing)),
             "case {}: expected the accepted value to stand, got {}",
             row.case,
             settled.body
