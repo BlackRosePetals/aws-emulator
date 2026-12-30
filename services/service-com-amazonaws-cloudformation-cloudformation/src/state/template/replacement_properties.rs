@@ -122,16 +122,17 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
             &[crate::state::provisioner::cases_resources::DOMAIN_ID_PROPERTY]
         }
         // A CASE keeps the domain it lives in for the same reason, and the TEMPLATE it was
-        // created from besides: `UpdateCase` takes a case's field values and the entity that
-        // performed the edit and nothing else
-        // (`smithy_query(query="operation",operation="UpdateCase")`), so a declaration
-        // restating the template, or the tag set only its create carries, asks for a different
-        // case. (The type declares no name of its own, so [`name_is_create_only`] has nothing
-        // to catch here.)
+        // created from besides: `UpdateCase` takes a case's field values, its title, its status,
+        // the customer profile it is about and the entity that performed the edit, and nothing
+        // else (`smithy_query(query="operation",operation="UpdateCase")`), so a declaration
+        // restating the template — by its id or by its name, the two forms the create takes it
+        // in — or the tag set only its create carries, asks for a different case. (The type
+        // declares no name of its own, so [`name_is_create_only`] has nothing to catch here.)
         crate::state::provisioner::cases_resources::CASES_CASE => &[
             crate::state::provisioner::cases_resources::DOMAIN_ID_PROPERTY,
             "Tags",
             crate::state::provisioner::cases_resources::TEMPLATE_ID_PROPERTY,
+            "TemplateName",
         ],
         // A RELATED ITEM keeps everything its association fixed: that service publishes no
         // call that re-points or re-words an item that exists, so a declaration restating the
