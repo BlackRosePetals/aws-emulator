@@ -1998,14 +1998,21 @@ impl ComAmazonawsBillingAwsbillingState {
 
     /// The credits `GetCredits` reports, in `creditId` order.
     ///
-    /// `account_id` selects the owning account. `family_payer` widens the
-    /// selection: `Some(payer)` reports the credits of every account whose bill
-    /// `payer` pays — its own, and those of the MEMBERS of the consolidated
-    /// billing family it is the management account of — through
-    /// [`Self::history_covers_billed_account`], the family traversal every
-    /// billing history in this service reads by, so a credit owned by an
-    /// account OUTSIDE the family belongs to no answer. The decision to widen
-    /// belongs to the caller, which consults
+    /// `family_payer` decides the SCOPE of the read, and it is the only thing
+    /// that does. `None` — the un-widened read — selects purely on ownership:
+    /// the credits the account `account_id` names OWNS, whether or not the
+    /// store holds a family record for that account, which is what
+    /// `GetCreditsRequest$payerAccountFlag` asks for ("When false or omitted,
+    /// returns only credits for the specified accountId"); no family test
+    /// applies, so an account outside the family still reads its own credits.
+    /// `Some(payer)` widens the selection instead, to the credits of every
+    /// account whose bill `payer` pays — its own, and those of the MEMBERS of
+    /// the consolidated billing family it is the management account of —
+    /// through [`Self::history_covers_billed_account`], the family traversal
+    /// every billing history in this service reads by, and disregards
+    /// `account_id`; under that widening, and only under it, a credit owned by
+    /// an account OUTSIDE the family belongs to no answer. The decision to
+    /// widen belongs to the caller, which consults
     /// [`Self::is_billing_family_management_account`]. Both bounds of the
     /// requested period are inclusive, on [`epoch_secs`]' scale, and a credit is
     /// reported when its own life overlaps it.
