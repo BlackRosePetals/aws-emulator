@@ -221,8 +221,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         use crate::state::{
-            auth_mode, is_ec2_resource_id, is_s3_location, MAX_STUDIOS, MAX_STUDIO_SUBNETS,
-            SUBNET_IDS_MEMBER, VPC_ID_MEMBER,
+            auth_mode, is_ec2_resource_id, is_s3_location, MAX_STUDIOS, SUBNET_IDS_MEMBER,
+            VPC_ID_MEMBER,
         };
 
         let now = ::std::time::SystemTime::now();
@@ -284,11 +284,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         // "A list of subnet IDs to associate with the Amazon EMR Studio. A Studio can
-        // have a maximum of 5 subnets." (`CreateStudio$SubnetIds` doc.)
-        if input.subnet_ids.is_empty() || input.subnet_ids.len() > MAX_STUDIO_SUBNETS {
-            return Err(refuse(format!(
-                "SubnetIds carries {} subnets; a Studio has 1 to {MAX_STUDIO_SUBNETS} subnets",
-                input.subnet_ids.len()
+        // have a maximum of 5 subnets." (`CreateStudio$SubnetIds` doc.) A list past that
+        // bound is refused with the Studio backend's own sentence for the class, which is
+        // the one this service states wherever subnets are associated with a Studio
+        // ([`crate::state::studio_subnets_over_the_maximum`]).
+        if let Some(message) = crate::state::studio_subnets_over_the_maximum(&input.subnet_ids) {
+            return Err(refuse(message));
+        }
+        // "Studio users can create a Workspace in any of the specified subnets"
+        // (same doc): a list naming NO subnet names none its Workspaces could run in, so
+        // the member resolves to nothing usable and earns that member's own refusal, the
+        // same one an entry naming no subnet of the Studio's VPC earns.
+        if input.subnet_ids.is_empty() {
+            return Err(refuse(crate::state::invalid_network_member_message(
+                SUBNET_IDS_MEMBER,
             )));
         }
         if !is_ec2_resource_id("vpc", &input.vpc_id) {

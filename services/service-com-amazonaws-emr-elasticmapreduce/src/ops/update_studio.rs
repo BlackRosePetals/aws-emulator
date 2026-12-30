@@ -3,8 +3,9 @@
 //! @op UpdateStudio
 //! Changes the name, description, subnets, backup location and encryption key of the
 //! studio the shared engine holds, so a later `DescribeStudio` reports the new values.
-//! A member the request omits is not a change. An id no studio carries, and a subnet
-//! list that no longer covers what the Studio may have, are refused with
+//! A member the request omits is not a change, and an OPTIONAL collection sent empty
+//! names no new value either, so it is the member being absent. An id no studio carries,
+//! and a subnet list naming more subnets than a Studio may have, are refused with
 //! `InvalidRequestException`.
 //!
 //! ## Shape of an operation
@@ -169,7 +170,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        use crate::state::{is_ec2_resource_id, is_s3_location, MAX_STUDIO_SUBNETS};
+        use crate::state::{is_ec2_resource_id, is_s3_location};
 
         let region = crate::state::request_region(ctx.parts());
         let refuse = |message: String| -> Self::Error {
@@ -189,16 +190,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into()
         };
 
+        // `SubnetIds` is "a list of subnet IDs to ASSOCIATE with the Amazon EMR Studio"
+        // (`UpdateStudio$SubnetIds` doc), so a list naming none associates nothing: an
+        // empty list asks for no subnet change at all, which is what the member being
+        // ABSENT asks for, and the request is answered as if it carried no `SubnetIds` —
+        // the members beside it still apply, and the Studio keeps the subnets it holds.
+        // The member is optional and the model bounds its length nowhere, so an empty
+        // value is no constraint violation for this operation to refuse.
+        let subnet_ids = input.subnet_ids.filter(|subnet_ids| !subnet_ids.is_empty());
+
         // The same network and storage rules `CreateStudio` applies, on the members
         // this operation may change. "A Studio can have a maximum of 5 subnets."
-        // (`UpdateStudio$SubnetIds` doc.)
-        if let Some(subnet_ids) = input.subnet_ids.as_ref() {
-            if subnet_ids.is_empty() || subnet_ids.len() > MAX_STUDIO_SUBNETS {
-                return Err(refuse(format!(
-                    "SubnetIds carries {} subnets; a Studio has 1 to {MAX_STUDIO_SUBNETS} \
-                     subnets",
-                    subnet_ids.len()
-                )));
+        // (`UpdateStudio$SubnetIds` doc.) A list past that bound is refused with the one
+        // sentence this service states wherever subnets are associated with a Studio
+        // ([`crate::state::studio_subnets_over_the_maximum`]), so the create and the
+        // update refuse it alike.
+        if let Some(subnet_ids) = subnet_ids.as_ref() {
+            if let Some(message) = crate::state::studio_subnets_over_the_maximum(subnet_ids) {
+                return Err(refuse(message));
             }
             for subnet_id in subnet_ids {
                 if !is_ec2_resource_id("subnet", subnet_id) {
@@ -261,8 +270,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if input.description.is_some() {
             studio.description = input.description;
         }
-        if input.subnet_ids.is_some() {
-            studio.subnet_ids = input.subnet_ids;
+        if subnet_ids.is_some() {
+            studio.subnet_ids = subnet_ids;
         }
         if input.default_s3_location.is_some() {
             studio.default_s3_location = input.default_s3_location;

@@ -102,6 +102,37 @@ pub fn invalid_network_member_message(member: &str) -> String {
     super::editors_refusal_message(&format!("{member} is not valid."))
 }
 
+/// What a Studio request that would associate MORE subnets with a Studio than one may have
+/// is refused with.
+///
+/// RECORDED behavior for the text: the Studio backend states the rule itself as a FIXED
+/// sentence — the most subnets a Studio may be associated with, and nothing of the request —
+/// inside the service detail every refusal it raises carries
+/// ([`super::editors_refusal_message`]). Neither the member that carried the list nor the
+/// number of subnets it carried is interpolated, so every instance of the class reads alike
+/// and the sentence is the discriminator a caller classifies the refusal by; its one per-run
+/// part is the request id of the response carrying it
+/// ([`super::REQUEST_ID_PLACEHOLDER`]). The number in it is the one bound this service holds
+/// for a Studio's subnets ([`super::MAX_STUDIO_SUBNETS`]), so the rule is stated and enforced
+/// from one place.
+pub fn too_many_studio_subnets_message() -> String {
+    super::editors_refusal_message(&format!(
+        "At most {} subnets can be associated with an EMR studio.",
+        super::MAX_STUDIO_SUBNETS
+    ))
+}
+
+/// The refusal a Studio's `SubnetIds` earn when the list names more subnets than a Studio
+/// may have ([`super::MAX_STUDIO_SUBNETS`]), or `None` when it does not.
+///
+/// ONE reading for every operation that associates subnets with a Studio — the create and
+/// the update both associate them, so both refuse a list past the bound with the same
+/// sentence ([`too_many_studio_subnets_message`]), and neither can come to word it its own
+/// way.
+pub fn studio_subnets_over_the_maximum(subnet_ids: &[String]) -> Option<String> {
+    (subnet_ids.len() > super::MAX_STUDIO_SUBNETS).then(too_many_studio_subnets_message)
+}
+
 /// What a `ServiceRole` the Studio could not assume is refused with.
 ///
 /// Recorded behavior for the text: the backend's own wrapper
