@@ -98,6 +98,10 @@ pub mod lens_content_validation;
 /// with — the one form every response of this service carries, success or failure.
 pub mod error_type_locator;
 
+/// What this service answers from the REQUEST LINE alone, before a request is dispatched to
+/// the operation its URI names.
+pub mod front_door;
+
 /// The DOWNLOAD of one Organizational Report's data artifact — the presigned address
 /// `GetAgentOrganizationalReportData` hands out, which the model binds no operation to.
 pub mod organizational_report_data;
@@ -409,6 +413,13 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
         &self,
         req: &aws_smithy_runtime_api::http::Request,
     ) -> Option<&dyn ErasedOperation> {
+        // A request whose PATH is longer than the front door serves is answered from the
+        // request line alone ([`front_door`]), before it is dispatched to the operation its
+        // URI names: that length is decided before anything is parsed out of the path, so
+        // no route and no handler of this service sees such a request.
+        if front_door::over_long_request_target(req.uri()) {
+            return Some(&front_door::UriTooLongRoute as &dyn ErasedOperation);
+        }
         // The DOWNLOAD of an Organizational Report's data artifact, which the generated table
         // cannot serve: the model binds no operation to that path, because the artifact is
         // what a `GetAgentOrganizationalReportDataResponse` member points at rather than an
@@ -459,10 +470,13 @@ impl Service for EmulatedService<::engine::InMemoryEngine> {
         // modeled operation — neither `override_operation` nor the generated
         // routing table resolved it. Returning `None` renders the protocol-correct
         // default for this service's envelope (query -> 400 InvalidAction text/xml,
-        // awsJson -> 404, rpcv2Cbor -> 404, rest -> 501). Return `Some(resp)` to
-        // word that routing failure in your own envelope instead.
-        let _ = req;
-        None
+        // awsJson -> 404, rpcv2Cbor -> 404, rest -> 501).
+        //
+        // ONE such request is answered by this service rather than by the entry: one whose
+        // PATH is longer than the front door serves ([`front_door`]). That length is
+        // decided before any route is looked at, so the door cannot be shut for the routes
+        // the model binds and open for a method it does not.
+        front_door::over_long_request_target(req.uri()).then(front_door::uri_too_long_response)
     }
 
     fn override_framework_error(
@@ -920,6 +934,12 @@ const PER_FIELD_DIAGNOSTIC_ROUTES: &[&str] = &[
     "/api/v1/agent-organizational-profiles",
     "/api/v1/agent-organizational-reports",
     "/api/v1/agent-preferences",
+    // The CONTEXT surface of an agent profile: its recorded refusal of a `content` member
+    // outside its `@pattern` and of one past its `@length` is this envelope, so every class
+    // that surface refuses states one diagnostic per offending member. The URI is the one
+    // the model binds the context routes to, placeholder and all, so the routes BENEATH it
+    // (one context by id) are covered with it.
+    "/api/v1/agent-profiles/{profileArn}/contexts",
 ];
 
 /// Whether the operation `input_schema` belongs to is on one of
@@ -936,7 +956,11 @@ fn states_per_field_diagnostics(input_schema: &Schema) -> bool {
 }
 
 /// The diagnostic a member whose value does not satisfy its `@pattern` carries.
-const FORMAT_FIELD_DIAGNOSTIC: &str = "Value does not match the required format";
+///
+/// `pub(crate)` because a HANDLER words the same finding for a `@pattern` the boundary
+/// validator cannot apply — an expression with a look-around, which that engine cannot
+/// compile — and the two must read alike.
+pub(crate) const FORMAT_FIELD_DIAGNOSTIC: &str = "Value does not match the required format";
 
 /// The diagnostic a member whose value is shorter than its `@length` minimum carries. A
 /// `@length` bounds a string's characters and a list's or a map's entries alike, so one

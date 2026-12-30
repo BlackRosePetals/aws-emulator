@@ -1379,19 +1379,27 @@ pub fn workload_not_found(workload_id: &str) -> ResourceNotFoundException {
     )
 }
 
-/// [`resource_not_found`] for a share id that names no share of the workload.
+/// `ResourceNotFoundException$ResourceType` for a SHARE — the resource a `ShareId`
+/// addresses, whatever kind of resource it grants access to.
 ///
-/// A `ShareId` identifies a share on its own — the id space is unique across every
-/// workload's shares — so the `ResourceId` is that id AS SENT, and the message names the
-/// workload the share was looked for in, so a caller can tell a share of another
-/// workload from a share that was revoked. Shared by every operation that resolves a
-/// workload `ShareId`, so they cannot word it differently.
-pub fn workload_share_not_found(workload_id: &str, share_id: &str) -> ResourceNotFoundException {
-    resource_not_found(
-        WORKLOAD_SHARE_RESOURCE_TYPE,
-        share_id.to_string(),
-        &format!("share with ID {share_id} of a workload with ID {workload_id}"),
-    )
+/// RECORDED: a share lookup that resolves nothing reports this one type, which names neither
+/// the shared resource's kind nor the account the lookup ran in. The share plane addresses
+/// every one of them through the one `ShareId` member, so the resource that is missing is a
+/// share — distinctly from the per-kind types a CONFLICT about one carries
+/// ([`WORKLOAD_SHARE_RESOURCE_TYPE`] and its siblings), which name the resource the share is
+/// a share OF.
+pub const SHARE_RESOURCE_TYPE: &str = "SHARE";
+
+/// [`resource_not_found_by_id`] for a `ShareId` that names no share — of a workload, a lens,
+/// a profile or a review template.
+///
+/// A `ShareId` identifies a share on its own — the id space is unique across every share this
+/// store holds — so the refusal states the share by its OWN identity: the `ResourceId` is the
+/// id AS SENT, the `ResourceType` is [`SHARE_RESOURCE_TYPE`], and the sentence carries nothing
+/// else, neither the resource the share was looked for in nor the account the lookup ran in.
+/// Shared by every operation that resolves a `ShareId`, so they cannot word it differently.
+pub fn share_not_found(share_id: &str) -> ResourceNotFoundException {
+    resource_not_found_by_id(SHARE_RESOURCE_TYPE, share_id.to_string())
 }
 
 /// [`resource_not_found`] for a `ProfileArn` that names no profile associated with the
@@ -1646,6 +1654,71 @@ pub fn agent_profile_not_found(profile_arn: &str) -> ResourceNotFoundException {
         profile_arn.to_string(),
         &format!("agent profile with ARN {profile_arn}"),
     )
+}
+
+/// `ResourceNotFoundException$ResourceType` for the agent profile a CONTEXT write resolves,
+/// and the whole `Message` that refusal carries.
+///
+/// RECORDED: the context-create surface reports a profile it could not resolve under this
+/// type and this sentence, which is FIXED TEXT — it names neither the ARN the request carried
+/// nor the account the lookup ran in, both of which the `ResourceId` and the request already
+/// carry. It is NOT the wording the rest of the agent plane answers
+/// ([`agent_profile_not_found`]), and neither is the type: this service does not word every
+/// not-found refusal alike, and the surface that answers one words it.
+pub const CONTEXT_PROFILE_RESOURCE_TYPE: &str = "Profile";
+/// See [`CONTEXT_PROFILE_RESOURCE_TYPE`].
+pub const CONTEXT_PROFILE_NOT_FOUND_MESSAGE: &str = "Profile not found";
+
+/// The modelled `ResourceNotFoundException` (HTTP 404) a CONTEXT write answers for a
+/// `profileArn` that names no stored agent profile, worded as
+/// [`CONTEXT_PROFILE_RESOURCE_TYPE`] describes. The `ResourceId` is the ARN AS SENT, which is
+/// how the request addressed the profile.
+pub fn context_profile_not_found(profile_arn: &str) -> ResourceNotFoundException {
+    ResourceNotFoundException {
+        message: CONTEXT_PROFILE_NOT_FOUND_MESSAGE.to_string(),
+        resource_id: profile_arn.to_string(),
+        resource_type: CONTEXT_PROFILE_RESOURCE_TYPE.to_string(),
+    }
+}
+
+/// `ResourceNotFoundException$ResourceType` for the agent profile a recommendation GENERATION
+/// is started for, and the whole `Message` that refusal carries.
+///
+/// RECORDED: the generation surface reports a profile it could not resolve under this type
+/// and this sentence, which is FIXED TEXT, and names the profile in `ResourceId` by the
+/// three fields of its ARN that identify it ([`generation_profile_resource_id`]) rather than
+/// by the ARN itself. Another surface's wording, for the reason
+/// [`CONTEXT_PROFILE_RESOURCE_TYPE`] gives.
+pub const GENERATION_PROFILE_RESOURCE_TYPE: &str = "PROFILE";
+/// See [`GENERATION_PROFILE_RESOURCE_TYPE`].
+pub const GENERATION_PROFILE_NOT_FOUND_MESSAGE: &str = "Profile for the generation is missing";
+
+/// How that refusal names the profile in `ResourceId`: the Region it lives in, the account
+/// that owns it and its own name — the three fields of the `AgentProfileArn` the request
+/// carried that identify the profile, joined by the separator an ARN joins its fields with.
+///
+/// Read out of the ARN through the fleet's ONE parse ([`::service_common::arn::parse`]), so
+/// this service agrees with every other one about what an ARN is. A value that is no ARN at
+/// all cannot be taken apart, so it is named as it arrived.
+pub fn generation_profile_resource_id(profile_arn: &str) -> String {
+    match ::service_common::arn::parse(profile_arn) {
+        Some(arn) => {
+            let name = arn.resource.rsplit('/').next().unwrap_or(arn.resource);
+            format!("{}:{}:{name}", arn.region, arn.account)
+        }
+        None => profile_arn.to_string(),
+    }
+}
+
+/// The modelled `ResourceNotFoundException` (HTTP 404) the generation surface answers for a
+/// `profileArn` that names no stored agent profile, worded as
+/// [`GENERATION_PROFILE_RESOURCE_TYPE`] describes.
+pub fn generation_profile_not_found(profile_arn: &str) -> ResourceNotFoundException {
+    ResourceNotFoundException {
+        message: GENERATION_PROFILE_NOT_FOUND_MESSAGE.to_string(),
+        resource_id: generation_profile_resource_id(profile_arn),
+        resource_type: GENERATION_PROFILE_RESOURCE_TYPE.to_string(),
+    }
 }
 
 /// [`conflict`] for a delete of an agent profile whose stored `deletionProtection` is
@@ -2189,54 +2262,6 @@ pub fn template_share_conflict(existing: &TemplateShareRecord) -> ConflictExcept
             "The review template with ARN {} is already shared with {}.",
             existing.template_arn, existing.shared_with
         ),
-    )
-}
-
-/// [`resource_not_found`] for a share id that names no share of the lens.
-///
-/// A `ShareId` identifies a share on its own — the id space is unique across every
-/// share this store holds — so the `ResourceId` is that id AS SENT, and the message names
-/// the lens the share was looked for in, so a caller can tell a share of another lens
-/// from a share that was deleted. `alias` is the lens as sent, which is how the request
-/// named it. Shared by every operation that resolves a lens `ShareId`, so they cannot
-/// word it differently.
-pub fn lens_share_not_found(alias: &str, share_id: &str) -> ResourceNotFoundException {
-    resource_not_found(
-        LENS_SHARE_RESOURCE_TYPE,
-        share_id.to_string(),
-        &format!("share with ID {share_id} of a lens with alias {alias}"),
-    )
-}
-
-/// [`resource_not_found`] for a share id that names no share of the profile.
-///
-/// A `ShareId` identifies a share on its own — the id space is unique across every
-/// share this store holds — so the `ResourceId` is that id AS SENT, and the message names
-/// the profile the share was looked for in, so a caller can tell a share of another
-/// profile from a share that was deleted. Shared by every operation that resolves a
-/// profile `ShareId`, so they cannot word it differently.
-pub fn profile_share_not_found(profile_arn: &str, share_id: &str) -> ResourceNotFoundException {
-    resource_not_found(
-        PROFILE_SHARE_RESOURCE_TYPE,
-        share_id.to_string(),
-        &format!("share with ID {share_id} of a profile with ARN {profile_arn}"),
-    )
-}
-
-/// [`resource_not_found`] for a share id that names no share of the review template.
-///
-/// The review-template counterpart of [`profile_share_not_found`], worded the same way and
-/// for the same reasons: a `ShareId` identifies a share on its own, so the `ResourceId` is
-/// that id AS SENT, and the message names the template the share was looked for in, so a
-/// caller can tell a share of another template from a share that was revoked. The
-/// `ResourceType` is the one every refusal about a review-template SHARE in this service
-/// carries ([`TEMPLATE_SHARE_RESOURCE_TYPE`], as [`template_share_conflict`] does), rather
-/// than the type of the template itself.
-pub fn template_share_not_found(template_arn: &str, share_id: &str) -> ResourceNotFoundException {
-    resource_not_found(
-        TEMPLATE_SHARE_RESOURCE_TYPE,
-        share_id.to_string(),
-        &format!("share with ID {share_id} of a review template with ARN {template_arn}"),
     )
 }
 
