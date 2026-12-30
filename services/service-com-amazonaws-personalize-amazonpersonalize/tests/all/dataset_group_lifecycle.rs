@@ -538,7 +538,10 @@ pub(crate) async fn create_group_holding_records(
     let (status, answered) = emulator
         .ingest(
             "/items",
-            json!({"datasetArn": dataset, "items": [{"itemId": "item-1"}]}),
+            json!({
+                "datasetArn": dataset,
+                "items": [{"itemId": "item-1", "properties": "{}"}],
+            }),
         )
         .await;
     assert_eq!(
@@ -2199,7 +2202,10 @@ async fn fill_group(emulator: &Emulator, row: &RecordsRow) -> String {
         let (status, answered) = emulator
             .ingest(
                 "/items",
-                json!({"datasetArn": dataset, "items": [{"itemId": "item-1"}]}),
+                json!({
+                    "datasetArn": dataset,
+                    "items": [{"itemId": "item-1", "properties": "{}"}],
+                }),
             )
             .await;
         assert_eq!(
