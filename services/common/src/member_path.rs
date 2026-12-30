@@ -157,7 +157,63 @@ impl ModelledPaths {
     /// either.
     #[must_use]
     pub fn declared_trait(&self, reported: &str, trait_id: &str) -> Option<&Value> {
-        let readings = self.readings(reported);
+        self.agreed(&self.readings(reported), trait_id)
+    }
+
+    /// [`Self::declared_trait`] read against ONE operation's input alone: the traversal
+    /// starts at the shape the operation named `operation` reads its request into.
+    ///
+    /// Two operations of one service may name the same member path at members that declare
+    /// DIFFERENT constraints — a usage amount bounded in one request shape and unbounded in
+    /// another — so a path read against every input at once is ambiguous and decides nothing.
+    /// A caller that knows which operation was refused reads it here instead, and the rule is
+    /// otherwise the same: the member's own declaration, else the one on the shape it
+    /// targets, and `None` for a path this input does not place or places two ways.
+    #[must_use]
+    pub fn declared_trait_under(
+        &self,
+        operation: &str,
+        reported: &str,
+        trait_id: &str,
+    ) -> Option<&Value> {
+        let input = self.input_of(operation)?;
+        let segments: Vec<&str> = reported.split('.').collect();
+        let mut readings: Vec<Reading<'_>> = Vec::new();
+        self.read(
+            input,
+            &segments,
+            &mut Vec::new(),
+            None,
+            MAX_VARIANTS_CROSSED,
+            &mut readings,
+        );
+        self.agreed(&readings, trait_id)
+    }
+
+    /// The shape an operation reads its request INTO: the `input` target of the operation
+    /// shape whose own name is `operation`, and `None` when the model declares no such
+    /// operation or several of that name.
+    fn input_of(&self, operation: &str) -> Option<&str> {
+        let suffix = format!("#{operation}");
+        let mut named = self
+            .shapes
+            .iter()
+            .filter(|(id, shape)| {
+                id.ends_with(&suffix) && shape.get("type").and_then(Value::as_str) == Some("operation")
+            })
+            .filter_map(|(_, shape)| target_of(shape.get("input")));
+        match (named.next(), named.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+
+    /// The trait `trait_id` every one of `readings` declares, where they agree on it.
+    fn agreed<'graph>(
+        &'graph self,
+        readings: &[Reading<'graph>],
+        trait_id: &str,
+    ) -> Option<&'graph Value> {
         let mut declared = readings
             .iter()
             .map(|reading| reading.member.and_then(|member| self.at(member, trait_id)));
@@ -723,6 +779,72 @@ mod tests {
         ];
         for (case, reported, expected) in rows {
             let actual = paths.declared_trait(reported, "smithy.api#range").cloned();
+            let expected: Option<Value> = expected.map(|declared| {
+                serde_json::from_str(declared).expect("the expected trait is JSON")
+            });
+            assert_eq!(
+                actual, expected,
+                "case {case:?}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+
+    /// A model whose two operations name one member path at members bounded differently, and
+    /// a third whose name no operation carries.
+    const TWO_OPERATIONS: &str = r#"{
+        "smithy": "2.0",
+        "shapes": {
+            "example#Price": {
+                "type": "operation",
+                "input": { "target": "example#PriceRequest" }
+            },
+            "example#PriceRequest": {
+                "type": "structure",
+                "members": { "amount": { "target": "example#Amount" } }
+            },
+            "example#Store": {
+                "type": "operation",
+                "input": { "target": "example#StoreRequest" }
+            },
+            "example#StoreRequest": {
+                "type": "structure",
+                "members": { "amount": { "target": "example#Other" } }
+            },
+            "example#Amount": {
+                "type": "double",
+                "traits": { "smithy.api#range": { "min": 0.0 } }
+            },
+            "example#Other": {
+                "type": "double",
+                "traits": { "smithy.api#range": { "min": 1.5 } }
+            }
+        }
+    }"#;
+
+    /// RULE: the trait read UNDER one operation is the one the model declares at the member
+    /// that operation's own input places the path at — so two operations naming one path at
+    /// members bounded differently each read their own, and an operation the model does not
+    /// declare reads nothing.
+    #[test]
+    fn a_declared_trait_is_read_under_the_operation_that_was_called() {
+        let paths = ModelledPaths::from_model(TWO_OPERATIONS);
+        // (case, the operation, the path the walk reports, the trait declared there)
+        let rows: [(&str, &str, &str, Option<&str>); 5] = [
+            ("the first operation", "Price", "amount", Some(r#"{"min":0.0}"#)),
+            ("the second operation", "Store", "amount", Some(r#"{"min":1.5}"#)),
+            (
+                "a path the named operation's input does not place",
+                "Price",
+                "quantity",
+                None,
+            ),
+            ("an operation the model does not declare", "Erase", "amount", None),
+            ("no operation name at all", "", "amount", None),
+        ];
+        for (case, operation, reported, expected) in rows {
+            let actual = paths
+                .declared_trait_under(operation, reported, "smithy.api#range")
+                .cloned();
             let expected: Option<Value> = expected.map(|declared| {
                 serde_json::from_str(declared).expect("the expected trait is JSON")
             });

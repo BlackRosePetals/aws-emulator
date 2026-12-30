@@ -1757,6 +1757,89 @@ pub fn in_float_value_rendering(
     }
 }
 
+/// The trait entry a `@range` is declared under.
+const RANGE_TRAIT: &str = "smithy.api#range";
+
+/// `violation` with a `@range` bound stated as the MODEL DECLARES IT, and every other
+/// violation — and every bound the model declares exactly as the walk rendered it —
+/// returned unchanged.
+///
+/// THE RULE: a bound is written in the numeric type of the shape the member targets, which
+/// is the decimal the model wrote at it — a bound declared with a fractional part keeps it
+/// (a `double` bounded at `0.0` is stated as `0.0`), and one declared as a whole number
+/// prints without one (an `integer` bounded at `1` is stated as `1`). WHY THERE IS
+/// ANYTHING TO DO: the framework's validating walk carries a bound as an `f64` and renders
+/// a whole one with no fractional part at all, because a compiled member schema keeps no
+/// record of the decimal the model declared — so a `double`'s whole-numbered bound reaches
+/// a clause as an integer literal, which is not what the service states.
+///
+/// The bound is read through the SAME traversal a refusal's member path is read against
+/// ([`crate::member_path::ModelledPaths`]), so one parse of the shape graph answers both
+/// the path a clause names and the `@range` the model declares at the member it names. It
+/// is read under the OPERATION that was refused where the caller knows which one that was
+/// ([`crate::member_path::ModelledPaths::declared_trait_under`]), because two operations of
+/// one service may name the same member path at members declaring different bounds; a caller
+/// with no operation at hand passes `None`, and the path is then read against every input
+/// the model declares.
+///
+/// WHAT IS LEFT ALONE: a bound whose declared decimal is not the NUMBER the walk reported
+/// (so the member a path resolved to is not the member the bound came from), a member the
+/// model graph does not place, and a path the graph reads two ways with different bounds.
+/// Each keeps the framework's own rendering, which is what the clause would state without
+/// this function at all. The CLAUSE stays the caller's: only the bound's text moves, so the
+/// member path, the sentence and the envelope keep coming from the one place that writes
+/// them.
+///
+/// THE HOME for this reading: `services/service-com-amazonaws-bedrockagentcorecontrol-\
+/// amazonbedrockagentcorecontrol`'s `service::validation::range_bounds` carries the same
+/// one, written before this module had it, and is to be migrated onto this function rather
+/// than copied again.
+#[must_use]
+pub fn in_declared_bound_rendering(
+    violation: &Violation,
+    modelled: &crate::member_path::ModelledPaths,
+    operation: Option<&str>,
+) -> Violation {
+    let (bound, rendered) = match &violation.kind {
+        ViolationKind::MinValue(rendered) => ("min", rendered),
+        ViolationKind::MaxValue(rendered) => ("max", rendered),
+        _ => return violation.clone(),
+    };
+    let declared = match operation {
+        Some(operation) => modelled.declared_trait_under(operation, &violation.path, RANGE_TRAIT),
+        None => modelled.declared_trait(&violation.path, RANGE_TRAIT),
+    };
+    let declared = declared
+        .and_then(|range| range.get(bound))
+        .and_then(|declared| match declared {
+            // The JSON number's own rendering, which keeps a fractional part the model
+            // declared and adds none to a bound declared whole.
+            serde_json::Value::Number(declared) => Some(declared.to_string()),
+            _ => None,
+        })
+        // Replaced only where the two are the same NUMBER: a member path the graph
+        // resolves to some other member cannot put a different bound into the clause.
+        .filter(|declared| states_one_number(declared, rendered));
+    let Some(declared) = declared else {
+        return violation.clone();
+    };
+    Violation {
+        kind: match &violation.kind {
+            ViolationKind::MinValue(_) => ViolationKind::MinValue(declared),
+            _ => ViolationKind::MaxValue(declared),
+        },
+        ..violation.clone()
+    }
+}
+
+/// Whether `declared` and `rendered` are two spellings of ONE number.
+fn states_one_number(declared: &str, rendered: &str) -> bool {
+    match (declared.parse::<f64>(), rendered.parse::<f64>()) {
+        (Ok(declared), Ok(rendered)) => declared == rendered,
+        _ => false,
+    }
+}
+
 /// The findings of one refusal as that layer LISTS them: `[<finding>, <finding>]`.
 ///
 /// A JSON-schema layer reports what it found as a list, so one finding and five render
