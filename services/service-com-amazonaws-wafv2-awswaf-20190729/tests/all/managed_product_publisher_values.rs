@@ -270,7 +270,9 @@ async fn a_notification_topic_is_reported_in_its_publishing_vendors_account() {
         }
 
         // `DescribeManagedRuleGroupResponse$SnsTopicArn` documents the same topic, so
-        // the two calls agree for every group of the family that answers it.
+        // the two calls agree for every group of the family that answers it — and a group
+        // its vendor offers in no named versions has no version change to announce, so a
+        // describe of it names no topic at all.
         for group in MANAGED_RULE_GROUP_CATALOGUE {
             let case = format!("{scope}/{}/{}", group.vendor_name, group.name);
             let described = waf
@@ -283,16 +285,18 @@ async fn a_notification_topic_is_reported_in_its_publishing_vendors_account() {
                     }),
                 )
                 .await;
-            let expected = topic_of_vendor
-                .get(group.vendor_name)
-                .cloned()
-                .unwrap_or_default();
+            let expected = group.is_versioning_supported.then(|| {
+                topic_of_vendor
+                    .get(group.vendor_name)
+                    .cloned()
+                    .unwrap_or_default()
+            });
             assert_eq!(
                 described["SnsTopicArn"],
                 json!(expected),
-                "case {case:?}: a describe of the group reports the same published \
-                 topic as the product catalogue, expected {expected:?}, got \
-                 {described}"
+                "case {case:?}: a describe of a versioned group reports the same \
+                 published topic as the product catalogue and an unversioned one names \
+                 none, expected {expected:?}, got {described}"
             );
         }
     }

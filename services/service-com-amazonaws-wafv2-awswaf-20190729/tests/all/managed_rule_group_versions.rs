@@ -5,7 +5,9 @@
 //! The rule asserted here: `ListAvailableManagedRuleGroupVersions` reports, for the
 //! `(VendorName, Name)` pair a request names, the versions that pair's vendor
 //! offers — newest first, one page of at most `Limit` of them at a time, resumed
-//! after `NextMarker` — beside the name of the version its vendor currently sets as
+//! after `NextMarker`, which a page carries only while versions remain after it, so a
+//! paging loop ends on the page that exhausts the ladder — beside the name of the
+//! version its vendor currently sets as
 //! the default. A pair no vendor publishes names nothing that exists. The versions
 //! come from the service's own managed-rule-group catalogue
 //! (`service_…::state::MANAGED_RULE_GROUP_CATALOGUE`), the same catalogue that
@@ -93,11 +95,10 @@ async fn every_catalogued_group_answers_the_versions_it_offers() {
                 json!(group.current_default_version()),
                 "case {case:?}: expected the vendor's default version, got {response}"
             );
-            assert_eq!(
-                response["NextMarker"],
-                json!(expected.last()),
-                "case {case:?}: a non-empty page carries its last version's name as \
-                 NextMarker, got {response}"
+            assert!(
+                response["NextMarker"].is_null(),
+                "case {case:?}: a page that exhausts the ladder carries no NextMarker, so \
+                 a paging loop ends on it, got {response}"
             );
 
             // Each version reports WHEN its vendor last updated it, as the instant
@@ -127,10 +128,9 @@ async fn every_catalogued_group_answers_the_versions_it_offers() {
 }
 
 /// The versions page: at most `Limit` versions per call, resumed with the
-/// `NextMarker` of the previous page, and every non-empty page carries its last
-/// version's name as that marker — so the loop ends on the empty page that follows
-/// the last one. One row per page size, including one equal to and one larger than
-/// the whole list.
+/// `NextMarker` of the previous page, and a marker only while versions remain after
+/// the page — so the loop ends ON the last page rather than one call later. One row
+/// per page size, including one equal to and one larger than the whole list.
 #[tokio::test]
 async fn offered_versions_page_by_limit_and_next_marker() {
     let waf = Waf::new();
@@ -177,11 +177,13 @@ async fn offered_versions_page_by_limit_and_next_marker() {
             );
             seen.extend(names.iter().cloned());
             marker = page["NextMarker"].as_str().map(str::to_string);
+            let more_remain = seen.len() < all_names.len();
             assert_eq!(
                 marker.as_deref(),
-                names.last().map(String::as_str),
+                more_remain.then(|| names.last().map(String::as_str)).flatten(),
                 "case {case:?}: page {pages} must carry its last version's name as \
-                 NextMarker, got {page}"
+                 NextMarker while versions remain after it, and none once the ladder \
+                 is exhausted, got {page}"
             );
             if marker.is_none() {
                 break;
@@ -195,9 +197,9 @@ async fn offered_versions_page_by_limit_and_next_marker() {
         );
         assert_eq!(
             pages,
-            all_names.len().div_ceil(limit) + 1,
-            "case {case:?}: expected ceil({} / limit) pages plus the empty page that \
-             ends the loop, got {pages}",
+            all_names.len().div_ceil(limit),
+            "case {case:?}: expected ceil({} / limit) pages and no page beyond the one \
+             that exhausts the ladder, got {pages}",
             all_names.len()
         );
     }

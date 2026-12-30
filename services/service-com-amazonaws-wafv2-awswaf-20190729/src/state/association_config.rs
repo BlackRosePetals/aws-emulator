@@ -85,6 +85,20 @@ fn qualifying_group(config: &ManagedRuleGroupConfig) -> bool {
         || config.aws_managed_rules_acfp_rule_set.is_some()
 }
 
+/// Whether a managed rule group STATEMENT runs a group in a configuration that qualifies
+/// the web ACL for the client SDK's challenge ([`qualifying_group`]).
+///
+/// The statement's own `ManagedRuleGroupConfigs` is what puts such a group in force, so a
+/// statement that carries none runs no qualifying configuration however the group is named.
+pub fn qualifying_managed_rule_group(
+    managed: &crate::ops::types::ManagedRuleGroupStatement,
+) -> bool {
+    managed
+        .managed_rule_group_configs
+        .as_deref()
+        .is_some_and(|configs| configs.iter().any(qualifying_group))
+}
+
 /// Whether `rules` carries a managed rule group that QUALIFIES the web ACL for challenge
 /// SDK injection.
 ///
@@ -97,8 +111,7 @@ pub fn qualifies_for_challenge_sdk_injection(rules: &[Rule]) -> bool {
         let qualifying = statement
             .managed_rule_group_statement
             .as_deref()
-            .and_then(|managed| managed.managed_rule_group_configs.as_deref())
-            .is_some_and(|configs| configs.iter().any(qualifying_group));
+            .is_some_and(qualifying_managed_rule_group);
         if qualifying {
             return true;
         }

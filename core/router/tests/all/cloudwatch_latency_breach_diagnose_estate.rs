@@ -1503,23 +1503,38 @@ async fn a_deployed_latency_estate_reaches_a_verdict_on_its_breach() {
     // ...and it came back on the workload's OWN readings rather than on an absent series: the
     // newest window of the alarmed series the read answers with stands under the threshold, so the
     // datapoints the recovered verdict was computed over are really there.
-    let newest_healthy = series(
-        &router,
-        case,
-        ALARMED_COMPONENT,
-        now_secs() - 2 * ALARM_PERIOD,
-        2 * ALARM_PERIOD,
-        ALARM_PERIOD,
-        "p90",
-    )
-    .await
-    .into_iter()
-    .max_by(|(left, _), (right, _)| left.total_cmp(right));
-    assert!(
-        newest_healthy.is_some_and(|(_at, p90)| p90 <= THRESHOLD),
-        "case {case:?}: expected the recovered alarm's series to hold a newest window under the \
-         threshold {THRESHOLD}, got {newest_healthy:?}"
-    );
+    //
+    // Read under the same look-again loop the transitions above are read under, for the same
+    // reason: the window the series is newest in is a window the running workload is still
+    // filling, so the reading that proves the recovery is one to WAIT for rather than one to
+    // demand of the first read after the verdict — the last datapoints the breach was driven
+    // with sit in that window until the workload's own healthy readings reach it.
+    {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let newest_healthy = series(
+                &router,
+                case,
+                ALARMED_COMPONENT,
+                now_secs() - 2 * ALARM_PERIOD,
+                2 * ALARM_PERIOD,
+                ALARM_PERIOD,
+                "p90",
+            )
+            .await
+            .into_iter()
+            .max_by(|(left, _), (right, _)| left.total_cmp(right));
+            if newest_healthy.is_some_and(|(_at, p90)| p90 <= THRESHOLD) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "case {case:?}: expected the recovered alarm's series to hold a newest window \
+                 under the threshold {THRESHOLD}, got {newest_healthy:?}"
+            );
+            tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+        }
+    }
     // ...and coming back leaves the configuration the stack declared alone, exactly as going into
     // ALARM did: both transitions are readings of the series, not rewrites of the alarm.
     for (member, wanted) in &declared {
