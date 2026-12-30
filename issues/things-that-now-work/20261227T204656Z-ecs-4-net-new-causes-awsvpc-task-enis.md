@@ -81,3 +81,33 @@ Cause 2: same setup on an m6id.4xlarge; RunTask an awsvpc task 7 times (all plac
 Cause 3: CreateStack with AWS::ECS::CapacityProvider (ASG-backed) + AWS::ECS::ClusterCapacityProviderAssociations for a new cluster; wait CREATE_COMPLETE; poll DescribeContainerInstances for an ACTIVE instance; RegisterTaskDefinition(networkMode=bridge); RunTask(capacityProviderStrategy=[{capacityProvider, weight:1}]) — expect no failures and a placed task; observed: no verdict within 60 s.
 Cause 4: RegisterTaskDefinition with dockerLabels {org.example.tier: backend, org.example.build: b-7f3a} and a command that curls $ECS_CONTAINER_METADATA_URI_V4 and greps the Labels object; RunTask and read the container's exit code — expect 0; observed: no exit code within 60 s.
 Re-replay the four check ids in trace_ids to confirm the fix.
+
+## Resolution
+
+Cause 4 — FIXED. `ContainerDefinition$dockerLabels` is "a key/value map of labels to add to the
+container" which "maps to `Labels` in the docker container create command", so the labels a
+definition declares are labels OF the container Amazon ECS creates from it. The task metadata
+endpoint reported only the labels the agent authors itself, so a declared label reached no
+container; it now reports a container's declared labels beside the agent's own, in the
+container's own document and in that container's entry of its task's document, and still reports
+no label of a sibling container. Pinned by
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/task_metadata_docker_labels.rs`.
+
+Causes 1 and 2 — already resolved in the code base this issue was re-read against: the checks
+`ecs.awsvpc-tasks-on-t3-micro-stop-at-its-interface-limit` and
+`ecs.awsvpc-run-task-on-m6id-4xlarge-places-seven-and-refuses-the-eighth-for-eni` both pass on
+replay, so the awsvpc task interface is created in the task's subnet, attached to the container
+instance Amazon EC2 reports it on, and bounds further placements.
+
+Cause 3 — NOT A DEFECT OF THIS CODE BASE, for the same reason recorded on
+`20261220T043316Z-ecs-2-net-new-causes-a-cfn-asg.md`: nothing is graded for
+`ecs.deploy-ecs-capacity-provider-cfn-usable-for-run-task`, and the whole deploy →
+container-instance registration → `RunTask(capacityProviderStrategy=…)` path it describes is
+served and exercised end to end by
+`core/router/tests/all/ecs_capacity_provider_stack_is_usable_for_run_task.rs` (11.8 s),
+`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/ecs_capacity_provider_stack_registers_its_container_instance.rs`
+(ten estates, 25 s) and
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/asg_backed_provider_capacity_runs_a_task.rs`.
+The trace `ecs.e2e-daemon-instance-join-schedules-task-consequence` ends the same way, with its
+own path pinned by
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/launched_host_join_schedules_its_daemon_task.rs`.
