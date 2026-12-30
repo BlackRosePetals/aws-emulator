@@ -2079,6 +2079,25 @@ impl StoredInstanceRefresh {
         Duration::from_secs(u64::from(seconds.unsigned_abs()))
     }
 
+    /// Whether this refresh has an instance to UPDATE at all: one member of the group, or
+    /// one instance of its warm pool, that it set out to replace.
+    ///
+    /// A refresh of a group that was holding nothing it replaces — a group at zero capacity,
+    /// or one whose every member its preferences spared — has no updating to do, which is
+    /// what decides whether the wait it runs under at the END of that updating is owed:
+    /// "`Baking` - Waiting the specified bake time after an instance refresh HAS FINISHED
+    /// UPDATING INSTANCES" (`smithy_query(query="doc",shape="InstanceRefresh",
+    /// member="Status")`), so a refresh that updated none never enters that wait
+    /// ([`AutoScalingState::advance_instance_refreshes`]) and settles as soon as it is asked
+    /// for.
+    pub fn updates_instances(&self) -> bool {
+        self.instances_at_start > 0
+            || self
+                .warm_pool
+                .as_ref()
+                .is_some_and(|warm_pool| warm_pool.instances_at_start > 0)
+    }
+
     /// How long this refresh waits at a checkpoint it has reached before it carries on.
     ///
     /// "The amount of time, in seconds, to wait after a checkpoint before continuing"
