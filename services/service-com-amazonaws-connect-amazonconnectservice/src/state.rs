@@ -423,9 +423,11 @@ mod security_profiles;
 pub use security_profiles::{
     applied_granular_access_control, associated_security_profile_ids, entity_arn_is_of_type,
     unsupported_hierarchy_restricted_resource, SecurityProfileRecord,
-    AI_AGENT_ASSOCIATIONS_PER_INSTANCE_QUOTA, ENTITY_TYPE_AI_AGENT, ENTITY_TYPE_USER,
-    HIERARCHY_RESTRICTED_RESOURCE_NAMES, SECURITY_PROFILES_PER_INSTANCE_QUOTA,
-    SECURITY_PROFILE_SEGMENT, SECURITY_PROFILE_TYPE_CUSTOMER_MANAGED,
+    AI_AGENT_ASSOCIATIONS_PER_INSTANCE_QUOTA, DEFAULT_SECURITY_PROFILE_NAMES,
+    ENTITY_TYPE_AI_AGENT, ENTITY_TYPE_USER, HIERARCHY_RESTRICTED_RESOURCE_NAMES,
+    LIST_SECURITY_PROFILES_DEFAULT_PAGE_SIZE, SECURITY_PROFILES_PER_INSTANCE_QUOTA,
+    SECURITY_PROFILE_SEGMENT, SECURITY_PROFILE_TYPE_AWS_MANAGED,
+    SECURITY_PROFILE_TYPE_CUSTOMER_MANAGED,
 };
 
 /// The user accounts (agents) an instance holds, the rule the identity members of a create are
@@ -2432,12 +2434,15 @@ pub fn hours_of_operation_arn(instance_arn: &str, hours_of_operation_id: &str) -
 
 /// Provision the resources a new instance is born with, into the instance `instance_id`
 /// of `store`: the default contact flows ([`DEFAULT_CONTACT_FLOWS`]), the default
-/// `STANDARD` queue(s) ([`DEFAULT_QUEUE_NAMES`]) and the default hours of operation
-/// ([`DEFAULT_HOURS_OF_OPERATION_NAME`]) those queues are attached to.
+/// `STANDARD` queue(s) ([`DEFAULT_QUEUE_NAMES`]), the default hours of operation
+/// ([`DEFAULT_HOURS_OF_OPERATION_NAME`]) those queues are attached to, and the managed
+/// security profiles the instance is provisioned with
+/// ([`DEFAULT_SECURITY_PROFILE_NAMES`]).
 ///
 /// Every default resource is minted and stored exactly like a client-created one — a
 /// fresh id, the instance-scoped ARN built from it, `now` as its modification instant —
-/// so `DescribeQueue`, `ListQueues`, `DescribeContactFlow` and `ListContactFlows` all
+/// so `DescribeQueue`, `ListQueues`, `DescribeContactFlow`, `ListContactFlows`,
+/// `DescribeSecurityProfile` and `ListSecurityProfiles` all
 /// answer for them from storage, and deleting any of them (or the instance) drops them.
 /// Called only by `CreateInstance`: a read never provisions anything.
 pub fn seed_instance_defaults(
@@ -2453,6 +2458,10 @@ pub fn seed_instance_defaults(
         .map(|_| store.mint_resource_id())
         .collect();
     let flow_ids: Vec<String> = DEFAULT_CONTACT_FLOWS
+        .iter()
+        .map(|_| store.mint_resource_id())
+        .collect();
+    let security_profile_ids: Vec<String> = DEFAULT_SECURITY_PROFILE_NAMES
         .iter()
         .map(|_| store.mint_resource_id())
         .collect();
@@ -2523,6 +2532,22 @@ pub fn seed_instance_defaults(
                 last_modified_time: now,
                 last_modified_region: region.clone(),
             },
+        );
+    }
+
+    for (name, id) in DEFAULT_SECURITY_PROFILE_NAMES
+        .iter()
+        .zip(&security_profile_ids)
+    {
+        instance.security_profiles.insert(
+            id.clone(),
+            SecurityProfileRecord::aws_managed(
+                id.clone(),
+                format!("{instance_arn}/{SECURITY_PROFILE_SEGMENT}/{id}"),
+                name,
+                now,
+                region.clone(),
+            ),
         );
     }
 }
