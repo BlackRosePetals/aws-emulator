@@ -219,38 +219,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         //
         // THE AUTHORIZATION DECISION COMES FIRST, before the identifier the request
         // carries is judged at all: the permission to read a sink's links is granted on
-        // the SINK resource, so the decision is taken on the resource the request names
-        // and nothing else about the request takes part (see
-        // `super::types::ListAttachedLinksRequest`). An identifier that cannot name a
-        // sink of this account and Region therefore earns that decision and not a
-        // complaint about its shape:
+        // the SINK resource, so the decision is taken on the resource the value NAMES,
+        // and that is what decides the answer — an ARN of the other kind is refused and
+        // reported, an ARN of this one is admitted (leaving its syntax to the body
+        // validator), and a value naming no resource at all is refused on the sink kind
+        // of this Region, the scope the decision was then taken in
+        // (`crate::state::require_named_resource`). Nothing else about the request takes
+        // part (see `super::types::ListAttachedLinksRequest`).
         //
-        // * an ARN of the OTHER resource kind names a resource this action never
-        //   applies to, and the refusal reports that ARN — the resource the decision
-        //   was taken on;
-        // * a value the modelled `ResourceIdentifier` does not admit names no resource
-        //   at all, so there is no ARN to report and the decision is reported on the
-        //   sink kind of this Region, the scope it was taken in.
-        //
-        // Neither says anything about what is stored: both are answered before the sink
-        // table is consulted.
+        // None of it says anything about what is stored: every answer above is reached
+        // before the sink table is consulted.
         let region = crate::state::request_region(ctx.parts());
-        crate::state::require_resource_kind(
+        crate::state::require_named_resource(
             Self::NAME,
-            &input.sink_identifier,
-            crate::state::ResourceKind::Sink,
-        )?;
-        if !crate::state::member_admits(
             Self::INPUT_SCHEMA,
             "SinkIdentifier",
             &input.sink_identifier,
-        ) {
-            return Err(crate::state::explicit_deny(
-                Self::NAME,
-                &crate::state::resource_kind_wildcard(&region, crate::state::ResourceKind::Sink),
-            )
-            .into());
-        }
+            crate::state::ResourceKind::Sink,
+            &region,
+        )?;
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             ListAttachedLinksErrorModeled::InternalServiceFault(InternalServiceFault {

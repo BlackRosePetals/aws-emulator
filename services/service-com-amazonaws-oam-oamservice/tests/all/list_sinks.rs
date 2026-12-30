@@ -356,8 +356,10 @@ async fn list_sinks_refuses_a_page_size_or_token_it_cannot_honour() {
         );
     }
 
-    // One step outside either bound is a modelled-constraint violation, which this
-    // service words as `InvalidParameterException` (`src/service.rs`).
+    // One step outside either bound is a rule of the request BODY's schema, which the
+    // layer that validates that body refuses with its own code and findings
+    // (`src/service/schema_findings.rs`); `tests/all/refusal_classes.rs` pins the
+    // findings themselves.
     for max_results in [0, MAX_RESULTS_MAX + 1] {
         let (status, got) = call(
             &router,
@@ -372,7 +374,7 @@ async fn list_sinks_refuses_a_page_size_or_token_it_cannot_honour() {
         );
         assert_eq!(
             error_code(&got),
-            "InvalidParameterException",
+            "BadRequestException",
             "MaxResults {max_results}: got {got:?}"
         );
     }
