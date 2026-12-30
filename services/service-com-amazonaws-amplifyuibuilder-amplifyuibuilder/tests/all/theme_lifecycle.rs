@@ -296,8 +296,8 @@ fn create_cases() -> Vec<(&'static str, Value)> {
 
 /// `CreateTheme` persists what it was given and `GetTheme` reports that record: every
 /// member the create carried comes back with the value it was stored with, the id is a
-/// fresh UUID, `createdAt` and `modifiedAt` are date-time strings at the same instant, and
-/// the two bodies are equal.
+/// fresh theme entity id, `createdAt` and `modifiedAt` are date-time strings at the same
+/// instant, and the two bodies are equal.
 #[tokio::test]
 async fn a_created_theme_is_read_back_from_what_was_stored() {
     let router = emulator();

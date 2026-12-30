@@ -553,7 +553,7 @@ impl ClientTokens {
 pub struct StoredComponent {
     pub app_id: String,
     pub environment_name: String,
-    /// `Component$id` targets `Uuid`; minted by
+    /// The entity id this service minted for the component, by
     /// [`ComAmazonawsAmplifyuibuilderAmplifyuibuilderState::mint_component_id`].
     pub id: String,
     pub name: String,
@@ -647,7 +647,7 @@ impl StoredComponent {
 pub struct StoredCodegenJob {
     pub app_id: String,
     pub environment_name: String,
-    /// `CodegenJob$id` targets `Uuid`; minted by
+    /// The entity id this service minted for the job, by
     /// [`ComAmazonawsAmplifyuibuilderAmplifyuibuilderState::mint_codegen_job_id`].
     pub id: String,
     /// The job configuration `StartCodegenJobData` supplied, held as given:
@@ -798,7 +798,7 @@ impl StoredCodegenJob {
 pub struct StoredForm {
     pub app_id: String,
     pub environment_name: String,
-    /// `Form$id` targets `Uuid`; minted by
+    /// The entity id this service minted for the form, by
     /// [`ComAmazonawsAmplifyuibuilderAmplifyuibuilderState::mint_form_id`].
     pub id: String,
     /// The first of the nine form-data members; see the note on the struct for
@@ -890,7 +890,7 @@ impl StoredForm {
 pub struct StoredTheme {
     pub app_id: String,
     pub environment_name: String,
-    /// `Theme$id` targets `Uuid`; minted by
+    /// The entity id this service minted for the theme, by
     /// [`ComAmazonawsAmplifyuibuilderAmplifyuibuilderState::mint_theme_id`].
     pub id: String,
     pub name: String,

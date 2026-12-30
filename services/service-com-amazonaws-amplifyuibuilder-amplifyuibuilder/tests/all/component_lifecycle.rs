@@ -361,8 +361,8 @@ fn create_cases() -> Vec<(&'static str, Value)> {
 
 /// `CreateComponent` persists what it was given and `GetComponent` reports that record:
 /// every member the create carried comes back with the value it was stored with, the id is
-/// a fresh UUID, `createdAt` and `modifiedAt` are date-time strings at the same instant,
-/// and the two bodies are equal.
+/// a fresh component entity id, `createdAt` and `modifiedAt` are date-time strings at the
+/// same instant, and the two bodies are equal.
 #[tokio::test]
 async fn a_created_component_is_read_back_from_what_was_stored() {
     let router = emulator();

@@ -315,8 +315,8 @@ fn create_cases() -> Vec<(&'static str, Value)> {
 }
 
 /// `CreateForm` persists what it was given and `GetForm` reports that record: every member
-/// the create carried comes back with the value it was stored with, the id is a fresh
-/// UUID, the scope members echo the path the create addressed, and the two bodies are
+/// the create carried comes back with the value it was stored with, the id is a fresh form
+/// entity id, the scope members echo the path the create addressed, and the two bodies are
 /// equal.
 #[tokio::test]
 async fn a_created_form_is_read_back_from_what_was_stored() {

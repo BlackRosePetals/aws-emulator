@@ -364,7 +364,7 @@ fn start_cases() -> Vec<(&'static str, Value)> {
 
 /// `StartCodegenJob` persists what it was given and `GetCodegenJob` reports that record:
 /// every member the start carried comes back with the value it was stored with, under a
-/// fresh UUID, and the two bodies are equal.
+/// fresh entity id, and the two bodies are equal.
 #[tokio::test]
 async fn a_started_codegen_job_is_read_back_from_what_was_stored() {
     let router = emulator();
