@@ -1853,6 +1853,33 @@ pub fn invalid_pagination_token_for<E>(_refused_token: &str) -> crate::scaffolde
     invalid_pagination_token()
 }
 
+/// EC2's message for [`INVALID_PAGINATION_TOKEN`] on a read whose pagination layer states that
+/// the token the REQUEST specified is not one it can resume from: one fixed sentence, naming no
+/// token and ending with a stop.
+pub const PAGINATION_TOKEN_SPECIFIED_MESSAGE: &str =
+    "Invalid pagination token specified in the request.";
+
+/// Refuse a `NextToken` a read cannot resume from, on a read recorded stating that the token the
+/// REQUEST specified is invalid: HTTP 400 `InvalidPaginationToken` carrying
+/// [`PAGINATION_TOKEN_SPECIFIED_MESSAGE`].
+///
+/// The sentence states where the token came from rather than what it held, so it is the one answer
+/// such a read gives for every token it cannot resume from — a value written in the text a
+/// pagination token is written in ([`crate::state::pagination_token_is_well_formed`]) and a value
+/// that is no token at all alike.
+///
+/// WHICH of this module's sentences a read answers is a fact of the OPERATION and not of the
+/// token, the same per-operation fact the page-size refusals are recorded as
+/// ([`crate::state::RECORDED_PAGE_SIZE_WORDINGS`]), so a read whose own refusal has not been
+/// recorded keeps the service's default ([`invalid_pagination_token`]).
+pub fn invalid_pagination_token_specified<E>() -> crate::scaffolded::Scaffolded<E> {
+    crate::scaffolded::Scaffolded::service_error(
+        INVALID_PAGINATION_TOKEN,
+        400,
+        PAGINATION_TOKEN_SPECIFIED_MESSAGE,
+    )
+}
+
 /// EC2's message for [`INVALID_PAGINATION_TOKEN`] on a read whose pagination layer QUOTES
 /// the token it could not read: `Next token '<token>' is invalid`, carrying the value the
 /// request sent.
