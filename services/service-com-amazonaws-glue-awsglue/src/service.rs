@@ -594,8 +594,8 @@ fn with_stated_rest_json_media_type(
 
 /// A response of one of [`metadata_front_door::FRONT_DOOR_OPERATIONS`] as this service sends
 /// it: the request id reported exactly as on every other response of this service
-/// (`service_common::query_error_envelope::with_stated_request_id_header`), and the sentence
-/// the catalog stated carried in the member the front end serving that surface carries it in
+/// (`service_common::query_error_envelope::with_stated_request_id_header`), and the document
+/// the catalog answered carried in the member the front end serving that surface carries it in
 /// ([`metadata_front_door::as_the_front_door_carries_it`]).
 ///
 /// Nothing else about the response changes: the status, the headers and every other byte of

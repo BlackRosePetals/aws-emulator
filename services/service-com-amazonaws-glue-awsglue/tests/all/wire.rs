@@ -326,15 +326,16 @@ pub fn catalog_refusal_document(sentence: &str) -> String {
 }
 
 /// What the front end carries out in the lowercase `message` member for a refusal of that
-/// catalog ([`constraint_message`] reads that member): the SENTENCE that refusal states, and
-/// the catalog's document stating nothing, `{}`, for a refusal whose class is the whole
-/// statement and which states no sentence at all.
+/// catalog ([`constraint_message`] reads that member): the DOCUMENT that refusal states —
+/// [`catalog_refusal_document`] around its sentence — and the catalog's document stating
+/// nothing, `{}`, for a refusal whose class is the whole statement and which states no sentence
+/// at all.
 ///
 /// One copy, shared: every suite that reads what a client is told about one of those refusals
 /// expects the same form.
 pub fn carried_catalog_answer(sentence: Option<&str>) -> String {
     match sentence {
-        Some(sentence) => sentence.to_string(),
+        Some(sentence) => catalog_refusal_document(sentence),
         None => serde_json::json!({}).to_string(),
     }
 }
@@ -381,6 +382,22 @@ pub fn constraint_message(body: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("<no message>")
         .to_string()
+}
+
+/// The message an SDK reports for the refusal `body`: the lowercase `message` member first and
+/// the modelled `Message` after it, which is the order botocore reads them in (`Error.Message`
+/// is `body.get("message", body.get("Message", ""))`), and the empty string where a JSON error
+/// body carries neither.
+///
+/// One copy, shared: every suite that asserts the one text a client ends up with reads the two
+/// members in that one order.
+pub fn as_an_sdk_reports_it(body: &Value) -> String {
+    for member in ["message", "Message"] {
+        if let Some(text) = body.get(member).and_then(Value::as_str) {
+            return text.to_string();
+        }
+    }
+    String::new()
 }
 
 /// The `Id` a READ of the business-catalog asset type defined under `name` reports: the

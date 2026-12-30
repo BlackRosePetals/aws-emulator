@@ -13,16 +13,18 @@
 //! `{}`, for a refusal whose class is the whole statement and which therefore states no
 //! sentence.
 //!
-//! What the front end carries out to a client is the TEXT that answer states — the SENTENCE
-//! inside the catalog's document, and the document itself where the answer states no sentence
-//! at all — under a lowercase `message` member beside the modelled one. The lowercase member
-//! is the one an SDK reads a JSON error's text out of FIRST (botocore fills `Error.Message`
-//! from `body.get("message", body.get("Message", ""))`), so whatever it holds is the message
-//! every client is told this refusal states, and a client is told the sentence rather than the
-//! catalog's framing of it. The modelled `Message` keeps whatever the renderer behind the
-//! front end wrote there, which is per operation either that same document or the sentence
-//! alone (RECORDED; see [`crate::state::catalog_refusal_document`]), so the one text a client
-//! is told does not depend on which of the two forms an operation's own answer carries.
+//! What the front end carries out to a client is that whole DOCUMENT — the catalog's
+//! `{"Message":"<sentence>"}` around the sentence the answer states, and the document stating
+//! nothing where it states no sentence at all — under a lowercase `message` member beside the
+//! modelled one. The lowercase member is the one an SDK reads a JSON error's text out of FIRST
+//! (botocore fills `Error.Message` from `body.get("message", body.get("Message", ""))`), so
+//! whatever it holds is the message every client is told this refusal states, and a client is
+//! told the catalog's document — RECORDED: the text an SDK surfaces for a refusal of this
+//! surface is the document and not the bare sentence, for every class of it. The modelled
+//! `Message` keeps whatever the renderer behind the front end wrote there, which is per
+//! operation either that same document or the sentence alone (RECORDED; see
+//! [`crate::state::catalog_refusal_document`]), so the one text a client is told does not
+//! depend on which of the two forms an operation's own answer carries.
 //!
 //! # Which answers it owns
 //!
@@ -102,8 +104,8 @@ pub(super) fn serves(operation: &str) -> bool {
     FRONT_DOOR_OPERATIONS.contains(&operation)
 }
 
-/// `resp` as the front end serving this surface carries it: the TEXT the catalog behind it
-/// stated, reported under the lowercase `message` member of that same body.
+/// `resp` as the front end serving this surface carries it: the DOCUMENT the catalog behind it
+/// answered, reported under the lowercase `message` member of that same body.
 ///
 /// A success, a streamed body, a failure whose class is none of [`MODELLED_ERROR_SHAPES`] and a
 /// body that already carries that member are answered byte for byte as the renderer wrote them
@@ -119,16 +121,17 @@ pub(super) fn as_the_front_door_carries_it(resp: RtResponse) -> RtResponse {
     )
 }
 
-/// The TEXT the front end carries out for the answer the catalog behind it wrote: the SENTENCE
-/// that answer states, and the catalog's document stating nothing
+/// The TEXT the front end carries out for the answer the catalog behind it wrote: that
+/// catalog's own refusal DOCUMENT ([`crate::state::catalog_refusal_document`]) around the
+/// sentence the answer states, and the document stating nothing
 /// ([`crate::state::empty_catalog_refusal_document`]) where the answer states no sentence at
 /// all, which is what a refusal whose class is the whole statement carries.
 ///
 /// The sentence is the text of the answer's own [`MODELLED_DETAIL_MEMBER`], read out of that
 /// catalog's document where the renderer wrote the document there
 /// ([`crate::state::sentence_of_catalog_refusal`]) and taken as written where it wrote the
-/// sentence alone, so the one text a client is told is the same for either form and carrying
-/// one answer out twice carries it once.
+/// sentence alone, so the one document a client is told is the same for either form and
+/// carrying one answer out twice carries it once.
 ///
 /// A response the member is not written on at all — a success, a body that is not read back in
 /// memory, one that is not a JSON object, one whose class this surface does not model — is
@@ -136,7 +139,7 @@ pub(super) fn as_the_front_door_carries_it(resp: RtResponse) -> RtResponse {
 /// this reading answers for such a body reaches the wire.
 fn carried_text(resp: &RtResponse) -> String {
     match stated_sentence(resp) {
-        Some(sentence) => sentence,
+        Some(sentence) => crate::state::catalog_refusal_document(&sentence),
         None => crate::state::empty_catalog_refusal_document(),
     }
 }
@@ -176,9 +179,10 @@ mod tests {
     }
 
     /// RULE: a refusal the catalog behind the front end answered is carried out under the
-    /// lowercase `message` member as the TEXT that catalog stated — the sentence inside its
-    /// document, whichever of the two forms the renderer behind the front end put in the
-    /// modelled `Message` — while that modelled member stays exactly what the catalog answered.
+    /// lowercase `message` member as the DOCUMENT that catalog wrote — its
+    /// `{"Message":"<sentence>"}` around the sentence it states, whichever of the two forms the
+    /// renderer behind the front end put in the modelled `Message` — while that modelled member
+    /// stays exactly what the catalog answered.
     ///
     /// Each row states the BODY the catalog behind the front end wrote; the body the
     /// renderer produced is that one inside the protocol's envelope, which is the
@@ -188,7 +192,7 @@ mod tests {
     /// JSON string has to escape), how many members the body holds, and the status the failure
     /// is answered at.
     #[test]
-    fn a_refusal_is_carried_out_as_the_sentence_the_catalog_stated() {
+    fn a_refusal_is_carried_out_as_the_document_the_catalog_wrote() {
         // (case, status, the class, the sentence, the body the catalog behind the front end
         // wrote)
         let rows: Vec<(&str, u16, &str, &str, Value)> = vec![
@@ -269,10 +273,11 @@ mod tests {
             );
             let document = decoded(&answered);
             let carried = document.get(CARRIED_DETAIL_MEMBER).and_then(Value::as_str);
+            let stated = crate::state::catalog_refusal_document(sentence);
             assert_eq!(
                 carried,
-                Some(sentence),
-                "case {case:?}: expected the stated sentence {sentence:?}, got {document}"
+                Some(stated.as_str()),
+                "case {case:?}: expected the catalog's document {stated:?}, got {document}"
             );
             assert_eq!(
                 document.get(MODELLED_DETAIL_MEMBER),
@@ -365,7 +370,7 @@ mod tests {
             (
                 "a body already carrying the member beside the catalog's document",
                 400,
-                r#"{"__type":"EntityNotFoundException","Message":"{\"Message\":\"Business glossary abc not found.\"}","message":"Business glossary abc not found."}"#,
+                r#"{"__type":"EntityNotFoundException","Message":"{\"Message\":\"Business glossary abc not found.\"}","message":"{\"Message\":\"Business glossary abc not found.\"}"}"#,
             ),
             (
                 "a body that is not a JSON object",
