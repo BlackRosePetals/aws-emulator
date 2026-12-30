@@ -356,9 +356,16 @@ pub fn launch_capacity_provider_session_instance<Eng: Send + Sync + 'static>(
 /// nothing holds, and the account would keep paying for it. The change is written through
 /// Amazon EC2's OWN termination writer, the one every path that terminates an instance goes
 /// through, so a deprovisioned session's host is indistinguishable from one
-/// `TerminateInstances` stopped: `shutting-down` with the move to `terminated` the clock owes
-/// it, and the terminated record kept. What that record looks like, and that a termination is
-/// idempotent, stay Amazon EC2's rule to state rather than being restated here.
+/// `TerminateInstances` stopped: the terminated record kept, and the resources the launch
+/// created with it released. What that record looks like, and that a termination is idempotent,
+/// stay Amazon EC2's rule to state rather than being restated here.
+///
+/// The release is CARRIED THROUGH in this call
+/// ([`ec2::ComAmazonawsEc2Amazonec2State::complete_instance_termination_for`]) rather than left
+/// sitting in the span a caller-asked termination waits out: the host is this service's machine,
+/// placed in the caller's own subnet and carrying the caller's own security groups, and the
+/// caller — who deleted a SESSION rather than an instance — must be able to take that network
+/// away as soon as the session holding it is gone.
 ///
 /// `false` when the EC2 store cannot be read at all, when it holds no instance of that id, or
 /// when the instance is already on its way to `terminated` — nothing to do in any of the three.
@@ -371,7 +378,12 @@ pub fn terminate_capacity_provider_session_instance<Eng: Send + Sync + 'static>(
     };
     let mut store = state.lock();
     store
-        .begin_instance_termination(instance_id, SystemTime::now())
+        .complete_instance_termination_for(
+            instance_id,
+            SystemTime::now(),
+            ec2::INSTANCE_STATE_REASON_USER_INITIATED_SHUTDOWN,
+            ec2::INSTANCE_STATE_REASON_MESSAGE_USER_INITIATED_SHUTDOWN,
+        )
         .is_some_and(|previous| !previous.is_terminating())
 }
 

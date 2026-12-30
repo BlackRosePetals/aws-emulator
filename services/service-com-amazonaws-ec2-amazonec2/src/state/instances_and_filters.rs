@@ -548,6 +548,51 @@ impl ComAmazonawsEc2Amazonec2State {
         Some(previous)
     }
 
+    /// Terminate the instance `instance_id` names as of `at` and carry that termination
+    /// THROUGH in the same call: the instance is `terminated` when this returns, and
+    /// everything the launch created with it — its primary network interface, the volumes
+    /// marked to go with it, the private address it held — has been released. Answers the
+    /// state it was in, `None` for an instance this store holds none of.
+    ///
+    /// For the machine of a SERVICE PROVIDER that manages compute on the account's behalf
+    /// ("the service provider that manages the instance", `Instance$Operator`), released
+    /// because the resource that machine was the capacity of has been deleted. The span
+    /// [`Self::begin_instance_termination_for`] leaves a termination sitting in is the span a
+    /// CALLER waits through for a machine it launched and asked to terminate; a machine the
+    /// account never launched, and never asked to end, owes that wait to nobody — so the
+    /// account's own network is free of it as the delete that released it answers, rather than
+    /// one span later, and the caller can take the subnet and the security groups it was
+    /// placed in away immediately.
+    ///
+    /// Written by the ONE termination writer beside this one and applied by the ONE sweep
+    /// that applies a due move ([`Self::materialize_due_transitions`]), so the record left
+    /// behind — the state, its reason, the resources the launch created with it — is in
+    /// nothing different from the one a termination the clock completed leaves. IDEMPOTENT on
+    /// the same terms: an instance already terminating keeps the transition it has and is
+    /// carried to `terminated` here.
+    pub fn complete_instance_termination_for(
+        &mut self,
+        instance_id: &str,
+        at: SystemTime,
+        reason_code: &str,
+        reason_message: &str,
+    ) -> Option<InstanceStateName> {
+        let previous =
+            self.begin_instance_termination_for(instance_id, at, reason_code, reason_message)?;
+        // The move the termination owes is due AT ONCE, which is what carrying it through
+        // means; the sweep below is then the ordinary one, so no second definition of what a
+        // completed termination does to the account exists.
+        if let Some(pending) = self
+            .instances
+            .get_mut(instance_id)
+            .and_then(|instance| instance.pending_transition.as_mut())
+        {
+            pending.due_at = Instant::now();
+        }
+        self.materialize_due_transitions();
+        Some(previous)
+    }
+
     /// Start the STOP of the instance `instance_id` names, as of `at`, with the `StateReason`
     /// the stop carries stated by the caller — and answer the state it was in beside whether
     /// this call is the one that MOVED it. `None` when this store holds no such instance.
