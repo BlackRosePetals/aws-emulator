@@ -7,17 +7,16 @@
 //! serialization, the modelled-constraint walk and the handlers — so what is asserted is what a
 //! signed AWS SDK request observes.
 //!
-//! The rule under test: a CONFIGURATION's own read — the operation whose whole subject is one
-//! configuration ARN, taken as a required `@httpQuery` member and resolving nothing else
-//! (`smithy_query(query="operation",operation="GetDistributionConfiguration,GetInfrastructureConfiguration")`)
-//! — reports an ARN the calling Region holds nothing under with the error this service models for
-//! a resource it does not hold (`ResourceNotFoundException`, HTTP 404; the shape carries one
-//! `message` member and no text of its own,
-//! `smithy_query(query="shape",shape="ResourceNotFoundException")`) and quotes that ARN by
-//! itself, naming no kind. A route that resolves the SAME configuration for something else — its
-//! update, its delete, a tagging write on it — reports it as the required resource it is, naming
-//! the kind its ARN identifies, so both sentences hold at once in one store and neither is a
-//! property of the resource type.
+//! The rule under test: a DISTRIBUTION configuration an ARN resolves nothing for is reported
+//! missing by the error this service models for a resource it does not hold
+//! (`ResourceNotFoundException`, HTTP 404; the shape carries one `message` member and no text of
+//! its own, `smithy_query(query="shape",shape="ResourceNotFoundException")`) naming the kind that
+//! ARN identifies — on EVERY route that resolves one, the configuration's own read
+//! (`smithy_query(query="operation",operation="GetDistributionConfiguration,GetInfrastructureConfiguration")`
+//! shows it taking one required `@httpQuery` ARN and resolving nothing else) as much as its
+//! update, its delete and a tagging write on it, so a caller confirming a teardown reads the
+//! same sentence whichever route it takes. The sibling INFRASTRUCTURE configuration's own read
+//! quotes its ARN by itself, naming no kind, which the contrast test pins.
 //!
 //! The rows span what the rule generalises over: why the ARN resolves to nothing (it was created
 //! and deleted, it was created, updated and deleted, nothing ever created it, it is a stored
@@ -117,11 +116,11 @@ async fn delete_distribution(router: &MultiServiceRouter, case: &str, arn: &str)
 }
 
 /// RULE: the teardown read of a distribution-configuration ARN the calling Region holds nothing
-/// under quotes that ARN by itself and names no kind — whatever the reason the ARN resolves to
+/// under names the kind that ARN identifies — whatever the reason the ARN resolves to
 /// nothing, whatever the configuration distributed to while it lived and whatever form the ARN
-/// takes — and the ARN is that sentence's only variable part.
+/// takes — and the ARN is that sentence's only variable part beside the kind.
 #[tokio::test]
-async fn a_teardown_read_of_a_configuration_this_region_holds_nothing_under_quotes_its_arn() {
+async fn a_teardown_read_of_a_configuration_this_region_holds_nothing_under_names_its_kind() {
     let router = emulator();
 
     // One configuration per fan-out, each read back and then deleted, so three rows ask for an
@@ -196,7 +195,7 @@ async fn a_teardown_read_of_a_configuration_this_region_holds_nothing_under_quot
     ];
 
     for (row, arn) in &rows {
-        let expected = arn_sentence(arn);
+        let expected = kind_sentence(DISTRIBUTION_KIND, arn);
         let message = assert_reports_missing(
             &router,
             &format!("the teardown read on {row}"),
@@ -210,7 +209,7 @@ async fn a_teardown_read_of_a_configuration_this_region_holds_nothing_under_quot
         // The rows differ in the ARN alone, so their sentences differ in the ARN alone: strip
         // the ARN out and what is left is one and the same fixed text.
         let skeleton = message.replace(arn.as_str(), "<arn>");
-        let fixed = arn_sentence("<arn>");
+        let fixed = kind_sentence(DISTRIBUTION_KIND, "<arn>");
         assert_eq!(
             skeleton, fixed,
             "case {row:?}: expected the fixed text {fixed:?}, got {skeleton:?}"
@@ -232,12 +231,12 @@ async fn a_teardown_read_of_a_configuration_this_region_holds_nothing_under_quot
     assert_reads_back(&router, "the configuration left standing", &standing).await;
 }
 
-/// RULE's discriminator, in one store: the routes that resolve the SAME dead ARN for something
+/// RULE across the routes, in one store: the routes that resolve the SAME dead ARN for something
 /// else — the update whose target it is, the delete asked for again, a tagging write naming it —
-/// report it as the required resource it is, naming the kind that ARN identifies, while the
-/// teardown read of that very ARN keeps quoting it alone.
+/// report it in the sentence the teardown read reports it in, while the sibling INFRASTRUCTURE
+/// configuration's own read quotes its dead ARN alone.
 #[tokio::test]
-async fn the_routes_that_resolve_the_same_dead_configuration_name_its_kind() {
+async fn every_route_that_resolves_the_same_dead_configuration_names_its_kind() {
     let router = emulator();
 
     let arn = create_distribution(&router, "discriminator-one", &[REGION]).await;
@@ -276,14 +275,52 @@ async fn the_routes_that_resolve_the_same_dead_configuration_name_its_kind() {
         assert_reports_missing(&router, case, method, uri, body.as_ref(), &kind).await;
     }
 
-    // The same ARN, in the same store, through its own read: the ARN alone.
+    // The same ARN, in the same store, through its own read: the same sentence.
     assert_reports_missing(
         &router,
         "the teardown read of the dead configuration",
         "GET",
         &read_uri(&arn),
         None,
-        &arn_sentence(&arn),
+        &kind,
+    )
+    .await;
+
+    // The CONTRAST, in that same store: the sibling infrastructure configuration's own read
+    // quotes the dead ARN it was handed and names no kind.
+    let case = "create the infrastructure configuration discriminator-infra";
+    let (status, created) = call(
+        &router,
+        "PUT",
+        "/CreateInfrastructureConfiguration",
+        Some(&json!({
+            "name": "discriminator-infra",
+            "clientToken": "discriminator-infra-token",
+            "instanceProfileName": "EC2InstanceProfileForImageBuilder",
+        })),
+    )
+    .await;
+    let created = assert_ok(case, status, created);
+    let infrastructure = text(case, &created, "infrastructureConfigurationArn");
+    let (status, cleared) = call(
+        &router,
+        "DELETE",
+        &format!(
+            "/DeleteInfrastructureConfiguration?infrastructureConfigurationArn={infrastructure}"
+        ),
+        None,
+    )
+    .await;
+    assert_ok("the delete of discriminator-infra", status, cleared);
+    assert_reports_missing(
+        &router,
+        "the teardown read of the dead infrastructure configuration",
+        "GET",
+        &format!(
+            "/GetInfrastructureConfiguration?infrastructureConfigurationArn={infrastructure}"
+        ),
+        None,
+        &arn_sentence(&infrastructure),
     )
     .await;
 }
