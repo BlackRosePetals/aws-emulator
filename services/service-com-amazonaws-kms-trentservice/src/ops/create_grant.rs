@@ -469,11 +469,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // try, KMS returns a ValidationError exception"
                 // (`smithy_query(query="doc",shape="CreateGrantRequest",member="Operations")`).
                 // Which operations one key supports follows from its `KeyUsage` and the
-                // kind of key material its `KeySpec` gives it.
-                for operation in &input.operations {
-                    if let Some(reason) = crate::state::grant_operation_refusal(key, operation) {
-                        return Err(crate::scaffolded::Scaffolded::validation(reason));
-                    }
+                // kind of key material its `KeySpec` gives it, and the refusal is about
+                // the LIST: it names every operation asked for that this key does not
+                // support, beside the operations that are valid for a key of its kind
+                // (`crate::state::unsupported_grant_operations_message`).
+                if let Some(reason) =
+                    crate::state::unsupported_grant_operations_message(key, &input.operations)
+                {
+                    return Err(crate::scaffolded::Scaffolded::validation(reason));
                 }
 
                 (key.key_id.clone(), key.arn.clone(), key.origin.clone())

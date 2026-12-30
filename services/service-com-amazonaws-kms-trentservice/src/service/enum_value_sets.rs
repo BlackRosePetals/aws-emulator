@@ -45,12 +45,14 @@
 //! `MacAlgorithmSpec` (`kms-generate-mac-algorithm-outside-enum-refused#task#4`),
 //! `ExpirationModelType` (`kms-import-key-material-import-token-length-bound#task#3`) and
 //! `XksProxyConnectivityType` (`kms-update-custom-key-store-name-length-bound#task#1`) —
-//! and five need a published membership or listing beside it: `DataKeyPairSpec`
+//! and six need a published membership or listing beside it: `DataKeyPairSpec`
 //! (`kms-generate-data-key-pair-key-pair-spec-values#task#3`), `DataKeySpec`
 //! (`kms-generate-data-key-key-spec-enum#task#4`), `AlgorithmSpec`
 //! (`kms-import-parameters-wrapping-algorithm-enum#task#2`), `MessageType`
-//! (`kms-sign-message-type-enum#task#2`) and `WrappingKeySpec`
-//! (`kms-get-parameters-for-import-wrapping-key-spec-enum#task#3`). Each of those listings is
+//! (`kms-sign-message-type-enum#task#2`), `WrappingKeySpec`
+//! (`kms-get-parameters-for-import-wrapping-key-spec-enum#task#3`) and `KeyUsageType`,
+//! whose recorded `CreateKey` refusal of a key usage outside the set offers four of the
+//! five values the shape declares. Each of those listings is
 //! pinned by `tests/all/enum_value_set_listing.rs`, which drives them through the wire.
 //!
 //! A constraint broken by the ELEMENTS of a collection is stated at the collection member
@@ -165,6 +167,25 @@ const WRAPPING_ALGORITHM_PUBLISHED_LISTING: &[&str] = &[
 /// ([`crate::state::signatures`]).
 const MESSAGE_TYPE_PUBLISHED_LISTING: &[&str] = &["RAW", "DIGEST", "EXTERNAL_MU"];
 
+/// The key usages as the front door publishes them for a `keyUsage`: the order the model
+/// declares `KeyUsageType` in (`smithy_query(query="shape", shape="KeyUsageType")`), which
+/// is not the order the generated set presents them in, WITHOUT `ENCAPSULATE_DECAPSULATE` —
+/// the value the published set lags the shape by, so a client that retries with a usage the
+/// clause offered is not refused a second time for one this endpoint never advertised for
+/// the member.
+///
+/// Published outright for the same reason as the listings above: this member's set is listed
+/// as the model WROTE it rather than through the table the other types are walked from. Only
+/// the LISTING lags; the check stays the model's own, so a request naming
+/// `ENCAPSULATE_DECAPSULATE` is still admitted and judged by the key specs that carry it
+/// (`crate::state::KeySpecProfile`).
+const KEY_USAGE_PUBLISHED_LISTING: &[&str] = &[
+    "SIGN_VERIFY",
+    "ENCRYPT_DECRYPT",
+    "GENERATE_VERIFY_MAC",
+    "KEY_AGREEMENT",
+];
+
 /// The wrapping key specs as the front door publishes them for an import's
 /// `WrappingKeySpec`: the order the model declares `WrappingKeySpec` in
 /// (`smithy_query(query="shape", shape="WrappingKeySpec")`) without `SM2`, the value the
@@ -196,6 +217,10 @@ const PUBLISHED_ENUM_VALUE_SETS: &StatedEnumValueSets<'static> = &[
     (
         shared_types::WRAPPING_KEY_SPEC_VALUES,
         WRAPPING_KEY_SPEC_PUBLISHED_LISTING,
+    ),
+    (
+        shared_types::KEY_USAGE_TYPE_VALUES,
+        KEY_USAGE_PUBLISHED_LISTING,
     ),
 ];
 
@@ -403,6 +428,13 @@ mod tests {
                 listing: WRAPPING_KEY_SPEC_PUBLISHED_LISTING.to_vec(),
                 modelled_membership: false,
             },
+            Recorded {
+                case: "a key usage, whose published set lags the shape",
+                member: "keyUsage",
+                declared: shared_types::KEY_USAGE_TYPE_VALUES.to_vec(),
+                listing: KEY_USAGE_PUBLISHED_LISTING.to_vec(),
+                modelled_membership: false,
+            },
         ]
     }
 
@@ -550,6 +582,20 @@ mod tests {
             "the message type listing must hold exactly the modelled types it offers, got \
              {MESSAGE_TYPE_PUBLISHED_LISTING:?}"
         );
+        // The key usage listing is `KeyUsageType` without the one value it lags by, which
+        // the recorded refusal of an out-of-set value does not offer — while the CHECK still
+        // admits it, so a key-encapsulation key is created as before.
+        let unlisted = ["ENCAPSULATE_DECAPSULATE"];
+        let advertised_usages: Vec<String> = as_a_set(shared_types::KEY_USAGE_TYPE_VALUES)
+            .into_iter()
+            .filter(|value| !unlisted.contains(&value.as_str()))
+            .collect();
+        assert_eq!(
+            as_a_set(KEY_USAGE_PUBLISHED_LISTING),
+            advertised_usages,
+            "the key usage listing must hold exactly the modelled usages it offers, got \
+             {KEY_USAGE_PUBLISHED_LISTING:?}"
+        );
     }
 
     /// A type whose published set is the model's own is listed from the modelled membership
@@ -649,6 +695,7 @@ mod tests {
             "AlgorithmSpec" => WRAPPING_ALGORITHM_PUBLISHED_LISTING,
             "MessageType" => MESSAGE_TYPE_PUBLISHED_LISTING,
             "WrappingKeySpec" => WRAPPING_KEY_SPEC_PUBLISHED_LISTING,
+            "KeyUsageType" => KEY_USAGE_PUBLISHED_LISTING,
             _ => declared,
         }
     }
