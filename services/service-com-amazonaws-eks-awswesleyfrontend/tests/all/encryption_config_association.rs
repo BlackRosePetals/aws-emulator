@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use service_com_amazonaws_eks_awswesleyfrontend::state::{
-    unsupported_encryption_resource, CLUSTER_ACTIVATION_DELAY, ENCRYPTION_ALREADY_ENABLED,
-    ENCRYPTION_KEY_ARN_INVALID, UPDATE_COMPLETION_DELAY,
+    CLUSTER_ACTIVATION_DELAY, ENCRYPTION_ALREADY_ENABLED, ENCRYPTION_KEY_ARN_INVALID,
+    UNSUPPORTED_ENCRYPTION_RESOURCE, UPDATE_COMPLETION_DELAY,
 };
 use service_com_amazonaws_eks_awswesleyfrontend::EmulatedService;
 use smithy_server_runtime::MultiServiceRouter;
@@ -222,6 +222,31 @@ async fn describe_update(router: &MultiServiceRouter, name: &str, update_id: &st
 /// A request body associating `encryption_config`, with no idempotency token.
 fn association_of(encryption_config: serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "encryptionConfig": encryption_config })
+}
+
+/// The configuration a cluster REPORTS for a requested one: every entry that named no
+/// `resources` carries the single value that member supports
+/// (`smithy_query(query="doc", shape="com.amazonaws.eks#EncryptionConfig",
+/// member="resources")`: "the only supported value is `secrets`"), and the provider the
+/// request named is kept as it arrived.
+fn as_stored(requested: &serde_json::Value) -> serde_json::Value {
+    let entries = requested.as_array().cloned().unwrap_or_default();
+    serde_json::Value::Array(
+        entries
+            .into_iter()
+            .map(|mut entry| {
+                let named = entry
+                    .get("resources")
+                    .is_some_and(|resources| {
+                        resources.as_array().is_some_and(|list| !list.is_empty())
+                    });
+                if !named {
+                    entry["resources"] = serde_json::json!(["secrets"]);
+                }
+                entry
+            })
+            .collect(),
+    )
 }
 
 /// Wait out the span the clock owes a newly created cluster before it is `ACTIVE`,
@@ -464,7 +489,7 @@ async fn an_association_starts_an_update_that_completes_onto_the_cluster() {
         );
         assert_eq!(
             cluster.cluster()["encryptionConfig"],
-            *encryption_config,
+            as_stored(encryption_config),
             "case {case:?}: expected the associated configuration on the cluster, got {:?}",
             cluster.cluster()["encryptionConfig"]
         );
@@ -548,7 +573,7 @@ async fn a_started_update_reads_back_and_settles_to_successful() {
         let cluster = describe(&router, name).await;
         assert_eq!(
             cluster.cluster()["encryptionConfig"],
-            *encryption_config,
+            as_stored(encryption_config),
             "case {case:?}: expected the associated configuration on the cluster, got {:?}",
             cluster.cluster()["encryptionConfig"]
         );
@@ -666,6 +691,10 @@ async fn an_invalid_encryption_config_is_refused_and_persists_nothing() {
         ENCRYPTION_ALREADY_ENABLED, "Encryption is already enabled on the cluster",
         "the already-enabled sentence must stay the one Amazon EKS states"
     );
+    assert_eq!(
+        UNSUPPORTED_ENCRYPTION_RESOURCE, "Invalid k8s resource for encryption",
+        "the unsupported-resource sentence must stay the one Amazon EKS states"
+    );
     let created = create(&router, name).await;
     assert_eq!(
         created.status, 200,
@@ -764,7 +793,7 @@ async fn an_invalid_encryption_config_is_refused_and_persists_nothing() {
                 "resources": ["configmaps"],
                 "provider": { "keyArn": key_arn_in(REGION) },
             }]),
-            unsupported_encryption_resource("configmaps"),
+            UNSUPPORTED_ENCRYPTION_RESOURCE.to_string(),
         ),
         (
             "secrets plus an unsupported resource",
@@ -772,7 +801,7 @@ async fn an_invalid_encryption_config_is_refused_and_persists_nothing() {
                 "resources": ["secrets", "configmaps"],
                 "provider": { "keyArn": key_arn_in(REGION) },
             }]),
-            unsupported_encryption_resource("configmaps"),
+            UNSUPPORTED_ENCRYPTION_RESOURCE.to_string(),
         ),
     ];
 
@@ -939,7 +968,7 @@ async fn a_create_judges_its_encryption_config_by_the_same_rule() {
         let described = describe(&router, &name).await;
         assert_eq!(
             described.cluster()["encryptionConfig"],
-            *encryption_config,
+            as_stored(encryption_config),
             "case {case:?}: expected the created configuration to read back, got {:?}",
             described.cluster()["encryptionConfig"]
         );

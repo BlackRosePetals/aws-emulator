@@ -4697,6 +4697,9 @@ mod capability_software;
 mod certificate_authority;
 mod certificate_material;
 mod cluster_creator_access;
+// The authorization AWS KMS holds for a cluster whose Kubernetes secrets are encrypted
+// under one of the account's keys.
+mod cluster_encryption_grant;
 mod cluster_insights;
 mod cluster_parameters;
 mod cluster_record;
@@ -4820,6 +4823,7 @@ pub use capability_software::*;
 pub use certificate_authority::*;
 pub use certificate_material::*;
 pub use cluster_creator_access::*;
+pub use cluster_encryption_grant::*;
 pub use cluster_insights::*;
 pub use cluster_parameters::*;
 pub use cluster_record::*;
