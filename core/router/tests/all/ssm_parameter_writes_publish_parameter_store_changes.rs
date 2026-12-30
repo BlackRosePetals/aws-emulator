@@ -2,29 +2,35 @@
 
 //! A write to Parameter Store reaches an EventBridge rule's Amazon SQS target.
 //!
-//! The RULE pinned here: **every write that changes which parameter versions an account
-//! holds — a put that CREATES a parameter, a put that stores another version of one, and a
-//! delete that REMOVES one — is published once onto the account's DEFAULT EventBridge bus as
+//! The RULE pinned here: **every change to which parameter versions an account holds, or to
+//! which version a read by name resolves to — a put that CREATES a parameter, a put that stores
+//! another version of one, a delete that REMOVES one, and a call that points a LABEL at a
+//! version — is published once onto the account's DEFAULT EventBridge bus as
 //! `source` `aws.ssm` / `detail-type` `Parameter Store Change`, whose `detail` names the
-//! parameter (`name`), its `type`, the `operation` the write performed (`Create`, `Update`,
-//! `Delete`) and its `description` where it carries one, and which names that parameter's own
+//! parameter (`name`), its `type`, the `operation` the change performed (`Create`, `Update`,
+//! `Delete`, `LabelParameterVersion`) and what that operation reports beside them — a write its
+//! `description` where it carries one, a label call the `label` with the `fromVersion` it moved
+//! it off (empty where no version held it) and the `toVersion` it now sits on — and which names
+//! that parameter's own
 //! ARN in `resources`; EventBridge routes the envelope by its CONTENT, so a rule whose
 //! `EventPattern` matches hands it UNCHANGED to every one of that rule's targets, and a queue
 //! target receives it where that QUEUE's own resource policy admits `sqs:SendMessage` to the
 //! `events.amazonaws.com` principal ("for Lambda functions, Amazon SNS topics and Amazon SQS
 //! queues, EventBridge relies on resource-based policies", `PutTargets`). A call that changed
-//! no parameter — a refused write, a read, a delete of a name the Region holds none of —
-//! publishes nothing.**
+//! nothing — a refused write or label call, a read, a delete of a name the Region holds none
+//! of, a label the service reports among its `InvalidLabels` — publishes nothing.**
 //!
 //! Source for the envelope: the Parameter Store EventBridge events, which carry
 //! `"source": "aws.ssm"` with `"detail-type": "Parameter Store Change"` and a `detail` of
 //! `operation` / `name` / `type` / `description` for a parameter that is created, updated or
-//! deleted. The Systems Manager Smithy model describes the control plane, not the bus
+//! deleted, and of `operation` / `name` / `type` / `label` / `fromVersion` / `toVersion` for a
+//! label pointed at a version. The Systems Manager Smithy model describes the control plane,
+//! not the bus
 //! (`smithy_query(query="operation", operation="PutParameter")` models only the synchronous
 //! response), so every asserted `detail` member is asserted against what the SAME write's own
-//! control-plane surface reports for it — the `Type` and `Description` the call carried, and
-//! the `ARN` `GetParameter` reports for the parameter — never against a value this suite put
-//! there alone.
+//! control-plane surface reports for it — the `Type` and `Description` the call carried, the
+//! `ARN` `GetParameter` reports for the parameter, and the version a read of `name:label`
+//! resolves to — never against a value this suite put there alone.
 //!
 //! Three crates have to agree for the rule to hold — Systems Manager publishes the write,
 //! EventBridge matches the envelope against each installed pattern and hands it over, and
@@ -39,6 +45,13 @@
 //! cases a single row cannot carry: a BATCH delete, which owes one envelope per parameter it
 //! really removed; the calls that change nothing, which owe none; and which installed
 //! `EventPattern` is owed a change, read on five patterns at once.
+//!
+//! The label rows differ along the same `Type` and name shapes, plus WHICH version the call
+//! names (a numbered one, and none at all, which takes the latest), how many labels one call
+//! carries, and whether each label is one no version held or one another version held — a move,
+//! including a move back to the version the label came from. Beside them are the labels the
+//! service reports invalid, the label calls it refuses, and a label pointed at the version it
+//! already holds, which owe no envelope.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -898,4 +911,450 @@ async fn a_change_reaches_the_rules_whose_pattern_matches_it() {
             );
         }
     }
+}
+
+/// The `detail.operation` of a call that pointed a label at a version of a parameter, spelled
+/// out here rather than imported from the service crate.
+const LABEL: &str = "LabelParameterVersion";
+
+/// What ONE label a label call really attached is expected to publish.
+#[derive(Debug, Clone)]
+struct ExpectedLabel {
+    /// The parameter the label was pointed at a version of.
+    name: String,
+    /// The `Type` the labelled version carries.
+    type_: String,
+    /// The label itself.
+    label: String,
+    /// The version that held the label BEFORE the call, as the detail states it — empty text
+    /// where no version of the parameter held it.
+    from_version: String,
+    /// The version holding it after the call.
+    to_version: String,
+    /// The parameter's ARN, as its own control-plane read reported it.
+    arn: String,
+}
+
+/// Hold one label envelope to the whole of what the rule says it carries: the envelope every
+/// Parameter Store change is published in, and a detail of EXACTLY the members a label change
+/// reports — the operation, the parameter, its type, the label and the two versions.
+fn assert_label_envelope(case: &str, envelope: &Value, owed: &ExpectedLabel) {
+    assert_eq!(
+        envelope["source"],
+        json!(EVENT_SOURCE),
+        "case {case:?}: expected the source {EVENT_SOURCE:?}, got {envelope}"
+    );
+    assert_eq!(
+        envelope["detail-type"],
+        json!(PARAMETER_STORE_CHANGE),
+        "case {case:?}: expected the detail-type {PARAMETER_STORE_CHANGE:?}, got {envelope}"
+    );
+    assert_eq!(
+        envelope["account"],
+        json!(ACCOUNT),
+        "case {case:?}: expected the account {ACCOUNT:?}, got {envelope}"
+    );
+    assert_eq!(
+        envelope["region"],
+        json!(REGION),
+        "case {case:?}: expected the region {REGION:?}, got {envelope}"
+    );
+    assert_eq!(
+        envelope["resources"],
+        json!([owed.arn]),
+        "case {case:?}: expected the parameter's own ARN in resources, got {envelope}"
+    );
+    assert!(
+        envelope["time"].as_str().is_some_and(|at| !at.is_empty()),
+        "case {case:?}: expected the envelope to carry a time, got {envelope}"
+    );
+    let detail = json!({
+        "operation": LABEL,
+        "name": owed.name,
+        "type": owed.type_,
+        "label": owed.label,
+        "fromVersion": owed.from_version,
+        "toVersion": owed.to_version,
+    });
+    assert_eq!(
+        envelope["detail"], detail,
+        "case {case:?}: expected the detail {detail}, got {envelope}"
+    );
+}
+
+/// ONE `LabelParameterVersion` call a row makes.
+struct LabelCall {
+    /// The `ParameterVersion` the call names, or `None` for a call that names none — which
+    /// labels "the latest version" the parameter carries.
+    version: Option<i64>,
+    /// The labels the call carries, in the order it carries them.
+    labels: &'static [&'static str],
+    /// For each of those labels, the version the detail must report it as having come FROM:
+    /// empty text where no version of the parameter held it.
+    from: &'static [&'static str],
+    /// The version every label of the call is reported as moving TO.
+    to: &'static str,
+}
+
+/// One row of the label table: a parameter of one type, how many versions are put before it is
+/// labelled, and the label calls made over them.
+struct LabelRow {
+    case: &'static str,
+    /// The `Name` every call of the row addresses.
+    name: &'static str,
+    /// A `ParameterType` value, as the model's `ParameterType` enum lists them.
+    type_: &'static str,
+    /// The `Value` each put of the row stores.
+    value: &'static str,
+    /// How many versions the row puts: the first put creates the parameter and each one after
+    /// it stores another version.
+    versions: i64,
+    calls: &'static [LabelCall],
+}
+
+/// Every label a call really attached publishes the change it made, as `aws.ssm` /
+/// `Parameter Store Change` with the operation `LabelParameterVersion`, naming the label and
+/// the versions it moved between — and the label resolves to the version the event names.
+///
+/// The rows differ along exactly what the rule generalises over: the parameter's `Type`; the
+/// shape of its name (flat, one level of hierarchy, several); WHICH version the call names (a
+/// numbered one, and none at all, which takes the latest); how many labels one call carries;
+/// and whether each is a label no version held (attached) or one another version held (moved),
+/// including a label moved back to the version it came from.
+#[tokio::test]
+async fn each_label_call_publishes_a_label_change() {
+    let rows = [
+        LabelRow {
+            case: "a flat String labelled on version 1, then moved to version 2",
+            name: "LabelEventsFlat",
+            type_: "String",
+            value: "flat",
+            versions: 2,
+            calls: &[
+                LabelCall { version: Some(1), labels: &["stable"], from: &[""], to: "1" },
+                LabelCall { version: Some(2), labels: &["stable"], from: &["1"], to: "2" },
+            ],
+        },
+        LabelRow {
+            case: "a hierarchical StringList labelled by a call that names no version",
+            name: "/label-events/list",
+            type_: "StringList",
+            value: "one,two",
+            versions: 3,
+            calls: &[LabelCall { version: None, labels: &["current"], from: &[""], to: "3" }],
+        },
+        LabelRow {
+            case: "a deep SecureString given two labels in one call, one of them moved",
+            name: "/label-events/deep/branch/secret",
+            type_: "SecureString",
+            value: "sealed-value",
+            versions: 2,
+            calls: &[
+                LabelCall { version: Some(1), labels: &["blue"], from: &[""], to: "1" },
+                LabelCall {
+                    version: Some(2),
+                    labels: &["blue", "green"],
+                    from: &["1", ""],
+                    to: "2",
+                },
+            ],
+        },
+        LabelRow {
+            case: "a label moved on and then back to the version it came from",
+            name: "/label-events/returned",
+            type_: "String",
+            value: "returned",
+            versions: 2,
+            calls: &[
+                LabelCall { version: Some(1), labels: &["pinned"], from: &[""], to: "1" },
+                LabelCall { version: Some(2), labels: &["pinned"], from: &["1"], to: "2" },
+                LabelCall { version: Some(1), labels: &["pinned"], from: &["2"], to: "1" },
+            ],
+        },
+        LabelRow {
+            case: "three labels of the documented character set in one call",
+            name: "/label-events/trio",
+            type_: "String",
+            value: "trio",
+            versions: 1,
+            // "Labels can contain letters (case sensitive), numbers, periods (.), hyphens (-),
+            // or underscores (_)" (`smithy_query(query="doc",
+            // shape="LabelParameterVersionRequest", member="Labels")`).
+            calls: &[LabelCall {
+                version: None,
+                labels: &["Release", "v.1", "edge-case_2"],
+                from: &["", "", ""],
+                to: "1",
+            }],
+        },
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let case = row.case;
+        let router = build_router();
+        // Owed every envelope naming this parameter, the way a consumer subscribes to the
+        // changes of one parameter — so a row sees the writes' envelopes beside the labels'
+        // and can tell a withheld envelope from one that was never published.
+        let queue = given_rule_queue(
+            &router,
+            case,
+            &format!("label-events-{index}"),
+            &json!({
+                "source": [EVENT_SOURCE],
+                "detail-type": [PARAMETER_STORE_CHANGE],
+                "detail": { "name": [row.name] },
+            }),
+        )
+        .await;
+
+        let mut arn = String::new();
+        for version in 1..=row.versions {
+            let mut body = json!({
+                "Name": row.name,
+                "Value": format!("{}-{version}", row.value),
+                "Type": row.type_,
+            });
+            if version > 1 {
+                body["Overwrite"] = json!(true);
+            }
+            ssm(&router, case, "PutParameter", &body).await;
+            if version == 1 {
+                // The ARN the event names is the parameter's own, which is what the control
+                // plane reports for it — read here rather than assembled.
+                let read = ssm(&router, case, "GetParameter", &json!({ "Name": row.name })).await;
+                arn = read["Parameter"]["ARN"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("case {case:?}: expected an ARN in {read}"))
+                    .to_string();
+            }
+        }
+
+        let mut owed: Vec<ExpectedLabel> = Vec::new();
+        for call in row.calls {
+            let mut body = json!({ "Name": row.name, "Labels": call.labels });
+            if let Some(version) = call.version {
+                body["ParameterVersion"] = json!(version);
+            }
+            let answered = ssm(&router, case, "LabelParameterVersion", &body).await;
+            assert_eq!(
+                answered["ParameterVersion"],
+                json!(call.to.parse::<i64>().expect("a numbered version")),
+                "case {case:?}: expected the call to report the version it labelled, got \
+                 {answered}"
+            );
+            assert_eq!(
+                answered["InvalidLabels"],
+                json!([]),
+                "case {case:?}: expected every label of {:?} accepted, got {answered}",
+                call.labels
+            );
+            for (label, from) in call.labels.iter().zip(call.from.iter()) {
+                // The event reports what the store now holds, so the label resolves to the
+                // version the event names it as having moved to.
+                let pinned = ssm(
+                    &router,
+                    case,
+                    "GetParameter",
+                    &json!({ "Name": format!("{}:{label}", row.name) }),
+                )
+                .await;
+                assert_eq!(
+                    pinned["Parameter"]["Version"],
+                    json!(call.to.parse::<i64>().expect("a numbered version")),
+                    "case {case:?}: expected {label:?} to resolve to version {:?}, got {pinned}",
+                    call.to
+                );
+                owed.push(ExpectedLabel {
+                    name: row.name.to_string(),
+                    type_: row.type_.to_string(),
+                    label: (*label).to_string(),
+                    from_version: (*from).to_string(),
+                    to_version: call.to.to_string(),
+                    arn: arn.clone(),
+                });
+            }
+        }
+
+        // One envelope per put, and one per label really attached, and nothing else.
+        let wanted = usize::try_from(row.versions).expect("a small version count") + owed.len();
+        let seen = delivered_at_least(&router, case, &queue, wanted).await;
+        assert_eq!(
+            seen.len(),
+            wanted,
+            "case {case:?}: expected one envelope per write and one per label, got {seen:?}"
+        );
+        let labelled: Vec<&Value> = seen
+            .iter()
+            .filter(|envelope| envelope["detail"]["operation"] == json!(LABEL))
+            .collect();
+        assert_eq!(
+            labelled.len(),
+            owed.len(),
+            "case {case:?}: expected {} label envelope(s), got {seen:?}",
+            owed.len()
+        );
+        for (envelope, owed) in labelled.iter().zip(owed.iter()) {
+            assert_label_envelope(case, envelope, owed);
+        }
+    }
+}
+
+/// A label the service reports INVALID, a label call it refuses, and a label pointed at the
+/// version it already holds publish nothing — on a bus the changes around them reach.
+///
+/// The negative half is only worth anything beside that positive one: a bus that published
+/// nothing ever would satisfy "no envelope" vacuously, so the rejected labels are carried
+/// BETWEEN a create and a label call whose envelopes ARE delivered to the same rule and target,
+/// and the re-attach sits between that label call and a put that is delivered too.
+#[tokio::test]
+async fn a_label_reported_invalid_publishes_nothing() {
+    let case = "rejected labels between a create and a label that are delivered";
+    let router = build_router();
+    let queue = given_rule_queue(
+        &router,
+        case,
+        "label-events-rejected",
+        &json!({ "source": [EVENT_SOURCE], "detail-type": [PARAMETER_STORE_CHANGE] }),
+    )
+    .await;
+    let name = "/label-events/rejected";
+
+    ssm(
+        &router,
+        case,
+        "PutParameter",
+        &json!({ "Name": name, "Value": "first", "Type": "String" }),
+    )
+    .await;
+    let read = ssm(&router, case, "GetParameter", &json!({ "Name": name })).await;
+    let arn = read["Parameter"]["ARN"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: expected an ARN in {read}"))
+        .to_string();
+
+    // Each of these labels fails the documented requirements, so it "isn't associated with a
+    // parameter and the system displays it in the list of InvalidLabels": nothing is attached
+    // and nothing is published, while the call itself answers (`smithy_query(query="doc",
+    // shape="LabelParameterVersionRequest", member="Labels")`).
+    let rejected = [
+        ("a label beginning with the reserved aws", "awsManaged"),
+        ("a label beginning with the reserved ssm, in another case", "SSM_latest"),
+        ("a label beginning with a number", "1stable"),
+        ("a label carrying a character outside the set", "needs space"),
+        ("a label carrying a slash", "release/candidate"),
+    ];
+    for (row, label) in &rejected {
+        let answered = ssm(
+            &router,
+            case,
+            "LabelParameterVersion",
+            &json!({ "Name": name, "ParameterVersion": 1, "Labels": [label] }),
+        )
+        .await;
+        assert_eq!(
+            answered["InvalidLabels"],
+            json!([label]),
+            "case {case:?}: {row} is reported invalid, it answered {answered}"
+        );
+    }
+
+    // And a label call the service REFUSES changes nothing either: a name this Region holds no
+    // parameter for, and a version the parameter does not carry.
+    let refused = [
+        (
+            "a label call naming a parameter the Region holds none of",
+            json!({ "Name": "/label-events/never-written", "Labels": ["stable"] }),
+        ),
+        (
+            "a label call naming a version the parameter does not carry",
+            json!({ "Name": name, "ParameterVersion": 7, "Labels": ["stable"] }),
+        ),
+    ];
+    for (row, body) in &refused {
+        let (status, answered) = ssm_answered(&router, "LabelParameterVersion", body).await;
+        assert_ne!(
+            status, 200,
+            "case {case:?}: {row} is refused, it answered {status} with {answered}"
+        );
+    }
+
+    // The label that IS attached, whose envelope is delivered: everything above happened while
+    // the path was live, so the queue holds exactly the create's envelope and this one.
+    let answered = ssm(
+        &router,
+        case,
+        "LabelParameterVersion",
+        &json!({ "Name": name, "ParameterVersion": 1, "Labels": ["stable", "awsManaged"] }),
+    )
+    .await;
+    assert_eq!(
+        answered["InvalidLabels"],
+        json!(["awsManaged"]),
+        "case {case:?}: expected only the reserved label reported invalid, got {answered}"
+    );
+
+    // A call that points that label at the version it ALREADY holds moves it nowhere: which
+    // version a read by `name:stable` resolves to is what it was, so nothing is announced —
+    // and the write after it IS announced, which is what tells silence from a dead path.
+    let answered = ssm(
+        &router,
+        case,
+        "LabelParameterVersion",
+        &json!({ "Name": name, "ParameterVersion": 1, "Labels": ["stable"] }),
+    )
+    .await;
+    assert_eq!(
+        answered["InvalidLabels"],
+        json!([]),
+        "case {case:?}: expected the re-attached label accepted, got {answered}"
+    );
+    ssm(
+        &router,
+        case,
+        "PutParameter",
+        &json!({ "Name": name, "Value": "second", "Type": "String", "Overwrite": true }),
+    )
+    .await;
+
+    let seen = delivered_at_least(&router, case, &queue, 3).await;
+    assert_eq!(
+        seen.len(),
+        3,
+        "case {case:?}: expected the create's envelope, the one attached label's and the \
+         update's, got {seen:?}"
+    );
+    assert_envelope(
+        case,
+        &seen[0],
+        &Expected {
+            operation: CREATE,
+            name: name.to_string(),
+            type_: "String".to_string(),
+            description: None,
+            arn: arn.clone(),
+        },
+    );
+    assert_envelope(
+        case,
+        &seen[2],
+        &Expected {
+            operation: UPDATE,
+            name: name.to_string(),
+            type_: "String".to_string(),
+            description: None,
+            arn: arn.clone(),
+        },
+    );
+    assert_label_envelope(
+        case,
+        &seen[1],
+        &ExpectedLabel {
+            name: name.to_string(),
+            type_: "String".to_string(),
+            label: "stable".to_string(),
+            from_version: String::new(),
+            to_version: "1".to_string(),
+            arn,
+        },
+    );
 }

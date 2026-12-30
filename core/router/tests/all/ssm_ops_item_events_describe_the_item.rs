@@ -9,7 +9,11 @@
 //! create that named none), the ARN of the principal that created it and the instant it was
 //! created — and an OpsItem a write opened or edited is published once onto the account's
 //! DEFAULT EventBridge bus under `source` `aws.ssm` with the `detail-type` of that change,
-//! naming the OpsItem's own ARN in `resources`. EventBridge routes the envelope by its
+//! naming the OpsItem's own ARN in `resources`. WHICH change it is decides what the detail
+//! states beside those: a CREATE reports the item as it was opened, including the priority,
+//! severity and category it carries one of, while an EDIT names who last changed the item and
+//! when (`modified-by` / `modified-time`) and states none of those optional attributes.
+//! EventBridge routes the envelope by its
 //! CONTENT, so a rule whose `EventPattern` filters on one of those detail members — the type,
 //! to separate issues from change requests and insights, or the creator, to route the items
 //! one principal raised — matches exactly the writes whose stored OpsItem carries that
@@ -36,7 +40,8 @@
 //! the detail only where the item carries them. Beside the table are the cases a single row
 //! cannot carry: which installed `EventPattern` a create is owed, read on a type-scoped and a
 //! creator-scoped rule at once, and the EDIT of an OpsItem, whose event describes the same
-//! stored item.
+//! stored item — held, over a table of its own, to the members an update's detail states
+//! whatever the edited item carries.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -367,6 +372,50 @@ fn envelope_of<'a>(
     found[0]
 }
 
+/// The detail members EVERY OpsItem event states, paired with what the single-OpsItem read
+/// reports for each — the one place those pairings are written.
+fn described_members(opened: &Opened) -> Vec<(&'static str, Value)> {
+    let read = &opened.read;
+    vec![
+        ("ops-item-id", json!(opened.ops_item_id)),
+        ("title", read["Title"].clone()),
+        ("description", read["Description"].clone()),
+        ("source", read["Source"].clone()),
+        ("ops-item-type", read["OpsItemType"].clone()),
+        ("status", read["Status"].clone()),
+        ("created-by", read["CreatedBy"].clone()),
+    ]
+}
+
+/// Hold the detail of `envelope` to each of `members`, which must carry a value.
+fn assert_members(case: &str, envelope: &Value, members: &[(&'static str, Value)]) {
+    for (member, reported) in members {
+        assert_eq!(
+            &envelope["detail"][member],
+            reported,
+            "case {case:?}: expected detail.{member} to be what the read reports ({reported}), \
+             got {envelope}"
+        );
+        assert!(
+            envelope["detail"][member]
+                .as_str()
+                .is_some_and(|held| !held.is_empty()),
+            "case {case:?}: expected detail.{member} to carry a value, got {envelope}"
+        );
+    }
+}
+
+/// The instant the detail states for `member`, which the read reports for `reported` as an
+/// epoch instant and the detail states in ISO-8601: the same instant, to the second.
+fn assert_instant(case: &str, envelope: &Value, member: &str, read: &Value, reported: &str) {
+    assert_eq!(
+        stated_instant(case, envelope, member),
+        reported_instant(case, read, reported),
+        "case {case:?}: expected detail.{member} to be the instant the read reports for \
+         {reported}, got {envelope}"
+    );
+}
+
 /// Hold one envelope to the whole of what the rule says it carries: the envelope OpsCenter
 /// publishes, and a `detail` whose every member is what the stored OpsItem's own read reports.
 fn assert_describes(case: &str, envelope: &Value, detail_type: &str, opened: &Opened) {
@@ -393,44 +442,9 @@ fn assert_describes(case: &str, envelope: &Value, detail_type: &str, opened: &Op
     let detail = &envelope["detail"];
     let read = &opened.read;
     // The members every OpsItem carries, each asserted against the single-OpsItem read.
-    for (member, reported) in [
-        ("ops-item-id", &json!(opened.ops_item_id)),
-        ("title", &read["Title"]),
-        ("description", &read["Description"]),
-        ("source", &read["Source"]),
-        ("ops-item-type", &read["OpsItemType"]),
-        ("status", &read["Status"]),
-        ("created-by", &read["CreatedBy"]),
-    ] {
-        assert_eq!(
-            &detail[member], reported,
-            "case {case:?}: expected detail.{member} to be what the read reports ({reported}), \
-             got {envelope}"
-        );
-        assert!(
-            detail[member].as_str().is_some_and(|held| !held.is_empty()),
-            "case {case:?}: expected detail.{member} to carry a value, got {envelope}"
-        );
-    }
-    // The instant the item was created, which the read reports as an epoch instant and the
-    // detail states in ISO-8601: the same instant, to the second.
-    let stated = detail["created-time"]
-        .as_str()
-        .unwrap_or_else(|| panic!("case {case:?}: expected a detail.created-time in {envelope}"));
-    let stated = DateTime::from_str(stated, Format::DateTime).unwrap_or_else(|error| {
-        panic!("case {case:?}: detail.created-time is an ISO-8601 instant ({error}): {stated:?}")
-    });
-    let reported = DateTime::from_secs_f64(
-        read["CreatedTime"]
-            .as_f64()
-            .unwrap_or_else(|| panic!("case {case:?}: expected a CreatedTime in {read}")),
-    );
-    assert_eq!(
-        stated.secs(),
-        reported.secs(),
-        "case {case:?}: expected detail.created-time to be the instant the read reports \
-         ({reported:?}), got {stated:?}"
-    );
+    assert_members(case, envelope, &described_members(opened));
+    // The instant the item was created.
+    assert_instant(case, envelope, "created-time", read, "CreatedTime");
     // An attribute the OpsItem carries nothing for is left out rather than stated empty, the
     // way the read reports nothing for it — so a member neither of them holds reads as absent
     // on both sides.
@@ -447,8 +461,199 @@ fn assert_describes(case: &str, envelope: &Value, detail_type: &str, opened: &Op
     }
 }
 
-/// The optional attributes a client triages an OpsItem by, as a row states them: its
-/// `Priority`, its `Category` and its `Severity`.
+/// The members an `OpsItem Update` event's detail states, which is what tells a consumer an
+/// EDIT from the create of the same item — the creation provenance and the modification
+/// provenance beside the item's own attributes — spelled out here in the order
+/// [`assert_update_detail`] compares them in, sorted.
+const UPDATE_DETAIL_MEMBERS: [&str; 10] = [
+    "created-by",
+    "created-time",
+    "description",
+    "modified-by",
+    "modified-time",
+    "ops-item-id",
+    "ops-item-type",
+    "source",
+    "status",
+    "title",
+];
+
+/// The instant `member` states, which every event states in ISO-8601.
+fn stated_instant(case: &str, envelope: &Value, member: &str) -> i64 {
+    let stated = envelope["detail"][member]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: expected a detail.{member} in {envelope}"));
+    DateTime::from_str(stated, Format::DateTime)
+        .unwrap_or_else(|error| {
+            panic!("case {case:?}: detail.{member} is an ISO-8601 instant ({error}): {stated:?}")
+        })
+        .secs()
+}
+
+/// The instant the single-OpsItem read reports for `member`, as an epoch second.
+fn reported_instant(case: &str, read: &Value, member: &str) -> i64 {
+    DateTime::from_secs_f64(
+        read[member]
+            .as_f64()
+            .unwrap_or_else(|| panic!("case {case:?}: expected a {member} in {read}")),
+    )
+    .secs()
+}
+
+/// Hold an edit's envelope to what the rule says an update's detail carries: EXACTLY the
+/// members of [`UPDATE_DETAIL_MEMBERS`], each the value the single-OpsItem read reports.
+fn assert_update_detail(case: &str, envelope: &Value, opened: &Opened) {
+    let detail = envelope["detail"]
+        .as_object()
+        .unwrap_or_else(|| panic!("case {case:?}: expected an object detail in {envelope}"));
+    let mut stated: Vec<&str> = detail.keys().map(String::as_str).collect();
+    stated.sort_unstable();
+    assert_eq!(
+        stated,
+        UPDATE_DETAIL_MEMBERS.to_vec(),
+        "case {case:?}: expected an update detail of exactly {UPDATE_DETAIL_MEMBERS:?}, got \
+         {envelope}"
+    );
+    let read = &opened.read;
+    // The members every OpsItem event states, and the principal this EDIT names beside them.
+    let mut members = described_members(opened);
+    members.push(("modified-by", read["LastModifiedBy"].clone()));
+    assert_members(case, envelope, &members);
+    // The two instants the detail states, each the instant the read reports for it, to the
+    // second: when the item was created, and when this edit changed it.
+    assert_instant(case, envelope, "created-time", read, "CreatedTime");
+    assert_instant(case, envelope, "modified-time", read, "LastModifiedTime");
+    assert!(
+        stated_instant(case, envelope, "modified-time")
+            >= stated_instant(case, envelope, "created-time"),
+        "case {case:?}: expected the edit to be stated no earlier than the create, got {envelope}"
+    );
+}
+
+/// One row of [`an_ops_item_update_event_names_who_modified_it_and_when`]: the case, the create
+/// the row opens the OpsItem with, and the edit it then makes.
+type EditRow = (&'static str, Value, Value);
+
+/// RULE: an OpsItem EDIT's event names WHO last changed the item and WHEN — the `modified-by` /
+/// `modified-time` pair a consumer routing or auditing edits keys on — beside the creation
+/// provenance and the item's own attributes, and its detail states exactly those members
+/// whatever the edited item carries.
+///
+/// The rows differ along what the edit CHANGES (the status, the title and description, a
+/// priority the item had none of, the severity and category it already carried) and along what
+/// the EDITED item carries (an item opened with every triage attribute, and one opened with
+/// none), which is what the key set must not turn on.
+#[tokio::test]
+async fn an_ops_item_update_event_names_who_modified_it_and_when() {
+    let case = "four edits of OpsItems carrying different attributes";
+    let router = build_router();
+    let queue = given_rule_queue(
+        &router,
+        case,
+        "ops-item-edits",
+        &json!({ "source": [EVENT_SOURCE] }),
+    )
+    .await;
+
+    let rows: [EditRow; 4] = [
+        (
+            "an edit that moves the status of an item carrying no triage attribute",
+            json!({
+                "Title": "disk usage above threshold",
+                "Description": "Free space on the data volume fell below ten percent.",
+                "Source": OPS_ITEM_SOURCE,
+            }),
+            json!({ "Status": "InProgress" }),
+        ),
+        (
+            "an edit that retitles an item carrying every triage attribute",
+            json!({
+                "Title": "a title the edit replaces",
+                "Description": "a description the edit replaces",
+                "Source": OPS_ITEM_SOURCE,
+                "Priority": 3,
+                "Category": "Availability",
+                "Severity": "2",
+            }),
+            json!({
+                "Title": "the title the edit left",
+                "Description": "the description the edit left",
+            }),
+        ),
+        (
+            "an edit that sets a priority the item had none of",
+            json!({
+                "Title": "a change request to raise the priority of",
+                "Description": "Replace the data volume outside business hours.",
+                "Source": OPS_ITEM_SOURCE,
+                "OpsItemType": "/aws/changerequest",
+            }),
+            json!({ "Priority": 1 }),
+        ),
+        (
+            "an edit that changes the severity and category of an insight",
+            json!({
+                "Title": "an insight the edit reclassifies",
+                "Description": "The same failure was seen on three nodes.",
+                "Source": OPS_ITEM_SOURCE,
+                "OpsItemType": "/aws/insight",
+                "Priority": 5,
+                "Category": "Security",
+                "Severity": "4",
+            }),
+            json!({ "Category": "Performance", "Severity": "1" }),
+        ),
+    ];
+
+    let mut edited = Vec::new();
+    for (row, create, edit) in &rows {
+        let case = &format!("{case}: {row}");
+        let item = given_ops_item(&router, case, create).await;
+        let mut body = edit.clone();
+        body["OpsItemId"] = json!(item.ops_item_id);
+        ssm(&router, case, "UpdateOpsItem", &body).await;
+        // Every expectation is the STORED OpsItem's own, read back after the edit.
+        let read = ssm(
+            &router,
+            case,
+            "GetOpsItem",
+            &json!({ "OpsItemId": item.ops_item_id }),
+        )
+        .await;
+        edited.push((
+            *row,
+            Opened {
+                ops_item_id: item.ops_item_id.clone(),
+                ops_item_arn: item.ops_item_arn.clone(),
+                read: read["OpsItem"].clone(),
+            },
+        ));
+    }
+
+    // One envelope for each create and one for each edit.
+    let wanted = rows.len() * 2;
+    let seen = delivered_at_least(&router, case, &queue, wanted).await;
+    assert_eq!(
+        seen.len(),
+        wanted,
+        "case {case:?}: expected one envelope per create and one per edit, got {seen:?}"
+    );
+    for (row, item) in &edited {
+        let case = &format!("{case}: {row}");
+        let envelope = envelope_of(case, &seen, OPS_ITEM_UPDATE, &item.ops_item_id);
+        assert_eq!(
+            envelope["source"],
+            json!(EVENT_SOURCE),
+            "case {case:?}: expected the source {EVENT_SOURCE:?}, got {envelope}"
+        );
+        assert_eq!(
+            envelope["resources"],
+            json!([item.ops_item_arn]),
+            "case {case:?}: expected the OpsItem's own ARN in resources, got {envelope}"
+        );
+        assert_update_detail(case, envelope, item);
+    }
+}
 type Triage = (i64, &'static str, &'static str);
 
 /// One row of [`an_ops_item_create_event_describes_the_stored_item`]: the case, the
