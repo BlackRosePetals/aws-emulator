@@ -327,10 +327,14 @@ pub const GRANTED_ALLOCATION_AMOUNT_MINOR: i64 = 25_000 * MINOR_UNITS_PER_UNIT;
 pub const ALLOCATION_EXPIRED_REASON: &str =
     "The allocation's term ended at its ExpiresAt and it is no longer usable.";
 
-/// The largest page either list operation builds, and the size applied when the request
-/// names no `MaxResults`. It is the maximum of the modelled `MaxResults` range
-/// (`range {min: 1, max: 100}`), which the centralized walk already refuses values
-/// outside of.
+/// The largest page a `@paginated` listing of this service builds, and the size applied
+/// when the request names no `MaxResults`.
+///
+/// ONE bound for every listing the service serves: `ListBenefits`,
+/// `ListBenefitApplications` and `ListBenefitAllocations` all reach it through
+/// [`page_size`], so how big a page may be cannot drift between them. It is the maximum of
+/// the modelled `MaxResults` range (`range {min: 1, max: 100}`), which the centralized walk
+/// already refuses values outside of.
 pub const MAX_PAGE_SIZE: i32 = 100;
 
 /// The most benefit applications this emulator holds in one catalog.
