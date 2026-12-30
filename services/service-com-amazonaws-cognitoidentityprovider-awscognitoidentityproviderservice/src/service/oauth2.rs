@@ -629,6 +629,14 @@ fn token(
     let Some(credential) = authenticated_client(req, fields) else {
         return error(400, INVALID_REQUEST);
     };
+    // A client that identifies itself with an HTTPS URL as its client id presents a client ID
+    // METADATA DOCUMENT URL here, which this pool RECEIVES for every CIMD policy of its own
+    // holding a pattern the URL matches
+    // ([`crate::state::UserPool::receive_client_metadata_url`], which records the URL and
+    // nothing else and ignores every value that is no such URL — every app client id among
+    // them). What a pool received is what `ListClientMetadataURLs` reports; whether the
+    // request is then served is decided below, by the app client it names, exactly as before.
+    state.receive_client_metadata_url(user_pool_id, &credential.client_id);
     // Whether the pool holds the app client the request names at all, and whether that
     // client accepts the secret it presented: a request naming none of this pool's app
     // clients is refused the code for a client this server does not know, and one naming a
