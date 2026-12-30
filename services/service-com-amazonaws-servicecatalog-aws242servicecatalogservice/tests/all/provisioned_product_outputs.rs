@@ -719,8 +719,13 @@ async fn output_keys_select_and_the_page_size_bounds_what_is_reported() {
     );
     assert_eq!(
         error_code(&body),
-        "InvalidParametersException",
-        "case {case:?}/bad token: expected the parameter error, got {body}"
+        "ValidationException",
+        "case {case:?}/bad token: expected the token's own validation refusal, got {body}"
+    );
+    assert_eq!(
+        message(&body),
+        "not-a-token is not a valid NextToken.",
+        "case {case:?}/bad token: expected the unissued-token sentence, got {body}"
     );
 }
 

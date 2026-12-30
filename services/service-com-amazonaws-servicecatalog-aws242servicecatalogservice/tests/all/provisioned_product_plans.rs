@@ -1018,7 +1018,8 @@ async fn a_plan_for_an_existing_provisioned_product_plans_a_change_to_it() {
 }
 
 /// A repeated `IdempotencyToken` replays the plan the first request created rather than
-/// planning a second change.
+/// planning a second change — and the same token carrying OTHER parameters asks for a
+/// different plan, which is refused rather than answered with the first one.
 #[tokio::test]
 async fn a_repeated_idempotency_token_replays_the_plan_it_created() {
     let case = "a repeated idempotency token";
@@ -1040,11 +1041,10 @@ async fn a_repeated_idempotency_token_replays_the_plan_it_created() {
         status, 200,
         "case {case:?}: expected the plan to be created, got {status} with {first}"
     );
-    // The same token, with a plan name the first request did not use: the token alone
-    // decides the replay, so the stored plan is answered unchanged.
-    let mut repeated = request.clone();
-    repeated["PlanName"] = json!("a-different-name");
-    let (status, second) = call(&router, "CreateProvisionedProductPlan", &repeated).await;
+    // The IDENTICAL request again: "if multiple requests differ only by the idempotency
+    // token, the same response is returned for each repeated request", so the stored plan is
+    // answered unchanged.
+    let (status, second) = call(&router, "CreateProvisionedProductPlan", &request).await;
     assert_eq!(
         status, 200,
         "case {case:?}: expected the repeat to be served, got {status} with {second}"
@@ -1052,6 +1052,24 @@ async fn a_repeated_idempotency_token_replays_the_plan_it_created() {
     assert_eq!(
         second, first,
         "case {case:?}: expected the repeat to replay the first plan, got {second}"
+    );
+
+    // The same token with a plan name the first request did not use is a DIFFERENT request:
+    // the token stands for the plan it already made, so this one is refused and nothing is
+    // planned for it.
+    let mut drifted = request.clone();
+    drifted["PlanName"] = json!("a-different-name");
+    let (status, refused) = call(&router, "CreateProvisionedProductPlan", &drifted).await;
+    assert_eq!(
+        (status, error_code(&refused).as_str()),
+        (400, "InvalidParametersException"),
+        "case {case:?}: expected the token-reuse refusal, got {status} with {refused}"
+    );
+    assert_eq!(
+        message(&refused),
+        "Specified client token was used with different request parameters within the \
+         idempotency window",
+        "case {case:?}: expected the token-reuse sentence, got {refused}"
     );
 
     // Exactly one provisioned product was planned, and it is the one both answers name.
@@ -1284,12 +1302,12 @@ async fn the_resource_changes_of_a_plan_are_paged() {
     );
     assert_eq!(
         error_code(&refused),
-        "InvalidParametersException",
-        "case {case:?}: expected the parameter refusal, got {refused}"
+        "ValidationException",
+        "case {case:?}: expected the token's own validation refusal, got {refused}"
     );
     assert_eq!(
         message(&refused),
-        "PageToken is not a valid page token.",
+        "not-a-cursor is not a valid NextToken.",
         "case {case:?}: expected the page-token refusal, got {refused}"
     );
 }

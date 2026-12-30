@@ -205,14 +205,86 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // `IdempotencyToken` is `@idempotencyToken`: "a unique identifier that you
             // provide to ensure idempotency. If multiple requests differ only by the
             // idempotency token, the same response is returned for each repeated
-            // request", so a token already spent on a plan REPLAYS that plan rather
-            // than planning a second change. The replay keys on the TOKEN ALONE: this
-            // operation models no mismatch error for a token reused with different
-            // members.
-            if let Some(plan) =
-                state.replayed_provisioned_product_plan(&input.idempotency_token, now)
-            {
-                return Ok(plan_output(&state, plan));
+            // request", so a token already spent on THIS request REPLAYS the plan it made
+            // rather than planning a second change, while the same token spent on other
+            // parameters asks for a different plan and is refused as a bad parameter
+            // (`crate::state::TOKEN_PARAMETER_MISMATCH`).
+            //
+            // A provisioning parameter carries `UsePreviousValue` beside its key and value,
+            // so each one renders as all three: a request asking for the stored value and
+            // one passing a value are not the same request.
+            let parameters: Vec<(String, String)> = input
+                .provisioning_parameters
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.key.clone().unwrap_or_default(),
+                        format!(
+                            "{}|{}",
+                            parameter.value.as_deref().unwrap_or_default(),
+                            parameter.use_previous_value
+                        ),
+                    )
+                })
+                .collect();
+            let fingerprint = crate::state::request_fingerprint(&[
+                ("PlanName", &input.plan_name),
+                ("PlanType", &input.plan_type),
+                (
+                    "NotificationArns",
+                    &crate::state::rendered_list(
+                        input
+                            .notification_arns
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(String::as_str),
+                    ),
+                ),
+                ("PathId", input.path_id.as_deref().unwrap_or_default()),
+                ("ProductId", &input.product_id),
+                ("ProvisionedProductName", &input.provisioned_product_name),
+                ("ProvisioningArtifactId", &input.provisioning_artifact_id),
+                (
+                    "ProvisioningParameters",
+                    &crate::state::rendered_pairs(
+                        parameters
+                            .iter()
+                            .map(|(key, value)| (key.as_str(), value.as_str())),
+                    ),
+                ),
+                (
+                    "Tags",
+                    &crate::state::rendered_pairs(
+                        input
+                            .tags
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|tag| (tag.key.as_str(), tag.value.as_str())),
+                    ),
+                ),
+                (
+                    "AcceptLanguage",
+                    input.accept_language.as_deref().unwrap_or_default(),
+                ),
+            ]);
+            match state.replayed_provisioned_product_plan(
+                &input.idempotency_token,
+                &fingerprint,
+                now,
+            ) {
+                crate::state::TokenedCreate::Replayed(plan) => {
+                    return Ok(plan_output(&state, plan))
+                }
+                crate::state::TokenedCreate::Mismatched => {
+                    return Err(invalid_parameters(
+                        crate::state::TOKEN_PARAMETER_MISMATCH.to_string(),
+                    ))
+                }
+                crate::state::TokenedCreate::Fresh => {}
             }
 
             // Every resource this request names is resolved BEFORE anything is stored,
@@ -415,6 +487,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                                 // product into existence, which is the user a read of it
                                 // reports as the one that provisioned it.
                                 provisioning_user: Some(caller.provisioning_user()),
+                                // Nothing has set a property on a provisioned product a plan
+                                // has just registered:
+                                // `UpdateProvisionedProductProperties` is what sets one.
+                                properties: std::collections::BTreeMap::new(),
                             },
                         );
                         new_id
@@ -504,7 +580,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .provisioned_product_plans
                 .insert(plan_id.clone(), plan);
             state
-                .remember_provisioned_product_plan_token(input.idempotency_token, plan_id.clone());
+                .remember_provisioned_product_plan_token(
+                    input.idempotency_token,
+                    plan_id.clone(),
+                    fingerprint,
+                );
 
             let plan = state
                 .provisioned_product_plan(&plan_id, now)

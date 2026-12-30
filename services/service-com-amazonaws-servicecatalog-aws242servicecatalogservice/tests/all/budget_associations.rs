@@ -640,8 +640,13 @@ async fn a_paged_walk_reports_every_budget_exactly_once() {
         );
         assert_eq!(
             error_code(&refused),
-            "InvalidParametersException",
-            "case {case:?}: expected InvalidParametersException, got {refused}"
+            "ValidationException",
+            "case {case:?}: expected ValidationException, got {refused}"
+        );
+        assert_eq!(
+            message(&refused),
+            format!("{bad_token} is not a valid NextToken."),
+            "case {case:?}: expected the unissued-token sentence, got {refused}"
         );
     }
 }

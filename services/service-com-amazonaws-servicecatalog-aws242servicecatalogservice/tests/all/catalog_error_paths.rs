@@ -1062,7 +1062,8 @@ async fn principals_are_listed_from_the_associations_stored_on_the_portfolio() {
         "case \"second page\": a page must not repeat the previous one: {first} then {second}"
     );
 
-    // A token this service did not mint is a bad parameter, not an empty page.
+    // A token this service did not mint identifies no page: it is refused as a validation
+    // failure of that token, not as an empty page.
     let (status, refused) = call(
         &router,
         "ListPrincipalsForPortfolio",
@@ -1075,7 +1076,7 @@ async fn principals_are_listed_from_the_associations_stored_on_the_portfolio() {
     );
     assert_eq!(
         error_code(&refused),
-        "InvalidParametersException",
+        "ValidationException",
         "case \"foreign page token\": unexpected error in {refused}"
     );
 }

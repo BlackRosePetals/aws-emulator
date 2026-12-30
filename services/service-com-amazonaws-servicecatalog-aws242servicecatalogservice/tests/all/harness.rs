@@ -664,8 +664,8 @@ pub(crate) async fn seed_launch_path(
 }
 
 /// The type prefix every launch-path id carries, as `ListLaunchPaths` answers them
-/// (`lpv2-…`).
-pub(crate) const LAUNCH_PATH_PREFIX: &str = "lpv2";
+/// (`lpv3-…`).
+pub(crate) const LAUNCH_PATH_PREFIX: &str = "lpv3";
 
 /// The id of the launch path `product_id` has through `portfolio_id` — the value a
 /// request's `PathId` names.

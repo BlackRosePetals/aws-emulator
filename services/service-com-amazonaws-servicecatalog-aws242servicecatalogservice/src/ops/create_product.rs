@@ -172,25 +172,120 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // `IdempotencyToken` is `@idempotencyToken`: "If multiple requests differ only
         // by the idempotency token, the same response is returned for each repeated
-        // request" — so a token already seen REPLAYS the product it created, together
-        // with the artifact that create minted, rather than minting a second product. A
-        // token whose product has since been deleted is no longer a replay and falls
-        // through to a fresh create.
-        //
-        // The replay keys on the TOKEN ALONE, deliberately: this operation's model
-        // declares no mismatch error (InvalidParameters, LimitExceeded and
-        // TagOptionNotMigrated), so there is no faithful way to refuse a token reused
-        // with different members.
-        if let Some(product) = state.replayed_product(&input.idempotency_token) {
-            return Ok(CreateProductOutput {
-                product_view_detail: Some(product.detail(std::time::SystemTime::now())),
-                provisioning_artifact_detail: product
-                    .provisioning_artifacts
-                    .values()
-                    .next()
-                    .map(crate::state::ProvisioningArtifact::detail),
-                tags: Some(product.tag_list()),
-            });
+        // request" — so a token already spent on THIS request replays the product it
+        // created, together with the artifact that create minted, rather than minting a
+        // second product, while the same token spent on other parameters asks for a
+        // different product and is refused as a bad parameter
+        // (`crate::state::TOKEN_PARAMETER_MISMATCH`). A token whose product has since been
+        // deleted is no longer a replay and falls through to a fresh create.
+        let artifact = input.provisioning_artifact_parameters.as_ref();
+        let connection = input
+            .source_connection
+            .as_ref()
+            .and_then(|connection| connection.connection_parameters.code_star.as_ref());
+        let fingerprint = crate::state::request_fingerprint(&[
+            ("Name", &input.name),
+            ("Owner", &input.owner),
+            ("Description", input.description.as_deref().unwrap_or_default()),
+            ("Distributor", input.distributor.as_deref().unwrap_or_default()),
+            (
+                "SupportDescription",
+                input.support_description.as_deref().unwrap_or_default(),
+            ),
+            ("SupportEmail", input.support_email.as_deref().unwrap_or_default()),
+            ("SupportUrl", input.support_url.as_deref().unwrap_or_default()),
+            ("ProductType", &input.product_type),
+            (
+                "Tags",
+                &crate::state::rendered_pairs(
+                    input
+                        .tags
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|tag| (tag.key.as_str(), tag.value.as_str())),
+                ),
+            ),
+            (
+                "ProvisioningArtifactParameters.Name",
+                artifact
+                    .and_then(|properties| properties.name.as_deref())
+                    .unwrap_or_default(),
+            ),
+            (
+                "ProvisioningArtifactParameters.Description",
+                artifact
+                    .and_then(|properties| properties.description.as_deref())
+                    .unwrap_or_default(),
+            ),
+            (
+                "ProvisioningArtifactParameters.Type",
+                artifact
+                    .and_then(|properties| properties.r#type.as_deref())
+                    .unwrap_or_default(),
+            ),
+            (
+                "ProvisioningArtifactParameters.Info",
+                &crate::state::rendered_map(
+                    artifact
+                        .and_then(|properties| properties.info.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .map(|(key, value)| (key.as_str(), value.as_str())),
+                ),
+            ),
+            (
+                "ProvisioningArtifactParameters.DisableTemplateValidation",
+                match artifact.is_some_and(|properties| properties.disable_template_validation) {
+                    true => "true",
+                    false => "false",
+                },
+            ),
+            (
+                "SourceConnection.Type",
+                input
+                    .source_connection
+                    .as_ref()
+                    .and_then(|connection| connection.r#type.as_deref())
+                    .unwrap_or_default(),
+            ),
+            (
+                "SourceConnection.ConnectionParameters.CodeStar",
+                &crate::state::rendered_list(connection.into_iter().flat_map(|code_star| {
+                    [
+                        code_star.connection_arn.as_str(),
+                        code_star.repository.as_str(),
+                        code_star.branch.as_str(),
+                        code_star.artifact_path.as_str(),
+                    ]
+                })),
+            ),
+            (
+                "AcceptLanguage",
+                input.accept_language.as_deref().unwrap_or_default(),
+            ),
+        ]);
+        match state.replayed_product(&input.idempotency_token, &fingerprint) {
+            crate::state::TokenedCreate::Replayed(product) => {
+                return Ok(CreateProductOutput {
+                    product_view_detail: Some(product.detail(std::time::SystemTime::now())),
+                    provisioning_artifact_detail: product
+                        .provisioning_artifacts
+                        .values()
+                        .next()
+                        .map(crate::state::ProvisioningArtifact::detail),
+                    tags: Some(product.tag_list()),
+                })
+            }
+            crate::state::TokenedCreate::Mismatched => {
+                return Err(CreateProductErrorModeled::InvalidParametersException(
+                    InvalidParametersException {
+                        message: Some(crate::state::TOKEN_PARAMETER_MISMATCH.to_string()),
+                    },
+                )
+                .into())
+            }
+            crate::state::TokenedCreate::Fresh => {}
         }
 
         // A product's first version comes either from `ProvisioningArtifactParameters`
@@ -368,7 +463,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .map(crate::state::ProvisioningArtifact::detail);
         let tag_list = product.tag_list();
         state.products.insert(id.clone(), product);
-        state.remember_product_token(input.idempotency_token, id);
+        state.remember_product_token(input.idempotency_token, id, fingerprint);
 
         Ok(CreateProductOutput {
             product_view_detail: Some(product_view_detail),

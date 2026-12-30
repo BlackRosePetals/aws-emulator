@@ -213,14 +213,137 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         state.forget_terminated_provisioned_products(now);
 
         // `ProvisionToken` is `@idempotencyToken`: "an idempotency token that uniquely
-        // identifies the provisioning request", so a token already seen REPLAYS the
-        // record its request minted rather than provisioning a second product. The
-        // replay keys on the TOKEN ALONE: this operation models no mismatch error for a
-        // token reused with different members.
-        if let Some(record) = state.replayed_provision_record(&input.provision_token, now) {
-            return Ok(ProvisionProductOutput {
-                record_detail: Some(record.detail(now)),
-            });
+        // identifies the provisioning request", so a token already spent on THIS request
+        // REPLAYS the record its request minted rather than provisioning a second product,
+        // while the same token spent on other parameters identifies a different request and
+        // is refused as a bad parameter (`crate::state::TOKEN_PARAMETER_MISMATCH`).
+        //
+        // `ProvisioningPreferences` has no rendering of its own: it is a structure of
+        // scalars, so each of its members is a parameter of the fingerprint in its own
+        // right, exactly as a top-level scalar is.
+        let preferences = input.provisioning_preferences.as_ref();
+        let numbered = |number: Option<i32>| {
+            number.map(|number| number.to_string()).unwrap_or_default()
+        };
+        let fingerprint = crate::state::request_fingerprint(&[
+            ("ProductId", input.product_id.as_deref().unwrap_or_default()),
+            ("ProductName", input.product_name.as_deref().unwrap_or_default()),
+            (
+                "ProvisioningArtifactId",
+                input.provisioning_artifact_id.as_deref().unwrap_or_default(),
+            ),
+            (
+                "ProvisioningArtifactName",
+                input
+                    .provisioning_artifact_name
+                    .as_deref()
+                    .unwrap_or_default(),
+            ),
+            ("PathId", input.path_id.as_deref().unwrap_or_default()),
+            ("PathName", input.path_name.as_deref().unwrap_or_default()),
+            ("ProvisionedProductName", &input.provisioned_product_name),
+            (
+                "ProvisioningParameters",
+                &crate::state::rendered_pairs(
+                    input
+                        .provisioning_parameters
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|parameter| {
+                            (
+                                parameter.key.as_deref().unwrap_or_default(),
+                                parameter.value.as_deref().unwrap_or_default(),
+                            )
+                        }),
+                ),
+            ),
+            (
+                "ProvisioningPreferences.StackSetAccounts",
+                &crate::state::rendered_list(
+                    preferences
+                        .and_then(|preferences| preferences.stack_set_accounts.as_deref())
+                        .unwrap_or_default()
+                        .iter()
+                        .map(String::as_str),
+                ),
+            ),
+            (
+                "ProvisioningPreferences.StackSetRegions",
+                &crate::state::rendered_list(
+                    preferences
+                        .and_then(|preferences| preferences.stack_set_regions.as_deref())
+                        .unwrap_or_default()
+                        .iter()
+                        .map(String::as_str),
+                ),
+            ),
+            (
+                "ProvisioningPreferences.StackSetFailureToleranceCount",
+                &numbered(
+                    preferences.and_then(|preferences| {
+                        preferences.stack_set_failure_tolerance_count
+                    }),
+                ),
+            ),
+            (
+                "ProvisioningPreferences.StackSetFailureTolerancePercentage",
+                &numbered(preferences.and_then(|preferences| {
+                    preferences.stack_set_failure_tolerance_percentage
+                })),
+            ),
+            (
+                "ProvisioningPreferences.StackSetMaxConcurrencyCount",
+                &numbered(
+                    preferences
+                        .and_then(|preferences| preferences.stack_set_max_concurrency_count),
+                ),
+            ),
+            (
+                "ProvisioningPreferences.StackSetMaxConcurrencyPercentage",
+                &numbered(preferences.and_then(|preferences| {
+                    preferences.stack_set_max_concurrency_percentage
+                })),
+            ),
+            (
+                "Tags",
+                &crate::state::rendered_pairs(
+                    input
+                        .tags
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|tag| (tag.key.as_str(), tag.value.as_str())),
+                ),
+            ),
+            (
+                "NotificationArns",
+                &crate::state::rendered_list(
+                    input
+                        .notification_arns
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(String::as_str),
+                ),
+            ),
+            (
+                "AcceptLanguage",
+                input.accept_language.as_deref().unwrap_or_default(),
+            ),
+        ]);
+        match state.replayed_provision_record(&input.provision_token, &fingerprint, now) {
+            crate::state::TokenedCreate::Replayed(record) => {
+                return Ok(ProvisionProductOutput {
+                    record_detail: Some(record.detail(now)),
+                })
+            }
+            crate::state::TokenedCreate::Mismatched => {
+                return Err(invalid_parameters(
+                    crate::state::TOKEN_PARAMETER_MISMATCH.to_string(),
+                ))
+            }
+            crate::state::TokenedCreate::Fresh => {}
         }
 
         // Every resource this request names is resolved BEFORE anything is
@@ -619,6 +742,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // ...and WHO asked for it, as a read reports the user and the session behind
             // the request.
             provisioning_user: Some(provisioning_user),
+            // Nothing has set a property on a provisioned product this request has just
+            // provisioned: `UpdateProvisionedProductProperties` is what sets one.
+            properties: std::collections::BTreeMap::new(),
         };
 
         let record_detail = record.detail(now);
@@ -626,7 +752,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         state
             .provisioned_products
             .insert(provisioned_product_id.clone(), provisioned);
-        state.remember_provision_token(input.provision_token, record_id.clone());
+        state.remember_provision_token(input.provision_token, record_id.clone(), fingerprint);
 
         (provisioned_product_id, record_id, launch, record_detail)
         };
