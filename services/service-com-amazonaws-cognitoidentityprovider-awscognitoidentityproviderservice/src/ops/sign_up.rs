@@ -770,6 +770,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> SignUp<Eng> {
             software_token_key: None,
             pending_software_token_key: None,
             password_attempts: crate::state::PasswordAttempts::default(),
+            hourly_attempts: crate::state::HourlyAttempts::default(),
             web_authn_mfa_enabled: None,
             // The registration this call logs is appended once the user is
             // stored, so the history it starts out with is empty.

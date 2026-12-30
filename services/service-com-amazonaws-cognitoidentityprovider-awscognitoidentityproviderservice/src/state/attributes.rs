@@ -1839,13 +1839,18 @@ pub fn effective_schema(requested: Option<Vec<SchemaAttributeType>>) -> Vec<Sche
     schema
 }
 
-/// The message a `CreateUserPool` whose `Schema` asks for more custom
-/// attributes than a pool may hold is refused with: the per-pool quota is
-/// [`MAX_CUSTOM_ATTRIBUTES_PER_POOL`], the same one `AddCustomAttributes`
-/// enforces for a schema that grows after the pool exists, and the request
-/// names no pool yet.
+/// The message a write that would leave a pool holding more custom attributes
+/// than it may is refused with.
+///
+/// Amazon Cognito words it with the per-pool quota
+/// ([`MAX_CUSTOM_ATTRIBUTES_PER_POOL`]) as its ONE variable part: the schema the
+/// request asked for is what is wrong, so the sentence names neither the pool
+/// nor the attributes it carried. The same sentence wherever the schema grows —
+/// the `Schema` a `CreateUserPool` declares and the attributes
+/// `AddCustomAttributes` appends to a pool that already exists — so a client
+/// matching the refusal recognises it from either operation.
 pub fn custom_attribute_quota_message() -> String {
-    format!("A user pool holds at most {MAX_CUSTOM_ATTRIBUTES_PER_POOL} custom attributes.")
+    format!("Cannot have more than {MAX_CUSTOM_ATTRIBUTES_PER_POOL} custom attributes defined in schema")
 }
 
 /// How many of `requested`'s attributes a pool would hold as CUSTOM ones: every

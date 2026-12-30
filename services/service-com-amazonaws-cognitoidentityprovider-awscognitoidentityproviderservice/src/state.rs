@@ -172,6 +172,12 @@ mod domain_routing;
 /// The four fixed authentication context class reference levels a user pool
 /// reports, and the name each one carries for a pool that overrides none.
 mod acr_levels;
+/// The PER-USER HOURLY request caps a user pool holds its self-service
+/// operations to, and the sentence a capped request is refused with.
+mod hourly_attempts;
+/// Which Region a user pool's Lambda trigger ARNs may name, and the sentence a
+/// configuration naming another Region is refused with.
+mod lambda_trigger_arns;
 /// What AUTHENTICATED one sign-in, as the identity token it mints states it: the
 /// methods it proved and the authentication context class they satisfy.
 mod authentication_context;
@@ -208,6 +214,8 @@ pub use locators::*;
 pub use access_token_signature::*;
 pub use acr_levels::*;
 pub use authentication_context::*;
+pub use hourly_attempts::*;
+pub use lambda_trigger_arns::*;
 pub use dcr_configuration::*;
 pub use device_auth::*;
 pub use device_records::*;
