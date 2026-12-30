@@ -4,14 +4,18 @@
 //! one map input whose values carry one: a batched write's `RequestItems`.
 //!
 //! ONE RULE, driven over a table of inputs rather than one recorded request. A value the map
-//! holds under one key that is outside the bound declared for it is refused
-//! with HTTP 400 `ValidationException` reported AT THE ENTRY THAT CARRIED IT — the path the
-//! request validator builds down to that entry's collection (the map as the model spells it on
-//! the wire, the caller's own key, and the `member` segment), the END of the bound that list
-//! left, and NOTHING echoed: the offending value is a collection, so the clause takes the
-//! valueless `Value at '<path>'` form and cannot grow with the list a caller sent. One clause per
-//! entry outside the bound, counted by the envelope and stated in the order the entries' keys
-//! sort in.
+//! holds under one key that is PAST the maximum declared for it breaks the MAP's own value
+//! constraint, and is refused with HTTP 400 `ValidationException` stating that constraint at the
+//! map member: the lowerCamel path the request validator builds for it (`requestItems`), the
+//! submitted map QUOTED in the object rendering this service's validator states a refused
+//! structure value in, and the value shape's WHOLE declared set — both ends of the bound —
+//! nested inside the map-value wrapper. One clause however many entries carried such a list,
+//! because it is the map's own value constraint that was broken and the clause names no entry.
+//! A list carrying NO write at all asks that table for nothing, which is a fact of that entry's
+//! collection: it is stated at the path the validator builds down to it (the map as the model
+//! spells it on the wire, the caller's own key, and the `member` segment) with NOTHING echoed,
+//! one clause per such entry in the order the entries' keys sort in. The envelope counts what is
+//! stated.
 //!
 //! An entry outside the bound is refused whatever the map's other entries carry.
 //!
@@ -97,27 +101,34 @@ fn request_items(entries: &[(&str, Vec<Write>)]) -> Value {
     )
 }
 
-/// The same map as the clauses name it: one clause per entry whose list is outside the bound,
-/// in the order the entries' keys sort in, each naming the path down to that entry's collection
-/// and the END of the bound its list left, counted by the envelope.
+/// The refusal a map earns: a list PAST the maximum breaks the MAP's own value constraint, so
+/// one clause states it at the map member with the submitted map quoted and the value shape's
+/// whole declared set — both ends of the bound — however many entries carried such a list; a
+/// list carrying NO write at all asks that table for nothing, which is stated at the path down
+/// to that entry's collection with nothing echoed, one clause per such entry in the order the
+/// entries' keys sort in. The envelope counts what is stated.
 fn map_value_refusal(entries: &[(&str, Vec<Write>)]) -> String {
-    let mut outside: Vec<(&str, usize)> = entries
+    let mut clauses: Vec<String> = Vec::new();
+    if entries.iter().any(|(_, writes)| writes.len() > MOST) {
+        let quoted = crate::coral_value_rendering::write_request_items(&request_items(entries));
+        clauses.push(format!(
+            "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map value must \
+             satisfy constraint: [Member must have length less than or equal to {MOST}, Member \
+             must have length greater than or equal to {LEAST}]"
+        ));
+    }
+    let mut empty: Vec<&str> = entries
         .iter()
-        .map(|(table, writes)| (*table, writes.len()))
-        .filter(|(_, held)| !(LEAST..=MOST).contains(held))
+        .filter(|(_, writes)| writes.len() < LEAST)
+        .map(|(table, _)| *table)
         .collect();
-    outside.sort_by_key(|(table, _)| *table);
-    let clauses: Vec<String> = outside
-        .into_iter()
-        .map(|(table, held)| {
-            let requirement = if held < LEAST {
-                format!("Member must have length greater than or equal to {LEAST}")
-            } else {
-                format!("Member must have length less than or equal to {MOST}")
-            };
-            format!("Value at '{MEMBER}.{table}.member' failed to satisfy constraint: {requirement}")
-        })
-        .collect();
+    empty.sort_unstable();
+    clauses.extend(empty.into_iter().map(|table| {
+        format!(
+            "Value at '{MEMBER}.{table}.member' failed to satisfy constraint: Member must have \
+             length greater than or equal to {LEAST}"
+        )
+    }));
     match clauses.len() {
         1 => format!("1 validation error detected: {}", clauses[0]),
         n => format!("{n} validation errors detected: {}", clauses.join("; ")),
@@ -125,7 +136,7 @@ fn map_value_refusal(entries: &[(&str, Vec<Write>)]) -> String {
 }
 
 #[tokio::test]
-async fn a_map_value_past_its_declared_maximum_is_stated_at_the_entry_that_carried_it() {
+async fn a_map_value_past_its_declared_maximum_states_the_maps_value_constraint() {
     let router = emulator();
     create_active_table(&router, FIRST, &[("pk", "HASH", "S")]).await;
     create_active_table(&router, SECOND, &[("pk", "HASH", "S")]).await;
@@ -166,8 +177,8 @@ async fn a_map_value_past_its_declared_maximum_is_stated_at_the_entry_that_carri
             ],
         ),
         (
-            // Two entries past the maximum: each entry's own collection broke the bound, so the
-            // refusal counts one clause per entry, in the order their keys sort in.
+            // Two entries past the maximum: it is the MAP's value constraint either way, so one
+            // clause states it and the quoted map carries both entries.
             "two tables, both past the maximum",
             vec![
                 (FIRST, puts("two-a-", MOST + 1)),
@@ -258,9 +269,9 @@ async fn an_empty_map_value_is_stated_at_the_entry_that_carried_it() {
     }
 }
 
-/// The two ends of ONE bound, met by one map: one clause per entry outside it, each naming that
-/// entry's collection and the end its list left — the bound is on the list the entry carried, so
-/// two broken entries are two violations and neither is reported against the map as a whole.
+/// The two ends of ONE bound, met by one map: the map's own value constraint for the entry past
+/// the maximum, and the entry that asks its table for nothing stated at that entry's collection
+/// — two violations, counted together.
 #[tokio::test]
 async fn both_ends_of_the_bound_in_one_map_earn_a_clause_each() {
     let router = emulator();
@@ -417,7 +428,9 @@ async fn either_end_of_the_bound_states_its_clause_and_applies_nothing() {
         )
         .await;
         let (code, stated) = (error_code(&body), message(&body));
-        // Either end of the bound earns the same clause: the map member, quoting the map.
+        // Each end of the bound earns the clause its own end is stated in: the map member
+        // quoting the map for a list past the maximum, the entry's own collection for a list
+        // asking that table for nothing.
         let expected = map_value_refusal(&entries);
         assert_eq!(
             (status, code.as_str(), stated.as_str()),

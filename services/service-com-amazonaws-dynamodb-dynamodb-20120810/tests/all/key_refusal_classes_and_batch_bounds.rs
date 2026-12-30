@@ -678,8 +678,9 @@ async fn a_batched_write_holds_its_request_map_to_the_declared_bound() {
     // (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#WriteRequests")` gives
     // @length min 1 max 25, and `BatchWriteItemRequestMap` the same for its entries).
     let (least, most) = (1usize, 25usize);
-    // The requirement a clause states for a list outside that bound: the ONE end of it the list
-    // left, stated at the entry that carried the list.
+    // The requirement a clause states for a list outside that bound: for a list PAST the
+    // maximum, the value shape's whole set at the map member; for one asking its table for
+    // nothing, the minimum at the entry that carried the list.
     let below = format!("Member must have length greater than or equal to {least}");
     let above = format!("Member must have length less than or equal to {most}");
 
@@ -776,16 +777,29 @@ async fn a_batched_write_holds_its_request_map_to_the_declared_bound() {
         let stated = message(&answered);
         match refusal {
             Refusal::Clauses(entries) => {
-                let clauses: Vec<String> = entries
-                    .iter()
-                    .map(|(table, past_the_maximum)| {
-                        let requirement = if *past_the_maximum { &above } else { &below };
-                        format!(
-                            "Value at '{member}.{table}.member' failed to satisfy constraint: \
-                             {requirement}"
-                        )
-                    })
-                    .collect();
+                let mut clauses: Vec<String> = Vec::new();
+                if entries.iter().any(|(_, past_the_maximum)| *past_the_maximum) {
+                    // A list PAST the maximum breaks the MAP's own value constraint, so one
+                    // clause states it at the map member, with the submitted map quoted and the
+                    // value shape's whole declared set.
+                    let quoted =
+                        crate::coral_value_rendering::write_request_items(&request_items);
+                    clauses.push(format!(
+                        "Value '{quoted}' at 'requestItems' failed to satisfy constraint: Map \
+                         value must satisfy constraint: [{above}, {below}]"
+                    ));
+                }
+                clauses.extend(
+                    entries
+                        .iter()
+                        .filter(|(_, past_the_maximum)| !*past_the_maximum)
+                        .map(|(table, _)| {
+                            format!(
+                                "Value at '{member}.{table}.member' failed to satisfy \
+                                 constraint: {below}"
+                            )
+                        }),
+                );
                 let expected = match clauses.len() {
                     1 => format!("1 validation error detected: {}", clauses[0]),
                     n => format!("{n} validation errors detected: {}", clauses.join("; ")),

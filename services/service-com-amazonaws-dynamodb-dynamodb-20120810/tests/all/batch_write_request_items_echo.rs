@@ -4,17 +4,18 @@
 //! of that member and over the datatypes its write requests can carry.
 //!
 //! ONE RULE, driven over tables of inputs rather than one recorded request: every clause this
-//! service states about that member's own KEYS QUOTES the map the request
+//! service states about that member ITSELF QUOTES the map the request
 //! submitted in the OBJECT
 //! rendering of its write requests — `{<key>=[WriteRequest(putRequest=PutRequest(item={<attribute>=
 //! AttributeValue(<frame>)}, workloadProfileName=null), deleteRequest=null), …]}`, the entries in
 //! name order and each entry's requests in the order the request listed them — at the lowerCamel
 //! member path the request validator builds for it, `requestItems`. The rendering is a fact of
-//! the MEMBER rather than of the key that broke the form, so whichever rule of the table-name
-//! form a key breaks (`Map keys must satisfy constraint: [ … ]`) one and the same rendering of
-//! one submitted map is quoted. The BOUND declared on the map's VALUES is not stated there at
-//! all: it is a fact of the LIST one entry carried, so it names the path down to that entry's
-//! collection and echoes nothing — a collection is the offending value
+//! the MEMBER rather than of the constraint that was broken, so whichever rule of the table-name
+//! form a key breaks (`Map keys must satisfy constraint: [ … ]`) and for a VALUE holding more
+//! writes than one may (`Map value must satisfy constraint: [ … ]`), one and the same rendering
+//! of one submitted map is quoted. A list carrying NO write at all is not stated there at
+//! all: it asks that table for nothing, so it names the path down to that entry's
+//! collection and echoes nothing
 //! (`tests/all/map_value_bound_clause.rs` drives both ends of it). The batched
 //! READ's
 //! map of the same name carries a different value shape and is echoed as the JSON the request
@@ -74,7 +75,8 @@ impl Broken {
     fn message(self, rendered: &str) -> String {
         match self {
             Self::KeyForm => map_key_refusal(rendered),
-            Self::ValueBound(past_the_maximum) => map_value_refusal(TABLE, past_the_maximum),
+            Self::ValueBound(true) => map_value_past_the_maximum(rendered),
+            Self::ValueBound(false) => map_value_asking_for_nothing(TABLE),
         }
     }
 }
@@ -90,18 +92,24 @@ fn map_key_refusal(rendered: &str) -> String {
     )
 }
 
-/// The whole message a value outside the declared bound earns: the clause at the path down to
-/// the ENTRY that carried the list, stating the one end of the bound it left and echoing
-/// nothing.
-fn map_value_refusal(table: &str, past_the_maximum: bool) -> String {
-    let requirement = if past_the_maximum {
-        format!("Member must have length less than or equal to {MOST_REQUESTS}")
-    } else {
-        format!("Member must have length greater than or equal to {LEAST_REQUESTS}")
-    };
+/// The whole message a list PAST the declared maximum earns: the MAP's own value constraint, at
+/// the map member, quoting the map and stating the value shape's whole declared set — exactly as
+/// the clause about the map's KEYS states the key shape's.
+fn map_value_past_the_maximum(rendered: &str) -> String {
+    format!(
+        "1 validation error detected: Value '{rendered}' at '{MEMBER}' failed to satisfy \
+         constraint: Map value must satisfy constraint: [Member must have length less than or \
+         equal to {MOST_REQUESTS}, Member must have length greater than or equal to \
+         {LEAST_REQUESTS}]"
+    )
+}
+
+/// The whole message a list carrying NO write at all earns: that entry asks its table for
+/// nothing, which is stated at the path down to the entry's own collection, echoing nothing.
+fn map_value_asking_for_nothing(table: &str) -> String {
     format!(
         "1 validation error detected: Value at 'RequestItems.{table}.member' failed to satisfy \
-         constraint: {requirement}"
+         constraint: Member must have length greater than or equal to {LEAST_REQUESTS}"
     )
 }
 
@@ -391,7 +399,7 @@ async fn the_batched_read_echoes_json_where_the_write_echoes_its_requests_and_ne
     // value bound addresses the real table, so its writes would have landed had it been served.
     let past_the_bound = json!({TABLE: puts_past_the_bound(MOST_REQUESTS + 1)});
     let stated = refused(&router, "a batch past the value bound", &past_the_bound).await;
-    let bound_expected = map_value_refusal(TABLE, true);
+    let bound_expected = map_value_past_the_maximum(&rendered_request_items(&past_the_bound));
     assert_eq!(
         stated, bound_expected,
         "case a batch past the value bound: expected {bound_expected:?}, got {stated:?}"

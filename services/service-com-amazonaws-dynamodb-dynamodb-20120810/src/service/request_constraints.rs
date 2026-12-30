@@ -618,7 +618,9 @@ fn broken_bounds(member: &::aws_smithy_schema::Schema, document: &Value) -> Vec<
 /// A value the member's OWN declared MINIMUM turns down is not an exception here: the one
 /// value below that minimum (`@length` 1 — `smithy_query(query="shape",
 /// shape="com.amazonaws.dynamodb#TableArn")`) is the name of no characters, which is a NAME
-/// outside the form, so it earns the form's floor like any other name below it. The operations that answer such a value with this
+/// outside the form, so it earns the form's floor like any other name below it — and the
+/// expression, which admits one or more characters and so is satisfied by no empty value. The
+/// operations that answer such a value with this
 /// service's own reading of that selector report it by the member's minimum instead, and
 /// that reading answers BEFORE these violations are stated and masks every other member's
 /// clause (`super::unusable_table_name_clause`); where it does not answer — because the same
