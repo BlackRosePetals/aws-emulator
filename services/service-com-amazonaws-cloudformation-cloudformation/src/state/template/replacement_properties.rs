@@ -2493,6 +2493,19 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         // creating it again. Its `Tags` reach that service through its own tagging calls
         // ([`crate::state::provisioner::resource_explorer`]).
         crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_VIEW => &["Scope"],
+        // A license CONFIGURATION keeps the DIMENSION it counts the license inventory by:
+        // `UpdateLicenseConfiguration` takes its name, description, counts, rules, product
+        // information and discovery setting and NOTHING else
+        // (`smithy_query(query="operation",operation="UpdateLicenseConfiguration")` of that
+        // service's model), so a declaration stating another counting type asks for a
+        // configuration this stack can only make by creating it again. Its `Tags` reach that
+        // service through its own tagging calls, as every other family's do
+        // ([`crate::state::provisioner::license_manager::LICENSE_CONFIGURATION_REPLACEMENT_PROPERTIES`],
+        // read here rather than copied, so the replacement decision and that family's own update
+        // arm cannot disagree).
+        crate::state::provisioner::license_manager::LICENSEMANAGER_LICENSE_CONFIGURATION => {
+            crate::state::provisioner::license_manager::LICENSE_CONFIGURATION_REPLACEMENT_PROPERTIES
+        }
         _ => service_catalog_replacement_properties(resource_type)
             .unwrap_or_else(|| composite_identity_properties(resource_type)),
     }

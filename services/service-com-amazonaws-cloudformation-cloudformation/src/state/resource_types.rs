@@ -1348,6 +1348,14 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     "AWS::Lex::BotAlias",
     "AWS::Lex::BotVersion",
     "AWS::Lex::ResourcePolicy",
+    // AWS License Manager. The license configuration, the license and the grant are each
+    // created in the owning service (`super::provisioner::license_manager`), through that
+    // service's own `CreateLicenseConfiguration`, `CreateLicense` and `CreateGrant`, and removed
+    // by its matching `Delete…`; all three type names live beside those arms. The namespace
+    // segment is that model's own `awsService.cloudFormationName` (`LicenseManager`).
+    crate::state::provisioner::license_manager::LICENSEMANAGER_GRANT,
+    crate::state::provisioner::license_manager::LICENSEMANAGER_LICENSE,
+    crate::state::provisioner::license_manager::LICENSEMANAGER_LICENSE_CONFIGURATION,
     // Amazon Location Service. Every one of these is created in the owning service
     // (`super::provisioner::location_resources`), which keys a resource by the name its
     // declaration states; the API KEY is the credential a browser client presents instead of

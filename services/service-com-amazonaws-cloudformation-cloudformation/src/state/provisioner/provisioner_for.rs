@@ -847,6 +847,12 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
                 translate_resources::resource_of(resource_type)
                     .map(Provisioner::TranslateResource)
             })
+            // The three `AWS::LicenseManager::*` types are catalogued beside their own arms the
+            // same way ([`license_manager`]).
+            .or_else(|| {
+                license_manager::resource_of(resource_type)
+                    .map(Provisioner::LicenseManagerResource)
+            })
             // The three `AWS::ResourceExplorer2::*` types are catalogued beside their own arms
             // the same way ([`resource_explorer`]).
             .or_else(|| {

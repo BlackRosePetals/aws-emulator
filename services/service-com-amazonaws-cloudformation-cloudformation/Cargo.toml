@@ -194,6 +194,13 @@ service-com-amazonaws-mq-mq = { workspace = true }
 # tags back through that service's own wire — deliberately NOT by the shared harness, which no
 # other suite needs it in.
 service-com-amazonaws-internetmonitor-internetmonitor20210603 = { workspace = true }
+# AWS License Manager, which OWNS the `AWS::LicenseManager::LicenseConfiguration`,
+# `AWS::LicenseManager::License` and `AWS::LicenseManager::Grant` a stack really creates there
+# (`state::provisioner::license_manager`). It is mounted by ONE suite's own router
+# (`license_manager_resource_provisioning`), which reads the configuration, the license and the
+# grant back through that service's own wire — deliberately NOT by the shared harness, which no
+# other suite needs it in.
+service-com-amazonaws-licensemanager-awslicensemanager = { workspace = true }
 # AWS Signer, which OWNS the `AWS::Signer::SigningProfile` a stack really creates there
 # (`state::provisioning::code_signing`). It is mounted by ONE suite's own router
 # (`code_signing_stack_outputs`), which reads the signing profile back through that service's own

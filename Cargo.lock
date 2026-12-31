@@ -14355,6 +14355,7 @@ dependencies = [
  "service-com-amazonaws-kinesisvideosignaling-awsacuitysignalingservice",
  "service-com-amazonaws-kms-trentservice",
  "service-com-amazonaws-lambda-awsgirapiservice",
+ "service-com-amazonaws-licensemanager-awslicensemanager",
  "service-com-amazonaws-location-locationservice",
  "service-com-amazonaws-memorydb-amazonmemorydb",
  "service-com-amazonaws-mq-mq",

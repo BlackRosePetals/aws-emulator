@@ -2122,6 +2122,19 @@ impl Provisioner {
             Self::ResourceExplorer(kind) => {
                 Box::pin(delete_resource_explorer_resource(ctx, region, kind, resource)).await
             }
+            // Each AWS License Manager delete addresses its resource by the ARN that service
+            // minted for it — this resource's physical id — with the version it holds the record
+            // at for the two VERSIONED records, which that service's own read reports. Boxed, as
+            // the arms that reach a service through another of this emulator's own are.
+            Self::LicenseManagerResource(kind) => {
+                Box::pin(delete_license_manager_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }

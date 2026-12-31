@@ -897,6 +897,18 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
     // filter).
     ("lakeformation", "LakeFormation", SdkDiagnostic::Attempts),
     ("lambda", "Lambda", SdkDiagnostic::Attempts),
+    // AWS License Manager's SDK names it `LicenseManager` — that model's own `sdkId` (`License
+    // Manager`, `smithy_query(query="service_info")` on that service's model) written as one
+    // word, exactly as Amazon CloudWatch Logs's below is — so the name is neither its signing
+    // name (`license-manager`) nor that name initial-capped. The shape is the ATTEMPT-counting
+    // one, the one the providers of this generation word. The three resource types this emulator
+    // provisions over this signing name are all that service's
+    // ([`crate::state::provisioner::license_manager`]).
+    (
+        crate::state::provisioner::license_manager::LICENSE_MANAGER_SIGNING_NAME,
+        "LicenseManager",
+        SdkDiagnostic::Attempts,
+    ),
     // Amazon CloudWatch Logs's SDK names it by that model's own `sdkId` (`CloudWatch Logs`,
     // `smithy_query(query="service_info")` on that service's model) written as one word,
     // exactly as Application Auto Scaling's above is. Its diagnostic is worded for a refusal

@@ -3078,6 +3078,17 @@ pub(super) enum Provisioner {
     /// is the default for. Which of the three the declaration is travels with the variant, the
     /// three sharing one set of arms ([`resource_explorer::Resource`]).
     ResourceExplorer(resource_explorer::Resource),
+    /// One of the three `AWS::LicenseManager::*` types [`license_manager`] creates in AWS
+    /// License Manager: the license CONFIGURATION, which `CreateLicenseConfiguration` makes and
+    /// `UpdateLicenseConfiguration` changes, the LICENSE itself, which `CreateLicense` issues,
+    /// and the GRANT that shares one license's entitlements with another principal, which
+    /// `CreateGrant` makes. That service MINTS all three identities — a
+    /// `LicenseConfigurationArn`, a `LicenseArn` and a `GrantArn`, each what the type's `Ref`
+    /// returns and the handle every later call on the resource takes — and the two versioned
+    /// records publish the version it holds them at beside it. Which of the three the
+    /// declaration is travels with the variant, the three sharing one set of arms
+    /// ([`license_manager::Resource`]).
+    LicenseManagerResource(license_manager::Resource),
 }
 
 // ---------------------------------------------------------------------------
@@ -4365,6 +4376,18 @@ use resource_explorer::{
     describe_resource_explorer_resource, resource_explorer_readiness,
     resource_explorer_ready_attributes, retag_resource_explorer_resource,
     update_resource_explorer_resource,
+};
+
+/// The AWS License Manager family — the license configuration, the license and the grant a
+/// template declares — whose arms are [`license_manager`]'s. Visible to the rest of this
+/// service's state because all three types' own NAMES live there, beside the arms that
+/// provision them, and the catalogue of declarable types, the return-value catalogue, the
+/// naming rules and the replacement rules key their entries for them by those names.
+pub(in crate::state) mod license_manager;
+use license_manager::{
+    create_license_manager_resource, delete_license_manager_resource,
+    describe_license_manager_resource, retag_license_manager_resource,
+    update_license_manager_resource,
 };
 
 /// The AWS End User Messaging SMS and Voice family — the configuration set, the opt-out

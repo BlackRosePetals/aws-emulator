@@ -4932,6 +4932,11 @@ pub(crate) fn return_values(
         other if crate::state::provisioner::resource_explorer::resource_of(other).is_some() => {
             resource_explorer::resource_explorer_return_values(other, region, name, attributes)
         }
+        // AWS License Manager's own control plane: the license configuration, the license and the
+        // grant, whose rows live beside each other ([`license_manager`]).
+        other if crate::state::provisioner::license_manager::resource_of(other).is_some() => {
+            license_manager::license_manager_return_values(other, region, name, attributes)
+        }
         _ => (name.to_string(), attributes),
     }
 }

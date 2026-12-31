@@ -455,6 +455,16 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
             crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_INDEX
                 | crate::state::provisioner::resource_explorer::RESOURCE_EXPLORER_VIEW
         )
+        // All three `AWS::LicenseManager::*` types are three more: none of
+        // `CreateLicenseConfiguration`, `CreateLicense` and `CreateGrant` takes an identifier at
+        // all — a declaration states the dimension a configuration counts by, the entitlements a
+        // license carries and the principal a grant shares one with — and each answers the ARN
+        // that service MINTED, carrying the `lic-`, `l-` or `g-` identifier it drew. That ARN is
+        // what the type's `Ref` returns and the handle every later call of that service on the
+        // resource takes, so no name a declaration states is the identity and the one in force
+        // is what that service answered
+        // ([`crate::state::provisioner::license_manager`]).
+        || crate::state::provisioner::license_manager::resource_of(resource_type).is_some()
         // An EC2 Instance Connect Endpoint is one more: `CreateInstanceConnectEndpoint` takes no
         // identifier and answers the `eice-…` id Amazon EC2 assigned, "Ref returns the ID of the
         // EC2 Instance Connect Endpoint", and every call on one takes that id — the type

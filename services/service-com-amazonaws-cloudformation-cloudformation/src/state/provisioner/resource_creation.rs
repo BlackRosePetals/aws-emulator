@@ -2560,6 +2560,16 @@ impl Provisioner {
                 ))
                 .await
             }
+            // All three AWS License Manager creates take the `[{Key, Value}]` list that model's
+            // own `Tag` shape spells, so a resource a stack creates there carries the tags
+            // CloudFormation gives it beside the ones its declaration asks for. Boxed, as the
+            // arms that reach a service through another of this emulator's own are.
+            Self::LicenseManagerResource(kind) => {
+                Box::pin(create_license_manager_resource(
+                    ctx, region, kind, resource, propagated,
+                ))
+                .await
+            }
         }
     }
 
@@ -2599,9 +2609,10 @@ impl Provisioner {
     /// whose crate refuses a reserved key to an API caller and takes one from a provisioning
     /// call, Amazon S3
     /// Vectors, whose crate does the same, Amazon Managed Service for Prometheus, whose crate
-    /// reads the same signal on every call of its that takes tags, and Amazon EventBridge
+    /// reads the same signal on every call of its that takes tags, Amazon EventBridge
     /// Pipes, whose crate reads
-    /// the same signal —
+    /// the same signal, and AWS License Manager, whose crate reads it on every call of its
+    /// that writes a tag —
     /// is NOT in the set below: the three travel with the create, and that service's own
     /// read of the resource's tags on the handle the stack publishes answers with them. A
     /// type stays in the set only until its own crate reads that path too.

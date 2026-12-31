@@ -2160,6 +2160,19 @@ impl Provisioner {
                 ))
                 .await
             }
+            // AWS License Manager's own read of the resource this physical id names — its
+            // `GetLicenseConfiguration`, `GetLicense` or `GetGrant`, addressed by the ARN that
+            // service minted. Boxed, as the arms that reach a service through another of this
+            // emulator's own are.
+            Self::LicenseManagerResource(kind) => {
+                Box::pin(describe_license_manager_resource(
+                    ctx,
+                    region,
+                    kind,
+                    physical_resource_id,
+                ))
+                .await
+            }
         }
     }
 }
