@@ -287,25 +287,32 @@ pub(super) fn unknown_selector_key(
 ///
 /// The keys are read where the selector writes them
 /// ([`crate::state::insights::read_selector_keys`]), so the keys judged are the keys that select
-/// and not every `name: value` pair in the text. Only the selector that selects log groups by
-/// their properties is read: a `SOURCE` command naming its log groups directly writes no keys,
-/// and a selector of another kind — a data source the query reads instead of a log group — is
-/// written with keys of its own.
+/// and not every `name: value` pair in the text. The TAG FILTER's own list comes off the text
+/// first ([`crate::state::insights::read_tag_filters`]): that list is written in a syntax of its
+/// own — JSON objects naming a tag key and the values to match — so nothing inside it is a
+/// selector key. Only the selector that selects log groups by their properties is read: a
+/// `SOURCE` command naming its log groups directly writes no keys, and a selector of another
+/// kind — a data source the query reads instead of a log group — is written with keys of its own.
 fn undefined_key(arguments: &str) -> Option<(String, usize)> {
-    let open = arguments.find('(')?;
-    if !crate::state::insights::names_log_groups_selector(&arguments[..open]) {
+    let (arguments_without_filters, _) = crate::state::insights::read_tag_filters(arguments);
+    let open = arguments_without_filters.find('(')?;
+    if !crate::state::insights::names_log_groups_selector(&arguments_without_filters[..open]) {
         return None;
     }
-    let close = arguments[open..].rfind(')').map(|at| open + at)?;
-    let inside = &arguments[open + 1..close];
+    let close = arguments_without_filters[open..]
+        .rfind(')')
+        .map(|at| open + at)?;
+    let inside = &arguments_without_filters[open + 1..close];
     let key = crate::state::insights::read_selector_keys(inside)
         .into_iter()
         .map(|(key, _)| key)
         .find(|key| !selects_log_groups(key))?;
-    // Where the key stands, in CHARACTER offsets into the command's arguments, which is what a
-    // reported place is counted in.
-    let at = inside.find(key.as_str()).map_or(open + 1, |byte| {
-        arguments[..open + 1 + byte].chars().count()
+    // Where the key stands, in CHARACTER offsets into the command's arguments AS WRITTEN, which
+    // is what a reported place is counted in: the keys that are left are written in that text
+    // exactly as they are read here, the filter's list having only been taken out from between
+    // them.
+    let at = arguments.find(key.as_str()).map_or(open + 1, |byte| {
+        arguments[..byte].chars().count()
     });
     Some((key, at))
 }

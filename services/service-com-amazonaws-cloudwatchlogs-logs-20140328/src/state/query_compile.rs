@@ -96,6 +96,9 @@ mod placement;
 /// that is not a regular expression.
 mod regex_diagnostic;
 
+/// The SAVED QUERY a query string invokes by name, and the text that invocation stands for.
+pub mod saved_query;
+
 /// Why a query string does not compile, and where in the string the compiler stopped.
 ///
 /// The offsets are CHARACTER offsets into the query string, which is what
@@ -557,6 +560,17 @@ fn compile_stage(
                 &squeezed(trimmed),
                 clause,
             ) {
+                return Err(failure);
+            }
+        }
+        // An aggregate that RANKS the values it is computed over answers the most frequent of
+        // them, which is one ranking over the records the command folds: a `by` clause splits
+        // those records into groups of its own, so a command writing both does not compile
+        // ([`functions::grouped_ranking_failure`]).
+        if lowercased == STATS {
+            if let Some(failure) =
+                functions::grouped_ranking_failure(&lowercased, arguments, arguments_offset)
+            {
                 return Err(failure);
             }
         }

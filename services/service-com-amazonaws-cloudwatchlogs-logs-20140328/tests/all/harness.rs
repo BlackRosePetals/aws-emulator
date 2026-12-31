@@ -855,3 +855,64 @@ pub async fn group_with_stream(
     )
     .await;
 }
+
+/// How long [`completed_rows`] waits for a started query to finish — generous room for a
+/// loaded host, since what is waited for is the status the query reports and never this
+/// bound.
+pub const QUERY_COMPLETION_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often that status is looked at again.
+pub const QUERY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Start the query `request` states, wait until it reports a finished status, and answer its
+/// rows as field/value maps in the order the result carries them.
+///
+/// The wait is on the CONDITION the query reaches, looked at again until it holds or
+/// [`QUERY_COMPLETION_DEADLINE`] passes, so nothing a suite asserts depends on how fast the
+/// host runs.
+pub async fn completed_rows(
+    logs: &Logs,
+    case: &str,
+    request: &Value,
+) -> Vec<std::collections::BTreeMap<String, String>> {
+    let started = logs.ok("StartQuery", request).await;
+    let id = started["queryId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("case {case:?}: a start answers a queryId, got {started}"))
+        .to_string();
+    let deadline = std::time::Instant::now() + QUERY_COMPLETION_DEADLINE;
+    loop {
+        let answer = logs
+            .ok("GetQueryResults", &serde_json::json!({"queryId": id}))
+            .await;
+        if answer["status"].as_str() == Some("Complete") {
+            return result_rows(case, &answer);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "case {case:?}: the query never completed, last answer {answer}"
+        );
+        tokio::time::sleep(QUERY_POLL_INTERVAL).await;
+    }
+}
+
+/// The rows of a `GetQueryResults` answer, each as the field/value pairs it carries.
+pub fn result_rows(case: &str, answer: &Value) -> Vec<std::collections::BTreeMap<String, String>> {
+    answer["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("case {case:?}: results are a list, got {answer}"))
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .unwrap_or_else(|| panic!("case {case:?}: a row is a list, got {row}"))
+                .iter()
+                .map(|field| {
+                    (
+                        field["field"].as_str().unwrap_or_default().to_string(),
+                        field["value"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
