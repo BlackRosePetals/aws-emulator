@@ -600,31 +600,31 @@ pub const IDEMPOTENCY_TOKEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// needs. It is deliberately non-zero so a caller that reads the job straight after
 /// the call still observes the transient state, and the due instant is stored on the
 /// job ([`BackupJob::settles_at`]) so no handler ever sleeps for it.
-///
 pub const JOB_SETTLE_AFTER: Duration = Duration::from_millis(500);
 
-/// How long after the call that accepted it a BACKUP job whose recovery point is an
-/// artefact ANOTHER service mints waits before the clock owes it its terminal state:
-/// `CREATED` -> `COMPLETED` for the job, and `CREATING` -> `COMPLETED` for the
-/// recovery point it writes
+/// How long after the call that accepted it a BACKUP job waits before the clock owes it
+/// its terminal state: `CREATED` -> `COMPLETED` for the job, and `CREATING` ->
+/// `COMPLETED` for the recovery point it writes
 /// ([`ComAmazonawsBackupCryocontrollerusermanagerState::settle_job`],
 /// [`ComAmazonawsBackupCryocontrollerusermanagerState::settle_recovery_points_in`]).
 ///
-/// It applies to that backup ALONE, because that is the only backup with work still
-/// outstanding when the start answers: the artefact the owning service minted for it —
-/// the Amazon EBS snapshot or the AMI (`crate::state::ec2_recovery_point`) — settles on
-/// that service's own clock, and a job this service reported COMPLETED must never name
-/// an artefact that service still reports as pending. The span is therefore wider than
-/// the one the owning service takes, and the due instant is stored on the job and on the
-/// point ([`BackupJob::settles_at`], [`RecoveryPoint::settles_at`]) so no handler ever
-/// sleeps for it.
+/// A CHOSEN span, not a documented one: AWS takes as long as reading the protected
+/// resource and writing the backup needs. It applies to EVERY backup a start accepts,
+/// whichever service mints the recovery point, because `StartBackupJob` answers with the
+/// job in the non-terminal state it was created in: the span is therefore never zero, so
+/// the caller's next request still observes the job in flight, the point still being
+/// written, and the answers those states carry — the stop that cancels a running backup,
+/// and the refusal of a delete of a recovery point that is not written yet.
 ///
-/// Every other backup is performed IN FULL inside the call that starts it — the
-/// resource's configuration, its contents, its size and its tags are read from the
-/// service that owns it and written into the recovery point before the start answers —
-/// so nothing is outstanding and its completion is due at the instant that call answers
-/// (`crate::ops::start_backup_job`), not a chosen span later.
-pub const NATIVE_ARTEFACT_SETTLE_AFTER: Duration = Duration::from_secs(3);
+/// It is also wide enough for the artefact ANOTHER service mints for a backup whose
+/// recovery point IS that artefact — the Amazon EBS snapshot or the AMI
+/// (`crate::state::ec2_recovery_point`) — to be ready on that service's own clock, so a
+/// job this service reports COMPLETED never names an artefact that service still reports
+/// as pending.
+///
+/// The due instant is stored on the job and on the point ([`BackupJob::settles_at`],
+/// [`RecoveryPoint::settles_at`]) so no handler ever sleeps for it.
+pub const BACKUP_SETTLE_AFTER: Duration = Duration::from_secs(3);
 
 /// How far back a backup-job listing reaches: "Returns a list of existing
 /// backup jobs for an authenticated account for the last 30 days. For a longer

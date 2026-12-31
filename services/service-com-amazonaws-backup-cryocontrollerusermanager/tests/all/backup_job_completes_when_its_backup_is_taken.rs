@@ -3,20 +3,19 @@
 //! A backup AWS Backup ACCEPTED is PERFORMED, and the client that reads the job afterwards is
 //! told what it came to.
 //!
-//! RULE under test: **a backup job reports the state its backup is actually in, and a backup this
-//! emulator performs inside the call that starts it — the protected resource is read from the
-//! service that owns it and the recovery point carrying it is written before `StartBackupJob`
-//! answers — has nothing outstanding when that call returns, so the completion the clock owes it
-//! is due at that instant: the job reports `COMPLETED` with `PercentDone` `100.0`, the bytes of
-//! the backup transferred, the completion instant it was owed at and no completion still
-//! expected, and the point it wrote is readable in the vault the backup was taken into and
+//! RULE under test: **a backup job reports the state its backup is actually in: `StartBackupJob`
+//! ACCEPTS the backup and answers with the job in the non-terminal state it was created in, so
+//! the completion the clock owes it falls due a span after that call and never at its own
+//! instant, and once it has fallen due the job reports `COMPLETED` with `PercentDone` `100.0`,
+//! the bytes of the backup transferred, the completion instant it was owed at and no completion
+//! still expected, and the point it wrote is readable in the vault the backup was taken into and
 //! `COMPLETED`.** Nothing here waits for a span: the job is read by looking again until it
 //! reports the state its backup came to (`vault_and_backup_job::settled_backup_job`), so a
 //! loaded host cannot decide a case.
 //!
-//! The one backup that IS still outstanding when the start answers is the one whose recovery
-//! point is an artefact another service mints for it (an Amazon EBS snapshot, an AMI), which
-//! settles on that service's clock; `core/router/tests/all/backup_ec2_artefact_is_ready_when_the_job_completes.rs`
+//! A backup whose recovery point is an artefact another service mints for it (an Amazon EBS
+//! snapshot, an AMI) settles on that service's clock too;
+//! `core/router/tests/all/backup_ec2_artefact_is_ready_when_the_job_completes.rs`
 //! pins that case, with Amazon EC2 mounted beside AWS Backup. What a job still being performed
 //! reports, and the refusals its reserved `RecoveryPointArn` carries, is
 //! `backup_job_in_flight_window.rs`'s subject.
@@ -36,10 +35,13 @@
 //! by `backup_job_cancellation.rs` and its neighbours, which hold one open in the store.
 
 use serde_json::{json, Value};
-use smithy_server_runtime::MultiServiceRouter;
 
+// The ONE reader of a vault's recovery-point listing this crate's suites share, rather than a
+// copy of it per suite.
+use crate::recovery_point_deletion::listed_points;
 use crate::vault_and_backup_job::{
-    call, create_vault, router, start_job, string_at, ACCOUNT, REGION,
+    call, completed_recovery_point, create_vault, router, settled_backup_job, start_job, string_at,
+    ACCOUNT, REGION,
 };
 
 /// The `BackupJobState` a backup that was performed comes to rest in, with the progress it
@@ -117,27 +119,8 @@ fn instant_at(body: &Value, member: &str) -> Option<f64> {
     body.get(member).and_then(Value::as_f64)
 }
 
-/// The recovery points the vault `vault` lists.
-async fn listed_points(router: &MultiServiceRouter, case: &str, vault: &str) -> Vec<Value> {
-    let (status, listed) = call(
-        router,
-        "GET",
-        &format!("/backup-vaults/{vault}/recovery-points"),
-        None,
-    )
-    .await;
-    assert_eq!(
-        status, 200,
-        "case {case:?}: ListRecoveryPointsByBackupVault must answer 200, got {status} {listed:?}"
-    );
-    listed["RecoveryPoints"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// RULE: the backup the start performed is finished when that call answers, so the FIRST read
-/// of the job reports the backup it took and the point it wrote is there, completed.
+/// RULE: the backup the start accepted comes to rest a span later, and the job then reports the
+/// backup it took and the point it wrote is there, completed.
 #[tokio::test]
 async fn a_backup_job_reports_the_backup_the_start_performed() {
     let router = router();
@@ -170,16 +153,10 @@ async fn a_backup_job_reports_the_backup_the_start_performed() {
         let job_id = string_at(&started, "BackupJobId");
         let point_arn = string_at(&started, "RecoveryPointArn");
 
-        // THE VERY FIRST READ: the backup was performed by the call that started it, so the job
-        // already reports the state its backup came to, how far it got and when it finished.
-        // Read ONCE, deliberately: a loop would let a completion that is only owed a span later
-        // pass as one that was owed at the start.
-        let (status, described) =
-            call(&router, "GET", &format!("/backup-jobs/{job_id}"), None).await;
-        assert_eq!(
-            status, 200,
-            "case {case:?}: expected DescribeBackupJob 200, got {status} {described:?}"
-        );
+        // THE JOB ONCE ITS BACKUP HAS COME TO REST, looked for again until it reports a terminal
+        // state: the completion is owed a span after the start, so what is waited for is the
+        // CONDITION and never a stretch of wall clock.
+        let described = settled_backup_job(&router, case, &job_id).await;
         assert_eq!(
             (
                 described.get("State").and_then(Value::as_str),
@@ -198,9 +175,9 @@ async fn a_backup_job_reports_the_backup_the_start_performed() {
                 &described,
                 "CreationDate"
             )
-            .is_some_and(|created| completed >= created)),
-            "case {case:?}: the job reports the instant its backup was completed at, which is \
-             never before it was created, got {described:?}"
+            .is_some_and(|created| completed > created)),
+            "case {case:?}: the job reports the instant its backup was completed at, which is a \
+             span after it was created, got {described:?}"
         );
         assert!(
             described.get("ExpectedCompletionDate").is_none(),
@@ -227,18 +204,11 @@ async fn a_backup_job_reports_the_backup_the_start_performed() {
         );
 
         // AND THE RECOVERY POINT IT WROTE IS THERE, completed with the job.
-        let (status, point) = call(
-            &router,
-            "GET",
-            &format!("/backup-vaults/{}/recovery-points/{point_arn}", row.vault),
-            None,
-        )
-        .await;
+        let point = completed_recovery_point(&router, case, row.vault, &point_arn).await;
         assert_eq!(
-            (status, string_at(&point, "Status")),
-            (200, RECOVERY_POINT_COMPLETED.to_string()),
-            "case {case:?}: the point the backup wrote is readable and completed, \
-             got {status} {point:?}"
+            string_at(&point, "Status"),
+            RECOVERY_POINT_COMPLETED.to_string(),
+            "case {case:?}: the point the backup wrote is readable and completed, got {point:?}"
         );
         assert_eq!(
             point.get("IndexStatus").and_then(Value::as_str),
@@ -253,7 +223,7 @@ async fn a_backup_job_reports_the_backup_the_start_performed() {
         );
 
         // And the vault's own listing agrees with that read.
-        let listed = listed_points(&router, case, row.vault).await;
+        let listed = listed_points(&router, row.vault).await;
         assert_eq!(
             listed
                 .iter()

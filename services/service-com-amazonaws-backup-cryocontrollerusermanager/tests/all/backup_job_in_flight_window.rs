@@ -14,10 +14,9 @@
 //! instant a job's completion is recorded at — the instant the clock made it due, never the
 //! instant somebody happened to look. The window is observed over the wire with the backup held
 //! open (`crate::vault_and_backup_job::hold_backup_in_flight`), so no case is decided by how fast
-//! the host runs; which backups have a window a CLIENT can land a request in is
-//! `backup_job_completes_when_its_backup_is_taken.rs`'s subject — the backups this emulator
-//! performs inside the call that starts them have none, since nothing of them is outstanding when
-//! that call answers.
+//! the host runs; that EVERY backup a start accepts has such a window — its completion is owed a
+//! span after the call that accepted it, never at that call's own instant — is
+//! `backup_job_completes_when_its_backup_is_taken.rs`'s subject.
 //!
 //! Member and value source: `smithy_query(query="shape", shape="BackupJobState")` -> `CREATED |
 //! PENDING | RUNNING | ABORTING | ABORTED | COMPLETED | FAILED | EXPIRED | PARTIAL`, and
@@ -200,22 +199,30 @@ async fn a_started_backup_is_in_flight_before_its_recovery_point_can_be_addresse
         let job_id = string_at(&started, "BackupJobId");
         let point_arn = string_at(&started, "RecoveryPointArn");
 
-        // WHAT THE START LEFT, read off the store: the backup was performed by the call that
-        // started it, so the job and the point it wrote are owed their transition at the instant
-        // that call answered — the instant each was created at — and a job settled later than
-        // that would mean work nothing was performing.
+        // WHAT THE START LEFT, read off the store: the start ACCEPTED the backup and answered
+        // with the job in flight, so the job and the point it is writing are owed their
+        // transition a span after that call answered — never at its own instant, which would
+        // leave a client no window to land a request in — and both are owed it on the one clock.
         let window = stored_window(&engine, &job_id);
-        assert_eq!(
-            window.job_due_at, window.job_created_at,
-            "case {case:?}: the job's terminal state is owed at the instant the start answered, \
+        assert!(
+            window.job_due_at > window.job_created_at,
+            "case {case:?}: the job's terminal state is owed a span after the start answered, \
              got created {:?} due {:?}",
-            window.job_created_at, window.job_due_at
+            window.job_created_at,
+            window.job_due_at
         );
         assert_eq!(
-            window.point_due_at, window.point_created_at,
-            "case {case:?}: the point's completion is owed at the instant the start answered, \
+            window.point_due_at, window.job_due_at,
+            "case {case:?}: the point the job is writing completes with it, got point due {:?} \
+             job due {:?}",
+            window.point_due_at, window.job_due_at
+        );
+        assert!(
+            window.point_due_at > window.point_created_at,
+            "case {case:?}: the point's completion is owed a span after the start answered, \
              got created {:?} due {:?}",
-            window.point_created_at, window.point_due_at
+            window.point_created_at,
+            window.point_due_at
         );
         assert!(
             window
