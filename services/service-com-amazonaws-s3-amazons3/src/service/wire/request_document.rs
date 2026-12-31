@@ -796,6 +796,61 @@ pub(super) fn unstated_retention_periods_as_zero(document: &[u8]) -> Option<Vec<
 /// [`unstated_retention_periods_as_zero`].
 pub(super) const NO_PERIOD: &str = "0";
 
+/// Every ELEMENT a request document of this service states a figure in whose published schema
+/// BOUNDS it at neither end, under the name restXml writes it with.
+///
+/// One element today: a cors rule's cache time ("the time in seconds that your browser is to
+/// cache the preflight response for the specified resource", `CORSRule$MaxAgeSeconds`), which
+/// the model types `integer` and bounds by nothing at all — the shape carries no `@range`
+/// (`smithy_query(query="shape",shape="CORSRule")`). Every other integer element of these
+/// documents states a figure its own member bounds — a retention period, a transition day, an
+/// object size, a page bound — and a figure outside such a bound is that member's own refusal,
+/// which must keep stating the limit it broke rather than being folded onto one.
+///
+/// The fold below is keyed on the element name, so this is the catalog that says which elements
+/// it may touch: an element naming anything else keeps its text exactly as the client sent it.
+pub const XML_UNBOUNDED_INTEGER_DOCUMENT_ELEMENTS: &[&str] = &["MaxAgeSeconds"];
+
+/// `document` with the text of every [`XML_UNBOUNDED_INTEGER_DOCUMENT_ELEMENTS`] element that
+/// states a figure past the WIDTH of the member it binds re-spelled as the figure that member
+/// holds, or `None` when none of them states one (in which case nothing is rewritten and the
+/// original bytes are used).
+///
+/// The lexical space the published schema gives such an element is that of an XML integer —
+/// "a finite-length sequence of decimal digits with an optional leading sign", which is
+/// UNBOUNDED (`crate::state::document_states_an_integer` names that source) — while the member
+/// it binds is a 32-bit `integer`, so a figure written in that space and past that width is a
+/// value the codec cannot build and the whole document would be refused for a schema it
+/// satisfies. S3 SERVES such a document, so the figure is folded onto the largest (or, for a
+/// negative one, the smallest) value the member carries and the request is served under it —
+/// the reading this service already gives a page bound stated past its member's type
+/// (`crate::state::states_a_page_bound_past_the_type`).
+///
+/// Only the TEXT of an element the catalog names changes, and only when that text states an
+/// integer at all: text in no spelling of one is left exactly as it arrived, so the document
+/// really does not validate against the published schema and earns that refusal instead.
+pub(super) fn unbounded_integers_at_the_member_width(document: &[u8]) -> Option<Vec<u8>> {
+    fold_element_text(
+        document,
+        XML_UNBOUNDED_INTEGER_DOCUMENT_ELEMENTS,
+        &|raw| {
+            let spelled = ::std::str::from_utf8(raw).ok()?.trim();
+            // A figure the member's own type holds is handed to the codec exactly as it
+            // arrived, and text that is no integer at all is left for the refusal it earns.
+            if !crate::state::document_states_an_integer(spelled)
+                || spelled.parse::<i32>().is_ok()
+            {
+                return None;
+            }
+            let held = match spelled.starts_with('-') {
+                true => i32::MIN,
+                false => i32::MAX,
+            };
+            Some(held.to_string())
+        },
+    )
+}
+
 /// Whether `document` STATES an element named `element` — a start tag or a self-closing one of
 /// that name, wherever it arrives.
 ///

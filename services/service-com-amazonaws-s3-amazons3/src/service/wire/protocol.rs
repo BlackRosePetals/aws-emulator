@@ -439,6 +439,24 @@ impl ServerProtocol for UnwrappedXmlRestXml {
                     normalized = Some(document);
                 }
             }
+            // And a THIRTEENTH, for an element whose published schema BOUNDS the figure it
+            // states at neither end: the lexical space such an element carries a figure in is
+            // unbounded, where the member it binds is a 32-bit integer, so a figure past that
+            // width is one the codec cannot build and the whole document would be refused for
+            // a schema it satisfies. S3 serves such a document, so the figure is folded onto
+            // the value the member holds ([`unbounded_integers_at_the_member_width`]). Scoped
+            // by the elements of that catalog, as the timestamp fold above is scoped by its
+            // own, and the byte scan comes first, so only a document that carries such an
+            // element at all is walked.
+            let current: &[u8] = normalized.as_deref().unwrap_or(body);
+            if XML_UNBOUNDED_INTEGER_DOCUMENT_ELEMENTS
+                .iter()
+                .any(|element| holds(current, format!("<{element}").as_bytes()))
+            {
+                if let Some(document) = unbounded_integers_at_the_member_width(current) {
+                    normalized = Some(document);
+                }
+            }
             if let Some(document) = normalized {
                 let uri = request.uri();
                 let binding = HttpBindingDeserializer::new(
