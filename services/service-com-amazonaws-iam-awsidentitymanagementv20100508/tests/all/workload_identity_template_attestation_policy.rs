@@ -725,9 +725,17 @@ async fn a_removal_clears_the_policy_and_leaves_the_template_in_place() {
     }
 }
 
+/// The sentence an attestation-policy call addressing a template the collection HOLDS, which
+/// carries no policy, is refused with: fixed text naming the POLICY, carrying nothing of the
+/// template the request addressed, since the template itself was resolved.
+const NO_ATTESTATION_POLICY_ATTACHED: &str =
+    "This Workload Identity Template has no attestation policy attached.";
+
 /// RULE: "a template that holds no policy returns NoSuchEntityException rather than success"
-/// (`DeleteWorkloadIdentityTemplateAttestationPolicy`), the same absence an ARN no template is
-/// held under answers — so a removal can never read as having cleared something it did not.
+/// (`DeleteWorkloadIdentityTemplateAttestationPolicy`), the same code an ARN no template is
+/// held under answers — so a removal can never read as having cleared something it did not —
+/// and the sentence names the entity that is MISSING: the policy for a template the collection
+/// holds, the template for an ARN it holds none under.
 #[tokio::test]
 async fn a_removal_with_no_policy_to_clear_is_refused() {
     let router = router();
@@ -764,21 +772,21 @@ async fn a_removal_with_no_policy_to_clear_is_refused() {
         "arn:aws:iam::{}:workload-identity-template/never-created",
         crate::user_lifecycle::account_id()
     );
-    for (case, template_arn, name) in [
+    for (case, template_arn, expected) in [
         (
             "a template that never held a policy",
             bare_arn.as_str(),
-            "bare-for-removal",
+            NO_ATTESTATION_POLICY_ATTACHED.to_string(),
         ),
         (
             "a template whose policy was already removed",
             twice_arn.as_str(),
-            "twice-removed",
+            NO_ATTESTATION_POLICY_ATTACHED.to_string(),
         ),
         (
             "an ARN no template is held under",
             never_created.as_str(),
-            "never-created",
+            "The Workload Identity Template with name never-created cannot be found.".to_string(),
         ),
     ] {
         let (status, refused) = delete_policy(&router, template_arn).await;
@@ -793,9 +801,8 @@ async fn a_removal_with_no_policy_to_clear_is_refused() {
         );
         let message = element(&refused, "Message");
         assert_eq!(
-            message,
-            format!("The Workload Identity Template with name {name} cannot be found."),
-            "case {case:?}: expected the absence stated of the template, got {message:?}"
+            message, expected,
+            "case {case:?}: expected the missing entity named, got {message:?}"
         );
     }
 }
@@ -823,11 +830,16 @@ async fn a_template_holding_no_attestation_policy_reports_the_absence() {
     );
     let arn = element(&body, "Arn");
 
-    for (case, template_arn) in [
-        ("a template holding no policy", arn.as_str()),
+    for (case, template_arn, expected) in [
+        (
+            "a template holding no policy",
+            arn.as_str(),
+            NO_ATTESTATION_POLICY_ATTACHED.to_string(),
+        ),
         (
             "a template that does not exist",
             "arn:aws:iam::000000000000:workload-identity-template/never-created",
+            "The Workload Identity Template with name never-created cannot be found.".to_string(),
         ),
     ] {
         let (status, read) = call(
@@ -844,6 +856,162 @@ async fn a_template_holding_no_attestation_policy_reports_the_absence() {
         assert_eq!(
             code, "NoSuchEntity",
             "case {case:?}: expected NoSuchEntity, got {code:?}: {read}"
+        );
+        let message = element(&read, "Message");
+        assert_eq!(
+            message, expected,
+            "case {case:?}: expected the missing entity named, got {message:?}"
+        );
+    }
+}
+
+/// RULE: a `NoSuchEntity` an attestation-policy call raises names the entity that is MISSING —
+/// the POLICY, in fixed text carrying nothing of the template, when the collection holds the
+/// template the ARN addresses, and the TEMPLATE, named by the ARN's leaf, when it holds none —
+/// so a caller learns whether to attach a policy or to create a template; and a policy a set
+/// stores reads back through the read until a removal clears it, after which the policy's own
+/// absence is what the read and the removal report.
+#[tokio::test]
+async fn an_attestation_policy_absence_names_the_missing_entity_across_its_operations() {
+    let router = router();
+    let provider_arn = provider(&router).await;
+    // Rows differ along WHY no policy is there: a template created without one, a template whose
+    // created policy was cleared, a template whose SET policy was cleared, and an ARN the
+    // collection holds no template under at all.
+    let rows: [(&str, Option<&str>, Option<&str>, bool); 4] = [
+        ("a template created without a policy", Some("absent-bare"), None, false),
+        (
+            "a template whose created policy was cleared",
+            Some("absent-cleared-create"),
+            Some(POLICY_STATEMENT_LIST),
+            true,
+        ),
+        (
+            "a template whose set policy was cleared",
+            Some("absent-cleared-set"),
+            None,
+            true,
+        ),
+        ("an ARN no template is held under", None, None, false),
+    ];
+    for (case, name, created_policy, clear_first) in rows {
+        let template_arn = match name {
+            Some(name) => {
+                let (status, body) =
+                    create_template_maybe_policy(&router, &provider_arn, name, created_policy)
+                        .await;
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: the fixture template must be created, got {status}: {body}"
+                );
+                let template_arn = element(&body, "Arn");
+                if clear_first {
+                    if created_policy.is_none() {
+                        let (status, body) =
+                            put_policy(&router, &template_arn, POLICY_SINGLE_STATEMENT).await;
+                        assert_eq!(
+                            status, 200,
+                            "case {case:?}: the fixture set must succeed, got {status}: {body}"
+                        );
+                    }
+                    let (status, body) = delete_policy(&router, &template_arn).await;
+                    assert_eq!(
+                        status, 200,
+                        "case {case:?}: the fixture removal must succeed, got {status}: {body}"
+                    );
+                }
+                template_arn
+            }
+            None => format!(
+                "arn:aws:iam::{}:workload-identity-template/absent-template",
+                crate::user_lifecycle::account_id()
+            ),
+        };
+        // The entity the refusal names: the policy for a template the collection holds, the
+        // template — by the leaf of the ARN the request carried — for one it does not.
+        let expected = match name {
+            Some(_) => NO_ATTESTATION_POLICY_ATTACHED.to_string(),
+            None => {
+                "The Workload Identity Template with name absent-template cannot be found."
+                    .to_string()
+            }
+        };
+        // Both operations that address an absent policy answer the same sentence.
+        for (operation, (status, refused)) in [
+            ("read", read_policy(&router, &template_arn).await),
+            ("removal", delete_policy(&router, &template_arn).await),
+        ] {
+            assert_eq!(
+                status, 404,
+                "case {case:?} ({operation}): expected HTTP 404, got {status}: {refused}"
+            );
+            let code = error_code(&refused);
+            assert_eq!(
+                code, "NoSuchEntity",
+                "case {case:?} ({operation}): expected NoSuchEntity, got {code:?}: {refused}"
+            );
+            let message = element(&refused, "Message");
+            assert_eq!(
+                message, expected,
+                "case {case:?} ({operation}): expected the missing entity named, got {message:?}"
+            );
+        }
+        let Some(_) = name else {
+            // An ARN no template is held under names no template to set a policy on either, and
+            // the entity its refusal names is that template.
+            let (status, refused) = put_policy(&router, &template_arn, POLICY_STATEMENT_LIST).await;
+            assert_eq!(
+                status, 404,
+                "case {case:?}: expected the set refused, got {status}: {refused}"
+            );
+            let code = error_code(&refused);
+            assert_eq!(
+                code, "NoSuchEntity",
+                "case {case:?}: expected NoSuchEntity, got {code:?}: {refused}"
+            );
+            let message = element(&refused, "Message");
+            assert_eq!(
+                message, expected,
+                "case {case:?}: expected the absent template named, got {message:?}"
+            );
+            continue;
+        };
+        // A set on a template the collection holds is read back verbatim, and a removal puts the
+        // policy's own absence back.
+        let (status, body) = put_policy(&router, &template_arn, POLICY_CONDITIONED).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the set must succeed, got {status}: {body}"
+        );
+        let (status, read) = read_policy(&router, &template_arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the stored policy must read back, got {status}: {read}"
+        );
+        assert_eq!(
+            document_element(&read, "AttestationPolicy"),
+            POLICY_CONDITIONED,
+            "case {case:?}: expected the policy the set stored, got {read}"
+        );
+        assert_eq!(
+            element(&read, "WorkloadIdentityTemplateArn"),
+            template_arn,
+            "case {case:?}: expected the template ARN echoed, got {read}"
+        );
+        let (status, body) = delete_policy(&router, &template_arn).await;
+        assert_eq!(
+            status, 200,
+            "case {case:?}: the removal must succeed, got {status}: {body}"
+        );
+        let (status, refused) = read_policy(&router, &template_arn).await;
+        assert_eq!(
+            status, 404,
+            "case {case:?}: expected the absence after the removal, got {status}: {refused}"
+        );
+        let message = element(&refused, "Message");
+        assert_eq!(
+            message, NO_ATTESTATION_POLICY_ATTACHED,
+            "case {case:?}: expected the policy's own absence, got {message:?}"
         );
     }
 }

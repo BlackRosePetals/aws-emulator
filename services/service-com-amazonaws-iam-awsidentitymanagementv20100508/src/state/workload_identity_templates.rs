@@ -161,6 +161,19 @@ pub fn workload_identity_template_not_found(arn: &str) -> String {
     format!("The {WORKLOAD_IDENTITY_TEMPLATE_ENTITY_NAME} with name {name} cannot be found.")
 }
 
+/// The message a call addressing the ATTESTATION POLICY of a template the collection DOES hold,
+/// which carries no policy, is refused with — the `NoSuchEntityException` message.
+///
+/// "NoSuchEntityException covers both a template that does not exist and a template that holds
+/// no policy" (`GetWorkloadIdentityTemplateAttestationPolicy`): the two are one code but not one
+/// sentence, since a refusal names the entity that is missing and here the template was
+/// resolved — the policy is what is not there. So the sentence is FIXED text naming the policy,
+/// carrying nothing of the template it was asked for: a caller told the policy is absent
+/// attaches one, where a caller told the template is absent
+/// ([`workload_identity_template_not_found`]) creates a template that already exists.
+pub const WORKLOAD_IDENTITY_TEMPLATE_HAS_NO_ATTESTATION_POLICY: &str =
+    "This Workload Identity Template has no attestation policy attached.";
+
 /// The template NAME the ARN `arn` addresses: the leaf of its resource part, since the name is
 /// "the leaf of the template's own resource ARN" (`$Name`) and
 /// [`workload_identity_template_arn`] is what put it there.
@@ -471,6 +484,27 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
         self.workload_identity_templates
             .iter()
             .filter(move |(_, template)| template.workload_identity_provider_arn == provider_arn)
+    }
+
+    /// How the absence of an attestation policy at `template_arn` is worded: the POLICY's own
+    /// absence ([`WORKLOAD_IDENTITY_TEMPLATE_HAS_NO_ATTESTATION_POLICY`]) when the collection
+    /// holds that template, and the TEMPLATE's ([`workload_identity_template_not_found`]) when
+    /// it holds none under that ARN.
+    ///
+    /// One reading for every operation that addresses the policy — its read, its set and its
+    /// removal — so the three never disagree about which entity a `NoSuchEntity` names.
+    ///
+    /// A READ: nothing is written whichever way it answers.
+    #[must_use]
+    pub fn workload_identity_template_attestation_policy_absence(
+        &self,
+        template_arn: &str,
+    ) -> String {
+        if self.workload_identity_templates.contains_key(template_arn) {
+            WORKLOAD_IDENTITY_TEMPLATE_HAS_NO_ATTESTATION_POLICY.to_string()
+        } else {
+            workload_identity_template_not_found(template_arn)
+        }
     }
 
     /// Whether the provider at `provider_arn` still has a subordinate workload identity

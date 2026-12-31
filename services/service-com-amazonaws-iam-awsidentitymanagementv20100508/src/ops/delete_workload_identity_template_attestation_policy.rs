@@ -174,7 +174,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "A template that holds no policy returns NoSuchEntityException rather than success":
         // the template is held under its ARN, so an ARN the collection holds no template under
         // and a template carrying no policy answer the same absence — the reading this policy's
-        // own read makes of the pair — and nothing is forgotten for either call.
+        // own read makes of the pair — and nothing is forgotten for either call. The refusal
+        // names the entity that is MISSING, which is the policy once the template has been
+        // resolved and the template only when the ARN resolves to none
+        // (`crate::state::ComAmazonawsIamAwsidentitymanagementv20100508State::workload_identity_template_attestation_policy_absence`).
         let cleared = store
             .workload_identity_templates
             .get_mut(&input.workload_identity_template_arn)
@@ -183,9 +186,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(
                 DeleteWorkloadIdentityTemplateAttestationPolicyErrorModeled::NoSuchEntityException(
                     NoSuchEntityException {
-                        message: Some(crate::state::workload_identity_template_not_found(
-                            &input.workload_identity_template_arn,
-                        )),
+                        message: Some(
+                            store.workload_identity_template_attestation_policy_absence(
+                                &input.workload_identity_template_arn,
+                            ),
+                        ),
                     },
                 )
                 .into(),
