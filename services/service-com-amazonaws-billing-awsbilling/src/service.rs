@@ -64,18 +64,55 @@ const VALIDATION_EXCEPTION: &str = "ValidationException";
 /// The status the modeled `ValidationException` carries (`@httpError 400`).
 const VALIDATION_STATUS: u16 = 400;
 
+/// The content-type the model's protocol fixes: what the request-validation
+/// layer in front of every operation announces, and what the tagging plane
+/// announces on a refusal (see [`TAGGING_PLANE`]).
+const MODELED_CONTENT_TYPE: &str = "application/x-amz-json-1.0";
+
+/// The lowest status a REFUSAL carries: every modeled error of this service is
+/// a client error (400 and up) or a server one, and every success is below it.
+const FIRST_REFUSAL_STATUS: u16 = VALIDATION_STATUS;
+
 /// How a request REFUSED before the operation ran is rendered: the JSON
 /// envelope, at the protocol version the model declares.
 ///
 /// A refusal is answered by the request-validation layer in front of the
 /// operation rather than by the endpoint that serves it, and the recorded wire
 /// shows the two announcing different versions: a refusal keeps
-/// `application/x-amz-json-1.0`, while a request this service ACCEPTED is
+/// `application/x-amz-json-1.0`, while a request this service SERVED is
 /// answered in the codec [`Service::override_protocol`] selects.
 const PRE_DISPATCH: PreDispatchProtocol<'static> = PreDispatchProtocol::Json {
-    content_type: "application/x-amz-json-1.0",
+    content_type: MODELED_CONTENT_TYPE,
     errortype_header: false,
 };
+
+/// The operations of this service's TAGGING plane, whose refusals announce the
+/// version the model declares rather than the one
+/// [`Service::override_protocol`] selects.
+///
+/// The recorded wire of this service is served by two components announcing
+/// different awsJson versions: the request-validation and tagging front door,
+/// which answers `application/x-amz-json-1.0` (it is also the component that
+/// names its error shapes in its own `…common.exceptions` namespace), and the
+/// billing endpoint behind it, which answers `application/x-amz-json-1.1` on a
+/// request it serves AND on the modeled errors it decides itself — the
+/// not-found of an addressed contract, say. So which version an answer
+/// announces follows which component answered, and for these three operations
+/// every refusal is the front door's. Both versions carry one codec, so the
+/// body bytes are identical either way and the announced version is all this
+/// changes.
+const TAGGING_PLANE: &[&str] = &["ListTagsForResource", "TagResource", "UntagResource"];
+
+/// Announce the model's protocol version on a refusal the front door answers:
+/// see [`TAGGING_PLANE`] for which those are and why.
+fn announced_by_the_answering_component(operation: &str, mut response: RtResponse) -> RtResponse {
+    if response.status().as_u16() >= FIRST_REFUSAL_STATUS && TAGGING_PLANE.contains(&operation) {
+        response
+            .headers_mut()
+            .insert("content-type", MODELED_CONTENT_TYPE);
+    }
+    response
+}
 
 /// One violation as THIS service states it: the member a clause names, the
 /// requirement that member had to satisfy, and whether the member was absent
@@ -291,7 +328,7 @@ fn envelope(stated: &[Stated]) -> Option<String> {
 ///
 /// `None` declines the refusal — see [`stated_violations`] — leaving the
 /// framework's own rendering in place rather than answering a half-filled error.
-fn constraint_exception(violations: &[Violation]) -> Option<ValidationException> {
+pub(crate) fn constraint_exception(violations: &[Violation]) -> Option<ValidationException> {
     let stated = stated_violations(violations)?;
     let field_list: Vec<ValidationExceptionField> = stated.iter().map(Stated::field).collect();
     Some(ValidationException {
@@ -350,13 +387,15 @@ pub struct ConstraintRefusals<O: Operation> {
     /// none.
     ///
     /// Some of what a service decides about a request alone is not expressible
-    /// as a modelled constraint — a list the model admits empty that the
-    /// operation cannot act on, say. Such a rule is still a statement about the
-    /// request and nothing else, so it is decided HERE, beside the modelled
-    /// ones and ahead of every gate that asks something about the caller or the
-    /// store, and answered in the same envelope: one refusal class, one
-    /// rendering. The operation's handler applies the very same predicate, so
-    /// the rule holds for a caller that reaches the handler by any other path.
+    /// as a modelled constraint the walk can reach — a list the model admits
+    /// empty that the operation cannot act on, or a bound the model states at a
+    /// member of a UNION, whose schema codegen emits without the constraints of
+    /// the shape it targets. Such a rule is still a statement about the request
+    /// and nothing else, so it is decided HERE, beside the modelled ones and
+    /// ahead of every gate that asks something about the caller or the store,
+    /// and answered in the same envelope: one refusal class, one rendering. The
+    /// operation's handler applies the very same predicate where it can, so the
+    /// rule holds for a caller that reaches the handler by any other path.
     shape_rule: Option<ShapeRule<O::Input>>,
 }
 
@@ -437,7 +476,8 @@ impl<O: Operation> ErasedOperation for ConstraintRefusals<O> {
         Box::pin(async move {
             match self.refusal(svc, req) {
                 Some(refused) => refused,
-                None => {
+                None => announced_by_the_answering_component(
+                    O::NAME,
                     smithy_server_runtime::run_operation_http(
                         &self.inner,
                         svc,
@@ -445,8 +485,8 @@ impl<O: Operation> ErasedOperation for ConstraintRefusals<O> {
                         ctx,
                         PRE_DISPATCH,
                     )
-                    .await
-                }
+                    .await,
+                ),
             }
         })
     }
@@ -456,6 +496,9 @@ impl<O: Operation> ErasedOperation for ConstraintRefusals<O> {
 /// [`Service::override_operation`] consults: the operation's own wire name, so
 /// the key cannot drift from the routing key the protocol resolves, and the
 /// wrapped operation behind it.
+///
+/// The three-argument form adds that operation's own rule about the request's
+/// shape — see [`ConstraintRefusals::shape_rule`].
 macro_rules! constrained {
     ($engine:expr, $module:ident :: $operation:ident) => {
         (
@@ -514,7 +557,11 @@ impl EmulatedService<::engine::InMemoryEngine> {
             constrained!(&engine, create_billing_view::CreateBillingView),
             constrained!(
                 &engine,
-                create_contractual_investment_attestation::CreateContractualInvestmentAttestation
+                create_contractual_investment_attestation::CreateContractualInvestmentAttestation,
+                // `AttestationQuantities` is `@length(max: 50)` at a member of
+                // the `AttestationValue` UNION, whose schema carries none of the
+                // target shape's constraints, so the walk cannot state it.
+                crate::ops::create_contractual_investment_attestation::shape_refusal
             ),
             constrained!(&engine, delete_billing_view::DeleteBillingView),
             constrained!(&engine, disassociate_contract::DisassociateContract),
@@ -681,12 +728,14 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
 
     fn override_protocol(&self) -> Option<&dyn ServerHttpProtocol> {
         // The model declares `awsJson1_0`, but the endpoint that serves this
-        // service answers `application/x-amz-json-1.1`, and a client (or proxy)
+        // service answers `application/x-amz-json-1.1` on a request it SERVED
+        // and on the modeled errors it decides itself, and a client (or proxy)
         // that keys its JSON-RPC parsing off the response content-type reads the
         // version the response announces, not the model's. Both versions of the
         // awsJson family carry one codec — the body bytes are identical — so the
-        // announced version is all this changes. A request refused before the
-        // operation ran does not reach here: see `PRE_DISPATCH`.
+        // announced version is all this changes. The refusals the validation
+        // layer renders, and every refusal of the tagging plane, keep the
+        // version the model declares: see `PRE_DISPATCH` and `TAGGING_PLANE`.
         Some(&self.protocol)
     }
 }

@@ -19,6 +19,12 @@
 //! stored resource with `ResourceNotFoundException` (404). Both refusals remove
 //! nothing.
 //!
+//! What the request itself has to look like is decided BEFORE any of that: a
+//! removal that names no key at all is refused with the modeled
+//! `ValidationException` (400), whether or not the `resourceArn` resolves, so a
+//! caller that sent an empty list is told its call is malformed rather than that
+//! the resource does not exist.
+//!
 //! The caller-account boundary is decided before either refusal, as it is for
 //! every operation that identifies a billing view by ARN: an ARN whose embedded
 //! account id is not the caller's is `AccessDeniedException` (403), so the answer

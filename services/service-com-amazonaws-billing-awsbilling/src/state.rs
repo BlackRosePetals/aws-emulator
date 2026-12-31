@@ -388,8 +388,9 @@ pub const VALIDATION_REASON_FIELD: &str = "fieldValidationFailed";
 /// refusals.
 pub const REDACTED_VALUE: &str = "[redacted]";
 
-/// The `ValidationExceptionReason` a refusal that is about the caller rather
-/// than about one request member carries.
+/// The `ValidationExceptionReason` a refusal that is about the caller, or about
+/// the resource the request addresses, rather than about one request member
+/// carries.
 pub const VALIDATION_REASON_OTHER: &str = "other";
 
 /// The `message` every paginated read refuses a `nextToken` it cannot resume
