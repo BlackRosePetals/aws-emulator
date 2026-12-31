@@ -221,6 +221,14 @@ impl PropertySpec {
         self
     }
 
+    /// The same descriptor, of a value a create or a job may leave unstated: a value the SERVICE
+    /// publishes is read through whether or not a create states one, so the catalog records per
+    /// property whether a create still has to carry it.
+    pub const fn optional(mut self) -> Self {
+        self.required = false;
+        self
+    }
+
     /// The same descriptor, of a CREDENTIAL — a value held on the connection or in the secret
     /// it names.
     pub const fn credential(mut self) -> Self {
@@ -2853,38 +2861,6 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("CLOUDWATCH").options(&[REGION_OPTION]),
     profile("CLOUDWATCHMETRICS").options(&[REGION_OPTION]),
     profile("TIMESTREAM").options(&[REGION_OPTION]),
-    // The connectors reached with a key or a token the vendor issues rather than through an
-    // authorization server. Each publishes the BASE ADDRESS of the vendor's own API as the
-    // value its `URL` property takes when a create states none ([`published_base_address`]),
-    // and the KEYS its credential map is keyed by — the keys
-    // `AuthenticationConfigurationInput$CustomAuthenticationCredentials` is addressed with,
-    // "the connector itself defines" them, so a create of such a connection states its
-    // credential under the key published here and under no other.
-    profile("ADYEN")
-        .properties(&[published_base_address("https://management-live.adyen.com")])
-        .credentials(&[PropertySpec::new("api_key", "Your Adyen API key.")
-            .required()
-            .credential()]),
-    profile("AIRSHIP")
-        .properties(&[published_base_address("https://go.airship.com")])
-        .credentials(&[PropertySpec::new("access_token", "Your Airship bearer token.")
-            .required()
-            .credential()]),
-    // Reached with the account's own key pair, which that product's API takes as a user name
-    // and a password — so its credentials are the modelled basic ones rather than a credential
-    // map of the connector's own, and the catalog publishes no credential key for it.
-    profile("AMPLITUDE")
-        .properties(&[published_base_address("https://amplitude.com")]),
-    profile("ANTHROPIC")
-        .properties(&[published_base_address("https://api.anthropic.com")])
-        .credentials(&[PropertySpec::new("apiKey", "Your Anthropic API key.")
-            .required()
-            .credential()]),
-    profile("APOLLO")
-        .properties(&[published_base_address("https://api.apollo.io")])
-        .credentials(&[PropertySpec::new("apiKey", "Your Apollo API key.")
-            .required()
-            .credential()]),
     // The LAKEHOUSE and TABLE-CATALOG connectors
     // ([`CONNECTION_TYPE_CATALOG`](super::CONNECTION_TYPE_CATALOG) records their rows): each
     // publishes the port its engine's server listens on or the address of the provider's own
@@ -3385,7 +3361,8 @@ const BEARER_TOKEN_DESCRIPTION: &str = "Bearer token";
 /// connector is configured with unless a create overrides it — an account on a tenant of its
 /// own states that tenant's address instead.
 pub(super) const fn published_base_address(default_address: &'static str) -> PropertySpec {
-    PropertySpec::new(BASE_URL_PROPERTY, BASE_URL_DESCRIPTION)
+    PropertySpec::new(BASE_URL_PROPERTY, REST_CONNECTOR_BASE_URL_DESCRIPTION)
+        .labelled(REST_CONNECTOR_BASE_URL_DISPLAY_NAME)
         .defaulting_to(default_address)
         .matching(BASE_URL_PATTERN, URL_VALIDATION_DESCRIPTION)
 }

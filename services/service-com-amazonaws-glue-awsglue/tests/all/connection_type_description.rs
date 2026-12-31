@@ -35,7 +35,7 @@ use service_com_amazonaws_glue_awsglue::ops::types::{
     CONNECTION_TYPE_VALUES, DATA_OPERATION_VALUES, O_AUTH2_GRANT_TYPE_VALUES,
     PROPERTY_TYPE_VALUES,
 };
-use service_com_amazonaws_glue_awsglue::state::{connector_profile, is_published_rest_connector};
+use service_com_amazonaws_glue_awsglue::state::{connector_profile, is_published_by_protocol};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::wire::{call, emulator, error_code, error_message, ok};
@@ -196,7 +196,7 @@ fn assert_description(connection_type: &str, body: &Value) {
     // A connector the catalog publishes BY THE PROTOCOL it speaks is reached by CALLING the
     // provider's API, and the base address those calls go to is published under the catalog's own
     // key for it rather than under a key the modelled create enum declares.
-    if is_published_rest_connector(connection_type) {
+    if is_published_by_protocol(connection_type) {
         published_keys.insert(BASE_ADDRESS.to_string());
     }
     assert!(
@@ -266,7 +266,7 @@ fn assert_description(connection_type: &str, body: &Value) {
     // INTEGRATION, which publishes no per-environment configuration at all, because what
     // reaches its source is the connector the service ships for the protocol rather than a
     // driver each runtime loads for the product.
-    let published_by_protocol = is_published_rest_connector(connection_type);
+    let published_by_protocol = is_published_by_protocol(connection_type);
     let configurations = map_keys(body, "ComputeEnvironmentConfigurations");
     let configured: BTreeSet<String> = if published_by_protocol {
         BTreeSet::new()

@@ -1388,11 +1388,16 @@ const fn entry(
 /// published under no vendor id of its own, exactly as every other connector reached that way
 /// is ([`rest_connector`]), read and not written, and run by the Spark runtime that loads its
 /// connector — but reached with the authentication types the provider's own API takes, which
-/// the catalog records per connector.
+/// the catalog records per connector rather than reading them off the row's shape.
 ///
-/// What a READ of such a type answers is still composed from that connector's own catalog
-/// ([`CONNECTOR_PROFILES`](super::CONNECTOR_PROFILES) records its credential keys), so the row
-/// is not published as a REST INTEGRATION whose credential key is the protocol's own.
+/// Such a row IS published as a REST integration: which credential a provider's API takes says
+/// nothing about how the catalog publishes the connector, so the document a read of it answers
+/// is the one every connector published by its protocol answers — the credential keys written as
+/// the keys spell them, the stored secret under that kind of connector's own label and form, and
+/// the authentication the connector itself declares beside the descriptors composed from it. The
+/// per-connector detail of its credentials is still the connector's own catalog
+/// ([`CONNECTOR_PROFILES`](super::CONNECTOR_PROFILES) records its credential keys), which is
+/// published over the shared descriptors as every other row's is.
 const fn provider_key_application(
     connection_type: &'static str,
     authentication_types: &'static [&'static str],
@@ -1409,7 +1414,7 @@ const fn provider_key_application(
         supports_custom_http_proxy: false,
         supports_service_managed_authorization: false,
         supports_resource_retrieval: false,
-        rest_integration: false,
+        rest_integration: true,
     }
 }
 
@@ -1446,10 +1451,21 @@ const fn rest_connector(connection_type: &'static str) -> ConnectionTypeEntry {
 /// ([`rest_connector_takes_account_credentials`](super::rest_connector_takes_account_credentials)),
 /// and every other is reached with the key its provider issued, whose keys the connector itself
 /// defines.
+///
+/// A provider whose API takes EITHER is published with both: a row recording that server's
+/// endpoints AND a credential key of its own
+/// ([`takes_a_key_the_provider_issued`](super::provider_api_connectors::takes_a_key_the_provider_issued))
+/// is a connector a caller authorizes through the provider or reaches with the key it was
+/// issued, whichever it holds, so a create of such a connection may state either — exactly as a
+/// connector the catalog publishes under its own vendor id and records both for is published
+/// ([`OAUTH2_OR_API_TOKEN`]).
 const fn rest_connector_authentication_types(
     connection_type: &'static str,
 ) -> &'static [&'static str] {
     if super::provider_api_connectors::authorized_through_the_providers_server(connection_type) {
+        if super::provider_api_connectors::takes_a_key_the_provider_issued(connection_type) {
+            return OAUTH2_OR_API_TOKEN;
+        }
         return OAUTH2_ONLY;
     }
     if super::rest_connector_takes_account_credentials(connection_type) {

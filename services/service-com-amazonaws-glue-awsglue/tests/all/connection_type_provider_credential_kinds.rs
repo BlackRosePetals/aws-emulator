@@ -262,10 +262,17 @@ const BASE_ADDRESS_ROWS: &[BaseAddressRow] = &[
     },
     BaseAddressRow {
         case: "an address a create may override",
-        connection_type: "CRISP",
-        address: Some("https://api.crisp.chat"),
+        connection_type: "KLAVIYO",
+        address: Some("https://a.klaviyo.com"),
         property_type: "USER_INPUT",
         required: false,
+    },
+    BaseAddressRow {
+        case: "the one address a connector read with an account's own credential reaches",
+        connection_type: "CRISP",
+        address: Some("https://api.crisp.chat"),
+        property_type: "READ_ONLY",
+        required: true,
     },
     BaseAddressRow {
         case: "a connector the catalog records no address of",

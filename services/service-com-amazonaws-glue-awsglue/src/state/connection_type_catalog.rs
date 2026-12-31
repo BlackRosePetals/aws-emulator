@@ -520,6 +520,19 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
         listed_options,
         connection_type_display_name(entry.connection_type),
     );
+    // A connector published BY THE PROTOCOL it speaks publishes no form for that option at all,
+    // unless its own row records one ([`without_a_published_entity_form`]).
+    let records_its_own_entity_form = profile.is_some_and(|profile| {
+        profile
+            .connection_options
+            .iter()
+            .any(|option| option.name == ENTITY_NAME_OPTION && option.validation.is_some())
+    });
+    let listed_options = if entry.rest_integration && !records_its_own_entity_form {
+        without_a_published_entity_form(listed_options)
+    } else {
+        listed_options
+    };
     let connection_options = property_map(listed_options.clone());
     // A connector published as a REST INTEGRATION publishes no configuration of a compute
     // environment's own driver: what reads it is the connector the service ships for the
@@ -1361,6 +1374,26 @@ fn naming_the_entity_of(mut options: Vec<Property>, connector: &str) -> Vec<Prop
 /// connector whose entities it names: a name that source itself publishes an entity under.
 fn entity_name_validation(connector: &str) -> String {
     format!("Entity name must be a valid {connector} entity.")
+}
+
+/// These options, with no published FORM on the ENTITY option: the option says what the value is
+/// and states nothing about how it is written.
+///
+/// What a connector published BY THE PROTOCOL it speaks reads are the entities of the provider's
+/// own API, which the configuration of its requests names one by one rather than admitting
+/// whatever a shared pattern matches — so the catalog publishes no form for that option on such a
+/// connector, while a connector whose own row records one keeps it
+/// ([`ConnectorProfile::connection_options`], read before this is applied).
+fn without_a_published_entity_form(mut options: Vec<Property>) -> Vec<Property> {
+    for option in &mut options {
+        if option.name == ENTITY_NAME_OPTION {
+            // The option is still published WITH its validation list, as every property of this
+            // document is: what such a connector publishes is a list holding no check, not the
+            // absence of the member.
+            option.validations = Some(Vec::new());
+        }
+    }
+    options
 }
 
 /// The form a size published in whole megabytes is written in: a count of megabytes, which is a
@@ -2459,6 +2492,23 @@ pub const BASE_URL_PROPERTY: &str = "URL";
 /// the key and not a sentence composed about the declaration.
 const BASE_URL_DESCRIPTION: &str = "baseUrl to be used for connecting to the REST Connection \
                                     type.";
+
+/// The text the catalog publishes for the same key on a connector it publishes BY THE PROTOCOL
+/// that connector speaks: the address a connection of such a type is created with, stated as the
+/// catalog states it for the connectors it publishes that way.
+///
+/// RECORDED catalog text, held per kind of connector like the label and the form of the stored
+/// secret are ([`REST_CONNECTOR_SECRET_ARN_DISPLAY_NAME`]): the recorded answer for a connector
+/// published by its protocol carries this sentence and the recorded answer for a type an account
+/// REGISTERED carries [`BASE_URL_DESCRIPTION`], so neither is composed from the other.
+pub(super) const REST_CONNECTOR_BASE_URL_DESCRIPTION: &str =
+    "Url to be used for connecting to the REST Connection type.";
+
+/// The label the catalog publishes that key under for such a connector: the thing named — an
+/// address — rather than the key as written, which is how a label composed from the key's own
+/// words would render it ([`display_label`]). Recorded beside the text above, for the same
+/// reason.
+pub(super) const REST_CONNECTOR_BASE_URL_DISPLAY_NAME: &str = "Url";
 
 /// What a validation of an ADDRESS requires of the value: a URL, stated the way the catalog
 /// states the form of an ARN-valued property ([`ARN_VALIDATION_DESCRIPTION`]). One
