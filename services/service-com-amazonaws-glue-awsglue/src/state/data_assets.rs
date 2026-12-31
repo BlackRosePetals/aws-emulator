@@ -34,20 +34,35 @@ pub fn workflow_update_names_a_change(input: &UpdateWorkflowInput) -> bool {
 /// class is the WHOLE statement: the document with no member at all, `{}`, which states that
 /// the refusal states no sentence — RECORDED: the attachment delete of a name the asset holds
 /// nothing under reaches an SDK as that document rather than as no text at all. A refusal that
-/// DOES state a sentence states the sentence itself, with nothing wrapping it
-/// ([`form_type_not_found_message`] and every other wording below).
+/// DOES state a sentence writes that sentence as the one member of the same document
+/// ([`catalog_refusal_document`]).
 pub fn empty_catalog_refusal_document() -> String {
     ::serde_json::json!({}).to_string()
+}
+
+/// The refusal BODY that catalog writes for a refusal that DOES state a sentence: the document
+/// whose one member states it, `{"Message":"<sentence>"}`.
+///
+/// RECORDED: the text an SDK surfaces for a refusal of this surface is that whole DOCUMENT and
+/// not the bare sentence — the catalog behind the front end answers in a document of its own, and
+/// the front end carries that document out as the text of its own refusal
+/// ([`crate::service::metadata_front_door`]). The document stating no member at all
+/// ([`empty_catalog_refusal_document`]) is the same document for a refusal whose class is the
+/// whole statement, which is what pins the form: the two differ only in whether the sentence is
+/// there to state.
+///
+/// `sentence` is the text's one variable part and is the sentence the catalog stated
+/// ([`form_type_not_found_message`] and every other wording below).
+pub fn catalog_refusal_document(sentence: &str) -> String {
+    ::serde_json::json!({ "Message": sentence }).to_string()
 }
 
 /// The message the catalog's metadata form type surface refuses an identifier it holds no
 /// form type under with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
-/// The member's value is the SENTENCE itself, as the model declares it — every error shape
-/// these operations raise declares one `Message` member targeting a plain string, and RECORDED:
-/// the 400 a refusal of one of these resources is answered with carries that sentence in
-/// `$.Message`, which is the text every SDK surfaces verbatim. Nothing re-serializes it into a
-/// document of its own.
+/// The SENTENCE the catalog states, which the front end serving this surface carries out as the
+/// one member of the refusal document it reports in `$.Message`
+/// ([`catalog_refusal_document`]).
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
 ///

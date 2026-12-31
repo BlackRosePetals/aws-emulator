@@ -4100,22 +4100,27 @@ pub fn execution_window_out_of_order() -> String {
 /// both of its ids to name one — every part of that address, plus a model whose training has
 /// produced nothing yet.
 ///
-/// RECORDED constant, and the whole message: a read that resolved the PROFILE but no model
-/// result for it states that the result was not found and echoes back neither of the request's
-/// ids, so one wording answers every address that resolves to no model result. The refusal is
-/// the operations' modelled `EntityNotFoundException`. A `ProfileId` no run of this account
-/// issued is a different class — the profile itself is missing, which the training-status read
-/// ([`data_profile_not_found`]) and the annotation WRITE
-/// ([`data_quality_profile_not_found`]) each name in their own recorded sentence.
+/// RECORDED constant, and the whole message: a read that resolved no model result states that the
+/// result was not found and echoes back neither of the request's ids, so one wording answers every
+/// address that resolves to no model result — a `StatisticId` the addressed profile holds no
+/// datapoint of, a model whose training has produced nothing yet, and the profile-addressed read
+/// of a `ProfileId` no run issued, whose address names no statistic to resolve the miss against.
+/// The refusal is the operations' modelled `EntityNotFoundException`. A read that DOES name a
+/// statistic and cannot resolve the profile is a different class — the profile itself is the part
+/// of that address that is missing, which that read ([`data_profile_not_found`]) and the
+/// annotation WRITE ([`data_quality_profile_not_found`]) each name in their own recorded sentence.
 pub const DATA_QUALITY_MODEL_RESULT_NOT_FOUND: &str = "Unable to find Model Result";
 
-/// `GetDataQualityModel` for a `ProfileId` no run of this account issued: the training-status
-/// read is addressed BY the profile, so what it could not resolve is the profile itself.
+/// `GetDataQualityModel` for a `ProfileId` no run of this account issued, on a read that NAMES a
+/// statistic: the request addresses the model of that statistic inside the profile, so the
+/// profile is the part of the address the read could not resolve.
 ///
 /// RECORDED template: the fixed text `No data profile found with profileId ` and then the one
 /// variable part, the `ProfileId` the request sent, taken verbatim — so a caller is told which
 /// id failed and can tell a profile that was never issued from a statistic whose model has
-/// produced nothing yet ([`DATA_QUALITY_MODEL_RESULT_NOT_FOUND`], which that address earns).
+/// produced nothing yet ([`DATA_QUALITY_MODEL_RESULT_NOT_FOUND`], which that address earns, and
+/// which the same read states for an unissued profile it was asked about with no statistic at
+/// all, because what THAT address could not resolve is the model result itself).
 /// The refusal is the operation's modelled `EntityNotFoundException`.
 pub fn data_profile_not_found(profile_id: &str) -> String {
     format!("No data profile found with profileId {profile_id}")
