@@ -27,6 +27,9 @@
 //! single word character, the plus sign the class names, and a username the client's own pool
 //! holds no user for.
 //!
+//! The same rule over an identifier this account really HOLDS — the pool id a create minted,
+//! sent where an app client id belongs — is `forgot_password_pool_id_as_client_id.rs`.
+//!
 //! The lookup's refusal is also held to disclosing NEITHER `@sensitive` half of the pair
 //! (`smithy_query(query="shape",shape="ClientIdType,UsernameType")`), which is what separates
 //! it from the constraint report a malformed request earns.
@@ -141,8 +144,8 @@ async fn a_hyphenated_client_id_is_refused_quoting_the_modelled_class() {
             "alice@example.test",
         ),
         (
-            "a pool id a caller mistook for an app client, for a non-ASCII username",
-            "us-west-2_a1b2c3d4e".to_string(),
+            "a client id of several hyphens and an underscore, for a non-ASCII username",
+            "not-a-client_id-either".to_string(),
             "ユーザー-不在",
         ),
         (
