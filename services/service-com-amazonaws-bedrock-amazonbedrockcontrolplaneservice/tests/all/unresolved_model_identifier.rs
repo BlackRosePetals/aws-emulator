@@ -20,7 +20,13 @@
 //!   read as the model the operation addresses, which is an INPUT fault: 400
 //!   `ValidationException` carrying the FIXED sentence Amazon Bedrock states for that class,
 //!   [`INVALID_MODEL_IDENTIFIER`], on every API that reads such a member
-//!   (`crate::state::INVALID_MODEL_IDENTIFIER_MESSAGE`).
+//!   (`crate::state::INVALID_MODEL_IDENTIFIER_MESSAGE`) — except on the operations recorded
+//!   wording an ARN apart from an identifier of another spelling, where a value SPELLED as an
+//!   ARN reports the ARN this service cannot use ([`PROVIDED_ARN_INVALID`]) and every other
+//!   spelling keeps the model sentence. WHICH operations those are is recorded, one of several
+//!   layers that read a submitted identifier being in front of each
+//!   (`crate::state`'s catalog): the custom model's DELETE is one and its READ is not, over one
+//!   member and one spelling.
 //!
 //! Neither sentence quotes the caller's value except where the resource it reports absent
 //! IS that ARN; and none of them is emulator prose about the
@@ -60,6 +66,11 @@ use crate::support::{emulator, foundation_model_arn, label, Reply, ACCOUNT, REGI
 /// operation addresses — written out here rather than read off the crate, so this suite pins
 /// the wording a client branches on.
 const INVALID_MODEL_IDENTIFIER: &str = "The provided model identifier is invalid.";
+
+/// The sentence Amazon Bedrock states for an ARN it cannot use
+/// (`crate::state::PROVIDED_ARN_INVALID`), pinned here for the same reason — the trailing full
+/// stop included.
+const PROVIDED_ARN_INVALID: &str = "The provided ARN is invalid.";
 
 /// The not-found sentence of a `custom-model`.
 const CUSTOM_MODEL_NOT_FOUND: &str = "Custom model not found.";
@@ -280,6 +291,31 @@ fn cases() -> Vec<Case> {
             code: "ResourceNotFoundException",
             message: CUSTOM_MODEL_NOT_FOUND.to_string(),
         },
+        Case {
+            // RECORDED: the DELETE is one of the operations that word an ARN they cannot use
+            // apart from an identifier of another spelling. `ModelIdentifier` admits a
+            // `foundation-model` ARN, and the delete resolves the member against the CUSTOM
+            // models alone, so such a value names no model it can delete — and because it is
+            // SPELLED as an ARN, what is reported is the ARN rather than the model identifier.
+            // The read of the same resource, by the same member and the same spelling, keeps
+            // the model sentence (the row above it).
+            case: "DeleteCustomModel by a foundation-model ARN",
+            request: delete_custom_model,
+            identifier: foundation_model_arn(REGION, qualified),
+            status: 400,
+            code: "ValidationException",
+            message: PROVIDED_ARN_INVALID.to_string(),
+        },
+        Case {
+            // The unqualified spelling of the same family, so the row is not one value's
+            // accident: every `foundation-model` ARN is an ARN the delete cannot use.
+            case: "DeleteCustomModel by a foundation-model ARN of an unqualified model id",
+            request: delete_custom_model,
+            identifier: foundation_model_arn(REGION, unqualified),
+            status: 400,
+            code: "ValidationException",
+            message: PROVIDED_ARN_INVALID.to_string(),
+        },
         // ---- the imported model family: it resolves `imported-model` ARNs ---------------
         Case {
             case: "GetImportedModel by a name no import created",
@@ -470,6 +506,10 @@ async fn an_identifier_that_resolves_to_no_model_is_refused_as_the_spelling_it_i
 /// surface names it. Asserted over every row of the table that is such a reading — five
 /// operations and every spelling the rule spans — rather than over a chosen one, because the
 /// sentence belongs to the class of failure and not to one request.
+///
+/// Both sentences of the class are fixed: the model identifier this service could not read, and
+/// — on the operations recorded wording an ARN apart from it — the ARN it cannot use. Neither
+/// carries any part of the request.
 #[tokio::test]
 async fn an_unreadable_identifier_is_refused_by_one_fixed_sentence_on_every_surface() {
     let emu = emulator();
@@ -491,8 +531,14 @@ async fn an_unreadable_identifier_is_refused_by_one_fixed_sentence_on_every_surf
             case.case, case.identifier
         );
         assert!(
-            stated.starts_with("The provided model identifier"),
-            "case {:?}: expected the sentence for the class, got {stated:?}",
+            stated == INVALID_MODEL_IDENTIFIER || stated == PROVIDED_ARN_INVALID,
+            "case {:?}: expected one of the two fixed sentences for the class, got {stated:?}",
+            case.case
+        );
+        assert!(
+            !stated.contains(&case.identifier) && !stated.contains(ACCOUNT),
+            "case {:?}: the sentence for the class carries no part of the request, got \
+             {stated:?}",
             case.case
         );
     }

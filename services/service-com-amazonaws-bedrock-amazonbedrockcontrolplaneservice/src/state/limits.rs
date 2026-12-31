@@ -1094,6 +1094,10 @@ impl UnresolvedModel {
     /// the value in it; the missing `foundation-model` ARN echoes the ARN the request
     /// addressed, because that is the resource it reports absent and that is how the
     /// catalogue's own read is recorded reporting it.
+    ///
+    /// Read from [`Self::message_on`], which is the reading an operation takes: the sentence an
+    /// identifier this service could not read draws is a property of the operation, so this is
+    /// the half of it that holds for every operation outside that catalogue.
     #[must_use]
     pub fn message(self, identifier: &str) -> String {
         match self {
@@ -1113,7 +1117,45 @@ impl UnresolvedModel {
             Self::UnreadableIdentifier => INVALID_MODEL_IDENTIFIER_MESSAGE.to_string(),
         }
     }
+
+    /// The sentence `operation` answers this refusal with, for the identifier it was reached
+    /// over.
+    ///
+    /// An identifier this service could not read draws one of TWO sentences on the operations
+    /// that word them apart ([`ARN_SPELLED_MODEL_IDENTIFIER_REFUSALS`]), and which one follows
+    /// from how the caller SPELLED the value ([`spelled_as_an_arn`]): a value spelled as an ARN
+    /// is an ARN this service cannot use here — it names a resource of a family the operation
+    /// does not resolve the member against — and is reported as that
+    /// ([`PROVIDED_ARN_INVALID`]), while a value of any other spelling is an identifier of the
+    /// model it could not read ([`INVALID_MODEL_IDENTIFIER_MESSAGE`]). Every other reading is
+    /// [`Self::message`]'s, whatever the operation.
+    #[must_use]
+    pub fn message_on(self, operation: &str, identifier: &str) -> String {
+        if matches!(self, Self::UnreadableIdentifier)
+            && spelled_as_an_arn(identifier)
+            && ARN_SPELLED_MODEL_IDENTIFIER_REFUSALS.contains(&operation)
+        {
+            return PROVIDED_ARN_INVALID.to_string();
+        }
+        self.message(identifier)
+    }
 }
+
+/// The operations whose refusal of a model identifier this service could not read states the
+/// ARN sentence ([`PROVIDED_ARN_INVALID`]) for a value SPELLED as an ARN
+/// ([`spelled_as_an_arn`]) rather than the model-identifier sentence.
+///
+/// A CATALOG read off the corpus, keyed by the OPERATION for the reason the self-read catalog's
+/// own entries are ([`SELF_READ_IDENTIFIER_SHAPES`]): one of several layers that read a
+/// submitted identifier is in front of each operation, and which one is a property of that
+/// operation. `simparity-wire-aws-v1` records the DELETE of a custom model answering the
+/// model-identifier sentence for a `modelIdentifier` of another spelling that names no model and
+/// the ARN sentence for one spelled as an ARN that names none — the same two sentences that
+/// operation's entry in the self-read catalog states for the values the member's own form
+/// refuses ([`SelfReadIdentifier::arn_sentence`]), so the layer that refuses such a value, the
+/// modelled walk ahead of the handler or the handler itself, does not change the words. An
+/// operation not listed here states one sentence for every spelling.
+const ARN_SPELLED_MODEL_IDENTIFIER_REFUSALS: &[&str] = &["DeleteCustomModel"];
 
 /// How `identifier` — a value submitted to a model-identifying member that this service
 /// resolved to no model — is refused, where `resolved_against` are the ARN resource types

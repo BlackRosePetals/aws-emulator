@@ -298,7 +298,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // neither the member nor the value the configuration carried.
             let refusal =
                 crate::state::unresolved_model(&identifier, crate::state::EVALUATION_MODEL_RESOURCES);
-            let message = Some(refusal.message(&identifier));
+            let message = Some(refusal.message_on(Self::NAME, &identifier));
             return Err(if refusal.missing_resource() {
                 CreateEvaluationJobErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException { message },
