@@ -461,11 +461,12 @@ const ISSUED_BEFORE_MUST_BE_LATER: &str = "issuedBefore must be later than issue
 
 /// A 400 `ValidationException`: the request named a `nextToken` this listing cannot
 /// resume from — a token that cannot be read, or one minted for another filter set.
-fn invalid_pagination_token(_refused: InvalidPaginationToken) -> ListFinancialRecordsError {
-    ListFinancialRecordsErrorModeled::ValidationException(ValidationException {
-        message: InvalidPaginationToken::MESSAGE.to_string(),
-        reason: InvalidPaginationToken::REASON.to_string(),
-        field_list: None,
-    })
+/// The refusal itself is the one all three paginated operations state
+/// ([`refusals::invalid_pagination_token`]); this operation only wraps it in its own
+/// error enum.
+fn invalid_pagination_token(refused: InvalidPaginationToken) -> ListFinancialRecordsError {
+    ListFinancialRecordsErrorModeled::ValidationException(refusals::invalid_pagination_token(
+        refused,
+    ))
     .into()
 }
