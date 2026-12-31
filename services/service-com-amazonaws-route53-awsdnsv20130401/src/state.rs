@@ -176,6 +176,10 @@ pub mod cidr_prefix;
 /// and the default member a query no location covers falls to.
 pub mod cidr_routing;
 
+/// Which LOCATION an AZ-affinity or geoproximity location identifier names, and the sentence
+/// a change naming a location this service does not have is refused with.
+pub mod routing_locations;
+
 /// The FORM of a Route 53 name server's host name: which names claim that namespace, and
 /// which of them Route 53 publishes.
 pub mod name_server_form;
@@ -4301,11 +4305,21 @@ pub fn decodes_as_a_hosted_zone_id(id: &str) -> bool {
 /// service reports it.
 pub fn invalid_hosted_zone_id(requested_id: &str) -> InvalidArgument {
     InvalidArgument {
-        message: Some(format!(
-            "\"{}\" is not a valid hosted zone id. is not a valid encrypted identifier",
-            normalize_zone_id(requested_id)
-        )),
+        message: Some(invalid_hosted_zone_id_message(requested_id)),
     }
+}
+
+/// The one sentence this service reports a value that is no hosted zone identifier at all
+/// with, wherever such a value reaches it: the `HostedZoneId` an operation is addressed by,
+/// and the `AliasTarget$HostedZoneId` a change batch names the zone of an alias target by
+/// (`crate::state::alias_target_zones::alias_target_zone_id_problem`, which carries this
+/// sentence as one problem of the refused batch). REQUEST-DERIVED: it quotes the id that
+/// could not be decoded, bare, as every other zone refusal of this service reports it.
+pub fn invalid_hosted_zone_id_message(requested_id: &str) -> String {
+    format!(
+        "\"{}\" is not a valid hosted zone id. is not a valid encrypted identifier",
+        normalize_zone_id(requested_id)
+    )
 }
 
 /// The one sentence this service reports a zone id that names no zone with,
