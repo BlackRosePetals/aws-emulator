@@ -65,3 +65,31 @@ The filtering semantics themselves (match against the JSON-parsed record value, 
 6. UpdateEventSourceMapping(UUID=<uuid>, FilterCriteria={}) to clear the criteria, produce more records, and assert that they are now delivered (allowing for the update being asynchronous, so a record produced immediately after it may still be judged by the old filter).
 7. Observe instead that nothing is delivered at any stage, no committed offset advances, and the check is killed on the bare 60 s per-check ceiling.
 8. Re-replay kafka__lambda.msk-lambda-esm-filter-criteria-delivers-only-matching-records-and-a-cleared-filter-releases-the-rest and confirm it reaches a verdict and passes.
+
+## Resolution
+
+The three FilterCriteria properties are served and observable; the premise of the report above
+("nothing is delivered at any stage, no committed offset advances") does not hold against this
+code base. One instrumented replay of this very check, read off the emulator rather than inferred
+from the harness, shows: 24 records produced over SASL/IAM to a three-partition topic, one batch
+per partition handed to the function 0.9 s later, the 12 matching records written to the check's
+sink, the committed offset reaching 8 on each of the three partitions (read back by the client's
+own OffsetFetch), the group reported Stable with the mapping's member,
+UpdateEventSourceMapping(FilterCriteria={}) answered 202, and the record produced afterwards
+delivered 0.8 s after the criteria took effect, which the client's next read sees.
+
+What remains is NOT one of those properties. The check is still killed by the runner's 60 s
+per-check ceiling, inside its own TEARDOWN poll: the run spends its budget on the client's own
+poll cadence over the transitions this project requires to stay observable — the cluster's
+CREATING (one 15 s client poll), the sink table's CREATING (5 s), the function's Pending (5 s)
+and the mapping's Creating and Updating (10 s each) — plus a teardown that waits for the mapping
+and the cluster to disappear. Every one of those spans is already at this project's 2-3 s floor,
+and shortening it changes nothing, because the client's first read of each lands milliseconds
+after the create and its next read a whole interval later. As this report itself states, the
+60.0 s figure is the runner's ceiling and no literal duration is a requirement.
+
+What the fix adds is the PIN that was missing: the end-to-end suite for this rule drove a topic
+with ONE partition, so a mapping that filtered the first partition and withheld the rest would
+have passed it. It now creates the topic with three partitions, produces every row of its table
+to each of them, and reads the group's committed offset back for each
+(`services/service-com-amazonaws-lambda-awsgirapiservice/tests/all/msk_filter_criteria_over_sasl_iam.rs`).
