@@ -37,6 +37,10 @@ pub mod device_fleet;
 /// The device filter language both of those operations apply to that fleet.
 pub mod device_filters;
 
+/// The TAGS a resource carries, and the ARN a tagging operation names that resource by —
+/// the one resolution `TagResource`, `UntagResource` and `ListTagsForResource` share.
+pub mod tags;
+
 /// The execution timeout a project gets when `CreateProject` is called without
 /// `defaultJobTimeoutMinutes`.
 ///
@@ -411,6 +415,14 @@ pub struct ComAmazonawsDevicefarmDevicefarm20150623State {
     pub device_pools: BTreeMap<String, DevicePoolRecord>,
     /// Keyed by upload ARN, for the same reasons as `projects`.
     pub uploads: BTreeMap<String, UploadRecord>,
+    /// The tags each resource carries, keyed by that resource's own ARN and then by tag
+    /// key.
+    ///
+    /// Keyed by ARN rather than held on the records because a taggable resource is not
+    /// always a record: a DEVICE belongs to the fleet this service publishes, which no
+    /// operation of the model creates. A resource with no entry here carries no tags; the
+    /// rules for reaching and writing one entry are [`tags`].
+    pub tags: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl ComAmazonawsDevicefarmDevicefarm20150623State {
