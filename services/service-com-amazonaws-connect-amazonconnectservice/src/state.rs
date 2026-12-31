@@ -457,8 +457,11 @@ pub use quick_connects::{
 mod routing_profiles;
 pub use routing_profiles::{
     concurrency_outside_channel_range, RoutingProfileRecord, CHANNEL_CONCURRENCY_RANGES,
-    DEFAULT_AGENT_AVAILABILITY_TIMER, ROUTING_PROFILES_PER_INSTANCE_QUOTA,
-    ROUTING_PROFILE_SEGMENT,
+    DEFAULT_AGENT_AVAILABILITY_TIMER, DEFAULT_ROUTING_PROFILE_CHANNEL,
+    DEFAULT_ROUTING_PROFILE_CONCURRENCY, DEFAULT_ROUTING_PROFILE_DELAY,
+    DEFAULT_ROUTING_PROFILE_DESCRIPTION, DEFAULT_ROUTING_PROFILE_NAME,
+    DEFAULT_ROUTING_PROFILE_PRIORITY, LIST_ROUTING_PROFILES_DEFAULT_PAGE_SIZE,
+    ROUTING_PROFILES_PER_INSTANCE_QUOTA, ROUTING_PROFILE_SEGMENT,
 };
 
 /// The security profiles an instance holds and the projection a read of one reports: one
@@ -2485,13 +2488,15 @@ pub fn hours_of_operation_arn(instance_arn: &str, hours_of_operation_id: &str) -
 /// Provision the resources a new instance is born with, into the instance `instance_id`
 /// of `store`: the default contact flows ([`DEFAULT_CONTACT_FLOWS`]), the default
 /// `STANDARD` queue(s) ([`DEFAULT_QUEUE_NAMES`]), the default hours of operation
-/// ([`DEFAULT_HOURS_OF_OPERATION_NAME`]) those queues are attached to, and the managed
-/// security profiles the instance is provisioned with
+/// ([`DEFAULT_HOURS_OF_OPERATION_NAME`]) those queues are attached to, the default routing
+/// profile ([`DEFAULT_ROUTING_PROFILE_NAME`]) that takes the default queue's contacts, and
+/// the managed security profiles the instance is provisioned with
 /// ([`DEFAULT_SECURITY_PROFILE_NAMES`]).
 ///
 /// Every default resource is minted and stored exactly like a client-created one — a
 /// fresh id, the instance-scoped ARN built from it, `now` as its modification instant —
 /// so `DescribeQueue`, `ListQueues`, `DescribeContactFlow`, `ListContactFlows`,
+/// `DescribeRoutingProfile`, `ListRoutingProfiles`,
 /// `DescribeSecurityProfile` and `ListSecurityProfiles` all
 /// answer for them from storage, and deleting any of them (or the instance) drops them.
 /// Called only by `CreateInstance`: a read never provisions anything.
@@ -2515,6 +2520,7 @@ pub fn seed_instance_defaults(
         .iter()
         .map(|_| store.mint_resource_id())
         .collect();
+    let routing_profile_id = store.mint_resource_id();
 
     let Some(instance) = store.instances.get_mut(instance_id) else {
         return;
@@ -2559,6 +2565,22 @@ pub fn seed_instance_defaults(
                 last_modified_time: now,
                 last_modified_region: region.clone(),
             },
+        );
+    }
+
+    // The routing profile a new instance is born with takes its contacts from the default
+    // queue the loop above provisioned, so it is stored after them and names the first of
+    // them as the queue a contact its agents place goes out on.
+    if let Some(default_queue_id) = queue_ids.first() {
+        instance.routing_profiles.insert(
+            routing_profile_id.clone(),
+            RoutingProfileRecord::instance_default(
+                routing_profile_id.clone(),
+                format!("{instance_arn}/{ROUTING_PROFILE_SEGMENT}/{routing_profile_id}"),
+                default_queue_id.clone(),
+                now,
+                region.clone(),
+            ),
         );
     }
 
