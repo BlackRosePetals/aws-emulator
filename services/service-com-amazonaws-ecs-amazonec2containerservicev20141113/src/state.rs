@@ -666,6 +666,12 @@ pub use task_metadata_endpoint::*;
 mod container_credentials_endpoint;
 pub use container_credentials_endpoint::*;
 
+/// The TASK SCALE-IN PROTECTION ENDPOINT a program inside a task reads and sets its own task's
+/// protection at: the address of the agent's own API, which every container's environment
+/// carries, and the one protection path served under it.
+mod task_protection_endpoint;
+pub use task_protection_endpoint::*;
+
 /// The PLATFORM ENVIRONMENT Amazon ECS runs a container with, beside the variables its own
 /// definition lists: the execution environment of the infrastructure the task was placed on,
 /// and the Region the task runs in.
@@ -1718,19 +1724,6 @@ pub const FAILURE_MISSING: &str = "MISSING";
 /// an Amazon ECS service. Invoking this operation for a standalone task will result in an
 /// `TASK_NOT_VALID` failure."
 pub const FAILURE_TASK_NOT_VALID: &str = "TASK_NOT_VALID";
-
-/// How long a task stays protected when the request names no period.
-/// `UpdateTaskProtection$expiresInMinutes`: "If you don't specify the time, then the task
-/// is automatically protected for 120 minutes (2 hours)."
-pub const DEFAULT_TASK_PROTECTION_MINUTES: i32 = 120;
-
-/// The shortest protection period the request may name. Same member: "You can specify a
-/// value from 1 minute to up to 2,880 minutes (48 hours)."
-pub const MIN_TASK_PROTECTION_MINUTES: i32 = 1;
-
-/// The longest protection period the request may name — the other end of the same
-/// sentence.
-pub const MAX_TASK_PROTECTION_MINUTES: i32 = 2_880;
 
 /// How many tasks ONE `UpdateTaskProtection` may name.
 /// `UpdateTaskProtection$tasks`: "A list of up to 10 task IDs or full ARN entries."

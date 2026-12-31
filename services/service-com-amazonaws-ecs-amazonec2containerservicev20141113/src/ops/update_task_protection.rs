@@ -211,7 +211,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // so is never the value that is checked.
         if let Some(message) = input.expires_in_minutes.and_then(|minutes| {
             crate::state::integer_bound_message(
-                "expiresInMinutes",
+                crate::state::TASK_PROTECTION_MINUTES_MEMBER,
                 minutes,
                 crate::state::MIN_TASK_PROTECTION_MINUTES,
                 crate::state::MAX_TASK_PROTECTION_MINUTES,
