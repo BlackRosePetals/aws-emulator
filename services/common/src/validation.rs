@@ -863,9 +863,10 @@ pub fn refusing_violations_with_echoes_over<O: Operation>(
 ///
 /// The ceiling is the one a LEAF value is quoted up to, and with it the bytes one message
 /// may restore. A COMPOSITE's rendering keeps this module's own ceiling
-/// ([`MAX_RESTORED_ECHO`]). Everything else is [`refusing_violations_with_echoes`]'s: the
-/// same collecting walk, the same violations, the same position count, the same structure
-/// and map forms.
+/// ([`MAX_RESTORED_ECHO`]); [`refusing_violations_with_echoes_over_rendering_up_to`] is the
+/// form that states that one too. Everything else is
+/// [`refusing_violations_with_echoes`]'s: the same collecting walk, the same violations, the
+/// same position count, the same structure and map forms.
 #[must_use]
 // Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
 // operation's schema and input reader is a stack frame per operation and nothing else.
@@ -881,6 +882,50 @@ pub fn refusing_violations_with_echoes_quoting_up_to<O: Operation>(
         protocol,
         req,
         Echoes::RenderingsQuotingUpTo(max_echo),
+    )
+}
+
+/// [`refusing_violations_with_echoes_over`], with the ceiling ONE value's rendering is kept
+/// up to — a LEAF's and a COMPOSITE's alike — stated by the SERVICE rather than taken from
+/// [`MAX_RESTORED_ECHO`], and with the rendering of every value the model marks `@sensitive`
+/// WITHHELD.
+///
+/// The [`StructureForm::MembersSet`] counterpart of
+/// [`refusing_violations_with_declared_echoes_rendering_up_to`], and the ceiling is stated
+/// for the same reason: a service whose clauses quote the whole value a request carried has
+/// members whose declared maximum — or whose declared COLLECTION maximum, which decides how
+/// long the rendering of that collection can be — puts that value above the flat bound, and
+/// past that bound the framework's own elision or count summary would stand. The ceiling is
+/// read from those declared maxima, so it is a MODEL constant and no response is sized by the
+/// request.
+///
+/// The withholding is [`refusing_violations_withholding_sensitive`]'s, and a
+/// service that quotes a COLLECTION needs it: the framework already drops the value of a
+/// `@sensitive` LEAF as it records the violation, while a collection's own `@length` is
+/// checked on the member before the walk descends into it, so the collection a clause would
+/// quote is the one place such a value could still be disclosed. A composite holding one
+/// renders as nothing, so a clause about it keeps the framework's own count summary.
+///
+/// `max_positions` is [`refusing_violations_with_echoes_over`]'s, for the reason stated
+/// there: a composite renders only when every one of its children was walked. Everything
+/// else is that function's: the same collecting walk, the same violations, the same
+/// structure and map forms, the same per-message budget.
+#[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
+pub fn refusing_violations_with_echoes_over_rendering_up_to_withholding_sensitive<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+    max_positions: usize,
+    max_render: usize,
+) -> Vec<(Violation, SubmittedEcho)> {
+    violations_echoed(
+        read_of::<O>(),
+        <O as Operation>::INPUT_SCHEMA,
+        protocol,
+        req,
+        Echoes::RenderingsOverRenderingUpToWithholdingSensitive(max_positions, max_render),
     )
 }
 
@@ -1572,6 +1617,11 @@ pub(crate) enum Echoes {
     /// ([`refusing_violations_with_echoes_quoting_up_to`]) instead of
     /// [`MAX_RESTORED_ECHO`].
     RenderingsQuotingUpTo(usize),
+    /// As [`Self::RenderingsOver`], with the ceiling ONE value's rendering — a leaf's and a
+    /// composite's alike — is kept up to stated by the SERVICE, and every `@sensitive`
+    /// value's rendering withheld
+    /// ([`refusing_violations_with_echoes_over_rendering_up_to_withholding_sensitive`]).
+    RenderingsOverRenderingUpToWithholdingSensitive(usize, usize),
     /// As [`Self::Renderings`], with a MAP rendered as the entries it holds
     /// ([`refusing_violations_with_mapped_echoes`]).
     MappedRenderings,
