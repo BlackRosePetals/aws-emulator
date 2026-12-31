@@ -3382,10 +3382,12 @@ fn state_reason_data(
     // series over: together they say which span of the series the state was decided over. Both
     // are written in the form this service's JSON documents stamp an instant with
     // ([`super::document_instant`]). The query instant is at or after the END of the newest
-    // period the document reports for every alarm with an ALIGNED window, which grades only
-    // periods that have closed; for a rolling range it falls INSIDE the newest period reported,
-    // that range having advanced with the evaluation
-    // ([`EvaluationGrid::newest_graded_period`]).
+    // period the document reports, whichever window the alarm grades on: neither grid grades a
+    // period the clock is still inside ([`EvaluationGrid::newest_graded_period`]), so the newest
+    // period an evaluation reports had closed when that evaluation queried the series. What a
+    // rolling range buys is that its end advances a storage granule at a time instead of waiting
+    // for the next boundary of the alarm's own period — not that it reaches into the period being
+    // published into.
     if let Some(at) = super::document_instant(now_secs) {
         document.insert("queryDate".to_string(), Value::from(at));
     }
