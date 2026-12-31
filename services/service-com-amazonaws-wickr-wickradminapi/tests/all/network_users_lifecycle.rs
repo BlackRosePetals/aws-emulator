@@ -45,7 +45,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use service_com_amazonaws_wickr_wickradminapi::state::DEFAULT_SECURITY_GROUP_ID;
 use smithy_server_runtime::MultiServiceRouter;
+
+/// The security group a network is seeded with, which is the one every user created below
+/// is assigned to. Named once here, so every case names the group the network really holds.
+const SEEDED_GROUP: &str = DEFAULT_SECURITY_GROUP_ID;
 
 /// A fresh emulator holding only this service, over its own engine, so one test's
 /// networks are invisible to another's.
@@ -324,7 +329,7 @@ async fn the_network_and_user_lifecycle_round_trips_through_stored_state() {
         "users": [{
             "username": "alice@example.com",
             "firstName": "Alice",
-            "securityGroupIds": ["0"],
+            "securityGroupIds": [SEEDED_GROUP],
         }],
     });
     let (status, batch) = call(
@@ -357,7 +362,7 @@ async fn the_network_and_user_lifecycle_round_trips_through_stored_state() {
     for (member, expected) in [
         ("username", json!("alice@example.com")),
         ("firstName", json!("Alice")),
-        ("securityGroups", json!(["0"])),
+        ("securityGroups", json!([SEEDED_GROUP])),
         ("isAdmin", json!(false)),
         ("suspended", json!(false)),
         ("status", json!(1)),
@@ -807,13 +812,13 @@ async fn batch_create_user_decides_each_item_on_its_own() {
         &format!("/networks/{network_id}/users"),
         Some(json!({
             "users": [
-                { "username": "ok-1@example.com", "securityGroupIds": ["0"] },
+                { "username": "ok-1@example.com", "securityGroupIds": [SEEDED_GROUP] },
                 { "username": "no-group@example.com", "securityGroupIds": [] },
-                { "username": "two-groups@example.com", "securityGroupIds": ["0", "0"] },
+                { "username": "two-groups@example.com", "securityGroupIds": [SEEDED_GROUP, SEEDED_GROUP] },
                 { "username": "unknown-group@example.com", "securityGroupIds": ["77"] },
                 { "username": "ok-2@example.com", "firstName": "Bo", "lastName": "Li",
-                  "securityGroupIds": ["0"] },
-                { "username": "ok-1@example.com", "securityGroupIds": ["0"] },
+                  "securityGroupIds": [SEEDED_GROUP] },
+                { "username": "ok-1@example.com", "securityGroupIds": [SEEDED_GROUP] },
             ],
         })),
     )
@@ -908,11 +913,11 @@ async fn list_users_applies_every_filter_to_stored_state() {
         Some(json!({
             "users": [
                 { "username": "ann@example.com", "firstName": "Ann", "lastName": "Ng",
-                  "securityGroupIds": ["0"] },
+                  "securityGroupIds": [SEEDED_GROUP] },
                 { "username": "bob@example.com", "firstName": "Bob", "lastName": "Ng",
-                  "securityGroupIds": ["0"] },
+                  "securityGroupIds": [SEEDED_GROUP] },
                 { "username": "cat@example.com", "firstName": "Cat", "lastName": "Oz",
-                  "securityGroupIds": ["0"] },
+                  "securityGroupIds": [SEEDED_GROUP] },
             ],
         })),
     )
@@ -924,21 +929,24 @@ async fn list_users_applies_every_filter_to_stored_state() {
 
     // Each row is one filter over the same stored set: the query, and the usernames
     // it must select.
-    let cases: &[(&str, &[&str])] = &[
-        ("", &["ann@example.com", "bob@example.com", "cat@example.com"]),
-        ("?username=bob@example.com", &["bob@example.com"]),
-        ("?username=nobody@example.com", &[]),
-        ("?firstName=Cat", &["cat@example.com"]),
-        ("?lastName=Ng", &["ann@example.com", "bob@example.com"]),
-        ("?status=1", &["ann@example.com", "bob@example.com", "cat@example.com"]),
-        ("?status=2", &[]),
-        ("?groupId=0", &["ann@example.com", "bob@example.com", "cat@example.com"]),
-        ("?groupId=77", &[]),
-        ("?lastName=Ng&firstName=Ann", &["ann@example.com"]),
-        ("?lastName=Ng&firstName=Cat", &[]),
+    let cases: Vec<(String, &[&str])> = vec![
+        ("".to_string(), &["ann@example.com", "bob@example.com", "cat@example.com"]),
+        ("?username=bob@example.com".to_string(), &["bob@example.com"]),
+        ("?username=nobody@example.com".to_string(), &[]),
+        ("?firstName=Cat".to_string(), &["cat@example.com"]),
+        ("?lastName=Ng".to_string(), &["ann@example.com", "bob@example.com"]),
+        ("?status=1".to_string(), &["ann@example.com", "bob@example.com", "cat@example.com"]),
+        ("?status=2".to_string(), &[]),
+        (
+            format!("?groupId={SEEDED_GROUP}"),
+            &["ann@example.com", "bob@example.com", "cat@example.com"],
+        ),
+        ("?groupId=77".to_string(), &[]),
+        ("?lastName=Ng&firstName=Ann".to_string(), &["ann@example.com"]),
+        ("?lastName=Ng&firstName=Cat".to_string(), &[]),
     ];
 
-    for (query, expected) in cases {
+    for (query, expected) in &cases {
         let (status, body) = call(
             &router,
             "GET",
@@ -981,7 +989,7 @@ async fn a_listing_pages_through_every_item_exactly_once() {
             Some(json!({
                 "users": [{
                     "username": format!("user-{index}@example.com"),
-                    "securityGroupIds": ["0"],
+                    "securityGroupIds": [SEEDED_GROUP],
                 }],
             })),
         )
@@ -1164,7 +1172,7 @@ async fn users_sort_by_the_requested_member_and_by_id_numerically() {
             Some(json!({
                 "users": [{
                     "username": format!("user-{index:02}@example.com"),
-                    "securityGroupIds": ["0"],
+                    "securityGroupIds": [SEEDED_GROUP],
                 }],
             })),
         )
@@ -1256,7 +1264,7 @@ async fn an_unknown_but_well_formed_network_id_is_not_found() {
         &router,
         "POST",
         "/networks/99999999/users",
-        Some(json!({ "users": [{ "username": "a@example.com", "securityGroupIds": ["0"] }] })),
+        Some(json!({ "users": [{ "username": "a@example.com", "securityGroupIds": [SEEDED_GROUP] }] })),
     )
     .await;
     assert_eq!(
@@ -1289,7 +1297,7 @@ async fn caller_driven_work_is_bounded_by_the_server() {
             .map(|index| {
                 json!({
                     "username": format!("b{size}-{index}@example.com"),
-                    "securityGroupIds": ["0"],
+                    "securityGroupIds": [SEEDED_GROUP],
                 })
             })
             .collect();
@@ -1917,7 +1925,7 @@ async fn delete_network_states_the_initiated_deletion_and_echoes_the_network_id(
                 .map(|index| {
                     json!({
                         "username": format!("user-{index}@example.com"),
-                        "securityGroupIds": ["0"],
+                        "securityGroupIds": [SEEDED_GROUP],
                     })
                 })
                 .collect();

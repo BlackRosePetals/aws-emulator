@@ -198,10 +198,20 @@ pub fn field_validation_error(field: &str, reason: &str) -> crate::ops::types::V
 /// A network has to have at least one security group for `BatchCreateUser` to
 /// reference, and a real Wickr network is created with its default group already
 /// present.
-pub const DEFAULT_SECURITY_GROUP_ID: &str = "0";
+///
+/// RECORDED behaviour decides its WIDTH: `SecurityGroup$id` is a `GenericString`
+/// the model constrains in no way, and the ids the wire carries are wide values
+/// rather than the first few of a 1-based counter, so the group id space of this
+/// service is the same eight-digit space a `networkId` is drawn from and the
+/// seeded group takes its low end ([`FIRST_SECURITY_GROUP_ID`] mints from one
+/// past it).
+pub const DEFAULT_SECURITY_GROUP_ID: &str = "10000000";
 
 /// The name of that seeded group.
-pub const DEFAULT_SECURITY_GROUP_NAME: &str = "Default";
+///
+/// RECORDED behaviour, the model naming no name for it: the wire reports the
+/// group a network is created with under this name, in lower case.
+pub const DEFAULT_SECURITY_GROUP_NAME: &str = "default";
 
 /// `UserStatus.PENDING` (1): "The user has been invited to the network but has
 /// not yet accepted their invitation." The other value `UserStatus` declares,
@@ -689,31 +699,35 @@ pub struct SecurityGroupRecord {
 
 /// The first group id a network's store mints.
 ///
-/// `SecurityGroup$id` is a `GenericString` the model constrains in no way, and
-/// every network is seeded with [`DEFAULT_SECURITY_GROUP_ID`] (`0`), so ids a
-/// caller's create is handed start one past it and no minted id can collide with
-/// the default group.
-const FIRST_SECURITY_GROUP_ID: u32 = 1;
+/// Every network is seeded with [`DEFAULT_SECURITY_GROUP_ID`], so ids a caller's
+/// create is handed start one past it and no minted id can collide with the
+/// default group.
+const FIRST_SECURITY_GROUP_ID: u32 = 10_000_001;
+
+/// The last group id the eight-digit space those ids are drawn from can express.
+const LAST_SECURITY_GROUP_ID: u32 = 99_999_999;
 
 /// The values `federationMode` names, as its documentation enumerates them:
 /// "0 (none), 1 (federated - all networks), 2 (restricted - only permitted
 /// networks)".
 pub const FEDERATION_MODES: [i32; 3] = [0, 1, 2];
 
-/// `SecurityGroupSettings$federationMode` a group comes into being with: the
-/// first mode the documentation names — 0 (none), the group federating with no
-/// other network until an administrator names one.
-pub const DEFAULT_FEDERATION_MODE: i32 = FEDERATION_MODES[0];
+/// `SecurityGroupSettings$federationMode` a group comes into being with.
+///
+/// RECORDED behaviour, the model documenting no default: a group created with an
+/// empty settings request federates locally rather than with no network at all,
+/// which is the second mode the documentation names — 1 (federated - all
+/// networks) — and is the mode that sits beside the global federation the same
+/// default policy enables.
+pub const DEFAULT_FEDERATION_MODE: i32 = FEDERATION_MODES[1];
 
 /// `SecurityGroupSettings$forceDeviceLockout` a group comes into being with: "the
 /// number of failed login attempts before data stored on the device is reset".
 ///
 /// RECORDED behaviour, the model documenting no default: a group created with an
 /// empty settings request reports a device threshold ABOVE ONE, so a group is
-/// created with a device-reset policy already in force rather than with none. This
-/// is the value this emulator seeds inside that relation; what the rule asserts is
-/// the relation, not the number.
-pub const DEFAULT_FORCE_DEVICE_LOCKOUT: i32 = 2;
+/// created with a device-reset policy already in force rather than with none.
+pub const DEFAULT_FORCE_DEVICE_LOCKOUT: i32 = 9;
 
 /// `SecurityGroupSettings$lockoutThreshold` a group comes into being with: "the
 /// number of failed password attempts before a user account is locked out".
@@ -722,25 +736,129 @@ pub const DEFAULT_FORCE_DEVICE_LOCKOUT: i32 = 2;
 /// [`DEFAULT_FORCE_DEVICE_LOCKOUT`], which is the relation `forceDeviceLockout`
 /// states ("Should be less than lockoutThreshold") — the device is reset before
 /// the account is locked out.
-pub const DEFAULT_LOCKOUT_THRESHOLD: i32 = 5;
+pub const DEFAULT_LOCKOUT_THRESHOLD: i32 = 10;
 
-/// The settings every security group comes into being with: the policy a group
-/// always has one of.
+/// `SecurityGroupSettings$maxTtl` a group comes into being with: the longest a
+/// message lives before it is deleted from every device, in seconds (90 days).
 ///
-/// A group is created fully configured rather than empty — the federation mode,
-/// both suspension thresholds and the password policy it imposes on the accounts
-/// created under it — so a client can read a new group's effective policy and
-/// compute a legal next value for either threshold. Every other member of
-/// `SecurityGroupSettings` is a feature nothing has configured yet, so it is not
-/// part of the group's configuration until something sets it.
+/// RECORDED behaviour, the model documenting no default: a group created with an
+/// empty settings request already carries a message expiry, so messages of a new
+/// group expire rather than living for ever.
+pub const DEFAULT_MAX_TTL_SECONDS: i64 = 7_776_000;
+
+/// `SecurityGroupSettings$maxBor` a group comes into being with: no
+/// burn-on-read window, so a message is not deleted on being read until an
+/// administrator sets one.
+pub const DEFAULT_MAX_BOR_SECONDS: i32 = 0;
+
+/// `SecurityGroupSettings$maxUploadSize` a group comes into being with, in bytes
+/// (1 GiB) — the largest file a member may send.
+///
+/// A member the model does not declare on `SecurityGroupSettings`; the wire
+/// carries it beside `maxAutoDownloadSize`.
+pub const DEFAULT_MAX_UPLOAD_SIZE_BYTES: i64 = 1_073_741_824;
+
+/// `SecurityGroupSettings$maxAutoDownloadSize` a group comes into being with: the
+/// larger of the two values that member documents ("Valid Values [512000
+/// (low_quality), 7340032 (high_quality)]").
+pub const DEFAULT_MAX_AUTO_DOWNLOAD_SIZE_BYTES: i64 = 7_340_032;
+
+/// `ShredderSettings$intensity` a group comes into being with: one of the values
+/// that member documents ("Must be one of [0, 20, 60, 100]"), the rate in
+/// MB/minute the shredder runs at on a client.
+pub const DEFAULT_SHREDDER_INTENSITY: i32 = 60;
+
+/// `SecurityGroupSettings$ssoMaxIdleMinutes` and
+/// `SecurityGroupSettings$maxNonSsoSessionMinutes` a group comes into being with:
+/// no session bound at all ("Set to 0 to disable"), the network's own SSO
+/// configuration being what imposes one.
+pub const DEFAULT_SESSION_MINUTES: i32 = 0;
+
+/// The settings every security group comes into being with: the service's whole
+/// default policy, which is what a group created without naming a setting
+/// carries.
+///
+/// `SecurityGroupSettings` is "the comprehensive configuration settings that
+/// define capabilities and restrictions for members of this security group", and
+/// a group is created FULLY CONFIGURED rather than empty: every capability the
+/// shape names has a value from the moment the group exists, so a client can read
+/// a new group's effective policy, diff it, or compute a legal next value for a
+/// threshold. Every member is written out, with no `..` rest, so a member this
+/// shape gains cannot silently be left out of the policy.
+///
+/// The two members left unset are the two the recorded wire does not carry at all
+/// (`enableFileDownload` and `isAtoEnabled`): a group reports them only once
+/// something sets them.
 #[must_use]
 pub fn default_security_group_settings() -> crate::ops::types::SecurityGroupSettings {
     crate::ops::types::SecurityGroupSettings {
-        federation_mode: Some(DEFAULT_FEDERATION_MODE),
+        always_reauthenticate: Some(false),
+        // A feature list the group carries no entry of until an administrator adds
+        // one — an empty list, not an absent member.
+        atak_package_values: Some(Vec::new()),
+        calling: Some(default_calling_settings()),
+        check_for_updates: Some(true),
+        enable_atak: Some(false),
+        enable_crash_reports: Some(true),
+        // The two members the recorded wire does not carry: not part of the
+        // default policy, and reported only once something sets them.
+        enable_file_download: None,
+        enable_guest_federation: Some(false),
+        enable_notification_preview: Some(true),
+        enable_open_access_option: Some(false),
+        enable_restricted_global_federation: Some(false),
+        files_enabled: Some(true),
         force_device_lockout: Some(DEFAULT_FORCE_DEVICE_LOCKOUT),
-        lockout_threshold: Some(DEFAULT_LOCKOUT_THRESHOLD),
+        force_open_access: Some(false),
+        force_read_receipts: Some(true),
+        global_federation: Some(true),
+        is_ato_enabled: None,
+        is_link_preview_enabled: Some(true),
+        location_allow_maps: Some(true),
+        location_enabled: Some(true),
+        max_auto_download_size: Some(DEFAULT_MAX_AUTO_DOWNLOAD_SIZE_BYTES),
+        max_bor: Some(DEFAULT_MAX_BOR_SECONDS),
+        max_ttl: Some(DEFAULT_MAX_TTL_SECONDS),
+        message_forwarding_enabled: Some(true),
         password_requirements: Some(default_password_requirements()),
-        ..Default::default()
+        presence_enabled: Some(true),
+        quick_responses: Some(Vec::new()),
+        show_master_recovery_key: Some(true),
+        shredder: Some(default_shredder_settings()),
+        sso_max_idle_minutes: Some(DEFAULT_SESSION_MINUTES),
+        max_non_sso_session_minutes: Some(DEFAULT_SESSION_MINUTES),
+        federation_mode: Some(DEFAULT_FEDERATION_MODE),
+        lockout_threshold: Some(DEFAULT_LOCKOUT_THRESHOLD),
+        // The three federation allow-lists: a group permits no named network
+        // until an administrator names one, which is an empty list rather than an
+        // absent member.
+        permitted_networks: Some(Vec::new()),
+        permitted_wickr_aws_networks: Some(Vec::new()),
+        permitted_wickr_enterprise_networks: Some(Vec::new()),
+    }
+}
+
+/// The calling permissions a group comes into being with: every kind of call its
+/// members may start is allowed, and no call is forced onto TCP.
+///
+/// `CallingSettings$canVideoCall` is "valid only when audio call (canStart11Call)
+/// is enabled", so the two are enabled together.
+#[must_use]
+pub fn default_calling_settings() -> crate::ops::types::CallingSettings {
+    crate::ops::types::CallingSettings {
+        can_start11_call: Some(true),
+        can_video_call: Some(true),
+        force_tcp_call: Some(false),
+    }
+}
+
+/// The shredder configuration a group comes into being with: the feature is on,
+/// a member may run it by hand, and it runs at [`DEFAULT_SHREDDER_INTENSITY`].
+#[must_use]
+pub fn default_shredder_settings() -> crate::ops::types::ShredderSettings {
+    crate::ops::types::ShredderSettings {
+        can_process_manually: Some(true),
+        intensity: Some(DEFAULT_SHREDDER_INTENSITY),
     }
 }
 
@@ -751,21 +869,34 @@ pub fn default_security_group_settings() -> crate::ops::types::SecurityGroupSett
 /// its members is the same-named member of `SecurityGroupSettings`, so a created
 /// group carries the settings the request named written over the ones every group
 /// comes into being with ([`default_security_group_settings`]) — a member the
-/// request leaves out keeps the service's default for it.
+/// request leaves out keeps the service's default for it, whichever member it is.
 pub fn requested_security_group_settings(
     requested: &crate::ops::types::SecurityGroupSettingsRequest,
 ) -> crate::ops::types::SecurityGroupSettings {
     let defaults = default_security_group_settings();
     crate::ops::types::SecurityGroupSettings {
         lockout_threshold: requested.lockout_threshold.or(defaults.lockout_threshold),
-        permitted_networks: requested.permitted_networks.clone(),
-        enable_guest_federation: requested.enable_guest_federation,
-        global_federation: requested.global_federation,
+        permitted_networks: requested
+            .permitted_networks
+            .clone()
+            .or(defaults.permitted_networks),
+        enable_guest_federation: requested
+            .enable_guest_federation
+            .or(defaults.enable_guest_federation),
+        global_federation: requested.global_federation.or(defaults.global_federation),
         federation_mode: requested.federation_mode.or(defaults.federation_mode),
-        enable_restricted_global_federation: requested.enable_restricted_global_federation,
-        permitted_wickr_aws_networks: requested.permitted_wickr_aws_networks.clone(),
-        permitted_wickr_enterprise_networks: requested.permitted_wickr_enterprise_networks.clone(),
-        ..defaults
+        enable_restricted_global_federation: requested
+            .enable_restricted_global_federation
+            .or(defaults.enable_restricted_global_federation),
+        permitted_wickr_aws_networks: requested
+            .permitted_wickr_aws_networks
+            .clone()
+            .or(defaults.permitted_wickr_aws_networks),
+        permitted_wickr_enterprise_networks: requested
+            .permitted_wickr_enterprise_networks
+            .clone()
+            .or(defaults.permitted_wickr_enterprise_networks),
+        ..default_security_group_settings()
     }
 }
 
@@ -1071,6 +1202,9 @@ impl ComAmazonawsWickrWickradminapiState {
             .entry(network_id.to_string())
             .or_default();
         let next = FIRST_SECURITY_GROUP_ID.checked_add(*minted)?;
+        if next > LAST_SECURITY_GROUP_ID {
+            return None;
+        }
         *minted = minted.checked_add(1)?;
         Some(next.to_string())
     }
@@ -1213,8 +1347,8 @@ impl ComAmazonawsWickrWickradminapiState {
         &self,
         network_id: &str,
         record: &SecurityGroupRecord,
-    ) -> crate::ops::types::SecurityGroup {
-        crate::ops::types::SecurityGroup {
+    ) -> crate::service::types_local::security_group_wire::SecurityGroup {
+        crate::service::types_local::security_group_wire::SecurityGroup {
             active_members: clamp_to_i32(self.active_members_of(network_id, &record.group_id)),
             bot_members: clamp_to_i32(self.bot_members_of(network_id, &record.group_id)),
             // The GUID of the Active Directory group this one mirrors, which a
@@ -1228,7 +1362,7 @@ impl ComAmazonawsWickrWickradminapiState {
             // instant past what that width expresses is reported as the largest
             // one it does rather than wrapping into the past.
             modified: i32::try_from(record.modified_at).unwrap_or(i32::MAX),
-            security_group_settings: record.settings.clone(),
+            security_group_settings: record.settings.clone().into(),
         }
     }
 

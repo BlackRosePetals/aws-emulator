@@ -204,10 +204,46 @@ fn expected_settings(stored: &Value, update: Option<&Value>) -> Value {
         .unwrap_or_else(Map::new);
     if let Some(members) = update.and_then(Value::as_object) {
         for (member, value) in members {
-            merged.insert(member.clone(), value.clone());
+            merged.insert(member.clone(), with_projected_members(member, value));
         }
     }
     Value::Object(merged)
+}
+
+/// `value` as the service reports it once the members it projects onto a reported
+/// sub-document are there.
+///
+/// Three sub-documents of the settings carry a member the request cannot name — the kinds
+/// of call beside `calling`'s modelled three, whether the shredder may run unattended, and
+/// the pattern form of the password policy — so a request that replaces one of them whole
+/// is still reported with them, the first two from the service's fixed policy and the
+/// pattern from the minimum length the same request wrote.
+fn with_projected_members(member: &str, value: &Value) -> Value {
+    let mut named: Map<String, Value> = match value.as_object() {
+        Some(object) => object.clone(),
+        None => return value.clone(),
+    };
+    match member {
+        "calling" => {
+            for projected in [
+                "canAddtoCall",
+                "canStartGroupCall",
+                "canStartRoomCall",
+                "canStartScreenShare",
+            ] {
+                named.insert(projected.to_string(), json!(true));
+            }
+        }
+        "shredder" => {
+            named.insert("canProcessInBackground".to_string(), json!(true));
+        }
+        "passwordRequirements" => {
+            let min_length = named["minLength"].as_i64().unwrap_or_default();
+            named.insert("regex".to_string(), json!(format!("^.{{{min_length},}}")));
+        }
+        _ => return value.clone(),
+    }
+    Value::Object(named)
 }
 
 /// The update bodies one group is walked through, each a row of the class the
@@ -220,7 +256,7 @@ fn update_rows() -> Vec<(&'static str, Value)> {
         ("the name alone", json!({ "name": "security" })),
         (
             "a setting the group already carries",
-            json!({ "securityGroupSettings": { "lockoutThreshold": 9 } }),
+            json!({ "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 2 } }),
         ),
         (
             "a name and a setting the group does not carry yet",
@@ -287,7 +323,10 @@ async fn an_update_writes_the_members_it_names_and_keeps_the_rest() {
         &router,
         &network_id,
         "engineering",
-        json!({ "federationMode": FEDERATION_MODES[1], "lockoutThreshold": 5 }),
+        json!({
+            "federationMode": FEDERATION_MODES[1],
+            "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 2,
+        }),
     )
     .await;
     let group_id = created["id"].as_str().unwrap_or_default().to_string();
@@ -364,7 +403,10 @@ async fn an_update_writes_the_members_it_names_and_keeps_the_rest() {
         &router,
         &network_id,
         DEFAULT_SECURITY_GROUP_ID,
-        json!({ "name": "everyone", "securityGroupSettings": { "lockoutThreshold": 3 } }),
+        json!({
+            "name": "everyone",
+            "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 3 },
+        }),
     )
     .await;
     assert_eq!(
@@ -411,7 +453,10 @@ async fn an_update_keeps_the_members_the_group_holds() {
         &router,
         &network_id,
         &group_id,
-        json!({ "name": "renamed", "securityGroupSettings": { "lockoutThreshold": 4 } }),
+        json!({
+            "name": "renamed",
+            "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 4 },
+        }),
     )
     .await;
     assert_eq!(
@@ -508,8 +553,16 @@ async fn an_update_is_judged_on_the_configuration_the_group_ends_up_with() {
             None,
         ),
         (
-            "restricted global federation with nothing to restrict",
-            json!({ "securityGroupSettings": { "enableRestrictedGlobalFederation": true } }),
+            "restricted global federation with an allow-list but nothing to restrict",
+            json!({
+                "securityGroupSettings": {
+                    "enableRestrictedGlobalFederation": true,
+                    "globalFederation": false,
+                    "permittedWickrAwsNetworks": [
+                        { "region": "eu-west-1", "networkId": "40000004" }
+                    ],
+                }
+            }),
             "ValidationError",
             Some("enableRestrictedGlobalFederation"),
         ),
@@ -641,7 +694,10 @@ async fn an_update_of_a_security_group_that_is_not_there_is_refused() {
             &router,
             &network,
             &group,
-            json!({ "name": "renamed", "securityGroupSettings": { "lockoutThreshold": 2 } }),
+            json!({
+                "name": "renamed",
+                "securityGroupSettings": { "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 5 },
+            }),
         )
         .await;
         assert_eq!(

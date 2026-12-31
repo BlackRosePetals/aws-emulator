@@ -253,7 +253,10 @@ fn accepted_settings() -> Vec<(&'static str, Value)> {
         ),
         (
             "federated locally, with a lockout threshold",
-            json!({ "federationMode": FEDERATION_MODES[1], "lockoutThreshold": 5 }),
+            json!({
+                "federationMode": FEDERATION_MODES[1],
+                "lockoutThreshold": DEFAULT_FORCE_DEVICE_LOCKOUT + 5,
+            }),
         ),        (
             "restricted locally, with two permitted networks",
             json!({
@@ -463,7 +466,10 @@ async fn a_security_group_setting_the_service_does_not_accept_is_refused() {
         ),
         (
             "restricted global federation with nothing to restrict",
-            json!({ "enableRestrictedGlobalFederation": true }),
+            json!({
+                "enableRestrictedGlobalFederation": true,
+                "globalFederation": false,
+            }),
             "ValidationError",
             Some("enableRestrictedGlobalFederation"),
         ),
@@ -528,10 +534,15 @@ async fn a_security_group_setting_the_service_does_not_accept_is_refused() {
         }
     }
 
-    // A refused create persisted nothing: `0` is the id of the group a network is
-    // seeded with, so `1` is the first id a created group can carry and it is still
-    // unused, and a read of it is refused as the group it names.
-    let (status, body) = get_group(&router, &network_id, "1").await;
+    // A refused create persisted nothing: the network holds its seeded group and nothing
+    // else, so the id a create would have been handed next is still unused and a read of it
+    // is refused as the group it names. The ids are minted from one past the seeded
+    // group's, so that id is the seeded one plus one.
+    let next_id = DEFAULT_SECURITY_GROUP_ID
+        .parse::<u32>()
+        .map(|seeded| (seeded + 1).to_string())
+        .expect("the seeded group id is a number");
+    let (status, body) = get_group(&router, &network_id, &next_id).await;
     assert_eq!(
         status, REFUSED_READ_STATUS,
         "after the refusals: no group may have been stored, got {status} with {body}"
@@ -798,7 +809,11 @@ async fn a_security_group_whose_network_or_id_is_unknown_is_refused() {
     );
 
     for (case, network, group) in [
-        ("read in an unknown network", unknown_network, "0"),
+        (
+            "read in an unknown network",
+            unknown_network,
+            DEFAULT_SECURITY_GROUP_ID,
+        ),
         ("an unknown group id", network_id.as_str(), "77"),
         ("an id that is not a number", network_id.as_str(), "engineering"),
     ] {
