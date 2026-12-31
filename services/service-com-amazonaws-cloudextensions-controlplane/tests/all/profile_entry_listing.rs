@@ -201,15 +201,15 @@ async fn a_listing_reports_every_entry_as_a_read_reports_it() {
     );
     assert_eq!(
         pinned["latestVersion"],
-        json!("1.2.0"),
-        "an exact selector leaves exactly one release eligible, so that release is the \
-         latest release the entry has, got {pinned}"
+        json!("2.0.0"),
+        "a summary reports the extension's latest released version, whether or not the \
+         entry's exact selector admits it, got {pinned}"
     );
 
-    // The entry that sets nothing of its own is the row that proves the service's default
-    // policy is reported and applied: the extension publishes a later major
-    // (`aws:parameterstore` releases 1.0.0 and 2.1.0), which the default policy's selector
-    // leaves ineligible, so neither version member reports it.
+    // The entry that sets nothing of its own is the row that proves an unconstrained entry
+    // tracks the newest release: the extension publishes a later major
+    // (`aws:parameterstore` releases 1.0.0 and 2.1.0), which is the release such an entry
+    // runs and the latest release it is told about.
     let defaulted = listed["items"]
         .as_array()
         .and_then(|items| {
@@ -221,20 +221,19 @@ async fn a_listing_reports_every_entry_as_a_read_reports_it() {
         .unwrap_or(Value::Null);
     assert_eq!(
         defaulted["versionPolicy"],
-        json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.x.x" }),
-        "an entry that states no policy is given the service's own, got {defaulted}"
+        Value::Null,
+        "an entry that states no policy holds none, got {defaulted}"
     );
     assert_eq!(
         defaulted["resolvedVersion"],
-        json!("1.0.0"),
-        "the default policy runs the newest release of the earliest published major line, \
-         got {defaulted}"
+        json!("2.1.0"),
+        "an entry that constrains nothing runs the extension's newest release, got \
+         {defaulted}"
     );
     assert_eq!(
         defaulted["latestVersion"],
-        json!("1.0.0"),
-        "a summary reports the latest release the entry's policy leaves eligible, got \
-         {defaulted}"
+        json!("2.1.0"),
+        "a summary reports the extension's latest released version, got {defaulted}"
     );
 }
 

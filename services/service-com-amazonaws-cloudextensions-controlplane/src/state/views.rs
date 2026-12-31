@@ -4,7 +4,7 @@
 //! profile rather than copied into the entry when it was created.
 //!
 //! Several members a read reports about an entry are not the entry's own data: its
-//! extension's display name, the `latestVersion` its version policy leaves eligible, the
+//! extension's display name, the `latestVersion` the catalog publishes for it, the
 //! `resolvedVersion` that policy selects, the `inherited` defaults in force for it, the
 //! `effectiveSettings` that result from its settings and the extension's declared defaults,
 //! and the `interfaces` the extension serves with the base path the service assigns each.
@@ -107,8 +107,8 @@ pub struct ProfileEntryView {
     /// Extensions Runtime runs."
     pub resolved_version: Option<String>,
     /// "The extension's latest released version, whether or not the entry's version policy
-    /// selects it": the newest release the entry's policy leaves eligible
-    /// ([`latest_eligible_version`]).
+    /// selects it": the newest release the CATALOG publishes for the extension
+    /// ([`Extension::latest`]), which is what that member is about.
     pub latest_version: Option<String>,
     /// When the entry was created.
     pub created_at: ::aws_smithy_types::DateTime,
@@ -166,7 +166,7 @@ pub fn entry_view(
     entry: &ProfileEntry,
     extension: Option<&Extension>,
 ) -> ProfileEntryView {
-    let latest = extension.and_then(|extension| latest_eligible_version(extension, entry));
+    let latest = extension.and_then(Extension::latest);
     let resolved = extension.and_then(|extension| resolved_version(extension, entry));
     let inherited = profile.extension_defaults.clone();
     ProfileEntryView {
@@ -290,33 +290,6 @@ fn served_interface(entry: &ProfileEntry, id: &str) -> InterfaceOptions {
         authentication,
         base_path: Some(super::extension_name(&entry.extension_id).to_string()),
     })
-}
-
-/// "The extension's latest released version, whether or not the entry's version policy
-/// selects it": the newest release the entry's version policy leaves ELIGIBLE.
-///
-/// A version selector "constrains which versions are eligible", so the releases this entry
-/// can ever run are the ones its selector admits and the latest release it HAS is the
-/// newest of those — not the newest the catalog publishes, which an entry constrained to an
-/// earlier line could never run. What the member reports whether or not the policy selects
-/// it is the release the entry would move to: an entry that adopts no new release (the
-/// `MANUAL` update strategy) is told the newest eligible release while it goes on running
-/// the one it is pinned to.
-///
-/// A policy that names no selector constrains nothing, so every release is eligible and
-/// this is the extension's newest.
-pub fn latest_eligible_version<'catalog>(
-    extension: &'catalog Extension,
-    entry: &ProfileEntry,
-) -> Option<&'catalog ExtensionVersion> {
-    match entry
-        .version_policy
-        .as_ref()
-        .and_then(|policy| policy.version_selector.as_deref())
-    {
-        Some(selector) => extension.highest_matching(selector),
-        None => extension.latest(),
-    }
 }
 
 /// The release `entry`'s version policy selects out of `extension`, or `None` when the

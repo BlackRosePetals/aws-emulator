@@ -38,8 +38,8 @@ struct VersionCase {
     policy: Value,
     /// The release the entry is expected to resolve to.
     resolved: &'static str,
-    /// The `latestVersion` the entry is expected to report: the newest release its policy
-    /// leaves eligible.
+    /// The `latestVersion` the entry is expected to report: the extension's newest
+    /// published release, whether or not the policy selects it.
     latest: &'static str,
 }
 
@@ -63,58 +63,58 @@ async fn a_version_policy_selects_the_highest_release_its_selector_admits() {
 
     for (row, VersionCase { case, policy, resolved, latest }) in [
         VersionCase {
-            case: "no policy at all is given the service's own",
+            case: "no policy at all constrains nothing",
             policy: Value::Null,
-            resolved: "1.10.1",
-            latest: "1.10.1",
+            resolved: "2.0.0",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a major-only selector takes the highest minor and patch",
             policy: json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1" }),
             resolved: "1.10.1",
-            latest: "1.10.1",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a wildcard minor is the same prefix spelled out",
             policy: json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.x" }),
             resolved: "1.10.1",
-            latest: "1.10.1",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a wildcard minor and patch",
             policy: json!({ "versionSelector": "1.x.x" }),
             resolved: "1.10.1",
-            latest: "1.10.1",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a pinned minor takes the highest patch inside it",
             policy: json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.2" }),
             resolved: "1.2.0",
-            latest: "1.2.0",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a pinned minor with a wildcard patch",
             policy: json!({ "versionSelector": "1.2.X" }),
             resolved: "1.2.0",
-            latest: "1.2.0",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "a minor whose number is not the highest textually",
             policy: json!({ "versionSelector": "1.10" }),
             resolved: "1.10.1",
-            latest: "1.10.1",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "an exact selector names one release",
             policy: json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.0.0" }),
             resolved: "1.0.0",
-            latest: "1.0.0",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "an exact selector under the manual strategy",
             policy: json!({ "updateStrategy": "MANUAL", "versionSelector": "1.2.0" }),
             resolved: "1.2.0",
-            latest: "1.2.0",
+            latest: "2.0.0",
         },
         VersionCase {
             case: "the manual strategy with no selector pins the release at creation",
@@ -149,17 +149,12 @@ async fn a_version_policy_selects_the_highest_release_its_selector_admits() {
         assert_eq!(
             entry["latestVersion"],
             json!(latest),
-            "case {case:?}: the newest release the policy leaves eligible is reported \
+            "case {case:?}: the extension's latest released version is reported \
              whether or not the entry runs it, got {entry}"
         );
         assert_eq!(
             entry["versionPolicy"],
-            match policy.is_null() {
-                // A request that states no policy is given the service's own, inside the
-                // earliest major line [`SECRETS_RELEASES`] publishes.
-                true => json!({ "updateStrategy": "AUTOMATIC", "versionSelector": "1.x.x" }),
-                false => policy,
-            },
+            policy,
             "case {case:?}: the policy in force is reported, got {entry}"
         );
 

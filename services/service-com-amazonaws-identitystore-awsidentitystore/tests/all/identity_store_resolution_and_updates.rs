@@ -666,11 +666,13 @@ async fn an_update_records_the_principal_that_made_it() {
 /// Rule 4: `UpdateUser` refuses an attribute path it cannot change, and the user is
 /// left exactly as it was.
 ///
-/// Rows are the kinds of path a client can name that an update does not own: the
-/// resource's identifiers (`userId` — the issue's case), its ARN, the store it lives
-/// in, its revision, the attributes an identity provider owns, its audit members, a
-/// sub-path into a multi-valued attribute (which AWS resolves with JMESPath and this
-/// emulator does not evaluate), and an attribute a user simply does not have.
+/// Rows are the kinds of path a client can name that an update does not own, in the two
+/// classes AWS words differently: an attribute the user HAS but an update cannot change
+/// (`userId` — the issue's case — its ARN, the store it lives in, its revision, the
+/// attributes an identity provider owns, its audit members), refused for the UPDATE it asks
+/// for; and a path the user's schema has no attribute for (a sub-path into a multi-valued
+/// attribute, which AWS resolves with JMESPath and this emulator does not evaluate, and an
+/// attribute a user simply does not have), refused as the unknown path it is.
 #[tokio::test]
 async fn an_update_refuses_an_attribute_path_it_cannot_change() {
     let router = emulator();
@@ -679,20 +681,29 @@ async fn an_update_refuses_an_attribute_path_it_cannot_change() {
     let other = create_user(&router, "AKIDIMMUTABLE", "other", case).await;
     let before = describe_user(&router, &user, case).await;
 
-    let rows: [(&str, Value); 10] = [
-        ("userId", json!(other.clone())),
-        ("UserId", json!(other.clone())),
-        ("userArn", json!(format!("arn:aws:identitystore:::user/{other}"))),
-        ("identityStoreId", json!("d-9999999999")),
-        ("revision", json!("7")),
-        ("externalIds", json!([{ "Issuer": "idp", "Id": "x" }])),
-        ("createdAt", json!("2026-01-01T00:00:00Z")),
-        ("createdBy", json!("someone")),
-        ("emails.value", json!("ada@example.com")),
-        ("favouriteColour", json!("blue")),
+    // `true` where the path names an attribute the user has and an update cannot change.
+    let rows: [(&str, Value, bool); 10] = [
+        ("userId", json!(other.clone()), true),
+        ("UserId", json!(other.clone()), true),
+        (
+            "userArn",
+            json!(format!("arn:aws:identitystore:::user/{other}")),
+            true,
+        ),
+        ("identityStoreId", json!("d-9999999999"), true),
+        ("revision", json!("7"), true),
+        (
+            "externalIds",
+            json!([{ "Issuer": "idp", "Id": "x" }]),
+            true,
+        ),
+        ("createdAt", json!("2026-01-01T00:00:00Z"), true),
+        ("createdBy", json!("someone"), true),
+        ("emails.value", json!("ada@example.com"), false),
+        ("favouriteColour", json!("blue"), false),
     ];
 
-    for (path, value) in rows {
+    for (path, value, declared) in rows {
         let case = format!("UpdateUser {path}");
         let body = refused(
             &router,
@@ -707,9 +718,13 @@ async fn an_update_refuses_an_attribute_path_it_cannot_change() {
             &case,
         )
         .await;
+        let expected = match declared {
+            true => format!("Updates for AttributePath: {path} is not supported"),
+            false => format!("Invalid Attribute Path: {path} does not support in schema"),
+        };
         assert_eq!(
             error_message(&body),
-            format!("Invalid Attribute Path: {path} does not support in schema"),
+            expected,
             "case {case:?}: expected the refusal to name the requested path, got {body}"
         );
         let after = describe_user(&router, &user, &case).await;
@@ -747,14 +762,14 @@ async fn an_update_refuses_an_attribute_path_it_cannot_change() {
     // The group side of the same rule.
     let group = create_group(&router, "AKIDIMMUTABLE", "immutable-group", "seed").await;
     let before = describe_group(&router, &group, "seed").await;
-    for path in [
-        "groupId",
-        "groupArn",
-        "identityStoreId",
-        "revision",
-        "externalIds",
-        "createdBy",
-        "members",
+    for (path, declared) in [
+        ("groupId", true),
+        ("groupArn", true),
+        ("identityStoreId", true),
+        ("revision", true),
+        ("externalIds", true),
+        ("createdBy", true),
+        ("members", false),
     ] {
         let case = format!("UpdateGroup {path}");
         let body = refused(
@@ -770,9 +785,13 @@ async fn an_update_refuses_an_attribute_path_it_cannot_change() {
             &case,
         )
         .await;
+        let expected = match declared {
+            true => format!("Updates for AttributePath: {path} is not supported"),
+            false => format!("Invalid Attribute Path: {path} does not support in schema"),
+        };
         assert_eq!(
             error_message(&body),
-            format!("Invalid Attribute Path: {path} does not support in schema"),
+            expected,
             "case {case:?}: expected the refusal to name the requested path, got {body}"
         );
         assert_eq!(

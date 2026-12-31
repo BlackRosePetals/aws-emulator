@@ -328,14 +328,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .clone()
             .unwrap_or_else(|| crate::state::extension_name(&extension.id).to_string());
 
-        // The version policy in FORCE for this entry: the one the request states, or the
-        // service's own where it states none ([`Extension::default_version_policy`]). Stored
-        // either way, so every later read of the entry reports the policy its release is
-        // selected by and an update replaces a policy that is always there.
-        let version_policy = input
-            .version_policy
-            .clone()
-            .or_else(|| extension.default_version_policy());
+        // The version policy in FORCE for this entry: the one the request states, and none
+        // at all where it states none — `versionPolicy` "Controls which extension version
+        // this entry tracks and how it adopts new releases", so an entry that states none
+        // constrains nothing and tracks the extension's newest release. Stored as the
+        // request gave it, so every later read of the entry reports the policy its release
+        // is selected by.
+        let version_policy = input.version_policy.clone();
 
         // The release the entry's policy selects, and the release it is pinned to when the
         // policy names no selector to re-select from — the same selection an update of the

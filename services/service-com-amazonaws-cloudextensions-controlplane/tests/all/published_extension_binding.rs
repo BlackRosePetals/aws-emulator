@@ -121,19 +121,18 @@ async fn every_published_extension_can_be_bound_to_a_profile() {
         let (default_policy, running) = default_version_binding(&router, id).await;
         assert_eq!(
             entry["versionPolicy"], default_policy,
-            "case {id:?}: an entry that states no policy is given the service's own, got \
-             {entry}"
+            "case {id:?}: an entry that states no policy is given none, got {entry}"
         );
         assert_eq!(
             entry["resolvedVersion"],
             json!(running),
-            "case {id:?}: that policy runs the newest release of the extension's earliest \
-             published major line, got {entry}"
+            "case {id:?}: an entry that constrains nothing runs the extension's newest \
+             release, got {entry}"
         );
         assert_eq!(
             entry["latestVersion"],
             json!(running),
-            "case {id:?}: the newest release the entry's policy leaves eligible, got {entry}"
+            "case {id:?}: the extension's latest released version, got {entry}"
         );
         assert_eq!(
             entry["name"],
