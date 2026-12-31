@@ -28,6 +28,11 @@ service-common = { path = "../common" }
 # `IpNet` — the parsing of an access source's `cidr` and whether a reserved block contains
 # it, so this crate derives no network mask of its own.
 ipnet = "2"
+# Whether the account holds the HOSTED ZONE a hosted-zone association names is a fact of
+# Route 53's own store — the service that mints a zone, holds its records and answers every
+# read of it — so the id a request supplies is resolved against that store through the shared
+# engine, which needs the owning service's state TYPE (`state::route53_hosted_zones`).
+service-com-amazonaws-route53-awsdnsv20130401 = { workspace = true }
 
 [build-dependencies]
 emulator-core-build-support = { workspace = true }

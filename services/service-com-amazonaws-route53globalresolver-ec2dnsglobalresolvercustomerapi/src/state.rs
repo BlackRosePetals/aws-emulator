@@ -34,6 +34,15 @@ pub use core_network_endpoints::*;
 mod access_sources;
 pub use access_sources::*;
 
+/// The hosted-zone association resource: the record, the reading of the resource a request
+/// ties a zone to, and the refusals both settle.
+mod hosted_zone_associations;
+pub use hosted_zone_associations::*;
+
+/// Which hosted zones the account holds, read off the service that OWNS them.
+mod route53_hosted_zones;
+pub use route53_hosted_zones::*;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
@@ -608,6 +617,8 @@ pub struct ComAmazonawsRoute53globalresolverEc2dnsglobalresolvercustomerapiState
     pub core_network_endpoints: BTreeMap<String, CoreNetworkEndpoint>,
     /// Every access source, keyed by id, for the same reason.
     pub access_sources: BTreeMap<String, AccessSource>,
+    /// Every hosted-zone association, keyed by id, for the same reason.
+    pub hosted_zone_associations: BTreeMap<String, HostedZoneAssociation>,
     /// `clientToken` -> resolver id, so an `@idempotent` create replayed with the
     /// same token answers with the resolver it already minted.
     pub resolver_idempotency: HashMap<String, String>,
@@ -656,6 +667,9 @@ impl ComAmazonawsRoute53globalresolverEc2dnsglobalresolvercustomerapiState {
         }
         for source in self.access_sources.values_mut() {
             source.settle(now);
+        }
+        for association in self.hosted_zone_associations.values_mut() {
+            association.settle(now);
         }
     }
 
