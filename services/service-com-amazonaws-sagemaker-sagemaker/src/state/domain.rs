@@ -128,10 +128,6 @@ pub fn app_network_access(app_network_access_type: &str) -> &'static str {
 /// EFS file system for the domain. Defaults to Enabled."
 pub const DEFAULT_HOME_EFS_FILE_SYSTEM_CREATION: &str = "Enabled";
 
-/// `TagPropagation`'s documented default: "Indicates whether custom tag propagation is
-/// supported for the domain. Defaults to DISABLED."
-pub const DEFAULT_TAG_PROPAGATION: &str = "DISABLED";
-
 /// A fresh `DomainId`: `d-` and the twelve lowercase characters the modelled `DomainId`
 /// pattern admits after it (`^d-(-*[a-z0-9]){1,61}$`).
 ///
@@ -554,10 +550,12 @@ pub fn app_network_access_type_locked_by_apps(arn: &str) -> String {
 /// the member-creates they make are refused; a test that needs the domain settled sets the
 /// stored instant itself.
 ///
-/// The members the request did not carry stay `None`: the model documents a default for
-/// `AppNetworkAccessType`, `HomeEfsFileSystemCreation` and `TagPropagation` only, so
-/// those three are resolved ONCE here on the write path and every other optional member
-/// is reported exactly as the create sent it rather than as a value nobody asked for.
+/// The members the request did not carry stay `None`: `AppNetworkAccessType` and
+/// `HomeEfsFileSystemCreation` are resolved ONCE here on the write path, because each one
+/// decides what this domain's create PROVISIONS — the network its apps run in and whether
+/// it is given a home volume at all — so the domain carries a value for them whatever the
+/// request said. Every other optional member is reported exactly as the create sent it
+/// rather than as a value nobody asked for.
 /// `tags` is stored so a later `ListTags` reports what the create carried.
 #[derive(Debug, Clone)]
 pub struct Domain {
@@ -585,7 +583,12 @@ pub struct Domain {
     /// derived count, so a uid is never handed to a second member even after the first one is
     /// deleted.
     pub home_efs_uids_allocated: u32,
-    pub tag_propagation: String,
+    /// Whether custom tag propagation is configured for this domain, i.e. what
+    /// `TagPropagation` reports. `None` until a `CreateDomain` or an `UpdateDomain`
+    /// supplied a value: nothing this domain holds is decided by the setting, so a domain
+    /// whose writes never named it holds no value for it and the member is reported by
+    /// neither reader rather than as a setting nobody chose.
+    pub tag_propagation: Option<String>,
     pub status: String,
     /// Why this domain is in a failure status, i.e. the `FailureReason` a reader reports
     /// beside the status. `None` until the clock settles a domain whose provisioning could
