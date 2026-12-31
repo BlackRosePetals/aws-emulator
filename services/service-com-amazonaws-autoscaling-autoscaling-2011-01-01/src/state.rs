@@ -417,6 +417,14 @@ pub mod refresh_preferences;
 /// own CloudWatch store: a refresh cannot START while one of them is sounding.
 pub mod refresh_alarms;
 
+/// What the `Strategy` a refresh runs under requires of the desired configuration it is
+/// started against.
+pub mod refresh_strategy;
+
+/// Replacing the ROOT VOLUME of a group's member, which is the work a refresh under the
+/// `ReplaceRootVolume` strategy does instead of replacing the member.
+pub mod root_volume_refresh;
+
 /// The window an instance refresh replaces a group's instances INSIDE — whether it surges
 /// a replacement above the group's desired capacity or replaces in place — and the moves
 /// one replacement is made of.
