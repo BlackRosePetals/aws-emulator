@@ -1583,7 +1583,9 @@ pub const VOLUME_IDS_PARAMETER: &str = "volumes";
 /// handed that identifier out. An operation whose OWN recorded refusal of a fabricated
 /// long-form id is the malformed class reads the decode clause
 /// ([`ComAmazonawsEc2Amazonec2State::long_form_id_was_never_issued`]) on top of this reader,
-/// the way `CopyVolumes` does; the printed form itself has one definition either way.
+/// the way `CopyVolumes` and `CreateSnapshot` do — through
+/// [`ComAmazonawsEc2Amazonec2State::volume_id_is_readable`], the one statement of that wider
+/// reading; the printed form itself has one definition either way.
 ///
 /// The rule itself is [`issued_id_is_well_formed`] — the reading `DescribeVolumes` already
 /// holds its `VolumeIds` entries to, and the one every resource kind recorded refusing a
@@ -1591,6 +1593,53 @@ pub const VOLUME_IDS_PARAMETER: &str = "volumes";
 /// place; only the prefix is this function's own.
 pub fn volume_id_is_well_formed(id: &str) -> bool {
     issued_id_is_well_formed(VOLUME_ID_PREFIX, id)
+}
+
+impl ComAmazonawsEc2Amazonec2State {
+    /// Whether this service can READ `volume_id` as a volume id at all: the printed forms EC2
+    /// has issued volume ids in ([`volume_id_is_well_formed`]) PLUS the DECODE EC2 makes of a
+    /// long-form id before it resolves anything — a long-form value whose obfuscated identifier
+    /// this service never issued names no volume it could ever have held
+    /// ([`ComAmazonawsEc2Amazonec2State::long_form_id_was_never_issued`], where that clause and
+    /// its reasoning live), the `vol-0123456789abcdef0` shape documentation examples and
+    /// hand-written probes reach for.
+    ///
+    /// The retired SHORT form carries no identifier to decode, and neither does a long-form
+    /// identifier inside the run this service's mint allots from, so each of those is LOOKED UP
+    /// and reported as a volume that does not exist — which is what keeps the not-found half of
+    /// the pair reachable for a volume the account held and deleted.
+    ///
+    /// The ONE statement of that reading, so the operations recorded taking it cannot disagree
+    /// about which values they can read: `CreateSnapshot` and `CopyVolumes` both ask it, each
+    /// wording the unreadable half the way its own recorded refusal does. Which reading an
+    /// operation takes is a fact of that operation, recorded with it, the way it is for a
+    /// security group id ([`ComAmazonawsEc2Amazonec2State::security_group_id_is_readable`]):
+    /// every other reader of a `VolumeId` in this crate keeps [`volume_id_is_well_formed`], the
+    /// screen its own recorded refusals carry — `AttachVolume` among them, whose fixture records
+    /// a 17-digit value of the printed form as a volume that does not exist.
+    pub fn volume_id_is_readable(&self, volume_id: &str) -> bool {
+        volume_id_is_well_formed(volume_id) && !self.long_form_id_was_never_issued(volume_id)
+    }
+}
+
+/// Refuse a value `AttachVolume` cannot read as a volume id: HTTP 400
+/// [`INVALID_PARAMETER_VALUE`] with the volume id kind's own malformed sentence, `The volume ID
+/// '<the value sent>' is malformed` ([`malformed_volume_id_message`]).
+///
+/// EC2 answers a bad id in one of two classes, and WHICH one belongs to the OPERATION rather
+/// than to the id kind ([`invalid_id_parameter_value`] states that split): the one recorded
+/// refusal of a volume id this attach answers carries the PARAMETER layer's code with the
+/// KIND's sentence, where the operations whose subject is the volume itself answer the kind's
+/// own [`INVALID_VOLUME_ID_MALFORMED`] ([`invalid_volume_id_malformed`]) and `CreateSnapshot`
+/// answers that code with the parameter layer's sentence. The sentence has one definition for
+/// the kind, so the two classes cannot word it two ways.
+///
+/// WHICH values this is answered for is the volume id kind's one reading of its printed form
+/// ([`volume_id_is_well_formed`]) and nothing beyond it — the fixture that records this attach's
+/// refusals answers a 17-digit value of that form as a volume that does not exist, so a clause
+/// that refused more would report a volume EC2 could have issued as unreadable.
+pub fn attach_volume_unreadable_volume_id<E>(volume_id: &str) -> crate::scaffolded::Scaffolded<E> {
+    invalid_parameter_value(malformed_volume_id_message(volume_id))
 }
 
 /// The sentence EC2 words for a request that asks for Multi-Attach on a volume type that

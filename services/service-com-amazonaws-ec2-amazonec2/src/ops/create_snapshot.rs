@@ -448,9 +448,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 /// question before the EXISTENCE question, the order this service asks the two in.
 ///
 /// WHICH value is unreadable is a fact of the SERVICE rather than of this handler, so the
-/// question is asked through the crate's one reader of a `VolumeId`
-/// ([`crate::state::volume_id_is_well_formed`] — the printed forms EC2 ISSUES) with the DECODE
-/// clause EC2 applies to a long-form id on top of it
+/// question is asked through the crate's one reader of a `VolumeId` that makes EC2's decode —
+/// [`crate::state::ComAmazonawsEc2Amazonec2State::volume_id_is_readable`]: the printed forms EC2
+/// ISSUES ([`crate::state::volume_id_is_well_formed`]) with the DECODE clause EC2 applies to a
+/// long-form id on top of them
 /// ([`crate::state::ComAmazonawsEc2Amazonec2State::long_form_id_was_never_issued`]). An
 /// operation that acts on one named volume cannot read one value two ways:
 ///
@@ -481,9 +482,7 @@ fn require_source_volume<'store, E>(
     store: &'store crate::state::ComAmazonawsEc2Amazonec2State,
     volume_id: &str,
 ) -> Result<&'store crate::state::VolumeRecord, crate::scaffolded::Scaffolded<E>> {
-    if !crate::state::volume_id_is_well_formed(volume_id)
-        || store.long_form_id_was_never_issued(volume_id)
-    {
+    if !store.volume_id_is_readable(volume_id) {
         return Err(unresolvable_source_volume_id(volume_id));
     }
     crate::state::require_held_volume(store, volume_id)
