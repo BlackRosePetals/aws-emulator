@@ -23,7 +23,9 @@
 //! create naming one of them without the other is refused as well
 //! ([`crate::state::idp_login_members_pair`]), and the Studio's `ServiceRole` has to be able
 //! to read the `DefaultS3Location` it backs its Workspaces up to
-//! ([`crate::state::studio_s3_location_unreadable`]).
+//! ([`crate::state::studio_s3_location_unreadable`]) and to use the `EncryptionKeyArn` those
+//! backups are encrypted under, which AWS KMS has to hold and to report in a state that
+//! admits cryptographic use ([`crate::state::studio_encryption_key`]).
 //!
 //! ## Shape of an operation
 //!
@@ -378,6 +380,31 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(refuse(message));
         }
 
+        // The key the Studio encrypts those backups WITH is resolved the same way, in the
+        // service that owns it: AWS KMS has to hold a key the identifier resolves to, that key
+        // has to be in a state KMS would perform a cryptographic operation in, and the role the
+        // Studio assumes has to be allowed to use it — otherwise the Studio could never write a
+        // Workspace file, so nothing is created ([`crate::state::studio_encryption_key`]).
+        if let Some(encryption_key_arn) =
+            crate::state::named_encryption_key(input.encryption_key_arn.as_deref())
+        {
+            if let Some(message) =
+                crate::state::unresolved_encryption_key(ctx, &region, encryption_key_arn).await
+            {
+                return Err(refuse(message));
+            }
+            if let Some(message) = crate::state::encryption_key_unusable_by_service_role(
+                ctx,
+                &region,
+                &input.service_role,
+                encryption_key_arn,
+            )
+            .await
+            {
+                return Err(refuse(message));
+            }
+        }
+
         // Then the network objects the Studio's Workspaces run in and carry: the VPC the
         // Studio is in, and then the subnets inside it — "the subnets must belong to the
         // VPC specified by VpcId" (`CreateStudio$SubnetIds` doc), so a subnet Amazon EC2
@@ -454,7 +481,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             idc_instance_arn: input.idc_instance_arn,
             trusted_identity_propagation_enabled: input.trusted_identity_propagation_enabled,
             idc_user_assignment: input.idc_user_assignment,
-            encryption_key_arn: input.encryption_key_arn,
+            // A blank value names no key rather than a key of its own
+            // ([`crate::state::named_encryption_key`]), so a Studio carries the member only
+            // where the request NAMED a key — the same reading the update takes of it.
+            encryption_key_arn: crate::state::named_encryption_key(
+                input.encryption_key_arn.as_deref(),
+            )
+            .map(str::to_string),
         };
 
         // What is answered is what was stored, so a caller sees exactly what a later

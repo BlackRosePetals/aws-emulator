@@ -8,6 +8,12 @@
 //! and a subnet list naming more subnets than a Studio may have, are refused with
 //! `InvalidRequestException`.
 //!
+//! The `EncryptionKeyArn` is resolved before anything changes, exactly as `CreateStudio`
+//! resolves it ([`crate::state::studio_encryption_key`]): AWS KMS has to hold a key the
+//! identifier names, that key has to be in a state admitting cryptographic use, and the role
+//! the Studio assumes has to be allowed to use it. It is also IMMUTABLE once the Studio
+//! carries one, so a request naming another key is refused and the Studio keeps its key.
+//!
 //! ## Shape of an operation
 //!
 //! Each operation is a struct that owns the shared engine and implements
@@ -199,6 +205,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // value is no constraint violation for this operation to refuse.
         let subnet_ids = input.subnet_ids.filter(|subnet_ids| !subnet_ids.is_empty());
 
+        // What the Studio this request addresses ALREADY holds, read before anything is
+        // resolved: the checks below are decided against the Studio's own VPC, the key it
+        // carries and the role it assumes, and each resolves ANOTHER service, which cannot be
+        // done while the store is locked. A Studio this account does not hold has none of
+        // them, and is answered for where the update is applied, below.
+        let held = crate::state::service_state(&*self.engine).and_then(|state| {
+            let store = state.lock();
+            let studio = store.studios.get(&input.studio_id)?;
+            Some((
+                studio.vpc_id.clone(),
+                studio.encryption_key_arn.clone(),
+                studio.service_role.clone(),
+            ))
+        });
+
         // The same network and storage rules `CreateStudio` applies, on the members
         // this operation may change. "A Studio can have a maximum of 5 subnets."
         // (`UpdateStudio$SubnetIds` doc.) A list past that bound is refused with the one
@@ -222,13 +243,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // makes before it allocates a Studio, here before anything of this one changes.
             // The VPC is the one the studio was created with; a Studio this account does not
             // hold has none to hold them to, and is answered for below.
-            let studio_vpc_id = crate::state::service_state(&*self.engine).and_then(|state| {
-                state
-                    .lock()
-                    .studios
-                    .get(&input.studio_id)
-                    .and_then(|studio| studio.vpc_id.clone())
-            });
+            let studio_vpc_id = held.as_ref().and_then(|(vpc_id, _, _)| vpc_id.clone());
             if let Some(message) = crate::state::unresolved_subnets(
                 ctx,
                 &region,
@@ -245,6 +260,42 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 return Err(refuse(format!(
                     "DefaultS3Location '{location}' is not an Amazon S3 location"
                 )));
+            }
+        }
+
+        // The key a Studio encrypts its Workspace and notebook files with is resolved exactly
+        // as `CreateStudio` resolves it ([`crate::state::studio_encryption_key`]) — AWS KMS
+        // has to hold a key the identifier resolves to, in a state that admits cryptographic
+        // use, and the role the Studio assumes has to be allowed to use it — and it is
+        // IMMUTABLE once the Studio carries one, so a request naming another key is refused
+        // and the Studio keeps the key it holds. Each is decided before anything of the Studio
+        // changes; a Studio this account does not hold has no key to resolve any of this
+        // against, so it is left to the refusal its own id earns below.
+        if let (Some(requested), Some((_, held_key, service_role))) = (
+            crate::state::named_encryption_key(input.encryption_key_arn.as_deref()),
+            held.as_ref(),
+        ) {
+            if let Some(message) =
+                crate::state::replaced_encryption_key(held_key.as_deref(), requested)
+            {
+                return Err(refuse(message));
+            }
+            if let Some(message) =
+                crate::state::unresolved_encryption_key(ctx, &region, requested).await
+            {
+                return Err(refuse(message));
+            }
+            if let Some(service_role) = service_role.as_deref() {
+                if let Some(message) = crate::state::encryption_key_unusable_by_service_role(
+                    ctx,
+                    &region,
+                    service_role,
+                    requested,
+                )
+                .await
+                {
+                    return Err(refuse(message));
+                }
             }
         }
 
@@ -276,7 +327,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if input.default_s3_location.is_some() {
             studio.default_s3_location = input.default_s3_location;
         }
-        if input.encryption_key_arn.is_some() {
+        // A key is only set where the request NAMES one: a blank value names no key, so it
+        // asks for no key change at all ([`crate::state::named_encryption_key`]), and where
+        // the Studio already carries one the member is immutable, which is refused above.
+        if crate::state::named_encryption_key(input.encryption_key_arn.as_deref()).is_some() {
             studio.encryption_key_arn = input.encryption_key_arn;
         }
 

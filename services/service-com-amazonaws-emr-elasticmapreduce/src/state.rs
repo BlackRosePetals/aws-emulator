@@ -154,6 +154,11 @@ pub use studio_network::*;
 mod launch_validation;
 pub use launch_validation::*;
 
+/// The AWS KMS key an EMR Studio encrypts its Workspaces and notebook files with, resolved
+/// in the service that owns it; split out and re-exported the same way.
+mod studio_encryption_key;
+pub use studio_encryption_key::*;
+
 /// The IAM Identity Center users and groups an EMR Studio session mapping maps, resolved
 /// in the service that owns them; split out and re-exported the same way.
 mod studio_identities;
