@@ -216,6 +216,39 @@ pub(super) fn refusing_of_built_input(
                         StructureForm::MembersDeclaredBy(shapes),
                     )
                 }
+                Echoes::MappedRenderingsRenderingUpTo(max_positions, max_render) => {
+                    // The same one read as `MappedRenderingsOver`, keeping a composite's
+                    // rendering — and with it the value a clause quotes — up to the ceiling the
+                    // service states: the lists are collected on the same condition and from
+                    // the same built input.
+                    let wanted = violations
+                        .iter()
+                        .any(|violation| list_of_element(&violation.path).is_some());
+                    let lists = if wanted {
+                        submitted_lists(input, schema)
+                    } else {
+                        HashMap::new()
+                    };
+                    let (violations, echoes) = echoed_over_rendering_up_to(
+                        violations,
+                        input,
+                        schema,
+                        max_positions,
+                        StructureForm::MembersSet,
+                        MapForm::Entries,
+                        max_render,
+                        max_render,
+                        SensitiveValues::Disclosed,
+                        None,
+                    )
+                    .into_iter()
+                    .unzip();
+                    Refusing {
+                        violations,
+                        lists,
+                        echoes,
+                    }
+                }
                 Echoes::MappedRenderingsPrinting(structures, instants) => {
                     // The same one read as `MappedRenderings`, with the renderings the service
                     // states for a STRUCTURE and for an INSTANT: the lists are collected on the

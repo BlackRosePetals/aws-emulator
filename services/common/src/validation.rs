@@ -1044,6 +1044,48 @@ pub fn refusing_violations_with_mapped_echoes_and_leaves<O: Operation>(
     (echoed, lists, leaves)
 }
 
+/// [`refusing_violations_with_mapped_echoes_and_leaves`], over as many member POSITIONS as the
+/// SERVICE states and keeping ONE COMPOSITE's rendering up to the ceiling it states, rather
+/// than taking either from this module's own [`MAX_RECORDED_LEAVES`] and
+/// [`MAX_RESTORED_ECHO`].
+///
+/// The two knobs [`refusing_violations_with_mapped_echoes_over`] and
+/// [`refusing_violations_with_declared_echoes_rendering_up_to`] take, on the mode that also
+/// hands back the request's own leaves, and they exist for the same two reasons: a COLLECTION
+/// renders only when every one of its children was walked, and a rendering past the flat byte
+/// bound is not kept at all — so a model that declares a collection longer than the default
+/// count, or one whose elements render past that bound, has refusals whose value could never
+/// be quoted, which is the one thing an AWS constraint message about a collection member
+/// always does. A service whose model declares such a collection states both ceilings from
+/// that collection's declared maxima, so each is a MODEL constant and no response is sized by
+/// the request; past them the framework's own count summary stands, the fail-safe direction.
+///
+/// `max_render` is the ceiling for a composite's rendering AND for one value a clause quotes,
+/// because a rendering no clause could carry is not worth holding. Everything else is
+/// [`refusing_violations_with_mapped_echoes_and_leaves`]'s: the same single read of the
+/// request, the same violations, the same lists on the same condition, and the same leaves
+/// under the bounds [`submitted_leaves`] states.
+#[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
+pub fn refusing_violations_with_mapped_echoes_and_leaves_rendering_up_to<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+    max_positions: usize,
+    max_render: usize,
+) -> RefusingWithLeaves {
+    let (refusing, leaves) = refusing_and_leaves_of_input(
+        protocol,
+        req,
+        O::INPUT_SCHEMA,
+        Echoes::MappedRenderingsRenderingUpTo(max_positions, max_render),
+        read_input::<O::Input>,
+    );
+    let (echoed, lists) = echoed_with_collections(refusing);
+    (echoed, lists, leaves)
+}
+
 /// [`refusing_violations_with_mapped_echoes`], with the renderings the service states for a
 /// STRUCTURE ([`PrintedStructures`]) and for an INSTANT ([`InstantRendering`]) inside the value
 /// a clause quotes.
@@ -1632,6 +1674,11 @@ pub(crate) enum Echoes {
     /// states ([`refusing_violations_with_mapped_echoes_quoting_up_to`]) instead of
     /// [`MAX_RESTORED_ECHO`].
     MappedRenderingsQuotingUpTo(usize),
+    /// As [`Self::MappedRenderingsOver`], keeping ONE COMPOSITE's rendering — and with it one
+    /// value a clause quotes — up to the ceiling the SERVICE states
+    /// ([`refusing_violations_with_mapped_echoes_and_leaves_rendering_up_to`]) instead of
+    /// [`MAX_RESTORED_ECHO`].
+    MappedRenderingsRenderingUpTo(usize, usize),
     /// [`Self::MappedRenderingsQuotingUpTo`], with a STRUCTURE rendered over every member its
     /// shape DECLARES — in declaration order, one the request left unset as [`UNSET_MEMBER`] —
     /// rather than over the members the request set, reading the members of a structure reached
