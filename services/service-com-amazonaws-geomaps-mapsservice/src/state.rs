@@ -631,22 +631,28 @@ pub struct FontRecord {
     pub cache_control: String,
 }
 
-/// The media type of a Mapbox glyph range: a glyph range is a protobuf
-/// document (the SDF glyph message `GetGlyphs` serves), so it is announced
-/// under the protobuf media type — which is what tells a renderer to hand the
-/// body to its glyph decoder.
-pub const GLYPH_RANGE_MEDIA_TYPE: &str = "application/protobuf";
+/// The media type every OBJECT of the published static-asset store is delivered
+/// under — a glyph range and either of a sheet's two paired sprite files.
+///
+/// An object store hands an object back as the opaque byte stream it holds,
+/// under the generic object media type it reports for an object stored with no
+/// type of its own; it does not re-type an object per document. The format of
+/// the document inside those bytes is discoverable from the bytes themselves —
+/// the PNG signature, the JSON text, the glyph protobuf — and is what
+/// `GetSpritesResponse$Blob` ("image/png or application/json, depending on
+/// input") and `GetGlyphsResponse$Blob` ("The Glyph, as a binary blob")
+/// describe, while this is how the store DELIVERS it.
+pub const ASSET_OBJECT_MEDIA_TYPE: &str = "binary/octet-stream";
 
-/// The media type of a PNG document: the sprite sheet, and a raster tile whose
-/// pixels must survive the round trip losslessly.
+/// The media type of a PNG document: a raster tile whose pixels must survive
+/// the round trip losslessly.
 pub const PNG_MEDIA_TYPE: &str = "image/png";
 
 /// The media type of a baseline JPEG document, the encoding photographic
-/// imagery is served in.
+/// imagery and a static-map render are served in.
 pub const JPEG_MEDIA_TYPE: &str = "image/jpeg";
 
-/// The media type of a JSON document: the sprite index, and the style
-/// descriptor.
+/// The media type of a JSON document: the style descriptor.
 pub const JSON_MEDIA_TYPE: &str = "application/json";
 
 /// The media type of a Mapbox Vector Tile: a vector tile is a protobuf
@@ -672,19 +678,20 @@ pub const ASSET_CACHE_CONTROL: &str = "max-age=86400,must-revalidate";
 /// the responses this service computes from the request — a style descriptor, a
 /// tile, a static map — carry none of that.
 ///
-/// The MEDIA TYPE of a glyph range belongs to this record too: a response
-/// announces the format of the document it hands back, because that is what a
-/// map client selects its decoder on. The two sprite documents are announced
-/// from the `FileName` that selected them
-/// ([`assets::SpriteFileKind::media_type`], "image/png or application/json,
-/// depending on input"), so only the glyph range's own format is catalog data.
-/// How the bucket happens to store an object is not what a response announces.
+/// The MEDIA TYPE those objects are delivered under belongs to this record too,
+/// and it is ONE value for the whole store rather than one per document: the
+/// store hands an object back as the byte stream it holds
+/// ([`ASSET_OBJECT_MEDIA_TYPE`]), so the glyph range and both of a sheet's
+/// paired files are announced alike. The documents this service COMPUTES from
+/// the request carry no record here: each announces the format it was rendered
+/// in.
 #[derive(Debug, Clone)]
 pub struct AssetDeliveryRecord {
     /// The server-side-encryption algorithm the asset bucket reports.
     pub server_side_encryption: String,
-    /// The media type a glyph range is delivered under.
-    pub glyph_content_type: String,
+    /// The media type every stored object of the asset store is delivered
+    /// under.
+    pub object_content_type: String,
     /// The cache directive the asset routes answer with — on an object they
     /// serve and on a refusal of an asset address alike.
     pub cache_control: String,
@@ -706,9 +713,10 @@ pub const PRICING_BUCKET_TILES: &str = "Tiles";
 /// What `GetStaticMap` reports around the image it renders.
 #[derive(Debug, Clone)]
 pub struct StaticMapRecord {
-    /// The media type a static-map render is announced under. A map's flat
-    /// colour areas, exact strokes and label glyphs are what a lossy encoder
-    /// smears, so it is encoded losslessly; see [`assets::render_static_map`].
+    /// The media type a static-map render is announced under, which is the
+    /// encoding it is rendered in: `GetStaticMapResponse$Blob` calls the body
+    /// "a map image as a jpeg for the GetStaticMap API"; see
+    /// [`assets::render_static_map`].
     pub content_type: String,
     pub cache_control: String,
     /// The bucket `GetStaticMap` reports; `None` falls back to
@@ -818,20 +826,21 @@ fn seed() -> ComAmazonawsGeomapsMapsserviceState {
         fallback_font: font_record("Standard Regular", 24, 18, 20),
         asset_delivery: AssetDeliveryRecord {
             server_side_encryption: "AES256".to_string(),
-            // The media type a response announces is the format of the document
-            // it hands back, which is what a map client selects its decoder on.
-            glyph_content_type: GLYPH_RANGE_MEDIA_TYPE.to_string(),
+            // One media type for every object the store delivers: an object
+            // store hands an object back as the bytes it holds rather than
+            // re-typing it per document.
+            object_content_type: ASSET_OBJECT_MEDIA_TYPE.to_string(),
             cache_control: ASSET_CACHE_CONTROL.to_string(),
         },
         static_maps: StaticMapRecord {
-            // The media type a static-map render is served under. The model
-            // fixes none — `GetStaticMapResponse$ContentType` is a plain string
-            // bound to the `Content-Type` header — and the member documentation
-            // on `Blob` calls the body a jpeg, but the recorded response for a
-            // render carries `image/png` and a body that opens with the PNG
-            // signature, so a lossless PNG is what this catalog serves and
-            // announces (see `assets::render_static_map`).
-            content_type: PNG_MEDIA_TYPE.to_string(),
+            // The media type a static-map render is served under, and the
+            // encoding it is rendered in: `GetStaticMapResponse$Blob` is
+            // documented as "The blob represents a map image as a jpeg for the
+            // GetStaticMap API"
+            // (`smithy_query(query="shape", shape="GetStaticMapResponse")`), so
+            // the image this operation renders is a JPEG and announces itself
+            // as one (see `assets::render_static_map`).
+            content_type: JPEG_MEDIA_TYPE.to_string(),
             cache_control: "max-age=300".to_string(),
             // A static-map render is charged in the service's base billing
             // class ([`PRICING_BUCKET_CORE`]).
@@ -2000,6 +2009,21 @@ const ROUTE_SHIELD_BOXES: &[RouteShieldBox] = &[
     (None, "shield-mashreq", 23, 24),
     (None, "shield-md:national", 23, 26),
     (None, "shield-na", 22, 28),
+    // The number plates of the rectangle family, which the published index
+    // reports plate by plate rather than at the width its digit capacity would
+    // produce: the blue plate is drawn wider than the family's base box and its
+    // long drawing wider again, the Japanese plate is a short rectangle, and the
+    // white plate's extra-long drawing is the widest and the shortest of them.
+    // Read, like every other row here, from the `sprites.json` index the Maps
+    // asset endpoint serves for a sheet, either as the rectangle the index
+    // reports for the entry or as the difference between two of its offsets. A
+    // plate of the family the index reports neither for is left to the
+    // digit-capacity fallback rather than given an invented figure.
+    (None, "shield-rectangle-blue", 30, SHIELD_HEIGHT),
+    (None, "shield-rectangle-blue-long", 57, SHIELD_HEIGHT),
+    (None, "shield-rectangle-jp", 24, 18),
+    (None, "shield-rectangle-white-xlong", 74, 16),
+    (None, "shield-sadc", 24, 19),
 ];
 
 /// One row of [`ROUTE_SHIELD_BOXES`]: the colour scheme whose index the figure

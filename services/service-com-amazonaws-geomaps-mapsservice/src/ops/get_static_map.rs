@@ -17,8 +17,7 @@
 //!
 //! `CompactOverlay` draws geometry on the image in AWS's own compact overlay
 //! syntax (`crate::state::assets::parse_compact_overlay`): the geometries it
-//! names are drawn the same way a `GeoJsonOverlay`'s are, and an image carrying
-//! drawn geometry is encoded losslessly.
+//! names are drawn the same way a `GeoJsonOverlay`'s are.
 //!
 //! ## Shape of an operation
 //!

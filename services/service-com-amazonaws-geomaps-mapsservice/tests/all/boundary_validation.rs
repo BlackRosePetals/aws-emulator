@@ -17,8 +17,8 @@
 //!   shape.
 //! * **A value AT a modeled bound is legal**: the edge of each bound is served,
 //!   so the refusal above is about crossing the bound and not about nearing it.
-//! * **A static map is a PNG** of the pixel size the request asked for,
-//!   announced as `image/png` — which is the only place a static-map consumer
+//! * **A static map is a JPEG** of the pixel size the request asked for,
+//!   announced as `image/jpeg` — which is the only place a static-map consumer
 //!   can confirm the size it got.
 //!
 //! The suite reuses `map_assets.rs`'s harness (one engine, one router, real
@@ -27,7 +27,7 @@
 
 use bytes::Bytes;
 
-use crate::map_assets::{assert_ok, body_text, error_code, header, Emulator};
+use crate::map_assets::{assert_ok, body_text, decode_jpeg, error_code, header, Emulator};
 
 /// A `GetTile` address under the basemap tileset, at a zoom the catalog serves.
 const TILE: &str = "/v2/tiles/vector.basemap/10/165/360";
@@ -345,13 +345,14 @@ async fn a_value_at_a_modeled_bound_is_served() {
     );
 }
 
-/// The eight bytes every PNG opens with.
-const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+/// The two bytes every JPEG opens with: the start-of-image marker (ITU-T T.81
+/// B.1).
+const JPEG_SIGNATURE: [u8; 2] = [0xff, 0xd8];
 
-/// A static map is a PNG, announced as one, whose IHDR carries the pixel size
-/// the request asked for.
+/// A static map is a JPEG, announced as one, whose frame header carries the
+/// pixel size the request asked for.
 #[tokio::test]
-async fn a_static_map_is_a_png_of_the_requested_size() {
+async fn a_static_map_is_a_jpeg_of_the_requested_size() {
     let emulator = Emulator::new();
     // Rows: the two file names (so both pixel ratios), each framing form, and
     // the smallest size the model admits.
@@ -382,34 +383,22 @@ async fn a_static_map_is_a_png_of_the_requested_size() {
         assert_ok(path, &response);
         assert_eq!(
             header(&response, "content-type"),
-            "image/png",
-            "case {path:?}: a static map is served as a PNG, got {:?}",
+            "image/jpeg",
+            "case {path:?}: a static map is served as a JPEG, got {:?}",
             header(&response, "content-type")
         );
         let body = response.body();
         assert_eq!(
-            body.get(..8),
-            Some(&PNG_SIGNATURE[..]),
-            "case {path:?}: the body must open with the PNG signature, got {:?}",
-            body.get(..8)
+            body.get(..2),
+            Some(&JPEG_SIGNATURE[..]),
+            "case {path:?}: the body must open with the JPEG start-of-image marker, got {:?}",
+            body.get(..2)
         );
+        let (decoded_width, decoded_height, _) = decode_jpeg(path, body);
         assert_eq!(
-            body.get(12..16),
-            Some(&b"IHDR"[..]),
-            "case {path:?}: the first chunk of a PNG is its IHDR"
-        );
-        let dimension = |at: usize| -> u32 {
-            let bytes: [u8; 4] = body[at..at + 4]
-                .try_into()
-                .expect("the IHDR carries two four-byte dimensions");
-            u32::from_be_bytes(bytes)
-        };
-        assert_eq!(
-            (dimension(16), dimension(20)),
+            (decoded_width, decoded_height),
             (width, height),
-            "case {path:?}: the IHDR must state the requested pixel size, got {}x{}",
-            dimension(16),
-            dimension(20)
+            "case {path:?}: the frame header must state the requested pixel size, got {decoded_width}x{decoded_height}"
         );
     }
 }

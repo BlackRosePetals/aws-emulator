@@ -33,7 +33,7 @@ use prost::Message as _;
 use service_com_amazonaws_geomaps_mapsservice::ops::types::{
     COLOR_SCHEME_VALUES, MAP_STYLE_VALUES, TILE_ADDITIONAL_FEATURE_VALUES, VARIANT_VALUES,
 };
-use service_com_amazonaws_geomaps_mapsservice::state::assets::{self, SpriteFileKind};
+use service_com_amazonaws_geomaps_mapsservice::state::assets;
 use service_com_amazonaws_geomaps_mapsservice::state::style_layers::{
     feature_kinds, BASEMAP_LAYERS,
 };
@@ -123,12 +123,13 @@ pub(crate) fn header(response: &http::Response<Bytes>, name: &str) -> String {
         .to_string()
 }
 
-/// The media type the catalog states for a glyph range: the format of the
-/// protobuf document `GetGlyphs` hands back. Read from the catalog rather than
-/// written out here; the spelling itself is pinned by `asset_media_types.rs`.
-pub(crate) fn glyph_media_type(emulator: &Emulator) -> String {
+/// The media type the published static-asset store delivers every object of it
+/// under — a glyph range and either of a sheet's two paired files alike. Read
+/// from the catalog rather than written out here; the spelling itself is pinned
+/// by `asset_media_types.rs`.
+pub(crate) fn asset_object_media_type(emulator: &Emulator) -> String {
     let catalog = emulator.catalog();
-    let media_type = catalog.lock().asset_delivery.glyph_content_type.clone();
+    let media_type = catalog.lock().asset_delivery.object_content_type.clone();
     media_type
 }
 
@@ -148,23 +149,16 @@ pub(crate) fn glyph_address(stack: &str, start: u32, end: u32) -> String {
     )
 }
 
-/// The media type the asset at `path` is delivered under: the document the
-/// address names decides it, which is the rule `asset_media_types.rs` pins — a
-/// glyph range is the glyph protobuf the catalog states, and a sprite file is
-/// the document the modelled `FileName` selected (`GetSpritesResponse$Blob`:
-/// "image/png or application/json, depending on input").
+/// The media type the asset at `path` is delivered under: every object of the
+/// published static-asset store is handed back under that store's own object
+/// media type, which is the rule `asset_media_types.rs` pins — the glyph range
+/// and both of a sheet's paired files alike.
 fn expected_asset_media_type(emulator: &Emulator, path: &str) -> String {
     debug_assert!(
         path.starts_with("/v2/glyphs/") || path.contains("/sprites/"),
         "case {path:?}: not an asset route"
     );
-    if path.ends_with(".png") {
-        return SpriteFileKind::Sheet.media_type().to_string();
-    }
-    if path.ends_with(".json") {
-        return SpriteFileKind::Index.media_type().to_string();
-    }
-    glyph_media_type(emulator)
+    asset_object_media_type(emulator)
 }
 
 /// The wire error code of a failed response: restJson1 carries it in
@@ -258,7 +252,7 @@ fn png_pixel(width: u32, rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
 }
 
 /// Decode a JPEG into `(width, height, rgb)`.
-fn decode_jpeg(case: &str, bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+pub(crate) fn decode_jpeg(case: &str, bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let mut decoder = zune_jpeg::JpegDecoder::new(bytes);
     let pixels = decoder
         .decode()
@@ -1272,13 +1266,13 @@ async fn the_sprite_index_describes_the_sheet_it_is_paired_with() {
                 assert_ok(&case, &index);
                 assert_eq!(
                     header(&sheet, "content-type"),
-                    SpriteFileKind::Sheet.media_type(),
-                    "case {case:?}: the sheet reports the media type of the document it is"
+                    asset_object_media_type(&emulator),
+                    "case {case:?}: the sheet is delivered under the store's object media type"
                 );
                 assert_eq!(
                     header(&index, "content-type"),
-                    SpriteFileKind::Index.media_type(),
-                    "case {case:?}: the index reports the media type of the document it is"
+                    asset_object_media_type(&emulator),
+                    "case {case:?}: the index is delivered under the store's object media type"
                 );
                 assert_eq!(
                     header(&sheet, "etag"),
@@ -1377,9 +1371,8 @@ async fn glyph_ranges_decode_for_every_stack_and_range() {
             assert_ok(&case, &response);
             assert_eq!(
                 header(&response, "content-type"),
-                glyph_media_type(&emulator),
-                "case {case:?}: a glyph range is delivered under the media type of the glyph \
-                 protobuf it carries"
+                asset_object_media_type(&emulator),
+                "case {case:?}: a glyph range is delivered under the store's object media type"
             );
             assert_eq!(
                 header(&response, "etag"),
@@ -1569,7 +1562,7 @@ async fn static_maps_render_every_documented_framing() {
             "case {path:?}: the ETag must hash the body served"
         );
 
-        let (decoded_width, decoded_height, _) = decode_png(path, response.body());
+        let (decoded_width, decoded_height, _) = decode_jpeg(path, response.body());
         assert_eq!(
             (decoded_width, decoded_height),
             (width * ratio, height * ratio),
@@ -3442,12 +3435,17 @@ type PlatePerColourScheme = (&'static str, (u32, u32), (u32, u32));
 /// tallest icon of the row) and twenty-one squares at the two widths this family
 /// publishes — a regulatory sign is drawn art exactly as a route plate is, so
 /// it is reported at its own rectangle and not at the family's square either.
+/// Last the number plates of the rectangle family and the SADC plate, which the
+/// index reports beyond those runs: a plate wider than the family's box, the
+/// widest `-long` drawing of one, a plate SHORTER than the family's box, the
+/// widest and shortest `-xlong` drawing, and a plate taller than it is drawn
+/// wide.
 /// Source: the `sprites.json` index the Maps asset endpoint publishes for a
 /// sheet (the icon catalog `GetSprites`' own model documentation points at).
 #[tokio::test]
 async fn a_plate_is_reported_at_the_footprint_its_own_sheet_publishes() {
     let emulator = Emulator::new();
-    let plates: [PlatePerColourScheme; 37] = [
+    let plates: [PlatePerColourScheme; 42] = [
         ("shield-US-Hwy-1-2", (20, 20), (22, 22)),
         ("shield-US-Hwy-3", (24, 20), (26, 22)),
         ("shield-US-state", (25, 21), (25, 21)),
@@ -3489,6 +3487,11 @@ async fn a_plate_is_reported_at_the_footprint_its_own_sheet_publishes() {
         ("shield-hgv-height_restriction_usa", (34, 34), (34, 34)),
         ("shield-hgv-speed_limit", (30, 30), (30, 30)),
         ("shield-hgv-width_restriction_usa", (34, 34), (34, 34)),
+        ("shield-rectangle-blue", (30, 20), (30, 20)),
+        ("shield-rectangle-blue-long", (57, 20), (57, 20)),
+        ("shield-rectangle-jp", (24, 18), (24, 18)),
+        ("shield-rectangle-white-xlong", (74, 16), (74, 16)),
+        ("shield-sadc", (24, 19), (24, 19)),
     ];
 
     for style in MapStyleKind::ALL {
