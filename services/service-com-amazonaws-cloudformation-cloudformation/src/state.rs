@@ -3569,7 +3569,7 @@ impl ComAmazonawsCloudformationCloudformationState {
     /// Scoped to the Region the request was signed for, like the stacks the change sets
     /// belong to ([`Self::resolve`]): a change set of another Region's stack names nothing
     /// here. A record a `DeleteChangeSet` has discarded names nothing here either
-    /// ([`Self::discarded_change_set`] is the one lookup that asks for one).
+    /// ([`Self::executed_change_set`] is the one lookup that asks for one).
     pub fn resolve_change_set(
         &self,
         region: &str,
@@ -3622,19 +3622,6 @@ impl ComAmazonawsCloudformationCloudformationState {
             })
     }
 
-    /// The DISCARDED record a request names, for the one caller that must still answer on one:
-    /// `ExecuteChangeSet`, which refuses a change set whose execution was already carried out
-    /// on that execution rather than as a change set that never existed.
-    pub fn discarded_change_set(
-        &self,
-        region: &str,
-        name_or_id: &str,
-        stack_name_or_id: Option<&str>,
-    ) -> Option<&StoredChangeSet> {
-        self.change_set_position(region, name_or_id, stack_name_or_id, Records::Discarded)
-            .map(|index| &self.change_sets[index])
-    }
-
     /// [`Self::resolve_change_set`], for a caller that mutates the change set it resolved.
     pub fn resolve_change_set_mut(
         &mut self,
@@ -3657,16 +3644,22 @@ impl ComAmazonawsCloudformationCloudformationState {
         stack_name_or_id: Option<&str>,
         records: Records,
     ) -> Option<usize> {
-        let considered = |change_set: &StoredChangeSet| match records {
-            Records::Held => !change_set.discarded,
-            Records::Discarded => change_set.discarded,
+        // Which records this lookup considers, and whether a NAME reaches one of them: a name
+        // addresses a record for as long as its stack has a change set under it, while the
+        // record of an execution already applied is reached by every identifier the request may
+        // carry, the retired name among them ([`Self::executed_change_set`]).
+        let considered = |change_set: &StoredChangeSet, by_name: bool| match records {
+            Records::Held => {
+                !change_set.discarded && (!by_name || change_set.name_addresses_it())
+            }
+            Records::ExecutionBegun => change_set.execution_began(),
         };
         // The change set's own ARN identifies it; a stack named beside it must be the
         // stack it belongs to, or the pair names nothing — the one reading of that, shared
         // with the lookup that answers for a RETIRED record
         // ([`StoredChangeSet::addressed_by`]).
         if let Some(index) = self.change_sets.iter().rposition(|change_set| {
-            change_set.change_set_id == name_or_id && considered(change_set)
+            change_set.change_set_id == name_or_id && considered(change_set, false)
         }) {
             let change_set = &self.change_sets[index];
             // The change set is this Region's only where the stack it plans changes for
@@ -3689,8 +3682,7 @@ impl ComAmazonawsCloudformationCloudformationState {
         self.change_sets.iter().rposition(|change_set| {
             change_set.stack_id == stack_id
                 && change_set.change_set_name == name_or_id
-                && change_set.name_addresses_it()
-                && considered(change_set)
+                && considered(change_set, true)
         })
     }
 
