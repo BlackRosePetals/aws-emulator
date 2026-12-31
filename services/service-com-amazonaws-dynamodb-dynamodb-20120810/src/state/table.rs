@@ -162,6 +162,34 @@ impl Table {
         self.removed_at.is_some_and(|due| now >= due)
     }
 
+    /// How much of this table's own LIFECYCLE transition the clock still owes at `now` —
+    /// the `CREATING` -> `ACTIVE` one a create opened, or the `DELETING` -> gone one a
+    /// delete opened — or `None` for a table that owes neither.
+    ///
+    /// A client learns that either of those finished by POLLING the reader ("You can use
+    /// the `DescribeTable` action to check the table status", and a deleted table "is in
+    /// the DELETING state until DynamoDB completes the deletion", after which the name no
+    /// longer resolves), so the reader answers such a poll once the transition has fallen
+    /// due ([`crate::ops::describe_table`]) — the rule a backup's and an export's reader
+    /// already follow ([`Backup::creation_settles_in`]). The span this emulator compresses
+    /// those transitions into is orders of magnitude shorter than the cadence a client's
+    /// waiter looks again on, so a poll landing inside it would otherwise report work still
+    /// in flight that is a fraction of a second from done and leave the waiter to sit out
+    /// its whole interval — or, for a waiter bounded by a budget rather than by the clock,
+    /// to give up on a table that was about to serve.
+    ///
+    /// Only the table's OWN two lifecycle transitions are owed here. A table being UPDATED
+    /// keeps its name and goes on serving reads and writes, and an index being built is
+    /// work on the index whose phases a client reads off the index's own members, so
+    /// neither is a transition a reader waits out.
+    pub fn lifecycle_settles_in(&self, now: SystemTime) -> Option<Duration> {
+        let due = match self.removed_at {
+            Some(removed_at) => removed_at,
+            None => self.active_at,
+        };
+        due.duration_since(now).ok().filter(|left| !left.is_zero())
+    }
+
     /// Whether the clock still owes this table its `CREATING` -> `ACTIVE` transition at
     /// `now`, which is the window the table is reported `CREATING` in and the window the
     /// operations gated on a settled table answer their own refusal in.

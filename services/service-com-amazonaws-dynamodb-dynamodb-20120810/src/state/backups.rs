@@ -429,10 +429,9 @@ impl Backup {
     /// the transition has fallen due, never later than one [`STATUS_TRANSITION`]. A poll
     /// landing inside the span would otherwise be told the backup is still being taken for a
     /// transition already a fraction of a second away, and a client that looks again only on
-    /// its own cadence would never observe it settling. A TABLE's own transient statuses are
-    /// reported as they stand instead ([`crate::ops::describe_table`]), because operations
-    /// are refused while they hold and that window is itself the contract; nothing is gated
-    /// on a backup still being taken but the restore that names it.
+    /// its own cadence would never observe it settling. It is the same rule a table's own
+    /// lifecycle transitions are polled by ([`crate::state::Table::lifecycle_settles_in`]),
+    /// which is what `DescribeTable` answers a waiter with.
     pub fn creation_settles_in(&self, now: SystemTime) -> Option<Duration> {
         self.available_at
             .duration_since(now)
