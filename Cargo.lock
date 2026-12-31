@@ -13732,6 +13732,7 @@ dependencies = [
  "font8x8",
  "hex",
  "http",
+ "imagesize",
  "infer",
  "mp4",
  "openh264",

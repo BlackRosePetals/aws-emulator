@@ -7,9 +7,20 @@
 //! The completion is the notice in [`EMULATED_COMPLETION_FLOOR`], which says in
 //! so many words that no model ran, extended with the further clauses the
 //! caller's generation budget still admits. It is never text synthesised to look
-//! like inference: not the request's own words answered back, not a value read
-//! out of the prompt, not output derived from a digest or a word list. A client
-//! reading a completion can therefore always tell that no inference happened.
+//! like inference: not the request's own words answered back as the model's, not
+//! a value inferred from the prompt, not output derived from a digest or a word
+//! list. A client reading a completion can therefore always tell that no
+//! inference happened.
+//!
+//! What a turn may state BESIDE that notice is what it was HANDED and what it can
+//! say about the call it served: the result a tool returned
+//! ([`super::tool_use_turn::tool_result_clauses`]), the text an attached document
+//! holds ([`super::attached_content::document_clauses`]), which model was invoked
+//! and how large the request was. None of those is inference and none is dressed
+//! up as it — each is reported after the notice, and each is a fact of the
+//! request that was actually served — but an exchange whose material the turn
+//! never mentions is an exchange a client cannot tell apart from one that was
+//! ignored, which is why a turn reports it.
 //!
 //! `Converse`, `ConverseStream`, `InvokeModel` and `InvokeModelWithResponseStream`
 //! all answer from [`emulated_completion`], so the four serve identical text for
@@ -32,8 +43,9 @@ pub const EMULATED_COMPLETION_FLOOR: &str = "No language model runs in this emul
 /// cut it off before it was finished.
 #[derive(Debug, Clone)]
 pub struct EmulatedCompletion {
-    /// The assistant text. Never the request's own text echoed back as if
-    /// generated.
+    /// The assistant text. Never text synthesised to look like inference; the
+    /// material a turn REPORTS is reported as such, after the notice that no model
+    /// ran.
     pub text: String,
     /// `true` when the generation cap, rather than the completion itself, is what
     /// ended generation: there was more of the completion left to say and the
@@ -155,6 +167,80 @@ pub fn emulated_completion_stating(
     )
 }
 
+/// The completion a turn serves when it REPORTS material the request handed it, instead of
+/// saying what it can about the call.
+///
+/// `reported` is that material, quoted verbatim and already bounded by the caller that
+/// collected it (`super::attached_content::document_clauses` quotes at most a fixed number
+/// of characters of at most a fixed number of attachments). Two things follow from its
+/// being quoted rather than generated:
+///
+/// * it is the WHOLE of what the turn says after the notice that no model ran. The clauses
+///   about the call — which model was invoked, how many messages and input tokens the
+///   request carried — are what a turn says when it has nothing else to say; a turn that
+///   reports the material it was handed says that instead;
+/// * the generation ceiling does not cut it. `maxTokens` is "the maximum number of tokens
+///   to allow in the generated response"
+///   (`smithy_query(query="doc",shape="InferenceConfiguration",member="maxTokens")`), and
+///   material quoted out of the request is not generated, so a turn that reported it
+///   ended because it had reported it — not at a ceiling, which cut nothing. A ceiling too
+///   small even for the notice itself still cuts that sentence, exactly as it does for
+///   every other completion: there is no room for a turn at all under one.
+///
+/// A turn reporting NOTHING composes exactly as [`emulated_completion_with`] does, so this
+/// is the one entry point a surface that may report material calls either way.
+pub fn emulated_completion_reporting(
+    model_id: &str,
+    messages: u32,
+    input_tokens: u32,
+    max_output_tokens: u32,
+    stop_sequences: &[String],
+    reported: &[String],
+    closing: &[String],
+) -> EmulatedCompletion {
+    if reported.is_empty() {
+        return composed(
+            model_id,
+            messages,
+            input_tokens,
+            max_output_tokens,
+            stop_sequences,
+            &[],
+            closing,
+        );
+    }
+    if count_text_tokens(EMULATED_COMPLETION_FLOOR) > max_output_tokens {
+        return halted(
+            truncate_to_tokens(EMULATED_COMPLETION_FLOOR, max_output_tokens),
+            true,
+            stop_sequences,
+        );
+    }
+    let mut text = EMULATED_COMPLETION_FLOOR.to_string();
+    for clause in reported.iter().chain(closing.iter()) {
+        text.push_str(clause);
+    }
+    halted(text, false, stop_sequences)
+}
+
+/// One composed completion, with the stop sequences the request configured applied to it:
+/// generation ends where the first of them completes, and such a turn ended ON that
+/// sequence rather than at the ceiling however much of the budget it used.
+fn halted(text: String, truncated: bool, stop_sequences: &[String]) -> EmulatedCompletion {
+    match halt_at_stop_sequence(&text, stop_sequences) {
+        Some(halt) => EmulatedCompletion {
+            text: halt.text,
+            truncated: false,
+            halted_on: Some(halt.sequence),
+        },
+        None => EmulatedCompletion {
+            text,
+            truncated,
+            halted_on: None,
+        },
+    }
+}
+
 /// The one composition behind the two entry points above: the notice, the clauses `stated`
 /// ahead of the facts of the request, those facts, and the clauses `closing` after them —
 /// each admitted only while the budget still has room for the WHOLE of it, the completion
@@ -169,23 +255,11 @@ fn composed(
     stated: &[String],
     closing: &[String],
 ) -> EmulatedCompletion {
-    let halted = |text: String, truncated: bool| match halt_at_stop_sequence(&text, stop_sequences)
-    {
-        Some(halt) => EmulatedCompletion {
-            text: halt.text,
-            truncated: false,
-            halted_on: Some(halt.sequence),
-        },
-        None => EmulatedCompletion {
-            text,
-            truncated,
-            halted_on: None,
-        },
-    };
     if count_text_tokens(EMULATED_COMPLETION_FLOOR) > max_output_tokens {
         return halted(
             truncate_to_tokens(EMULATED_COMPLETION_FLOOR, max_output_tokens),
             true,
+            stop_sequences,
         );
     }
     let mut text = EMULATED_COMPLETION_FLOOR.to_string();
@@ -213,12 +287,16 @@ fn composed(
             // of the last clause that happened to fit whole: a turn stopping short of
             // the ceiling with something still to say would report a ceiling that ended
             // nothing.
-            return halted(truncate_to_tokens(&extended, max_output_tokens), true);
+            return halted(
+                truncate_to_tokens(&extended, max_output_tokens),
+                true,
+                stop_sequences,
+            );
         }
         text = extended;
     }
     // Every clause was said: the completion stopped because it was finished.
-    halted(text, false)
+    halted(text, false, stop_sequences)
 }
 
 #[cfg(test)]
@@ -285,6 +363,51 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// RULE: a turn that REPORTS material it was handed reports the whole of it after the
+    /// notice that no model ran, says nothing about the call beside it, and has not been cut
+    /// off by the ceiling — a ceiling bounds what a turn generates, and quoted material is
+    /// not generated. A turn that reports nothing composes as it always did.
+    #[test]
+    fn reported_material_is_the_whole_turn_and_the_ceiling_cuts_none_of_it() {
+        let material = vec![
+            " Shelf 1 holds 3 boxes. Batch label: BL-131C0F8A6D9E-A".to_string(),
+            " Shelf 2 holds 9 crates.".to_string(),
+        ];
+        let whole: String = material.concat();
+        // The caps swept run from one that cannot carry even the material's first clause to
+        // one with room to spare, which is the interval the rule is stated over: none of
+        // them cuts the material or ends the turn at the ceiling.
+        let floor = count_text_tokens(EMULATED_COMPLETION_FLOOR);
+        for cap in [floor, floor + 1, floor + 12, count_text_tokens(&whole) + floor, u32::MAX] {
+            let served = emulated_completion_reporting(MODEL_ID, 1, 7, cap, &[], &material, &[]);
+            assert_eq!(
+                (served.text.as_str(), served.truncated, served.halted_on.as_deref()),
+                (
+                    format!("{EMULATED_COMPLETION_FLOOR}{whole}").as_str(),
+                    false,
+                    None
+                ),
+                "case \"material under a cap of {cap}\": expected the whole material and a \
+                 finished turn, got {served:?}"
+            );
+        }
+        // A ceiling too small even for the notice itself leaves no room for a turn at all,
+        // and cuts that sentence exactly as it does for every other completion.
+        let served = emulated_completion_reporting(MODEL_ID, 1, 7, 2, &[], &material, &[]);
+        assert!(
+            served.truncated && EMULATED_COMPLETION_FLOOR.starts_with(&served.text),
+            "case \"a cap below the notice\": expected the notice itself cut, got {served:?}"
+        );
+        // Reporting nothing is the composition every other turn of this service serves.
+        let reported_nothing = emulated_completion_reporting(MODEL_ID, 1, 7, u32::MAX, &[], &[], &[]);
+        let plain = emulated_completion(MODEL_ID, 1, 7, u32::MAX, &[]);
+        assert_eq!(
+            reported_nothing.text, plain.text,
+            "case \"a turn reporting nothing\": expected the plain completion, got {:?}",
+            reported_nothing.text
+        );
     }
 
     /// RULE: a stop sequence ends generation ON that sequence, whatever the cap did —
