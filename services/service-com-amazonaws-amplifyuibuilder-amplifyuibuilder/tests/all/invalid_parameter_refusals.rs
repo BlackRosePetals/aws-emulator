@@ -47,6 +47,10 @@ const ERROR_TYPE_HEADER: &str = "x-amzn-errortype";
 const NAME_MIN_LENGTH: usize = 1;
 const NAME_MAX_LENGTH: usize = 255;
 
+/// The published minimum length of `TagValue`, the shape a tag map's values target
+/// (`smithy_query(query="shape",shape="TagValue")`: `@length` 1..256).
+const TAG_VALUE_MIN_LENGTH: usize = 1;
+
 /// The published bounds of `ListEntityLimit`, the shape `maxResults` targets:
 /// `@range(min: 1, max: 100)` (`smithy_query(query="shape",shape="ListEntityLimit")`).
 const MAX_RESULTS_MIN: i64 = 1;
@@ -247,15 +251,20 @@ fn bound_cases() -> Vec<BoundCase> {
             requirement: at_most_long(NAME_MAX_LENGTH),
         },
         BoundCase {
-            label: "a component name one shorter than @length min",
+            // A tag VALUE, not an entity name: an empty entity name is refused by this
+            // service's own entity rule in a sentence of its own
+            // (`entity_name_refusal.rs`), so the `@length` MINIMUM this row is about is
+            // exercised on the other member of this service that publishes one.
+            label: "a tag value one shorter than @length min",
             method: "POST",
             uri: components.clone(),
-            payload: Some(component_data(
-                json!("n".repeat(NAME_MIN_LENGTH - 1)),
-                json!("View"),
-            )),
-            path: "componentToCreate.name",
-            requirement: at_least_long(NAME_MIN_LENGTH),
+            payload: Some({
+                let mut data = component_data(json!("Tagged"), json!("View"));
+                data["tags"] = json!({"owner": "t".repeat(TAG_VALUE_MIN_LENGTH - 1)});
+                data
+            }),
+            path: "componentToCreate.tags.owner",
+            requirement: at_least_long(TAG_VALUE_MIN_LENGTH),
         },
         BoundCase {
             label: "a component type one longer than @length max",
@@ -291,12 +300,12 @@ fn bound_cases() -> Vec<BoundCase> {
             requirement: at_most_long(NAME_MAX_LENGTH),
         },
         BoundCase {
-            label: "a theme name one shorter than @length min",
+            label: "a theme name one longer than @length max",
             method: "POST",
             uri: collection_uri(APP_ID, ENVIRONMENT, "themes"),
-            payload: Some(theme_data(&"t".repeat(NAME_MIN_LENGTH - 1))),
+            payload: Some(theme_data(&"t".repeat(NAME_MAX_LENGTH + 1))),
             path: "themeToCreate.name",
-            requirement: at_least_long(NAME_MIN_LENGTH),
+            requirement: at_most_long(NAME_MAX_LENGTH),
         },
         BoundCase {
             label: "a maxResults one below @range min",
