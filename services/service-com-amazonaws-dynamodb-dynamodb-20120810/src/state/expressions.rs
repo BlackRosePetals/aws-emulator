@@ -2535,6 +2535,21 @@ fn carried_attribute_name_refusal(
     None
 }
 
+/// The sentence the attribute names ONE entry of a `Key`-shaped member carries earn, or `None`
+/// when every one of them is a name an attribute can be held at.
+///
+/// The ENTRY's own name is one the request ADDRESSES an item by rather than one it stores an
+/// attribute under, so it keeps the bound alone ([`compared_attribute_name_refusal`] says why);
+/// a map KEY the value nests names a member OF that value, an attribute held at that name, so it
+/// keeps both rules wherever the value stands ([`carried_attribute_name_refusal`]).
+///
+/// Every name a request carries is held to this rule before the map it sits in is compared
+/// against any table's key schema, which is where it is reached from
+/// (`crate::state::Table::key_of_key_map`).
+pub fn addressed_key_attribute_name_refusal(name: &str, value: &AttributeValue) -> Option<String> {
+    carried_attribute_name_refusal(name, value, compared_attribute_name_refusal)
+}
+
 /// The same limits for a value an expression of a READ binds — a `Scan`'s or a
 /// `Query`'s `ExpressionAttributeValues` entry — stated as its own sentence.
 ///

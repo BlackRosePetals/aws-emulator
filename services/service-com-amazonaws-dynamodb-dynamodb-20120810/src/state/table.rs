@@ -701,13 +701,23 @@ impl Table {
     /// an attribute that schema declares no key for, a key element it declares and the map
     /// leaves out, a map that leaves every one of them out by carrying no attribute at all
     /// — is held to THAT schema, so inside a transaction it cancels the element that
-    /// carried it rather than refusing the call.
+    /// carried it rather than refusing the call. The one rule that is the REQUEST's and not
+    /// the schema's is the bound on the attribute NAMES the map carries
+    /// ([`Self::check_key_map_attribute_names`]), which is why it is read first.
     fn key_of_map(
         &self,
         key: &Item,
         source: KeySource,
         empty_element: EmptyStartKeyElement<'_>,
     ) -> Result<ItemKey, KeyRefusal> {
+        // A name no attribute can be held at is a fact of the REQUEST's own shape, settled
+        // before this table's key schema is consulted at all. The member the request ADDRESSES
+        // an item by keeps that rule; a resume TOKEN does not, because a caller does not compose
+        // one — every way it fails to be the key of the schema being paged earns that member's
+        // one fixed sentence ([`Self::key_of_start_key`]).
+        if source == KeySource::Key {
+            Self::check_key_map_attribute_names(key)?;
+        }
         // A map carrying NOTHING gives no value for any key attribute the schema
         // declares, which is that schema's to decide, so it falls through to the walk
         // below like every other map that is not this table's key.
@@ -729,6 +739,42 @@ impl Table {
             }
         }
         self.key_from(key, source, empty_element)
+    }
+
+    /// Hold the attribute NAMES a `Key`-shaped map carries to the bound the model declares on
+    /// the shape that map's key targets (`smithy_query(query="shape",
+    /// shape="com.amazonaws.dynamodb#Key")` gives a key of `AttributeName`, `@length`
+    /// 0..65535), before the map is compared against any key schema. Every name the map carries
+    /// is held to it — the member names it is keyed by and the map keys their values nest alike,
+    /// which is the rule every name a request carries keeps
+    /// ([`addressed_key_attribute_name_refusal`]).
+    ///
+    /// A name past that bound is a fact of the REQUEST's own shape — no attribute of any table
+    /// can be held at it — so it is the name's own sentence that answers for it
+    /// ([`attribute_name_too_large_message`], the one wording every member carrying an
+    /// attribute name states that bound in), and not the sentence a map whose names do not
+    /// match THIS table's key schema earns ([`KEY_SCHEMA_MISMATCH_MESSAGE`]): the two tell a
+    /// caller different things, one to shorten the name and the other to address the right
+    /// key. The refusal is the REQUEST's ([`KeyRefusal::Request`]) for the same reason.
+    ///
+    /// The entry's own name keeps the BOUND alone, as every other name the request merely NAMES
+    /// does ([`compared_attribute_name_refusal`] says why): the model admits the name of no
+    /// bytes, and such a name is no key attribute of any schema, so the schema it is read
+    /// against is what turns it down.
+    ///
+    /// Stated inside the counting envelope, which is the form the single-item WRITES carry;
+    /// the operations that state a clause about a value they were handed BARE take that
+    /// envelope back off ([`unenveloped`]), exactly as they do for the other sentences this
+    /// walk raises.
+    fn check_key_map_attribute_names(key: &Item) -> Result<(), KeyRefusal> {
+        for (name, value) in key {
+            if let Some(sentence) = addressed_key_attribute_name_refusal(name, value) {
+                return Err(KeyRefusal::Request(RequestError::Validation(
+                    validation_message([sentence.clone()]).unwrap_or(sentence),
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The one walk over the key schema both `Key` and `Item` are read through:
