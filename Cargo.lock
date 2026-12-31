@@ -14269,6 +14269,7 @@ dependencies = [
  "service-com-amazonaws-appintegrations-amazonappintegrationservice",
  "service-com-amazonaws-applicationautoscaling-anyscalefrontendservice",
  "service-com-amazonaws-applicationsignals-applicationsignals",
+ "service-com-amazonaws-appstream-photonadminproxyservice",
  "service-com-amazonaws-appsync-awsdeepdishcontrolplaneservice",
  "service-com-amazonaws-autoscaling-autoscaling-2011-01-01",
  "service-com-amazonaws-backup-cryocontrollerusermanager",

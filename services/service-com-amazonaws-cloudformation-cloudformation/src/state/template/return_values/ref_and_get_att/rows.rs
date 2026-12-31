@@ -560,10 +560,11 @@ pub(crate) fn return_values(
         CLOUDFRONT_CONNECTION_FUNCTION | CLOUDFRONT_CONNECTION_GROUP | CLOUDFRONT_VPC_ORIGIN => {
             cloudfront_edge_rows::cloudfront_edge_return_values(resource_type, name, attributes)
         }
-        // The three Amazon AppStream 2.0 APPLICATION-and-IDENTITY estate types that publish a
+        // The four Amazon AppStream 2.0 APPLICATION-and-IDENTITY estate types that publish a
         // read-only value — the app block and the application, each identified by the ARN that
-        // service builds around their name, and the entitlement, whose clock it reports —
-        // whose rows live beside each other ([`appstream_estate`]) rather than inline here.
+        // service builds around their name, the entitlement, whose clock it reports, and the
+        // user, whose own ARN only that service can produce — whose rows live beside each other
+        // ([`appstream_estate`]) rather than inline here.
         other
             if matches!(
                 crate::state::provisioner::appstream_estate::resource_of(other),
@@ -571,6 +572,7 @@ pub(crate) fn return_values(
                     crate::state::provisioner::appstream_estate::Resource::AppBlock
                         | crate::state::provisioner::appstream_estate::Resource::Application
                         | crate::state::provisioner::appstream_estate::Resource::Entitlement
+                        | crate::state::provisioner::appstream_estate::Resource::User
                 )
             ) =>
         {

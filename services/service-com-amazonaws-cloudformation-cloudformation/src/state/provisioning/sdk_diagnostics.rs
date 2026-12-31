@@ -184,6 +184,22 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
         "ApplicationInsights",
         SdkDiagnostic::Attempts,
     ),
+    // Amazon AppStream 2.0's SDK names it by that model's own `sdkId` (`AppStream`,
+    // `smithy_query(query="service_info")` on that service's model), which is also the
+    // `cloudFormationName` the type names of its resources carry — so the name is neither its
+    // signing name (`appstream`) nor its endpoint prefix (`appstream2`). The shape is the
+    // ATTEMPT-counting one, as the recorded `ResourceStatusReason` of an
+    // `AWS::AppStream::Application` whose declared `AppBlockArn` names no app block carries it
+    // (in the behavioral corpus `simparity-behavioral-aws-v1`, check
+    // `appstream__cloudformation.deploy-appstream-application-missing-app-block-rejected`,
+    // whose reason reads `Resource handler returned message: "<the service's sentence>
+    // (Service: AppStream, Status Code: <the status that service answered>, Request ID: …)
+    // (SDK Attempt Count: …)" (RequestToken: …, HandlerErrorCode: NotFound)`). Every type this
+    // emulator provisions over this signing name is that service's (the streaming estate and
+    // the application-and-identity estate beside it,
+    // [`crate::state::provisioner::appstream_resources`] and
+    // [`crate::state::provisioner::appstream_estate`]).
+    ("appstream", "AppStream", SdkDiagnostic::Attempts),
     // AWS AppSync's SDK names it by that model's own `sdkId` (`AppSync`,
     // `smithy_query(query="service_info")` on that service's model), which is also the
     // `cloudFormationName` the type names of its resources carry. The shape is the

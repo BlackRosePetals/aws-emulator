@@ -265,6 +265,13 @@ service-com-amazonaws-networkmanager-networkmanager = { workspace = true }
 # through that service's own wire — deliberately NOT by the shared harness, which no other suite
 # needs it in.
 service-com-amazonaws-workspaces-workspacesservice = { workspace = true }
+# Amazon AppStream 2.0, which OWNS the seven `AWS::AppStream::*` application-and-identity
+# types a stack creates there (`state::provisioner::appstream_estate`): a suite that deploys
+# one reads the app block, the application, the Directory Config object, the entitlement, the
+# pool user and the two bindings back through that service's own wire, under the handle the
+# stack published. Mounted by that suite's own router rather than by the shared harness, which
+# no other suite needs it in.
+service-com-amazonaws-appstream-photonadminproxyservice = { workspace = true }
 # Amazon DynamoDB, for the `AWS::DynamoDB::Table` a stack really creates there — including
 # the one an `AWS::Serverless::SimpleTable` becomes — so a suite that deploys one reads the
 # table, and the stream its specification enabled, back through DynamoDB's own wire.

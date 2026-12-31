@@ -1177,6 +1177,11 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         crate::state::provisioner::appstream_estate::APPSTREAM_ENTITLEMENT => {
             &["CreatedTime", "LastModifiedTime"]
         }
+        // A USER publishes the ARN Amazon AppStream 2.0 built for the pool identity — the same
+        // string that service's own `DescribeUsers` answers for the user. Its `Ref` is the
+        // `(UserName, AuthenticationType)` pair it is keyed by, so the ARN is a value the user
+        // HAS rather than the handle it is addressed by.
+        crate::state::provisioner::appstream_estate::APPSTREAM_USER => &["Arn"],
         CLOUDFRONT_RESPONSE_HEADERS_POLICY => &["Id", "LastModifiedTime"],
         // A function publishes the ARN a cache behaviour names it by — under the two spellings
         // the type carries it — and the stage it is in.
