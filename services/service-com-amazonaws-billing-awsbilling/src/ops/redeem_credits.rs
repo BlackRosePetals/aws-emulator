@@ -8,6 +8,9 @@
 //! the ledger `GetCredits` reports from, with the promotion's own amount and validity
 //! period. A code nothing issued to the calling account, one already redeemed, and one
 //! past its validity period are each refused with the modeled `ValidationException`.
+//! A code outside the modelled `promoCode` `@pattern` is refused BEFORE any of that, as
+//! the constraint violation of the request it is rather than as a code the promotions
+//! registry would not take — see [`promo_code_violation`].
 //! The minted credit is then applied, as the model's "automatically applied to
 //! subsequent bills" promises, to the charges of the bills this emulator records that
 //! it covers — the credit-application pass of `crate::state`'s `credit_application`
@@ -162,6 +165,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // ([`crate::state::caller_account_id`]).
         let _ = ctx;
 
+        // The modelled `promoCode` constraints come FIRST, before the registry or
+        // the ledger is read: a code the model does not admit is a constraint
+        // violation of the request, not a code the promotions system refused.
+        // Its `@length` is applied by the walk in front of this handler; its
+        // `@pattern` is applied here, for the reason [`promo_code_violation`]
+        // gives.
+        if let Some(violation) = promo_code_violation(&input) {
+            return Err(RedeemCreditsErrorModeled::ValidationException(violation).into());
+        }
+
         // One instant for the whole call: the same `now` decides which codes the clock
         // has already expired and when the credit this redemption mints becomes valid.
         let now = std::time::SystemTime::now();
@@ -315,6 +328,45 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
 /// The `promoCode` member name, as the modeled `ValidationExceptionField` reports it.
 const PROMO_CODE_FIELD: &str = "promoCode";
+
+/// The modelled `ValidationException` (400) for a `promoCode` outside the
+/// `@pattern` the model declares for it, or `None` for a code that satisfies it.
+///
+/// The expression comes from the operation's own input schema, so the
+/// requirement this states and the one it checks are the model's own text rather
+/// than a copy of it
+/// (`smithy_query(query="shape", shape="com.amazonaws.billing#PromoCode")`:
+/// `@length(min: 1, max: 256)` over `[^<>"&\%|'\n\t]*`).
+///
+/// The check is the WHOLE value against that expression. Smithy `@pattern`
+/// semantics are a FIND — the expression has to match somewhere in the value —
+/// and this one, a character class repeated zero or more times, matches the empty
+/// string and so matches somewhere in every value: the walk in front of this
+/// handler therefore admits every code, while what the model states is a
+/// requirement on the code itself. A code carrying one of the characters the
+/// class excludes does not satisfy it, which is a constraint violation of the
+/// request rather than a code the promotions registry could not redeem — so it is
+/// decided HERE, ahead of every store, and refused in this service's constraint
+/// envelope ([`crate::service::pattern_violation`]). The shared reading of a
+/// modelled expression is `service_common::unapplied_patterns`, so no second
+/// engine or cache is introduced for it.
+fn promo_code_violation(input: &RedeemCreditsInput) -> Option<ValidationException> {
+    let pattern = ::service_common::validation_message::declared_pattern(
+        super::types::REDEEM_CREDITS_INPUT_SCHEMA,
+        PROMO_CODE_FIELD,
+    )?;
+    if ::service_common::unapplied_patterns::modelled_pattern_admits_the_whole_value(
+        pattern,
+        &input.promo_code,
+    ) {
+        return None;
+    }
+    Some(crate::service::pattern_violation(
+        PROMO_CODE_FIELD,
+        &input.promo_code,
+        pattern,
+    ))
+}
 
 /// The `fieldValidationFailed` member of the modeled `ValidationExceptionReason` enum
 /// (`smithy_query(query="shape",shape="ValidationExceptionReason")`): the reason the

@@ -483,6 +483,23 @@ pub fn modelled_pattern_admits(pattern: &'static str, value: &str) -> bool {
     }
 }
 
+/// Whether `value` is a value the modelled `pattern` admits under the WHOLE-VALUE reading:
+/// the expression required to account for the value end to end ([`satisfies_as_a_whole`]),
+/// AND the search a Smithy `@pattern` states ([`satisfies`]), which a whole-value match
+/// cannot be looser than. An expression NEITHER engine compiles admits every value, the
+/// framework's own treatment.
+///
+/// The same decision [`unapplied_violations_over_whole_values`] makes about one position of
+/// a built input, for ONE value a service holds to its member's expression itself: a value an
+/// operation's own handler decides, where the service's validator MATCHES rather than
+/// searches and the boundary's search therefore admits a value the model does not. The
+/// expression is a MODEL CONSTANT, as every other expression this module evaluates is, and
+/// the same compiled form is reused ([`reading`]).
+#[must_use]
+pub fn modelled_pattern_admits_the_whole_value(pattern: &'static str, value: &str) -> bool {
+    satisfies_as_a_whole(pattern, value) != Some(false) && satisfies(pattern, value) != Some(false)
+}
+
 /// The program-size ceiling an expression repeating a CHARACTER CLASS widely is compiled
 /// under here, raised above the one the boundary's own engine compiles every expression under.
 ///
