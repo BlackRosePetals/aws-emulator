@@ -1,3 +1,42 @@
+Issue-Resolution: PARTIAL
+Issue-Resolution-Note: The reported cause — "an array job submitted with dependsOn=[{type:
+ SEQUENTIAL}] is never expanded into children and no child is ever dispatched, so the array parent
+ never reaches a terminal status" — does NOT reproduce. Measured in process against the services
+ that own the facts (Batch, Amazon ECS, Amazon EC2, CloudWatch Logs, IAM on one engine), on a
+ MANAGED/FARGATE environment publishing 4 vCPUs against 0.25-vCPU children, for exactly the
+ recorded submit (arrayProperties={size:3}, dependsOn=[{"type":"SEQUENTIAL"}], children running
+ `sh -c 'echo BEGIN=$AWS_BATCH_JOB_ARRAY_INDEX; sleep 15; echo END=$AWS_BATCH_JOB_ARRAY_INDEX'`
+ with awslogs delivery): the submit expands into `<arrayJobId>:0..2`, the children run strictly one
+ at a time in ascending index order (startedAt 3.0 s, 11.0 s and 19.1 s after the submit, each
+ child starting only after the one before it stopped), the parent reports SUCCEEDED 25.2 s after
+ the submit with arrayProperties.statusSummary.SUCCEEDED == 3 and every live status counting none,
+ each child reports arrayProperties.index == i, container.exitCode == 0 and a log stream of its
+ own, and the array's log group already holds exactly one stream per child with exactly that
+ child's own BEGIN=i / END=i lines at the instant the parent reports terminal.
+ What this change adds is the one face of that no suite pinned: tests/all/
+ array_output_is_whole_when_its_parent_settles.rs asserts, over a table of array sizes, program
+ shapes and both array forms (SEQUENTIAL and no dependency at all), that a client which polls the
+ PARENT for a terminal status and then reads once finds the whole array already there — every
+ child's index, exit status and stream, the parent's summary counting them, and the group holding
+ every line the children printed. It passes. The same change closes the equally-not-reproducing
+ cause of 20261211T183025Z, 20261225T205038Z, 20261226T081000Z, 20261226T092008Z,
+ 20261226T220720Z (cause 2) and 20261227T130357Z, which report this same scenario class.
+ What is still OPEN is the replay verdict, and it is NOT the expansion, the dispatch, the ordering
+ or any fact the check grades: the check is killed at the harness's 60 s budget. Measured here by
+ driving the array's own wall clock down and replaying: with the chain at 25.2 s the kill lands in
+ the check's own log-group convergence gate (`_await_group_settled`, which reads the group
+ repeatedly and goes on once the view stops changing); with the chain cut to 16.2 s it still dies
+ with no frame; and with every span of this chain collapsed (the job phase span to 100 ms and the
+ reading of a named wait to a sixtieth), so that the array settles SUCCEEDED with all six lines
+ delivered 3.8 s after the submit, the check is STILL killed — now inside a later poll loop of its
+ own. So the budget is spent on the check's own client-side waits (its setup polling, that
+ convergence gate and its estate teardown), which no emulator-side change reaches. No further
+ array-side speed-up is available that is faithful: the chain's remaining cost is one observable
+ transition per status per child (JOB_PHASE_MILLIS) plus this emulator's bounded reading of the
+ wait each child's program names, and cutting either makes a running job unobservable to a client
+ polling at AWS's own cadence — which `the_status_ladder_is_observable_to_a_polling_client.rs` and
+ `capacity_hold_outlasts_a_polling_clients_discovery.rs` hold this project to — for a saving that
+ was measured NOT to change the verdict.
 Issue-Severity: HIGH
 Issue-Corpus: simparity-behavioral-aws-v1
 Issue-Corpus-Kind: behavioral
