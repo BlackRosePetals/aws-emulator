@@ -23,6 +23,7 @@ pub const ACCOUNT: &str = emulator_server::EMULATOR_ACCOUNT_ID;
 
 /// One emulator: a single shared engine behind the router every test calls.
 pub struct Harness {
+    engine: Arc<engine::InMemoryEngine>,
     router: MultiServiceRouter,
 }
 
@@ -88,7 +89,15 @@ impl Harness {
                 ),
             );
         }
-        Self { router }
+        Self { engine, router }
+    }
+
+    /// The ONE engine this emulator's services share, for a suite that reads a
+    /// record this service wrote for ANOTHER service to read — state the engine
+    /// keys by type rather than by service, so it is reached through the engine
+    /// itself and not through this service's own store.
+    pub fn engine(&self) -> &Arc<engine::InMemoryEngine> {
+        &self.engine
     }
 
     /// A handle to this emulator for driving it through an AWS SDK client: the
