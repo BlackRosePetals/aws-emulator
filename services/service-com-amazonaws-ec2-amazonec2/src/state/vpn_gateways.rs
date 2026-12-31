@@ -79,9 +79,10 @@ pub struct VpnGatewaySpec {
     /// (`CreateVpnGatewayRequest$Type`) — the modelled `GatewayType`, which the boundary
     /// validator has already held to [`GATEWAY_TYPE_IPSEC_1`].
     pub gateway_type: String,
-    /// "The Availability Zone for the virtual private gateway"
-    /// (`CreateVpnGatewayRequest$AvailabilityZone`), absent when the request named none —
-    /// "This field may be empty or not returned" (`VpnGateway$AvailabilityZone`).
+    /// The Availability Zone the gateway REPORTS
+    /// (`VpnGateway$AvailabilityZone`) — "This field may be empty or not returned", and a
+    /// virtual private gateway is a regional object, so `CreateVpnGateway` leaves it absent
+    /// whatever `CreateVpnGatewayRequest$AvailabilityZone` named.
     pub availability_zone: Option<String>,
     /// The resolved Amazon-side ASN ([`private_amazon_side_asn`]).
     pub amazon_side_asn: i64,

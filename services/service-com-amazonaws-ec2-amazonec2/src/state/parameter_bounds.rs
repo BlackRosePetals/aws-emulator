@@ -362,6 +362,13 @@ pub const CORE_PARAMETER_VALIDATOR_INPUT_SHAPES: &[&str] = &[
     // to answer the same sentence — one code and one wording whichever side of dispatch found
     // the absence.
     "ImportKeyPairRequest",
+    // The VPC PEERING CONNECTION is one of those original VPC objects, and the accept names
+    // the connection by the one member it takes: a request that carries none of it is refused
+    // by the core parameter validator, naming the parameter as the wire spells it. The create
+    // beside it already answers that same sentence from inside its own handler for the peer
+    // VPC it resolves as absent ([`crate::ops::create_vpc_peering_connection`]), so both sides
+    // of this surface word one sentence.
+    "AcceptVpcPeeringConnectionRequest",
 ];
 
 /// The parameter EC2 names the security groups a reference report is asked about by.

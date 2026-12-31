@@ -362,11 +362,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     ![LAUNCH_TEMPLATE_VERSION_LATEST, LAUNCH_TEMPLATE_VERSION_DEFAULT]
                         .contains(*version)
                 }) {
-                    return Err(Scaffolded::invalid_parameter_combination(format!(
-                        "Invalid value '{numbered}' for version. Describing the \
-                         versions of every launch template in the account admits only \
+                    // "You can specify $Latest and $Default in the same request. You cannot
+                    // specify numbers" (`Versions`): a version NUMBER names a version of one
+                    // template, and this request names no template, so the value is one this
+                    // parameter cannot take — EC2's `InvalidParameterValue` rather than a
+                    // refusal about a combination of members — naming the parameter the way
+                    // the wire keys it (`Versions` carries the `@xmlName`
+                    // `LaunchTemplateVersion`) and the value the request sent.
+                    return Err(Scaffolded::invalid_parameter_value(format!(
+                        "Invalid value '{numbered}' for \
+                         {parameter}. You cannot specify numbers when describing all launch \
+                         templates in your account. The valid values are \
                          {LAUNCH_TEMPLATE_VERSION_LATEST} and \
-                         {LAUNCH_TEMPLATE_VERSION_DEFAULT}"
+                         {LAUNCH_TEMPLATE_VERSION_DEFAULT}.",
+                        parameter = crate::state::parameter_path(LAUNCH_TEMPLATE_VERSION_PARAMETER),
                     )));
                 }
                 TemplateSelector::EveryTemplate
@@ -636,10 +645,15 @@ enum TemplateSelector<'a> {
     EveryTemplate,
 }
 
+/// The key the wire states a requested VERSION under: the `@xmlName` the model declares on
+/// `DescribeLaunchTemplateVersionsRequest$Versions`
+/// (`smithy_query(query="operation",operation="DescribeLaunchTemplateVersions")`), which is
+/// what a refusal about one of those values names the parameter by.
+const LAUNCH_TEMPLATE_VERSION_PARAMETER: &str = "LaunchTemplateVersion";
+
 /// The smallest page a request may ask for: "This value can be between 1 and 200"
 /// (`DescribeLaunchTemplateVersionsRequest$MaxResults`).
-const MIN_PAGE_SIZE: i32 = 1;
-/// The largest page a request may ask for, from the same sentence — and the page a request
+const MIN_PAGE_SIZE: i32 = 1;/// The largest page a request may ask for, from the same sentence — and the page a request
 /// that names no `MaxResults` gets, so the `NextToken` path behaves the same whether or not
 /// a page size was asked for.
 const MAX_PAGE_SIZE: i32 = 200;

@@ -2563,6 +2563,13 @@ pub use launch_template_warnings::*;
 pub mod launch_template_parameters;
 pub use launch_template_parameters::*;
 
+/// How a LAUNCH overrides the launch parameters of the template it launches from: parameter by
+/// parameter, which is what makes a keyed list — the tag specifications, the block device
+/// mappings — merge by key rather than being replaced whole. Everything it declares is
+/// re-exported below.
+pub mod launch_template_overlay;
+pub use launch_template_overlay::*;
+
 /// What an `ImageId` of the `resolve:ssm:` form resolves to, asked of the service that OWNS
 /// Systems Manager parameters — the one resolution of such a value in this crate, which the
 /// launch and the describe that reports a resolved alias both read through. Everything it

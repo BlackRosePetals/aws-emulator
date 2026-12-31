@@ -55,7 +55,8 @@ use crate::ops::types::{
     IP_VERSION_ENUM_VALUES, LOCAL_STORAGE_TYPE_VALUES, LOCAL_STORAGE_VALUES, LOCK_MODE_VALUES,
     METADATA_DEFAULT_HTTP_TOKENS_STATE_VALUES, MODIFY_AVAILABILITY_ZONE_OPT_IN_STATUS_VALUES,
     MULTICAST_SUPPORT_VALUE_VALUES, NETWORK_PROTOCOL_ENUM_VALUES, PERMISSION_GROUP_VALUES,
-    PLACEMENT_STRATEGY_VALUES, PROTOCOL_VALUES, RESERVED_CAPACITY_ALLOCATION_STRATEGY_VALUES,
+    PLACEMENT_STRATEGY_VALUES, PROTOCOL_VALUES, REPORT_STATUS_TYPE_VALUES,
+    RESERVED_CAPACITY_ALLOCATION_STRATEGY_VALUES,
     RULE_ACTION_VALUES, SECONDARY_NETWORK_TYPE_VALUES,
     SECURITY_GROUP_REFERENCING_SUPPORT_VALUE_VALUES, SPREAD_LEVEL_VALUES,
     STATIC_SOURCES_SUPPORT_VALUE_VALUES, TARGET_CAPACITY_UNIT_TYPE_VALUES, TENANCY_VALUES,
@@ -91,6 +92,11 @@ pub const AFFINITY_MEMBER: &str = "Affinity";
 /// The member an instance's automatic recovery behaviour is named by
 /// (`InstanceMaintenanceOptionsRequest$AutoRecovery` and the modify's own).
 pub const AUTO_RECOVERY_MEMBER: &str = "AutoRecovery";
+
+/// The member the health a caller REPORTS about an instance is named by
+/// (`ReportInstanceStatusRequest$Status`): "the status of all instances listed", one of the
+/// two words `ReportStatusType` publishes.
+pub const REPORT_STATUS_MEMBER: &str = "Status";
 
 /// The member the tenancy of the hardware a resource runs on is named by
 /// (`Placement$Tenancy`, `ModifyInstancePlacementRequest$Tenancy`).
@@ -994,6 +1000,14 @@ pub fn member_catalog_refusal(
         {
             Some((INVALID_PARAMETER_VALUE, auto_recovery_refusal_message(value)))
         }
+        // The health a caller reports about an instance: a surface of the original EC2, which
+        // names its parameters the way the WIRE spells them, so the value it cannot read is
+        // stated for that spelling of the member in the sentence EC2's parameter layer words a
+        // value it cannot read for one member with.
+        REPORT_STATUS_MEMBER if is_modelled_catalog(catalog, REPORT_STATUS_TYPE_VALUES) => Some((
+            INVALID_PARAMETER_VALUE,
+            invalid_value_for_member_message(&parameter_path(REPORT_STATUS_MEMBER), value),
+        )),
         // The two tenancy catalogs of this model publish the same words, and a member named
         // `Tenancy` carries one of them whichever shape it sits on, so either spelling of the
         // catalog is the same parameter.

@@ -225,9 +225,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             input.availability_zone_id.as_deref(),
         ) {
             (None, None) if !virtual_edge => None,
-            (Some(_), _) | (_, Some(_)) if !virtual_edge => {
+            // Named beside a type that takes no zone at all: the refusal names the member the
+            // REQUEST carried — a caller that sent the id is told about the id — rather than
+            // naming both spellings of a zone it sent one of.
+            (Some(_), _) if !virtual_edge => {
                 return Err(unsupported_for_type(
-                    "AvailabilityZone and AvailabilityZoneId",
+                    state::AVAILABILITY_ZONE_MEMBER,
+                    &input.network_type,
+                ))
+            }
+            (_, Some(_)) if !virtual_edge => {
+                return Err(unsupported_for_type(
+                    state::AVAILABILITY_ZONE_ID_MEMBER,
                     &input.network_type,
                 ))
             }

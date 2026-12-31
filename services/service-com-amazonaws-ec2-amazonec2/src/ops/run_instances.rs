@@ -2680,32 +2680,40 @@ fn launch_overlaid_with_template(
             })
     });
     // "The block device mapping" (`RequestLaunchTemplateData$BlockDeviceMappings`) a template
-    // holds applies to every launch made from it, and the launch's own entries replace it the
-    // way its other list members do — so a template-driven launch and the equivalent
-    // spelled-out one create the same root volume.
-    if merged
-        .block_device_mappings
-        .as_ref()
-        .is_none_or(Vec::is_empty)
+    // holds applies to every launch made from it, and a mapping is named by the DEVICE it maps:
+    // a launch overrides the template parameter by parameter, so a launch that maps one device
+    // replaces the template's mapping for that device and leaves the template's other devices
+    // mapped ([`crate::state::merged_block_device_mappings`]) — a template-driven launch and
+    // the equivalent spelled-out one create the same volumes.
     {
-        merged.block_device_mappings = data.block_device_mappings.as_ref().map(|mappings| {
-            mappings
-                .iter()
-                .map(crate::state::template_block_device_mapping)
-                .collect::<Vec<BlockDeviceMapping>>()
-        });
+        let from_template: Vec<BlockDeviceMapping> = data
+            .block_device_mappings
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(crate::state::template_block_device_mapping)
+            .collect();
+        let named = merged
+            .block_device_mappings
+            .as_deref()
+            .unwrap_or_default()
+            .to_vec();
+        if !named.is_empty() || !from_template.is_empty() {
+            merged.block_device_mappings = Some(crate::state::merged_block_device_mappings(
+                &named,
+                &from_template,
+            ));
+        }
     }
-    merged.metadata_options = merged.metadata_options.or_else(|| {
-        data.metadata_options
-            .as_ref()
-            .map(|options| InstanceMetadataOptionsRequest {
-                http_tokens: options.http_tokens.clone(),
-                http_put_response_hop_limit: options.http_put_response_hop_limit,
-                http_endpoint: options.http_endpoint.clone(),
-                http_protocol_ipv6: options.http_protocol_ipv6.clone(),
-                instance_metadata_tags: options.instance_metadata_tags.clone(),
-            })
-    });
+    // "Any parameters that you specify in the request override the same parameters in the launch
+    // template" (`RunInstancesRequest$LaunchTemplate`), and an ec2Query request names its
+    // parameters one by one: a launch that names ONE member of the instance metadata options
+    // keeps the template's values for the members it did not name, rather than erasing them by
+    // naming the structure at all.
+    merged.metadata_options = overlaid_metadata_options(
+        merged.metadata_options.take(),
+        data.metadata_options.as_ref(),
+    );
     merged.enclave_options = merged.enclave_options.or_else(|| {
         data.enclave_options
             .as_ref()
@@ -2797,6 +2805,27 @@ fn launch_overlaid_with_template(
                 })
                 .collect()
         });
+    } else if let Some(entries) = data.tag_specifications.as_ref() {
+        // A launch that names tags of its own overrides the template's tags PARAMETER BY
+        // PARAMETER: a tag is named by its key within one resource type, so the launch's tag
+        // for a key wins and every other tag the template applies is still applied
+        // ([`crate::state::merged_tag_specifications`]).
+        let from_template: Vec<TagSpecification> = entries
+            .iter()
+            .map(|entry| TagSpecification {
+                resource_type: entry.resource_type.clone(),
+                tags: entry.tags.clone(),
+            })
+            .collect();
+        let named = merged
+            .tag_specifications
+            .as_deref()
+            .unwrap_or_default()
+            .to_vec();
+        merged.tag_specifications = Some(crate::state::merged_tag_specifications(
+            &named,
+            &from_template,
+        ));
     }
     if merged.security_group_ids.as_ref().is_none_or(Vec::is_empty) {
         merged.security_group_ids = data.security_group_ids.clone();
@@ -2830,8 +2859,44 @@ fn launch_overlaid_with_template(
     Ok(merged)
 }
 
-/// One `NetworkInterfaces` entry of a launch template version, as the same entry of a launch.
+/// The instance metadata options a launch from a template asks for: the options the LAUNCH
+/// named, each member the launch left out taken from the TEMPLATE.
 ///
+/// "Any parameters that you specify in the request override the same parameters in the launch
+/// template" (`RunInstancesRequest$LaunchTemplate`), and an ec2Query request names its
+/// parameters one at a time (`MetadataOptions.HttpTokens` is one parameter, not a structure) —
+/// so a launch that names the token requirement and nothing else still gets the hop limit, the
+/// endpoint state and the tag access the template holds. Member by member rather than by a
+/// conversion written once, so a member added to either shape shows up here as a compile error
+/// rather than as a setting silently dropped from one of the two sides.
+fn overlaid_metadata_options(
+    launched: Option<InstanceMetadataOptionsRequest>,
+    template: Option<&LaunchTemplateInstanceMetadataOptionsRequest>,
+) -> Option<InstanceMetadataOptionsRequest> {
+    let Some(template) = template else {
+        return launched;
+    };
+    let launched = launched.unwrap_or_default();
+    Some(InstanceMetadataOptionsRequest {
+        http_tokens: launched
+            .http_tokens
+            .or_else(|| template.http_tokens.clone()),
+        http_put_response_hop_limit: launched
+            .http_put_response_hop_limit
+            .or(template.http_put_response_hop_limit),
+        http_endpoint: launched
+            .http_endpoint
+            .or_else(|| template.http_endpoint.clone()),
+        http_protocol_ipv6: launched
+            .http_protocol_ipv6
+            .or_else(|| template.http_protocol_ipv6.clone()),
+        instance_metadata_tags: launched
+            .instance_metadata_tags
+            .or_else(|| template.instance_metadata_tags.clone()),
+    })
+}
+
+/// One `NetworkInterfaces` entry of a launch template version, as the same entry of a launch.///
 /// Member by member rather than a conversion written once, for the reason
 /// [`template_placement`] is: the two shapes differ only in the name of the shape and in how
 /// each spells an IPv6 address, so nothing a template says about an interface is dropped on
