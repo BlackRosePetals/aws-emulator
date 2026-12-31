@@ -190,6 +190,12 @@ pub mod target_servers;
 /// makes — the same firewall its health check of that registration is admitted by.
 pub mod target_reachability;
 
+/// WHERE that connection comes FROM: the client's own address where the target group preserves
+/// it, and the load balancer node's own address in the target's subnet where it does not.
+pub mod node_source_address;
+
+pub use node_source_address::{node_address_toward, preserves_client_ip};
+
 /// The load balancer's OWN network interfaces, which live in the inventory EC2 holds.
 pub mod service_interfaces;
 

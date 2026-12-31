@@ -1250,6 +1250,17 @@ fn health_check_answers<Eng: Send + Sync + 'static>(
                 port,
                 HEALTH_CHECK_METHOD,
                 &request.path,
+                // A check is a connection the LOAD BALANCER opens from its own interfaces, so
+                // the address the target observes it coming from is the node's own in that
+                // target's subnet ([`super::node_source_address`], the one reading of that
+                // question) — never a client's, because no client is involved in a check.
+                super::node_address_toward(
+                    engine,
+                    &target.target_type,
+                    &target.id,
+                    &target.source_interface_ids,
+                )
+                .as_deref(),
             )?;
             answered
                 .holds_what_it_serves
