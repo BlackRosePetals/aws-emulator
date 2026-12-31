@@ -106,6 +106,11 @@ pub mod addressed_resources;
 /// request really carried.
 pub mod request_conditions;
 
+/// The IAM roles an EC2 request HANDS to this service, which [`authorization_refusal`] reads
+/// out of the request so the gate decides `iam:PassRole` on each of them beside the action the
+/// request named.
+pub mod passed_roles;
+
 /// The DIAGNOSTIC an authorization failure hands the caller: the encoded authorization
 /// failure message that names the decision [`authorization`] took and the statement it
 /// rested on.
@@ -1594,14 +1599,17 @@ fn authorization_refusal<Eng: Send + Sync + 'static>(
         operation,
         &resources,
         &request_conditions::request_conditions(req, operation, &region),
+        // The roles this request hands to the service, which the caller has to be allowed to
+        // pass ([`passed_roles`]).
+        &passed_roles::passed_role_arns(engine, req),
     )
     .err()?;
     // The refusal's own sentence, closed by the DETAIL of the decision the gate took: the
-    // encoded authorization failure message where the operation's refusals carry one — minted
-    // into the registry `sts:DecodeAuthorizationMessage` decodes one from, so a caller that
-    // captures the blob off this sentence decodes the very decision this gate took — and
-    // otherwise the pointer at the record of that decision, filed under the authorization id
-    // the pointer names ([`authorization::refusal_message`]).
+    // pointer at the record of that decision, filed under the authorization id the pointer
+    // names, and then — where the operation's refusals carry one — the encoded authorization
+    // failure message, minted into the registry `sts:DecodeAuthorizationMessage` decodes one
+    // from, so a caller that captures the blob off this message decodes the very decision this
+    // gate took ([`authorization::refusal_message`]).
     let message = authorization::refusal_message(engine, operation, &region, &refusal);
     let response = smithy_server_runtime::protocol_error_response_with(
         smithy_server_runtime::PreDispatchProtocol::Query { ec2: true },
