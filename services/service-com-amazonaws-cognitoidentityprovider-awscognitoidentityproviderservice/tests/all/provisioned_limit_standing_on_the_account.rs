@@ -8,17 +8,18 @@
 //! The rule under test: `UpdateProvisionedLimit` "sets the provisioned limit for
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), and the
-//! rate a request is measured against is the rate the limit STANDS AT.
+//! rate a request is measured against is the rate the account HAS PROVISIONED.
 //! A limit nothing has adjusted is enforced at the rate its category
 //! includes, which `LimitType` reports both as "the default (free) limit value …
 //! the rate included at no additional cost" and as "the rate that Amazon Cognito
-//! currently enforces for your account" (this service's model) — so a fresh
+//! currently enforces for your account" (this service's model) — but the account
+//! holds no rate of its own for it, so a fresh
 //! account's first request for the rate a read
-//! publishes asks for the rate already in force: it provisions nothing and is
-//! REFUSED, with the
-//! limit publishing exactly what it published before.
+//! publishes PROVISIONS that rate and is stored, with the
+//! limit publishing exactly what it published before, and only the request after
+//! it provisions nothing and is refused.
 //! That holds for EVERY category: no limit of this service is one whose first
-//! request for the published rate is stored.
+//! request for the published rate is refused.
 //!
 //! What this suite adds to the ones beside it is that it drives the FIRST request
 //! of a fresh account for every API category this account holds, each from its
@@ -66,7 +67,7 @@ fn category(name: &str) -> &'static cognito_idp::state::ApiCategory {
 }
 
 #[tokio::test]
-async fn the_first_request_for_the_published_rate_is_refused_for_every_limit() {
+async fn the_first_request_for_the_published_rate_is_stored_for_every_limit() {
     for name in CATEGORIES {
         // One account per row, each freshly mounted, so the request really is
         // this account's first for the limit.
@@ -84,11 +85,13 @@ async fn the_first_request_for_the_published_rate_is_refused_for_every_limit() {
         );
         let current = rate_in_force(&case, &published);
 
-        // The limit already stands at that rate, so every request for it — the
-        // FIRST one included — provisions nothing and is
-        // refused, leaving the limit standing exactly where the read found it, with
-        // every member it published before.
-        for attempt in ["asked for first", "asked for again", "asked for once more"] {
+        // The account has provisioned nothing for this limit, so its FIRST request
+        // for the rate the read published provisions that rate where none stood and
+        // is stored — the limit publishing exactly what it published before, because
+        // the rate in force has not moved — while every request for it after that
+        // provisions nothing and is refused.
+        assert_stored(&router, &format!("{case} (asked for first)"), category, current).await;
+        for attempt in ["asked for again", "asked for once more"] {
             assert_refused_as_no_op(
                 &router,
                 &format!("{case} ({attempt})"),

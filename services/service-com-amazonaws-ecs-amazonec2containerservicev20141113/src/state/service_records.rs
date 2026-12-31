@@ -1223,14 +1223,15 @@ impl From<ServiceFields> for TaskSetFields {
     }
 }
 
-/// The `TaskSet` the answers of the calls that act on a SERVICE's own task-set composition
+/// The `TaskSet` the answers that project a task set as part of the SERVICE's own record
 /// report: the projection every task-set surface builds, with the service named by the
 /// service's OWN ARN ([`service_arn`]) rather than the cluster-less form a caller-created
 /// record stores ([`unqualified_service_arn`]).
 ///
-/// `CreateTaskSet`, `UpdateServicePrimaryTaskSet` and `DescribeServices`' projection of a
-/// service's task sets are those answers; the reads that report a task set APART from its
-/// service carry the stored form. Applied in one function, so the three cannot drift apart.
+/// `CreateTaskSet` and `DescribeServices`' projection of a service's task sets are those
+/// answers; the answers that report a task set as the record the store holds — the reads that
+/// report it APART from its service, and the promotion `UpdateServicePrimaryTaskSet` makes —
+/// carry the stored form. Applied in one function, so the two cannot drift apart.
 pub fn task_set_named_by_its_service(mut view: TaskSet, service_arn: &str) -> TaskSet {
     name_task_set_by_its_service(&mut view, service_arn);
     view

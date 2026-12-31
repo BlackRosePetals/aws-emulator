@@ -46,7 +46,9 @@ use super::image_pipeline_schedule::{assert_ok, call, emulator, text};
 // The two sentences themselves, and the assertion that one call carried one of them, are the
 // sibling call-site suite's: this suite asks the SAME rule of a different axis, so it reads them
 // from there rather than keeping a second copy that can drift.
-use crate::configuration_miss_sentence_by_call_site::{assert_reports_missing, kind_sentence};
+use crate::configuration_miss_sentence_by_call_site::{
+    arn_sentence, assert_reports_missing, kind_sentence,
+};
 
 /// The Region every call of the shared harness is signed for, and one of the targets a row may
 /// distribute to.
@@ -239,7 +241,7 @@ async fn a_deleted_configuration_is_reported_by_its_kind_whatever_its_fan_out() 
 
     for row in &ROWS {
         let arn = store_then_delete(&router, row).await;
-        let expected = kind_sentence(DISTRIBUTION_KIND, &arn);
+        let expected = arn_sentence(&arn);
         let message = assert_reports_missing(
             &router,
             row.case,
@@ -264,7 +266,7 @@ async fn a_deleted_configuration_is_reported_by_its_kind_whatever_its_fan_out() 
     }
 
     // An ARN of the same family nothing ever created is reported the same way, so the sentence
-    // follows the resource's kind rather than the history of the ARN.
+    // follows the route the lookup was made on rather than the history of the ARN.
     let absent = format!(
         "arn:aws:imagebuilder:{REGION}:{ACCOUNT}:distribution-configuration/fan_out_absent_7"
     );
@@ -274,7 +276,7 @@ async fn a_deleted_configuration_is_reported_by_its_kind_whatever_its_fan_out() 
         "GET",
         &distribution_read(&absent),
         None,
-        &kind_sentence(DISTRIBUTION_KIND, &absent),
+        &arn_sentence(&absent),
     )
     .await;
 
@@ -292,9 +294,10 @@ async fn a_deleted_configuration_is_reported_by_its_kind_whatever_its_fan_out() 
 
 /// RULE, on the one route the sibling call-site suite does not reach: the DISTRIBUTION
 /// configuration's own DELETE, asked again for the multi-Region configuration's dead ARN, names
-/// the kind that ARN identifies as every route that resolves one does — the family's own read of
-/// the same ARN included. (That suite covers the read, the update, a tagging
-/// write and a pipeline's reference, and pins the infrastructure family's ARN-only boundary.)
+/// the kind that ARN identifies as every route that resolves one for something else does — while
+/// the family's own read of the same ARN quotes that ARN alone. (That suite covers the read, the
+/// update, a tagging
+/// write and a pipeline's reference, and pins the ARN-only boundary of both families' reads.)
 #[tokio::test]
 async fn the_delete_of_the_dead_multi_region_configuration_names_its_kind() {
     let router = emulator();

@@ -7,17 +7,18 @@
 //! The rule under test: `UpdateProvisionedLimit` "sets the provisioned limit for
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), so a
-//! request is refused as a no-op exactly when it asks for the rate a read of the
-//! limit publishes as its `ProvisionedLimitValue` — provisioning it again
-//! provisions nothing — and every other rate of the range is stored with the limit
-//! left reporting what it asked for.
+//! request is refused as a no-op exactly when it asks for the rate the ACCOUNT
+//! HAS ALREADY PROVISIONED for the limit — provisioning it again provisions
+//! nothing — and every other rate of the range is stored with the limit
+//! left reporting what it asked for, the included rate on a limit the account has
+//! provisioned nothing for among them.
 //!
 //! The suite asserts that as a MATRIX, so the whole range of the rule is pinned
 //! in one place: the rows are every state the limit can be in before the write
 //! (nothing provisioned, and each position of the range above its floor
 //! provisioned) crossed with every rate the write can ask for (each position of
 //! the range), over every API category this account holds — whose included rates
-//! differ. A cell whose requested rate is the rate the limit stands at is
+//! differ. A cell whose requested rate is the rate the account has provisioned is
 //! refused and moves nothing; every other cell is stored, answers the limit at
 //! the rate it asked for and is read back.
 //!
@@ -65,15 +66,15 @@ impl Standing {
         }
     }
 
-    /// The rate the LIMIT stands at in this state — the rate a read publishes as
-    /// its provisioned value, and the one an adjustment is measured against: the
-    /// rate the account provisioned where it set one, and the rate the category
-    /// includes where it set none, because that is what Amazon Cognito enforces
-    /// until the account provisions more.
-    fn rate_standing_at(self, category: &cognito_idp::state::ApiCategory) -> i32 {
+    /// The rate the ACCOUNT HOLDS as provisioned in this state — the rate an
+    /// adjustment is measured against — and `None` where the account has
+    /// provisioned nothing at all: such a limit holds no rate of the account's,
+    /// however it is enforced, so the first adjustment of it provisions one
+    /// wherever in the range it sits.
+    fn provisioned_rate(self) -> Option<i32> {
         match self {
-            Self::Unadjusted => category.free_rate,
-            Self::Provisioned(rate) => rate,
+            Self::Unadjusted => None,
+            Self::Provisioned(rate) => Some(rate),
         }
     }
 }
@@ -144,9 +145,10 @@ async fn a_request_is_refused_exactly_when_it_asks_for_the_rate_the_limit_stands
                 );
 
                 // The rule itself: a request is refused exactly when it asks
-                // for the rate the limit ALREADY STANDS AT; every other rate of
-                // the range is stored and answered as the limit at that rate.
-                if standing.rate_standing_at(category) == *requested {
+                // for the rate the account HAS ALREADY PROVISIONED; every other
+                // rate of the range is stored and answered as the limit at that
+                // rate, the included rate on an unadjusted limit included.
+                if standing.provisioned_rate() == Some(*requested) {
                     assert_refused_as_no_op(
                         &router,
                         &format!("{case} (asks for the rate the limit stands at)"),
@@ -172,9 +174,9 @@ async fn a_request_is_refused_exactly_when_it_asks_for_the_rate_the_limit_stands
 #[tokio::test]
 async fn reading_the_limit_never_moves_the_rate_it_reports() {
     // A read does not move the limit: reading it — any number of times — leaves
-    // the rate it publishes exactly where it was, so a write of that rate is
-    // refused after the reads just as it would have been before them, while the
-    // rate above it is still the adjustment that moves the limit.
+    // the rate it publishes exactly where it was, so the first write of that rate
+    // provisions it after the reads just as it would have before them, and the
+    // repeat of it is refused.
     const READS: usize = 3;
 
     for category in cognito_idp::state::API_CATEGORIES {
@@ -197,21 +199,24 @@ async fn reading_the_limit_never_moves_the_rate_it_reports() {
         }
 
         // The reads moved nothing, so the limit still stands at the rate its
-        // category includes: every write of that rate, the first one included, is
+        // category includes and the account has provisioned none of it: the FIRST
+        // write of that rate provisions it and is stored, and the repeat of it is
         // refused.
-        for attempt in [
-            "the first write of the rate in force",
-            "the rate in force written again",
-        ] {
-            assert_refused_as_no_op(
-                &router,
-                &format!("{case}, {attempt}"),
-                category,
-                category.free_rate,
-                &unadjusted,
-            )
-            .await;
-        }
+        assert_stored(
+            &router,
+            &format!("{case}, the first write of the rate in force"),
+            category,
+            category.free_rate,
+        )
+        .await;
+        assert_refused_as_no_op(
+            &router,
+            &format!("{case}, the rate in force written again"),
+            category,
+            category.free_rate,
+            &unadjusted,
+        )
+        .await;
         assert_stored(
             &router,
             &format!("{case}, one step above the rate in force"),

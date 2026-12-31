@@ -8,11 +8,12 @@
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), so a
 //! rate inside the account's range for the limit is an accepted write unless the
-//! limit ALREADY STANDS AT it: writing a read's own report back is
-//! therefore refused `InvalidParameterException` — on an account that has
-//! provisioned nothing, where the rate the read reports is the rate the category
-//! includes, as much as on one whose adjustment put that rate in force — with the
-//! limit left exactly where the read found it. The rate
+//! account HAS ALREADY PROVISIONED it: writing a read's own report back is
+//! therefore refused `InvalidParameterException` on an account whose adjustment
+//! put that rate in force, and STORED on one that has provisioned nothing, where
+//! the rate the read reports is the rate the category includes and the account
+//! holds no rate of its own — with the
+//! limit left exactly where the read found it either way. The rate
 //! beside it MOVES the limit and is stored. The
 //! other refusals are the rates outside the range, among them a rate past
 //! the account's Service Quotas ceiling, a quota excess; a refusal stores
@@ -37,12 +38,14 @@ use super::provisioned_limit_reapply::{
 use super::provisioned_limits::above_ceiling_message;
 
 #[tokio::test]
-async fn the_rate_a_read_reports_is_refused_whatever_put_the_limit_at_it() {
+async fn the_rate_a_read_reports_is_refused_once_the_account_has_provisioned_it() {
     // The apply configuration tooling, retries and reconciliation loops
     // perform: read the limit, then write back exactly the rate the read
-    // reported. The limit already stands at that rate, so the write
-    // provisions nothing and is refused — where an adjustment of this account put
-    // it there and where the category merely includes it alike. The rows vary the
+    // reported. Where an adjustment of this account already provisioned that rate
+    // the write provisions nothing and is refused; where the category merely
+    // includes it the account holds no rate of its own, so the first write of it
+    // provisions that rate and only the write after it is refused. The rows vary
+    // the
     // limit and
     // the state the rate in force comes from, so the reported rate is the
     // category's included rate in half of them and a rate the account
@@ -90,9 +93,20 @@ async fn the_rate_a_read_reports_is_refused_whatever_put_the_limit_at_it() {
             }
 
             // The write the issue is about: the rate the read reported goes back
-            // in, and is refused however the limit came to stand at that rate —
-            // an adjustment of this account, or the rate its category includes.
-            assert_refused_as_no_op(&router, &case, category, observed, &reported).await;
+            // in. An account that provisioned that rate is refused it; one that has
+            // provisioned nothing provisions it with this very write, and is refused
+            // the write after that.
+            if provisioned_first {
+                assert_refused_as_no_op(&router, &case, category, observed, &reported).await;
+            } else {
+                assert_stored(
+                    &router,
+                    &format!("{case} (the reported rate written back first)"),
+                    category,
+                    observed,
+                )
+                .await;
+            }
             assert_refused_as_no_op(
                 &router,
                 &format!("{case} (the reported rate written back again)"),

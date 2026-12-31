@@ -112,9 +112,10 @@ async fn assert_each_refused(
 }
 
 /// The whole invariant for one freshly mounted account: the refused requests of
-/// `refused` provision nothing, so the limit still stands at the rate the read
-/// published, an apply of that rate is refused as no adjustment — the first one
-/// as much as its repeat — the quota
+/// `refused` provision nothing, so the account still holds no rate for the limit
+/// and the limit still publishes the rate the read published, an apply of that
+/// rate provisions it and the apply after that is refused as no adjustment, the
+/// quota
 /// refusal behind it leaves the rate in force alone, and a rate the account's
 /// headroom reaches is still stored.
 async fn assert_refusals_provision_nothing(
@@ -138,15 +139,15 @@ async fn assert_refusals_provision_nothing(
     assert_each_refused(router, case, category, refused, &published).await;
 
     // The apply a reconciler makes: ask for exactly the rate the read published.
-    // The refusals above provisioned nothing, so the limit still stands at that
-    // rate — the apply therefore provisions nothing either and is refused, as is
-    // the apply after it, with the limit publishing exactly what it published.
-    assert_refused_as_no_op(
+    // The refusals above provisioned nothing, so the account still holds no rate
+    // for the limit — the apply therefore PROVISIONS that rate and is stored,
+    // leaving the limit publishing exactly what it published, and the apply after
+    // it provisions nothing and is refused.
+    assert_stored(
         router,
         &format!("{case} (the apply of the published rate)"),
         category,
         current,
-        &published,
     )
     .await;
     assert_refused_as_no_op(

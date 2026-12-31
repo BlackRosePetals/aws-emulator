@@ -266,7 +266,7 @@ fn routes_of(kind: &str, region: &str, arn: &str) -> Vec<Route> {
                 method: "GET",
                 uri: format!("/GetDistributionConfiguration?distributionConfigurationArn={arn}"),
                 body: None,
-                sentence: Sentence::Kind,
+                sentence: Sentence::Arn,
             },
             Route {
                 operation: "DeleteDistributionConfiguration",
@@ -493,7 +493,7 @@ async fn create_infrastructure(router: &MultiServiceRouter, region: &str, name: 
 /// RULE applied to the two CONFIGURATION families side by side, over the whole lifecycle of
 /// one configuration of each: while it is stored its read answers it, and once it is gone — or
 /// asked for through another Region's endpoint — every route reports it missing in the sentence
-/// that RESOURCE carries, the INFRASTRUCTURE configuration's read and delete
+/// that ROUTE carries, each family's own read (and the INFRASTRUCTURE configuration's delete)
 /// quoting the ARN alone and every other route naming the kind its ARN identifies.
 #[tokio::test]
 async fn the_two_configuration_families_keep_their_sentence_through_their_lifecycle() {

@@ -7,13 +7,15 @@
 //! The rule under test: `UpdateProvisionedLimit` "sets the provisioned limit for
 //! a specific API category. The value must be between the default limit and your
 //! account-level maximum limit in Service Quotas" (this service's model), so a
-//! rate inside the account's range for the limit that MOVES the limit is stored
-//! and answered as the limit's `ProvisionedLimitValue`. A request for the rate a
-//! read of the same definition publishes as that value — the rate in force,
-//! whether an adjustment put it there or the limit still stands at the rate its
-//! category includes — provisions nothing, so it is refused
+//! rate inside the account's range for the limit that the account has not
+//! PROVISIONED yet is stored
+//! and answered as the limit's `ProvisionedLimitValue`. A request for a rate the
+//! account has already provisioned — which a read of the same definition then
+//! publishes as that value — provisions nothing, so it is refused
 //! `InvalidParameterException` with the one sentence that states the relation and
-//! no value, while the limit stays where it stands.
+//! no value, while the limit stays where it stands; a limit the account has
+//! provisioned nothing for holds no such rate, so the first request for the rate
+//! it publishes is stored.
 //! A rate outside the range is refused on
 //! the bound it missed: above the ceiling with `ServiceQuotaExceededException`,
 //! below the included rate with `InvalidParameterException`. Every refused
@@ -228,12 +230,13 @@ pub async fn assert_refused_as_no_op(
 }
 
 #[tokio::test]
-async fn the_rate_a_read_reports_is_refused_from_the_very_first_write_of_it() {
+async fn the_rate_a_read_reports_is_stored_by_the_first_write_of_it_and_refused_after() {
     // The flow a client converging on a configuration runs: read the limit and
-    // send back the rate it reported. That rate is the rate the limit already
-    // stands at, so the write provisions nothing and is refused — on an account
-    // that has adjusted nothing just as on one that has, because a limit standing
-    // at the rate its category includes publishes that rate either way. The rows
+    // send back the rate it reported. On an account that has adjusted nothing the
+    // account holds no rate for the limit, so the FIRST write of the reported rate
+    // provisions it and is stored — leaving the limit publishing just what it
+    // published, since the rate in force has not moved — and every write after it
+    // provisions nothing and is refused. The rows
     // vary the width of the account's range — none, so the rate in
     // force is both bounds at once, and one a granted increase opened — and run every
     // API category this account holds through both, so the rule is asserted over
@@ -263,10 +266,17 @@ async fn the_rate_a_read_reports_is_refused_from_the_very_first_write_of_it() {
                  includes, got {requested}"
             );
 
-            // Every write of that rate — the first one included — provisions
-            // nothing and is refused, and a refusal stores nothing, so the attempt
-            // after it is measured against the same limit.
-            for attempt in 0..=REPEATS {
+            // The first write of that rate provisions it; every write after it
+            // provisions nothing and is refused, and a refusal stores nothing, so
+            // the attempt after it is measured against the same limit.
+            assert_stored(
+                &router,
+                &format!("{case} (write 0 of the reported rate)"),
+                category,
+                requested,
+            )
+            .await;
+            for attempt in 1..=REPEATS {
                 let case = format!("{case} (write {attempt} of the reported rate)");
                 assert_refused_as_no_op(
                     &router,

@@ -74,6 +74,9 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
             }
 
             let mut in_force = category.free_rate;
+            // The rate this account HOLDS as provisioned, which is what an apply is
+            // measured against: none until an apply lands.
+            let mut provisioned: Option<i32> = None;
             for (position, target) in targets {
                 let case = format!(
                     "{} converging on {position} (ceiling {ceiling})",
@@ -93,16 +96,17 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                     "case {case:?}: the read must render the limit at that rate, got {baseline}"
                 );
 
-                // The apply itself, repeated: an apply of a rate that moves the limit is
-                // stored, and every apply after it asks for the rate the limit then
-                // stands at and is refused — so a second apply of the same
-                // configuration reports that there was nothing to do, and so does the
-                // FIRST apply of a rate the limit already stood at.
+                // The apply itself, repeated: the first apply of a rate the account
+                // has not provisioned is stored — the rate already in force
+                // included, which provisions it without moving the limit — and
+                // every apply after it asks for the rate the account then holds and
+                // is refused, so a second apply of the same configuration reports
+                // that there was nothing to do.
                 let requested = target.unwrap_or(reported);
                 for apply in 1..=APPLIES {
                     let case = format!("{case} (apply {apply} of {APPLIES}, rate {requested})");
                     let (status, answered) = provision(&router, category.name, requested).await;
-                    if requested == in_force {
+                    if provisioned == Some(requested) {
                         assert_eq!(
                             (
                                 status,
@@ -114,7 +118,7 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                                 "InvalidParameterException",
                                 SAME_AS_PROVISIONED_MESSAGE.to_string()
                             ),
-                            "case {case:?}: an apply of the rate the limit already stands at \
+                            "case {case:?}: an apply of the rate the account has provisioned \
                              provisions nothing, got {status} with {answered}"
                         );
                     } else {
@@ -125,6 +129,7 @@ async fn an_apply_of_the_rate_a_read_reported_lands_once_and_the_quota_refusal_i
                              must answer the limit at that rate, got {status} with {answered}"
                         );
                         in_force = requested;
+                        provisioned = Some(requested);
                     }
                     let after = read_back(&router, &case, category.name).await;
                     assert_eq!(

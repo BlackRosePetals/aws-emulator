@@ -14,17 +14,17 @@
 //! `smithy_query(query="shape",shape="ResourceNotFoundException")`), and WHICH sentence that
 //! refusal carries follows the RESOURCE reported missing:
 //!
-//! * the INFRASTRUCTURE configuration's own READ — the route whose whole subject is the single
+//! * a CONFIGURATION'S OWN READ — the route whose whole subject is the single
 //!   ARN the request carries, which resolves nothing else (`GetInfrastructureConfiguration`
 //!   takes one required `@httpQuery` ARN and no other member,
 //!   `smithy_query(query="operation",operation="GetDistributionConfiguration,GetInfrastructureConfiguration")`
 //!   shows the distribution family's read taking the same one member)
-//!   — quotes that ARN by itself and names no kind: "The resource ARN '<arn>' was not found.";
-//! * every report about a DISTRIBUTION configuration — its own read as much as a pipeline's
-//!   reference to it, the target of an update, a tagging write — and every call that resolves
-//!   a configuration of either family as a REQUIRED REFERENCE held by another subject reports it
-//!   as the required resource it is, naming the kind its ARN identifies: "The following required
-//!   resource '<Kind>' cannot be found: '<arn>'."
+//!   — quotes that ARN by itself and names no kind: "The resource ARN '<arn>' was not found.",
+//!   for either family;
+//! * every call that resolves a configuration FOR SOMETHING ELSE — a pipeline's reference to
+//!   it, the target of an update, a tagging write, the distribution family's own delete —
+//!   reports it as the required resource it is, naming the kind its ARN identifies: "The
+//!   following required resource '<Kind>' cannot be found: '<arn>'."
 //!
 //! Both have to hold at once, which is why one sentence cannot serve every refusal of the
 //! service. The ARN, as the request carried it, is each sentence's only variable part beside the
@@ -120,8 +120,8 @@ struct Family {
     create_body: fn(&str) -> Value,
     /// The members an update of one carries beside the ARN and its client token.
     update_members: fn() -> Value,
-    /// Whether this family's OWN READ names the kind its ARN identifies (the distribution
-    /// family) or quotes that ARN alone (the infrastructure family).
+    /// Whether this family's OWN READ names the kind its ARN identifies or quotes that ARN
+    /// alone — both families quote the ARN alone.
     read_names_kind: bool,
 }
 
@@ -181,7 +181,7 @@ const DISTRIBUTION: Family = Family {
     update: "/UpdateDistributionConfiguration",
     create_body: distribution_create,
     update_members: distribution_update_members,
-    read_names_kind: true,
+    read_names_kind: false,
 };
 
 const INFRASTRUCTURE: Family = Family {
@@ -283,9 +283,8 @@ async fn rows_of(router: &MultiServiceRouter, family: Family) -> Vec<(String, St
 }
 
 /// RULE, first half: a CONFIGURATION's own read reports an ARN the calling
-/// Region resolves nothing under in the sentence recorded for that family — the distribution
-/// family's kind-naming one, the infrastructure family's ARN-only one
-/// — whatever the reason it resolves to
+/// Region resolves nothing under by quoting that ARN alone, for either family,
+/// whatever the reason it resolves to
 /// nothing and whatever form the ARN takes, and the ARN is the sentence's only variable part.
 #[tokio::test]
 async fn a_configuration_read_reports_the_arn_it_could_not_resolve() {
@@ -399,8 +398,8 @@ async fn a_lookup_that_resolves_a_configuration_as_a_reference_names_its_kind() 
             )
             .await;
 
-            // And the read of that very ARN, in the same store, carries the sentence recorded
-            // for that family: the two sentences hold at once, selected by the resource.
+            // And the read of that very ARN, in the same store, quotes the ARN alone: the two
+            // sentences hold at once, selected by the route the lookup was made on.
             assert_reports_missing(
                 &router,
                 &format!("{} read on {row}", family.label),

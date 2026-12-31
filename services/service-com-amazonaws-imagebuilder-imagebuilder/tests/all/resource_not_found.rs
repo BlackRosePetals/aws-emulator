@@ -508,15 +508,15 @@ fn lookups_of(case: &str, region: &'static str, resource_type: &'static str, arn
             );
         }
         "DistributionConfiguration" => {
-            // Every route that resolves this family names the kind its ARN identifies, the
-            // configuration's own READ included; the sibling infrastructure configuration's
-            // read and delete quote the ARN they were asked for instead.
+            // The configuration's own READ quotes the ARN it was asked for, as the sibling
+            // infrastructure configuration's read does; every route that resolves this family
+            // for something else names the kind its ARN identifies.
             push(
                 "GetDistributionConfiguration",
                 "GET",
                 format!("/GetDistributionConfiguration?distributionConfigurationArn={arn}"),
                 None,
-                MissingReport::RequiredResource,
+                MissingReport::ConfigurationArn,
             );
             push(
                 "DeleteDistributionConfiguration",

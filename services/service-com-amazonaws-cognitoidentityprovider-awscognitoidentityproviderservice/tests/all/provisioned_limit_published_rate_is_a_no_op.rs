@@ -7,13 +7,14 @@
 //! > THE RULE: a request whose `RequestedLimitValue` equals the rate a read of
 //! > the SAME `LimitDefinition` publishes as its `ProvisionedLimitValue` — "the
 //! > rate that Amazon Cognito currently enforces for your account" (`LimitType`
-//! > in this service's model) — provisions nothing, so it is refused HTTP 400
+//! > in this service's model) — provisions nothing ONCE THE ACCOUNT HAS
+//! > PROVISIONED that rate, so it is then refused HTTP 400
 //! > `InvalidParameterException` with the one sentence that states that relation,
 //! > and the limit a later read publishes is byte for byte the one the earlier
-//! > read published. The comparison is against the PUBLISHED rate, so it holds
-//! > whatever brought the limit there: an adjustment of this account, or the rate
-//! > the limit's category includes at no additional cost on an account that has
-//! > adjusted nothing, which nothing on the wire tells apart.
+//! > read published. On an account that has provisioned nothing the published rate
+//! > is the rate the limit's category includes at no additional cost and the
+//! > account holds no rate of its own, so the first such request PROVISIONS that
+//! > rate and is stored — leaving the published limit just as unmoved.
 //!
 //! The rows span what the rule generalises over: WHAT put the limit at the rate
 //! it publishes (nothing at all, an adjustment up, and an adjustment up followed
@@ -86,20 +87,35 @@ async fn the_rate_a_read_publishes_is_refused_and_leaves_the_limit_exactly_as_it
             }
 
             // The read a caller reconciling its configuration takes the value
-            // from, and the request built out of that very value.
+            // from, and the request built out of that very value. An account that
+            // has provisioned that rate is refused it; one that has provisioned
+            // nothing provisions it with this very request.
             let published = read_back(&router, &case, category.name).await;
             let in_force = rate_in_force(&case, &published);
-            assert_refused_as_no_op(
-                &router,
-                &format!("{case} (the published rate {in_force} sent back)"),
-                category,
-                in_force,
-                &published,
-            )
-            .await;
+            match standing {
+                Standing::Untouched => {
+                    assert_stored(
+                        &router,
+                        &format!("{case} (the published rate {in_force} sent back)"),
+                        category,
+                        in_force,
+                    )
+                    .await;
+                }
+                Standing::Raised | Standing::RaisedThenReleased => {
+                    assert_refused_as_no_op(
+                        &router,
+                        &format!("{case} (the published rate {in_force} sent back)"),
+                        category,
+                        in_force,
+                        &published,
+                    )
+                    .await;
+                }
+            }
 
             // The limit is exactly what the earlier read published, member for
-            // member: the refusal provisioned nothing.
+            // member: neither answer moved the rate in force.
             let after = read_back(&router, &format!("{case} (afterwards)"), category.name).await;
             assert_eq!(
                 after, published,
@@ -135,12 +151,13 @@ async fn the_rate_a_read_publishes_is_refused_and_leaves_the_limit_exactly_as_it
 }
 
 #[tokio::test]
-async fn an_account_with_no_headroom_can_provision_nothing_at_all() {
+async fn an_account_with_no_headroom_can_provision_that_one_rate_once() {
     // The narrowest account there is: no Service Quotas increase has been
     // granted, so the account's ceiling for the limit IS the rate its category
     // includes — the one rate the range holds, and the rate the limit already
-    // publishes. Every request inside the range therefore asks for the rate in
-    // force and is refused, which is the state the recorded account was in.
+    // publishes. The first request inside the range therefore provisions that
+    // rate, and every request after it asks for the rate the account now holds
+    // and is refused, which is the state the recorded account was in.
     for category in cognito_idp::state::API_CATEGORIES {
         let (router, _engine) = router_and_engine();
         let case = format!("{} on an account with no increase granted", category.name);
@@ -151,7 +168,14 @@ async fn an_account_with_no_headroom_can_provision_nothing_at_all() {
             in_force, category.free_rate,
             "case {case:?}: such a limit publishes the rate its category includes, got {published}"
         );
-        for attempt in ["the first request", "the request after it"] {
+        assert_stored(
+            &router,
+            &format!("{case} (the first request)"),
+            category,
+            in_force,
+        )
+        .await;
+        for attempt in ["the request after it", "the request after that"] {
             assert_refused_as_no_op(
                 &router,
                 &format!("{case} ({attempt})"),

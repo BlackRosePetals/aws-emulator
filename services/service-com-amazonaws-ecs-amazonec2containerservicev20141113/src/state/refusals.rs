@@ -2936,14 +2936,15 @@ pub fn service_arn(region: &str, cluster_name: &str, service_name: &str) -> Stri
 /// `arn:aws:ecs:<region>:<account>:service/<name>`, the cluster-less form.
 ///
 /// Recorded behavior only. `TaskSet$serviceArn` is documented as nothing more than "The
-/// Amazon Resource Name (ARN) of the service the task set exists in", and the recorded reads
-/// that report a task set a CALLER created on its own (`DescribeTaskSets`, and the task sets
-/// a service's own `DeleteService` answer projects) carry the service ARN WITHOUT the cluster
-/// qualification their sibling `taskSetArn` and `clusterArn` carry — while the answers of the
-/// calls that act on the SERVICE's own task-set composition (the create, and the promotion
-/// `UpdateServicePrimaryTaskSet` makes) and `DescribeServices`' projection carry the
-/// service's own ARN ([`service_arn`], applied where each of those is built), as does the
-/// task set Amazon ECS mints for a service itself
+/// Amazon Resource Name (ARN) of the service the task set exists in", and the recorded
+/// answers that report a task set a CALLER created on its own — `DescribeTaskSets`, the task
+/// sets a service's own `DeleteService` answer projects, and the promotion
+/// `UpdateServicePrimaryTaskSet` makes — carry the service ARN WITHOUT the cluster
+/// qualification their sibling `taskSetArn` and `clusterArn` carry, which is the value the
+/// record stores. The answers that project a task set as part of the SERVICE's own record
+/// (the create, and `DescribeServices`' projection) carry the service's own ARN
+/// ([`service_arn`], applied where each of those is built), as does the task set Amazon ECS
+/// mints for a service itself
 /// ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::add_controller_task_set`]).
 /// That is why a task set stores the ARN it reports rather than deriving it from the
 /// service's own.

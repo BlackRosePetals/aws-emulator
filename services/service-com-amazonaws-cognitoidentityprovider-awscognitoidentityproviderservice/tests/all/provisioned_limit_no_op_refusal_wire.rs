@@ -142,7 +142,7 @@ fn positions(included: i32, ceiling: i32) -> Vec<(&'static str, i32)> {
 }
 
 #[tokio::test]
-async fn asking_for_the_rate_the_limit_stands_at_names_invalid_parameter_in_both_places() {
+async fn asking_for_the_rate_the_account_provisioned_names_invalid_parameter_in_both_places() {
     for category in cognito_idp::state::API_CATEGORIES {
         // A granted Service Quotas increase — the only thing that moves this
         // ceiling — opens the account's range, so positions strictly inside it
@@ -162,27 +162,26 @@ async fn asking_for_the_rate_the_limit_stands_at_names_invalid_parameter_in_both
                 category.name
             );
 
-            // The write that brings the limit to the rate the repeat below is
+            // The write that provisions the rate the repeat below is
             // measured against, so that standing is one this API itself
-            // produced. The floor of the range needs no such write: a limit no
-            // adjustment has moved already stands at the rate it includes, so the
-            // refusal below is what the FIRST write of that rate earns.
-            if requested != category.free_rate {
-                let answered = update(&router, category.name, requested).await;
-                assert_accepted(
-                    &format!("{case} (the write that provisions it)"),
-                    &answered,
-                    category,
-                    requested,
-                );
-            }
+            // produced — the floor of the range included: a limit no
+            // adjustment has moved is enforced at the rate it includes but the
+            // account holds no rate for it, so that write provisions one without
+            // moving the limit.
+            let answered = update(&router, category.name, requested).await;
+            assert_accepted(
+                &format!("{case} (the write that provisions it)"),
+                &answered,
+                category,
+                requested,
+            );
 
-            // The rule: sending the rate the limit stands at
+            // The rule: sending the rate the account has provisioned
             // provisions nothing and is refused, with the class named in the body
             // and in the header alike.
             let answered = update(&router, category.name, requested).await;
             assert_refusal_envelope(
-                &format!("{case} (asked for the rate the limit stands at)"),
+                &format!("{case} (asked for the rate the account provisioned)"),
                 &answered,
                 "InvalidParameterException",
                 SAME_AS_PROVISIONED_MESSAGE,
