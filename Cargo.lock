@@ -17083,6 +17083,7 @@ dependencies = [
  "service-com-amazonaws-sqs-amazonsqs",
  "service-com-amazonaws-ssm-amazonssm",
  "service-com-amazonaws-sts-awssecuritytokenservicev20110615",
+ "service-com-amazonaws-xray-awsxray",
  "service-common",
  "sha2 0.10.9",
  "tar",
