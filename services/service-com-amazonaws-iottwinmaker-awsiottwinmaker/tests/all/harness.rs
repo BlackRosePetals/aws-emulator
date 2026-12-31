@@ -945,7 +945,6 @@ pub(crate) async fn seed_entities(emulator: &Emulator, count: usize) -> Vec<Stri
                 creation_date_time: now,
                 update_date_time: now,
                 state: STATE_ACTIVE.to_string(),
-                settles_at: now,
                 // Seeded as a caller's own entity: no sync job projected it.
                 sync_source: None,
             },
