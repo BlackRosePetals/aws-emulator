@@ -123,15 +123,15 @@ pub(crate) fn header(response: &http::Response<Bytes>, name: &str) -> String {
         .to_string()
 }
 
-/// The media type the published static-asset store delivers every object of it
-/// under — a glyph range and either of a sheet's two paired files alike. Read
-/// from the catalog rather than written out here; the spelling itself is pinned
-/// by `asset_media_types.rs`.
-pub(crate) fn asset_object_media_type(emulator: &Emulator) -> String {
-    let catalog = emulator.catalog();
-    let media_type = catalog.lock().asset_delivery.object_content_type.clone();
-    media_type
-}
+/// The media type of a glyph range: a protocol-buffer document.
+pub(crate) const GLYPH_MEDIA_TYPE: &str = "application/protobuf";
+
+/// The media type of a PNG document — the sprite sheet, a static map, a raster
+/// DEM tile.
+pub(crate) const PNG_MEDIA_TYPE: &str = "image/png";
+
+/// The media type of a JSON document — the sprite index, the style descriptor.
+pub(crate) const JSON_MEDIA_TYPE: &str = "application/json";
 
 /// The address `GetGlyphs` serves one range of one font stack at, built the one
 /// way for every suite that asks for a glyph range: the stack travels in a
@@ -149,16 +149,20 @@ pub(crate) fn glyph_address(stack: &str, start: u32, end: u32) -> String {
     )
 }
 
-/// The media type the asset at `path` is delivered under: every object of the
-/// published static-asset store is handed back under that store's own object
-/// media type, which is the rule `asset_media_types.rs` pins — the glyph range
-/// and both of a sheet's paired files alike.
-fn expected_asset_media_type(emulator: &Emulator, path: &str) -> String {
-    debug_assert!(
-        path.starts_with("/v2/glyphs/") || path.contains("/sprites/"),
-        "case {path:?}: not an asset route"
-    );
-    asset_object_media_type(emulator)
+/// The media type the asset at `path` is delivered under: every response of
+/// this service announces the media type of the document its body carries,
+/// which is the rule `asset_media_types.rs` pins — a glyph range as the glyph
+/// protobuf, a sprite sheet as PNG and its index as JSON.
+pub(crate) fn expected_asset_media_type(path: &str) -> &'static str {
+    if path.starts_with("/v2/glyphs/") {
+        GLYPH_MEDIA_TYPE
+    } else if path.contains("/sprites/") && path.ends_with(".png") {
+        PNG_MEDIA_TYPE
+    } else if path.contains("/sprites/") && path.ends_with(".json") {
+        JSON_MEDIA_TYPE
+    } else {
+        panic!("case {path:?}: not an asset route")
+    }
 }
 
 /// The wire error code of a failed response: restJson1 carries it in
@@ -219,7 +223,7 @@ pub(crate) fn expand_tile_template(template: &str, z: u32, x: u32, y: u32) -> St
 }
 
 /// Decode a PNG into `(width, height, rgba)`.
-fn decode_png(case: &str, bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+pub(crate) fn decode_png(case: &str, bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder
         .read_info()
@@ -342,9 +346,8 @@ async fn a_style_descriptor_bootstraps_tiles_sprites_and_glyphs() {
                 );
             }
 
-            // The sprite sheet and its index, followed to GetSprites. Both are
-            // objects of the asset bucket, so both are announced under its
-            // object media type.
+            // The sprite sheet and its index, followed to GetSprites. Each is
+            // announced as the document it is.
             let sprite = document["sprite"]
                 .as_str()
                 .unwrap_or_else(|| panic!("case {case:?}: a style must declare a sprite URL"));
@@ -352,7 +355,7 @@ async fn a_style_descriptor_bootstraps_tiles_sprites_and_glyphs() {
                 let path = path_of(&format!("{sprite}{suffix}"));
                 let response = emulator.get(&path).await;
                 assert_ok(&format!("{case} sprite {suffix}"), &response);
-                let expected = expected_asset_media_type(&emulator, &path);
+                let expected = expected_asset_media_type(&path);
                 assert_eq!(
                     header(&response, "content-type"),
                     expected,
@@ -1266,13 +1269,13 @@ async fn the_sprite_index_describes_the_sheet_it_is_paired_with() {
                 assert_ok(&case, &index);
                 assert_eq!(
                     header(&sheet, "content-type"),
-                    asset_object_media_type(&emulator),
-                    "case {case:?}: the sheet is delivered under the store's object media type"
+                    PNG_MEDIA_TYPE,
+                    "case {case:?}: the sheet is announced as the PNG it is"
                 );
                 assert_eq!(
                     header(&index, "content-type"),
-                    asset_object_media_type(&emulator),
-                    "case {case:?}: the index is delivered under the store's object media type"
+                    JSON_MEDIA_TYPE,
+                    "case {case:?}: the index is announced as the JSON it is"
                 );
                 assert_eq!(
                     header(&sheet, "etag"),
@@ -1371,8 +1374,8 @@ async fn glyph_ranges_decode_for_every_stack_and_range() {
             assert_ok(&case, &response);
             assert_eq!(
                 header(&response, "content-type"),
-                asset_object_media_type(&emulator),
-                "case {case:?}: a glyph range is delivered under the store's object media type"
+                GLYPH_MEDIA_TYPE,
+                "case {case:?}: a glyph range is announced as the glyph protobuf it is"
             );
             assert_eq!(
                 header(&response, "etag"),
@@ -1562,7 +1565,7 @@ async fn static_maps_render_every_documented_framing() {
             "case {path:?}: the ETag must hash the body served"
         );
 
-        let (decoded_width, decoded_height, _) = decode_jpeg(path, response.body());
+        let (decoded_width, decoded_height, _) = decode_png(path, response.body());
         assert_eq!(
             (decoded_width, decoded_height),
             (width * ratio, height * ratio),
@@ -2018,7 +2021,7 @@ async fn stored_assets_carry_the_object_store_delivery_headers() {
         assert_ok(&path, &response);
         assert_eq!(
             header(&response, "content-type"),
-            expected_asset_media_type(&emulator, &path),
+            expected_asset_media_type(&path),
             "case {path:?}: a stored asset reports the media type of the document it carries, \
              got {:?}",
             header(&response, "content-type")

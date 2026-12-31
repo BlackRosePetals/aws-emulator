@@ -367,6 +367,11 @@ const MAX_LOG_GROUP_ARN: usize = 1600;
 const MAX_ENDPOINT_ID: usize = 50;
 const MIN_ENDPOINT_ID: usize = 1;
 const MAX_DETAIL_TYPE: usize = 128;
+
+/// `EventBridgeEventBusParameters$DetailType`'s own `@length` minimum
+/// (`smithy_query(query="operation",operation="CreatePipe")` -> len 1..128): the member
+/// declares no expression, so a value under this bound breaks that bound alone.
+const MIN_DETAIL_TYPE: usize = 1;
 const MAX_SOURCE: usize = 1600;
 
 /// The modelled `@pattern` of `JsonPath`, the shape of the `Time` member of the same
@@ -460,6 +465,13 @@ async fn the_findings_of_one_refusal_follow_the_order_the_walk_reaches_the_value
     let far_past_endpoint_id = "endpoint".repeat(MAX_ENDPOINT_ID);
     let long_source = "orders".repeat(MAX_SOURCE);
     let long_detail_type = "d".repeat(MAX_DETAIL_TYPE + 1);
+    // One character past the endpoint id's maximum and INSIDE the expression its member
+    // declares, so that value's only finding is the maximum it is past.
+    let long_well_formed_endpoint_id = format!(
+        "{}.{}",
+        "a".repeat(MAX_ENDPOINT_ID / 2),
+        "b".repeat(MAX_ENDPOINT_ID - MAX_ENDPOINT_ID / 2)
+    );
     let long_resource = format!(
         "arn:aws:sqs:us-west-2:000000000000:{}",
         "q".repeat(MAX_RESOURCE + 1 - "arn:aws:sqs:us-west-2:000000000000:".len())
@@ -532,6 +544,24 @@ async fn the_findings_of_one_refusal_follow_the_order_the_walk_reaches_the_value
                 too_long(&long_detail_type, MAX_DETAIL_TYPE),
                 too_short("", MIN_ENDPOINT_ID),
                 no_match(ENDPOINT_ID_PATTERN, ""),
+            ],
+        },
+        ManyBroken {
+            // The other side of that pair: the detail type is EMPTY and its member declares no
+            // expression to be outside of, so being under its minimum is the only thing wrong
+            // with it — and it is stated BEFORE the endpoint id past its own maximum, which is
+            // the order the walk reaches the two members in. (Where the empty value is also
+            // outside its member's expression it is stated last instead, which
+            // `emptyresourceentrybesideabadtimepath` pins.)
+            case: "emptydetailtypebesidealongendpointid",
+            source: SOURCE_SQS.to_string(),
+            body: json!({"TargetParameters": {"EventBridgeEventBusParameters": {
+                "DetailType": "",
+                "EndpointId": long_well_formed_endpoint_id,
+            }}}),
+            findings: vec![
+                too_short("", MIN_DETAIL_TYPE),
+                too_long(&long_well_formed_endpoint_id, MAX_ENDPOINT_ID),
             ],
         },
         ManyBroken {

@@ -837,12 +837,42 @@ fn as_glue_states_it_at(
     }
 }
 
+/// The members whose refusals state the `@length` FLOOR clause BEFORE the `@pattern` clause
+/// the same value broke, by the member a clause names the value at.
+///
+/// WHICH order one member's clauses run in is not derivable from the constraint classes nor
+/// from the shape the member targets: this front door states an upgrade analysis's identifier
+/// floor ahead of its expression while every other member it refuses states the expression
+/// first. So the member a clause names is the key, held here as data, with the
+/// expression-first order as what every member not listed keeps; a member is listed only
+/// where its OWN refusals are stated that way, and nothing is inferred from a neighbouring
+/// member. Only the FLOOR moves: a value past the same member's ceiling is still stated as
+/// outside the expression first, which is what the shared floor-first order means.
+///
+/// RECORDED: an upgrade analysis stopped by an identifier that is both shorter than the 39
+/// characters its shape fixes and outside that shape's expression is refused with the length
+/// clause first (`glue-job-upgrade-analysis-stop`).
+const LENGTH_FLOOR_STATED_BEFORE_THE_EXPRESSION: &[&str] = &["analysisId"];
+
+/// Whether the clauses about the value at `path` are stated with that member's `@length`
+/// floor first.
+///
+/// The member is read as the validation path's LAST segment, so one member is stated the same
+/// way wherever a request carries it — at the top level, inside a nested structure, or at a
+/// list element's own index.
+fn states_the_length_floor_first(path: &str) -> bool {
+    let member = path.rsplit('.').next().unwrap_or(path);
+    LENGTH_FLOOR_STATED_BEFORE_THE_EXPRESSION.contains(&member)
+}
+
 /// The violations of ONE refusal in the order this service states them: the members in the
 /// order the walk that found them reported them, and within ONE member its `@pattern`
-/// requirement before every bound on the value that expression describes.
+/// requirement before every bound on the value that expression describes — except at a member
+/// of [`LENGTH_FLOOR_STATED_BEFORE_THE_EXPRESSION`], whose length floor is stated first.
 ///
-/// The order is the shared one
-/// (`service_common::validation_message::in_pattern_first_order`), so nothing of it is spelled
+/// Both orders are the shared ones
+/// (`service_common::validation_message::in_pattern_first_order` and
+/// `in_length_floor_first_order`), so nothing of either is spelled
 /// here, and ONLY the order changes: each clause, its member path, the value it quotes and the
 /// requirement it states stay whatever the caller handed over. It is applied to every report
 /// this service renders — the ones the framework's boundary walk found
@@ -851,10 +881,42 @@ fn as_glue_states_it_at(
 /// (`crate::state::stated_business_metadata_constraint`) — so a member that broke its
 /// expression and a bound at once reads alike whichever layer answered it.
 pub fn in_glue_clause_order(violations: &[Violation]) -> Vec<Violation> {
-    ::service_common::validation_message::in_pattern_first_order(violations)
-        .into_iter()
-        .cloned()
-        .collect()
+    let expression_first: Vec<Violation> =
+        ::service_common::validation_message::in_pattern_first_order(violations)
+            .into_iter()
+            .cloned()
+            .collect();
+    if !violations
+        .iter()
+        .any(|violation| states_the_length_floor_first(&violation.path))
+    {
+        return expression_first;
+    }
+    // The listed members' clauses come from the OTHER order, computed once over the whole
+    // refusal and then read for the member it is to state, so a listed member cannot be worded
+    // differently from an unlisted one.
+    let floor_first = ::service_common::validation_message::in_length_floor_first_order(violations);
+    let mut stated: Vec<Violation> = Vec::with_capacity(violations.len());
+    let mut grouped: Vec<String> = Vec::new();
+    for violation in expression_first {
+        if !states_the_length_floor_first(&violation.path) {
+            stated.push(violation);
+            continue;
+        }
+        // The whole member at its FIRST clause, in the order that member is stated in; its
+        // later clauses were stated with it.
+        if grouped.contains(&violation.path) {
+            continue;
+        }
+        grouped.push(violation.path.clone());
+        stated.extend(
+            floor_first
+                .iter()
+                .filter(|clause| clause.path == violation.path)
+                .map(|clause| (*clause).clone()),
+        );
+    }
+    stated
 }
 
 /// The admissible values this service PUBLISHES for an enumerated type whose published set

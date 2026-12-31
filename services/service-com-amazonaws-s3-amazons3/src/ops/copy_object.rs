@@ -1300,25 +1300,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
             ));
         }
 
-        // The copy-source preconditions, judged against the version actually found, through
-        // the one rule every copy in this service judges them by. The refusal carries the
-        // code's own FIXED sentence and names the header that did not hold in its
-        // `<Condition>`, which is where S3 states which condition failed.
-        //
-        // Judged BEFORE the destination's encryption key is resolved below: a precondition is a
-        // statement about the state the request found, decided over the source version this
-        // copy already read and the documents in force, so nothing a key store answers can
-        // change it — and a conditional copy that lost its race has to be told WHICH condition
-        // did not hold, not that a key is missing, or an optimistic-concurrency loop cannot
-        // tell a stale ETag from a broken configuration.
-        if let Some(unmet) = crate::state::unmet_copy_source_precondition(
-            &copy_source_conditions(&input),
-            &source_object,
-            now,
-        ) {
-            return Err(crate::scaffolded::Scaffolded::precondition_failed(unmet));
-        }
-
         // The guard is RELEASED here, the way the replication role above is resolved before the
         // guard is taken at all: a request must never hold this service's state while it reaches
         // another service's store through the shared engine, because two services locked in
@@ -1338,9 +1319,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
         // destination object records. Asked HERE, with the guard given up, for the same reason
         // the decisions below are: it reads another service's store through the shared engine.
         //
-        // Asked AFTER the copy-source preconditions above: those are decided over the state this
-        // copy found, which no key store can change, so a conditional copy whose condition did
-        // not hold is answered about the condition rather than about a key.
+        // Asked BEFORE the copy-source preconditions below: a key the key store holds nothing
+        // for is a key no copy of this request could ever be written under, whatever state the
+        // source happens to be in, so the answer is about that key rather than about a
+        // condition the caller could retry its way past.
         match crate::state::sse_kms::write_key(
             &*self.engine,
             &crate::state::request_region(ctx.parts()),
@@ -1357,6 +1339,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
                 encryption.kms_key_id = Some(key_arn);
             }
             crate::state::sse_kms::WriteKey::Unasked => {}
+        }
+
+        // The copy-source preconditions, judged against the version actually found, through
+        // the one rule every copy in this service judges them by. The refusal carries the
+        // code's own FIXED sentence and names the header that did not hold in its
+        // `<Condition>`, which is where S3 states which condition failed.
+        if let Some(unmet) = crate::state::unmet_copy_source_precondition(
+            &copy_source_conditions(&input),
+            &source_object,
+            now,
+        ) {
+            return Err(crate::scaffolded::Scaffolded::precondition_failed(unmet));
         }
 
         // A copy READS the source object's bytes, so a source stored under a CUSTOMER-PROVIDED

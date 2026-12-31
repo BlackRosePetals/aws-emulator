@@ -34,8 +34,8 @@ const CATALOG: &[(&str, &str, &str, &str)] = &[
     (
         PARAMETERS_EXTENSION,
         "AWS Systems Manager Parameter Store",
-        "2.1.0",
-        "2026-10-14T00:00:00Z",
+        "1.0.0",
+        "2026-05-20T00:00:00Z",
     ),
     (
         SECRETS_EXTENSION,

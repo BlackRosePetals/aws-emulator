@@ -771,12 +771,18 @@ fn front_door_refusal(
             continue;
         }
         walked.push(at);
+        // Whether the value at this path is ALSO outside the expression its member declares,
+        // which is what decides where a value under its minimum is ranked
+        // ([`value_order`]).
+        let outside_its_expression = refused.iter().any(|(violation, _)| {
+            violation.path == at && matches!(violation.kind, ViolationKind::Pattern(_))
+        });
         let broke = refused
             .iter()
             .filter(|(violation, _)| violation.path == at)
             .min_by_key(|(violation, _)| finding_order(&violation.kind))
             .map_or(LAST_VALUE_CLASS, |(violation, _)| {
-                value_order(&violation.kind)
+                value_order(&violation.kind, outside_its_expression)
             });
         let mut about: Vec<String> = Vec::new();
         for class in 0..=LAST_FINDING_CLASS {
@@ -842,19 +848,26 @@ fn place(stated: &mut Vec<(usize, String, Vec<String>)>, broke: usize, at: Strin
 
 /// Where the findings about ONE value sit among the findings about the OTHER values a refusal
 /// is about: the class of that value's FIRST finding decides ([`finding_order`] says which of
-/// its findings that is) — a value outside its numeric `@range` or past its `@length` MAXIMUM
-/// first, then one outside its `@pattern`, then one under its `@length` minimum.
+/// its findings that is) — a value outside its numeric `@range`, past its `@length` MAXIMUM or
+/// merely under its `@length` MINIMUM first, then one outside its `@pattern`, then one that is
+/// under its minimum AND outside that expression.
 ///
 /// Recorded behaviour, from the refusals of requests two of whose values broke different
 /// classes: a list entry past its maximum is stated before a path outside its expression, a
 /// number under its range's minimum is stated before a name outside its expression, and an
-/// EMPTY list entry — whose first finding is the minimum it is under — is stated AFTER that
-/// same path. It is the reverse of the order the findings about ONE value take, which is why a
-/// value is ranked by its first finding rather than by all of them. The two bounds of a numeric
-/// range rank alike, there being no recorded refusal that states one beside the other.
-fn value_order(kind: &ViolationKind) -> usize {
+/// EMPTY list entry — under the minimum its member declares and outside that member's
+/// expression both — is stated AFTER that same path, while a value whose ONLY fault is being
+/// under a minimum its member declares, its member declaring no expression to be outside of, is
+/// stated with the values that broke a bound — before a value past a `@length` maximum its own
+/// member declares, where the walk reaches it first. So `outside_its_expression` is what splits
+/// the two readings of a value under its minimum; it is the reverse of the order the findings
+/// about ONE value take, which is why a value is ranked by its first finding rather than by all
+/// of them. The two bounds of a numeric range rank alike, there being no recorded refusal that
+/// states one beside the other.
+fn value_order(kind: &ViolationKind, outside_its_expression: bool) -> usize {
     match kind {
         ViolationKind::MaxLength(_) | ViolationKind::MinValue(_) | ViolationKind::MaxValue(_) => 0,
+        ViolationKind::MinLength(_) if !outside_its_expression => 0,
         ViolationKind::Pattern(_) => 1,
         ViolationKind::MinLength(_) => 2,
         _ => LAST_VALUE_CLASS,

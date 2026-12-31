@@ -23,10 +23,11 @@ use crate::harness::{
 /// case asserts against a stated expectation rather than against whatever the service
 /// answered. `aws:secretsmanager` is the row that pins the NUMERIC ordering: `1.10.1` is a
 /// later release than `1.2.0`, which a text comparison gets backwards. `community:localcache`
-/// is the row published in ONE release, and in a `0.x` version at that.
+/// is a row published in ONE release, and in a `0.x` version at that, and
+/// `aws:parameterstore` is published in one release too.
 const HISTORY: &[(&str, &[&str])] = &[
     (APPCONFIG_EXTENSION, &["2.0.0", "1.3.0", "1.0.0"]),
-    (PARAMETERS_EXTENSION, &["2.1.0", "1.0.0"]),
+    (PARAMETERS_EXTENSION, &["1.0.0"]),
     (SECRETS_EXTENSION, &["2.0.0", "1.10.1", "1.2.0", "1.0.0"]),
     (CACHE_EXTENSION, &["0.9.0"]),
 ];

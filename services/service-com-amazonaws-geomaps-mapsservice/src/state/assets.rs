@@ -1946,12 +1946,20 @@ impl SpriteFileKind {
     /// or JSON offset file (image/png or application/json, depending on input)"
     /// (`smithy_query(query="doc", shape="GetSpritesResponse", member="Blob")`),
     /// so the `FileName` that chose this kind chose which of those two documents
-    /// the body is. It does NOT choose the media type the response announces:
-    /// both files are objects of the published static-asset store, and the store
-    /// delivers an object under its own generic object media type
-    /// ([`crate::state::ASSET_OBJECT_MEDIA_TYPE`]).
+    /// the body is — and with it the media type the response announces, which is
+    /// that document's own ([`Self::media_type`]).
     pub fn is_sheet(self) -> bool {
         matches!(self, Self::Sheet)
+    }
+
+    /// The media type of the document this file is: "image/png or
+    /// application/json, depending on input", as `GetSpritesResponse$Blob`
+    /// states.
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Sheet => crate::state::PNG_MEDIA_TYPE,
+            Self::Index => crate::state::JSON_MEDIA_TYPE,
+        }
     }
 }
 
@@ -1969,9 +1977,8 @@ pub struct SpriteFile {
 /// `GetSpritesRequest$FileName` pattern (`^sprites(@2x)?\.(png|json)$`) admits,
 /// rather than by looking at the extension alone, so a name the model refuses
 /// is refused here too. The kind it resolves to decides the BODY — the PNG
-/// sheet or the JSON index — while the media type the response announces is the
-/// store's, because both files are objects of it
-/// ([`crate::state::ASSET_OBJECT_MEDIA_TYPE`]).
+/// sheet or the JSON index — and with it the media type the response announces
+/// ([`SpriteFileKind::media_type`]).
 pub fn sprite_file(file_name: &str) -> Option<SpriteFile> {
     let (kind, pixel_ratio) = match file_name {
         "sprites.png" => (SpriteFileKind::Sheet, 1),
@@ -1989,11 +1996,9 @@ pub fn sprite_file(file_name: &str) -> Option<SpriteFile> {
 
 /// The `.pbf` bytes of one glyph range of one font stack.
 ///
-/// A range is handed back as an object of the asset bucket, so it is delivered
-/// under that store's own object media type
-/// ([`crate::state::ASSET_OBJECT_MEDIA_TYPE`]) rather than under a type read off
-/// these bytes: `GetGlyphsResponse$Blob` is documented as "The Glyph, as a
-/// binary blob".
+/// A range is handed back as the protocol-buffer document it is, so it is
+/// delivered under the glyph protobuf media type
+/// ([`crate::state::GLYPH_MEDIA_TYPE`]).
 pub fn glyph_range_bytes(font: &FontRecord, stack: &str, start: u32, end: u32) -> Vec<u8> {
     super::glyph_pbf::glyph_range(font, stack, start, end).encode_to_vec()
 }
@@ -2207,11 +2212,10 @@ pub fn render_static_map(palette: &Palette, view: &StaticMapView) -> Vec<u8> {
     );
     canvas.vline(right, i64::from(inset), bottom, palette.graticule.rgba());
 
-    // A static map is served as a JPEG: `GetStaticMapResponse$Blob` is "a map
-    // image as a jpeg for the GetStaticMap API", and
-    // `crate::state::static_maps` announces that same media type. The frame the
-    // JPEG carries is the pixel size the request asked for.
-    canvas.to_jpeg()
+    // A static map is served as a PNG raster, and announces that same media
+    // type ([`crate::state::StaticMapRecord::content_type`]). The frame the
+    // image carries is the pixel size the request asked for.
+    canvas.to_png()
 }
 
 /// How many place candidates there are per axis of the frame.
