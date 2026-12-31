@@ -1223,6 +1223,16 @@ pub struct StoredZone {
     /// set ([`StoredZone::change_guardrail_status`]), and so is what a change batch is
     /// held to (`crate::ops::change_resource_record_sets`).
     pub enabled_change_guardrails: BTreeSet<String>,
+    /// The change guardrails this zone holds a STATUS for, by name — whether that status is
+    /// on or off.
+    ///
+    /// A guardrail a request has set a status for is a guardrail OF the zone: turning one off
+    /// settles its status rather than taking it away, so the zone keeps reporting it, with
+    /// the off status ([`StoredZone::reports_change_guardrail`]). Written beside
+    /// [`StoredZone::enabled_change_guardrails`] by the one helper both the create and the
+    /// features update apply a request's list through ([`change_guardrails::apply`]), so the
+    /// two sets cannot disagree about which guardrails the zone has heard about.
+    pub configured_change_guardrails: BTreeSet<String>,
     /// When this zone was created, in milliseconds since the Unix epoch: where its change
     /// history begins, and the instant `RetentionStartsAt` reports for a zone whose tier
     /// includes Change History.
@@ -1455,15 +1465,18 @@ impl StoredZone {
     /// zone is "visible only in the VPCs that you specify"
     /// (`HostedZoneConfig$PrivateZone`): it carries neither the guardrail that "applies only
     /// to public hosted zones" ([`change_guardrails::applies_to_zone`]) nor a status for a
-    /// check nothing has turned on for it, so what such a zone reports is the set it has
-    /// turned on — together with the checks the SERVICE keeps armed for it
-    /// ([`change_guardrails::managed_on_zone`]), which are guardrails of that zone however
-    /// little the zone's own set holds them.
+    /// check nothing has configured for it, so what such a zone reports is the set it holds a
+    /// status for — the ones it has turned on and the ones a request SET a status for
+    /// ([`StoredZone::configured_change_guardrails`]), a guardrail turned off being a listed
+    /// guardrail rather than an absent one — together with the checks the SERVICE keeps armed
+    /// for it ([`change_guardrails::managed_on_zone`]), which are guardrails of that zone
+    /// however little the zone's own set holds them.
     fn reports_change_guardrail(&self, guardrail: &str) -> bool {
         change_guardrails::applies_to_zone(guardrail, self.private_zone)
             && (!self.private_zone
                 || change_guardrails::managed_on_zone(guardrail, self.private_zone)
-                || self.enabled_change_guardrails.contains(guardrail))
+                || self.enabled_change_guardrails.contains(guardrail)
+                || self.configured_change_guardrails.contains(guardrail))
     }
 
     /// The status of one change guardrail on this zone: the on status while the service or

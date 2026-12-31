@@ -226,6 +226,12 @@ pub fn retain_available_in_tier(enabled: &mut BTreeSet<String>, tier: &str) {
     enabled.retain(|name| available_in_tier(name, tier));
 }
 
+/// The `RRType` of the DNSSEC delegation signer, which stands in the PARENT zone at the
+/// delegated name: it is what lets a resolver that follows a delegation authenticate the
+/// child, so it is published beside the delegation's `NS` record set rather than below it —
+/// and so belongs to the delegation rather than to the zone that is delegated.
+pub const RECORD_TYPE_DS: &str = "DS";
+
 /// The guardrails `enabled` holds that the tier `tier` does NOT offer, in the order the
 /// service publishes them ([`CHANGE_GUARDRAILS`]).
 ///
@@ -255,6 +261,12 @@ pub fn disable_before_tier_change_message(zone_id: &str, feature: &str) -> Strin
 /// Apply the guardrail statuses `requested` asks for to the set of guardrails the zone
 /// `zone_id` has turned on, or report why the request cannot be applied.
 ///
+/// `enabled` is the set of guardrails the zone has ON; `configured` is the set it holds a
+/// STATUS for, which every guardrail the request names joins whichever status it asks for —
+/// a guardrail turned off keeps its status on the zone rather than ceasing to be a guardrail
+/// of it ([`StoredZone::reports_change_guardrail`]). Both are written together, so a request
+/// naming one unusable entry leaves both exactly as they were.
+///
 /// `tier` is the tier the zone is in ([`StoredZone::hosted_zone_tier`]), which every hosted
 /// zone has — "Route 53 always returns this value" (`HostedZoneConfig$HostedZoneTier`) — and
 /// which decides the guardrails a request may name at all.
@@ -272,12 +284,14 @@ pub fn disable_before_tier_change_message(zone_id: &str, feature: &str) -> Strin
 /// twice asks for two statuses at once.
 pub fn apply(
     enabled: &mut BTreeSet<String>,
+    configured: &mut BTreeSet<String>,
     requested: &[ChangeGuardrail],
     tier: &str,
     zone_id: &str,
     private_zone: bool,
 ) -> Result<(), String> {
     let mut updated = enabled.clone();
+    let mut settled = configured.clone();
     let mut named: Vec<&str> = Vec::with_capacity(requested.len());
     for guardrail in requested {
         if !CHANGE_GUARDRAILS.contains(&guardrail.name.as_str()) {
@@ -323,8 +337,14 @@ pub fn apply(
                 ));
             }
         }
+        // A guardrail the request named is one the zone now HOLDS A STATUS FOR, whichever
+        // status that is: turning a guardrail off settles its status rather than taking the
+        // guardrail away from the zone, so the zone keeps reporting it
+        // ([`StoredZone::reports_change_guardrail`]).
+        settled.insert(guardrail.name.clone());
     }
     *enabled = updated;
+    *configured = settled;
     Ok(())
 }
 
@@ -380,11 +400,6 @@ fn armed(zone: &StoredZone, guardrail: &str) -> bool {
         || (applies_to_zone(guardrail, zone.private_zone)
             && zone.enabled_change_guardrails.contains(guardrail))
 }
-
-/// The `RRType` of the DNSSEC delegation signer, which stands AT a delegated name in the
-/// PARENT zone: it is what lets a resolver that follows the delegation authenticate the
-/// child, so it is published beside the `NS` record set rather than below it.
-const RECORD_TYPE_DS: &str = "DS";
 
 /// The `RRType`s a GLUE record carries: the address a resolver needs to reach a delegation's
 /// own name server, which can only be published in the parent zone when that name server
@@ -592,22 +607,27 @@ fn authoritative_for_the_delegation(
 /// that record set leaves the alias routing nowhere. Judged over the state the batch would
 /// LEAVE, so a batch that removes the alias as well removes nothing an alias still names.
 ///
+/// What an alias names is a NAME AND TYPE, not one record set: several record sets may answer
+/// there, told apart by their `SetIdentifier` ("differentiates among multiple resource record
+/// sets that have the same combination of name and type"), and the alias still routes to the
+/// name as long as ANY of them survives the batch. So removing one member of a routing group
+/// an alias fronts is no deletion of what the alias points to, and only the delete that would
+/// leave the name and type with NO record set at all is refused.
+///
 /// The surviving record sets are walked ONCE per batch, whatever the batch removes, so the
-/// work is one pass over the zone rather than one per removed record set.
+/// work is one pass over the zone rather than one per removed record set; the per-removal
+/// survival test walks the removed record set's OWN (name, type) group and stops at the first
+/// survivor, so it is bounded by that group.
 fn alias_target_problems(
     zone: &StoredZone,
     staged: &BTreeMap<RecordKey, Option<ResourceRecordSet>>,
 ) -> Vec<String> {
-    let removed: BTreeMap<(String, String), &ResourceRecordSet> = staged
+    // The record sets the batch REMOVES, each with the key it stood at, in the order the zone
+    // holds them: the key carries the name and type the alias would have named it by.
+    let removed: Vec<(&RecordKey, &ResourceRecordSet)> = staged
         .iter()
         .filter(|(_, pending)| pending.is_none())
-        .filter_map(|(key, _)| zone.records.get(key))
-        .map(|record| {
-            (
-                (canonical_dns_name(&record.name), record.r#type.clone()),
-                record,
-            )
-        })
+        .filter_map(|(key, _)| zone.records.get(key).map(|record| (key, record)))
         .collect();
     if removed.is_empty() {
         return Vec::new();
@@ -635,8 +655,17 @@ fn alias_target_problems(
     }
     removed
         .into_iter()
-        .filter_map(|(address, record)| {
-            let referencing = still_pointed_at.get(&address)?;
+        .filter_map(|(key, record)| {
+            // A sibling of the same name and type surviving the batch leaves the alias
+            // routing to a record set that is still there, so this delete removes nothing
+            // the alias points to.
+            if surviving_group_exists(&zone.records, staged, &key.name_sort_key, &key.rr_type) {
+                return None;
+            }
+            let referencing = still_pointed_at.get(&(
+                canonical_dns_name(&record.name),
+                record.r#type.clone(),
+            ))?;
             Some(guardrail_message(
                 record,
                 ALIAS_TARGET_CHECK,
@@ -721,8 +750,19 @@ fn surviving_name_servers(
 /// How a guardrail words one refused RRSet: the RRSet it is about, the guardrail that refused
 /// it, and why.
 fn guardrail_message(record: &ResourceRecordSet, guardrail: &str, explanation: &str) -> String {
+    // A member of a routing group is told from its siblings by its `SetIdentifier`
+    // (`ResourceRecordSet$SetIdentifier` "differentiates among multiple resource record sets
+    // that have the same combination of name and type"), so the refusal of one names it:
+    // without that clause a caller cannot tell WHICH member of a group was refused, and two
+    // refused siblings read as one sentence twice.
+    let set_identifier = record
+        .set_identifier
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .map(|id| format!(", SetIdentifier {id}"))
+        .unwrap_or_default();
     format!(
-        "RRSet with DNS name {}, type {}. {guardrail}: {explanation}",
+        "RRSet with DNS name {}, type {}{set_identifier}. {guardrail}: {explanation}",
         record.name, record.r#type
     )
 }
