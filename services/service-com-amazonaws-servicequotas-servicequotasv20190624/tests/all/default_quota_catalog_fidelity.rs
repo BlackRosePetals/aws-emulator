@@ -438,6 +438,10 @@ const USAGE_METRIC_SERVICE_NAMES: &[(&str, &str)] = &[
     // service's short two-word form, which is the dimension value the recorded default-quota
     // listing of `ssm-incidents` carries on its rate rows.
     ("ssm-incidents", "SSM Incidents"),
+    // `AWS/Usage` publishes the Quicksetup plane's call counts under the display name the
+    // integrated-service inventory registers for the code, which is the dimension value the
+    // recorded default-quota listing of `ssm-quicksetup` carries on its rate rows.
+    ("ssm-quicksetup", "AWS Systems Manager - Quicksetup"),
     ("timestream", "Timestream"),
     // `AWS/Usage` publishes Amazon Textract's call counts under the service's own name,
     // which is the dimension value the recorded default-quota listing of `textract` carries

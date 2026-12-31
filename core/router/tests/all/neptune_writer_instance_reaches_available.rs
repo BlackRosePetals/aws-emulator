@@ -23,9 +23,8 @@
 //! a client can dial — is pinned by [`crate::neptune_cluster_endpoint_serves_the_graph_api`] and
 //! [`crate::neptune_graph_endpoint_is_dialable`], which still drive the assembled emulator.
 //!
-//! One leg of the bring-up does still need a whole emulator and is driven ONCE, not as a table:
-//! [`crate::neptune_writer_converges_on_a_started_emulator`] performs the recorded bring-up a
-//! single time against the BUILT BINARY, because the front door that serves this engine's
-//! control-plane model is resolved from the request's own SigV4 credential scope — which only a
-//! process that verifies that signature resolves the way a client's does — and because the
-//! network the cluster is placed in belongs to Amazon EC2. It re-drives none of the table above.
+//! The started-binary leg of the bring-up that stood beside this one is a husk now for the same
+//! reason ([`crate::neptune_writer_converges_on_a_started_emulator`]): the rule and its bounds are
+//! the owning crate's, and the routing half it also exercised — that an SDK graph client signing
+//! the shared `rds` name is resolved to this service — is
+//! [`crate::rds_docdb_neptune_signing_name_routing`].

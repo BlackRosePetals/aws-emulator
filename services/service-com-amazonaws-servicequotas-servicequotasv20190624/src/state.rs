@@ -4198,6 +4198,13 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
             ssm_incidents_quotas(),
         ),
         service(
+            // The QUICKSETUP plane of Systems Manager, a service code of its own beside `ssm`
+            // with a catalog of its own.
+            "ssm-quicksetup",
+            "AWS Systems Manager - Quicksetup",
+            ssm_quicksetup_quotas(),
+        ),
+        service(
             "sso",
             "AWS IAM Identity Center (successor to AWS Single Sign-On)",
             sso_quotas(),

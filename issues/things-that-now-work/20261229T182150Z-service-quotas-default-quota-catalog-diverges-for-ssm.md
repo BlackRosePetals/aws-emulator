@@ -93,3 +93,39 @@ Replay of trace set simparity-wire-aws-v1, verdict mismatch, expected_status 200
 2. POST / with X-Amz-Target: ServiceQuotasV20190624.ListAWSDefaultServiceQuotas and body {"ServiceCode":"<code>"} for ssm-incidents, ssm-quicksetup, textract, verifiedpermissions, wisdom.
 3. Observe an empty $.Quotas for ssm-incidents, ssm-quicksetup and wisdom; for textract and verifiedpermissions observe the surviving rows carrying re-worded Description/QuotaName and the remaining QuotaCodes absent.
 4. Equivalently, replay fixtures service-quotas-catalog-list-aws-default-service-quotas-<code> step task#1 for those five codes.
+
+## Resolution
+
+RESOLVED for every row and every member whose published facts a source available here states, and
+the residue DECLINED for want of registry data — the same split as
+`issues/things-that-now-work/20261223T065503Z-service-quotas-default-quota-catalog-drops-rows-and-serves-null.md`
+and
+`issues/things-that-now-work/20261208T120000Z-service-quotas-default-quota-catalog-group-ab-residue-unsourced-codes.md`.
+
+Served now:
+
+* `ssm-quicksetup` — a catalog where there was none (`src/state/quota_rows/ssm_quicksetup.rs`, bound
+  in `seed_quota_catalog`): `L-4BC9630F` and `L-F5453BBF` of this service's per-API rate class, and
+  `L-08FD86E5` of the same class at the class's figure.
+* `textract` — the whole sentence published under `L-75788A8B`, the guidance sentence included, and
+  the rows `L-C3BB1AF3` and `L-4CDADAE4`.
+* `verifiedpermissions` — `L-E1924570` on the ACCOUNT plane its own published name states, with the
+  sentence that names no plane, and the rows `L-5CA93A13`, `L-7CE71035` and `L-DE99D97D`.
+
+The rule is pinned by `tests/all/published_rows_ssm_quicksetup_textract_verifiedpermissions.rs`.
+
+DECLINED, and left to the default-quota-set gap until the recorded listing itself is available,
+because the quota behind the code — its operation, plane, limit and adjustability — is stated by no
+Smithy model and by no source in this checkout, so a row minted for it would resolve the code to a
+quota AWS never published there: the `textract` codes `L-16E39BCB`, `L-1E329480`, `L-25DA5AF6`,
+`L-25F2C897`, `L-29FC1640`, `L-3667A958`, `L-3AFF0430`, `L-5B33D1C3`, `L-5CF3B0DF`, `L-7C2E8C8C`,
+`L-8A021B00`, `L-90151521`, `L-94C8FE3F`, `L-9ACAE5E4`, `L-A35C1798`, `L-B83AD6FF`, `L-C9EC1D79`,
+`L-CFEC0789`, `L-F69F2A31`, `L-FA2C35B5` and `L-FF9CE2BA`; the `verifiedpermissions` codes
+`L-19773BA0`, `L-1FC83DB7`, `L-3F9287FA`, `L-4E0E8AFD`, `L-57660735`, `L-5A76F227`, `L-5EB73F6C`,
+`L-645D3857`, `L-6DD21905`, `L-8E2326FF`, `L-919F2C9C`, `L-9647C866`, `L-9DB5CAA4`, `L-B49B9779`,
+`L-D2870CD3` and `L-D82415D2`; the remaining `ssm-incidents`, `ssm-quicksetup` and `wisdom` codes;
+and the whole `workspaces-web` catalog, for which no source here states a code, a name or a limit.
+On the same ground the own FIGURES of `textract` `L-4CDADAE4` and `L-75788A8B` and of
+`ssm-quicksetup` `L-08FD86E5` carry their class's, and the `ssm-quicksetup` and `ssm-incidents` rows
+publish no `Description`, because those services word no class sentence among the data available
+here.
