@@ -2230,6 +2230,18 @@ impl Provisioner {
             Self::MemoryDbGroup(group) => {
                 create_memorydb_group(ctx, region, group, resource, propagated).await
             }
+            // `CreateUser`'s and `CreateACL`'s own `Tags` lists carry the tag set the same
+            // way, so a user and an ACL a stack creates each carry the tags CloudFormation
+            // gives them beside the ones their declaration asks for. BOXED, for the reason the
+            // other heavy arms of this match are: the call's future is the owning service's
+            // whole handler, and holding one of those inline in this match's state machine is
+            // what takes a deployment past the thread's stack.
+            Self::MemoryDbAccess(access) => {
+                Box::pin(create_memorydb_access(
+                    ctx, region, access, resource, propagated,
+                ))
+                .await
+            }
             // `AWS::CustomerProfiles::Domain` publishes `Tags`, and `CreateDomain` takes a
             // `TagMap` of its own, so a domain a stack creates carries the tags CloudFormation
             // gives it beside the ones the declaration asks for.
@@ -2729,6 +2741,9 @@ impl Provisioner {
                 // parameter group and a subnet group each carry the stack's own tags without
                 // the three.
                 | Self::MemoryDbGroup(_)
+                // The same check guards `CreateUser`'s and `CreateACL`'s own `Tags` members,
+                // so a user and an ACL are in exactly that position.
+                | Self::MemoryDbAccess(_)
                 // Amazon Connect Customer Profiles refuses a tag key in the reserved namespace
                 // on every call that takes tags: its `TagKey` shape is modelled with the
                 // reserved prefix excluded (`^(?!aws:)…$`), which is the one check both

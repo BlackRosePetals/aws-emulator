@@ -949,6 +949,25 @@ pub(super) const SDK_SERVICE_NAMES: &[(&str, &str, SdkDiagnostic)] = &[
     // three TRANSCODING types are provisioned by a provider that words another shape, which is
     // recorded per provider ([`SDK_PROVIDER_SHAPES`]).
     ("mediaconvert", "MediaConvert", SdkDiagnostic::Operation),
+    // Amazon MemoryDB's SDK names it `MemoryDb` — that model's own `sdkId` (`MemoryDB`,
+    // `smithy_query(query="service_info")` on that service's model) written as the client name
+    // its SDK carries, with only the initial of each word capitalised, exactly as Amazon MQ's
+    // below is; the name is therefore neither the signing name (`memorydb`) nor the
+    // `cloudFormationName` the type names of its resources carry (`MemoryDB`). The shape is the
+    // ATTEMPT-counting one, as the recorded `ResourceStatusReason` of an `AWS::MemoryDB::User`
+    // whose declared password is shorter than that service's own bound carries it (in the
+    // behavioral corpus `simparity-behavioral-aws-v1`, check
+    // `cloudformation__ec2__memorydb.deploy-memorydb-user-password-too-short-rejected`, whose
+    // reason reads `<the service's sentence> (Service: MemoryDb, Status Code: 400, Request ID:
+    // …) (SDK Attempt Count: …)`). Every resource type this emulator provisions over this
+    // signing name is that service's — the two configuration groups
+    // ([`crate::state::provisioner::memorydb_groups`]) and the access-control pair
+    // ([`crate::state::provisioner::memorydb_access`]).
+    (
+        crate::state::provisioner::memorydb_groups::MEMORYDB_SIGNING_NAME,
+        "MemoryDb",
+        SdkDiagnostic::Attempts,
+    ),
     // Amazon CloudWatch's SDK names it `AmazonCloudWatch` — the name the SDK client of that
     // service's own query-era surface carries, which is neither its signing name
     // (`monitoring`) nor its `sdkId` (`CloudWatch`,

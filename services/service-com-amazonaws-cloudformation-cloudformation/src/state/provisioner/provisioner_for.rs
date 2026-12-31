@@ -596,6 +596,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
             Some(Provisioner::MemoryDbGroup(memorydb_groups::Group::Parameter))
         }
         MEMORYDB_SUBNET_GROUP => Some(Provisioner::MemoryDbGroup(memorydb_groups::Group::Subnet)),
+        // Each MemoryDB access-control type names which of the two it is, so the one set of
+        // arms serves both types; the catalogue still lists every provisioned type here.
+        memorydb_access::MEMORYDB_USER | memorydb_access::MEMORYDB_ACL => {
+            memorydb_access::Access::of(resource_type).map(Provisioner::MemoryDbAccess)
+        }
         CUSTOMER_PROFILES_DOMAIN => Some(Provisioner::CustomerProfilesDomain),
         NEPTUNE_GRAPH_GRAPH => Some(Provisioner::NeptuneGraphGraph),
         NEPTUNE_GRAPH_GRAPH_SNAPSHOT => Some(Provisioner::NeptuneGraphGraphSnapshot),

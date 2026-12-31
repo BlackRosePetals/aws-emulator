@@ -2620,6 +2620,15 @@ pub(super) enum Provisioner {
     /// own answer. Which group it is travels with the variant
     /// ([`memorydb_groups::Group`]).
     MemoryDbGroup(memorydb_groups::Group),
+    /// `AWS::MemoryDB::User` and `AWS::MemoryDB::ACL`: the access-control pair an Amazon
+    /// MemoryDB cluster's credentials are issued through, which that service's own
+    /// `CreateUser`/`CreateACL` make under the name the template states, `UpdateUser`/
+    /// `UpdateACL` reconfigure and the matching `Delete…` removes. The name IS the handle
+    /// every call on one takes, so it is the physical id the naming rules already compute for
+    /// the type; the ARN and the status each type publishes are the ones that service
+    /// reported, read off its own answers. Which of the two it is travels with the variant
+    /// ([`memorydb_access::Access`]).
+    MemoryDbAccess(memorydb_access::Access),
     /// `AWS::Events::EventBus`: an Amazon EventBridge event bus, which `CreateEventBus`
     /// creates under the name the template states and `DeleteEventBus` deletes. The name is
     /// the identifier every EventBridge call on a bus takes, so it is the physical id the
@@ -3806,6 +3815,13 @@ pub(in crate::state) mod redshift_cluster_snapshots;
 /// configuration is declared with, created in the service that owns them so a client's own
 /// read of that service resolves the names and ARNs the stack publishes.
 pub(super) mod memorydb_groups;
+/// The Amazon MemoryDB ACCESS CONTROL arms: the user an `AWS::MemoryDB::User` declares and
+/// the ACL an `AWS::MemoryDB::ACL` declares, created in the service that owns them so a
+/// client's own `DescribeUsers`/`DescribeACLs` resolves the names and ARNs the stack
+/// publishes. Visible to the rest of this service's state because the two types' own NAMES
+/// live here, beside the arms that provision them, and the naming rules key their entries for
+/// them by those names.
+pub(in crate::state) mod memorydb_access;
 /// The AWS CodePipeline WEBHOOK arms, beside the pipeline and custom-action-type arms the
 /// same owning service has in [`application_services`]: a webhook is a resource of its own in
 /// that API, created by `PutWebhook` and reported by `ListWebhooks`, so its create, delete
@@ -3881,6 +3897,7 @@ use bedrock_agentcore_estate::*;
 use bedrock_agentcore_gateways::*;
 use codepipeline_webhooks::*;
 use memorydb_groups::*;
+use memorydb_access::*;
 use elasticache_caches::*;
 use elasticache_serverless_caches::*;
 use elasticache_replication_groups::*;

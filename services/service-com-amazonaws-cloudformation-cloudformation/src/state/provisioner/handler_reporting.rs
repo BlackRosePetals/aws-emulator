@@ -344,6 +344,23 @@ impl Provisioner {
         {
             return super::provisioning::HANDLER_ERROR_SERVICE_FAILED;
         }
+        // The `AWS::MemoryDB::User` and `AWS::MemoryDB::ACL` providers map none of Amazon
+        // MemoryDB's own parameter refusals either — a declared password shorter than that
+        // service's own bound is one — so the plugin reports it under the same class for a
+        // service that failed. Recorded behaviour, read from the reason of the failed resource
+        // of a stack declaring such a user (in the behavioral corpus
+        // `simparity-behavioral-aws-v1`, check `cloudformation__ec2__memorydb.deploy-memorydb-\
+        // user-password-too-short-rejected`, whose reason closes `HandlerErrorCode:
+        // GeneralServiceException`), and decided — as everywhere here — by the CODE that service
+        // answered rather than by its message, so every refusal it answers under either of those
+        // codes is reported this way whichever member earned it. Its refusals carrying another
+        // code keep the class their own codes fall in, the missing-user and missing-ACL
+        // exceptions of its own reads and deletes among them.
+        if matches!(self, Self::MemoryDbAccess(_))
+            && memorydb_access::MEMORYDB_PARAMETER_REFUSAL_CODES.contains(&code)
+        {
+            return super::provisioning::HANDLER_ERROR_SERVICE_FAILED;
+        }
         // The `AWS::ApiGatewayV2::Api` provider reads the definition a declaration holds in
         // Amazon S3 itself ([`super::provisioning::apigateway_definitions`]), and a read it
         // could not make is an exception the plugin has no mapping for: the provider

@@ -1837,6 +1837,18 @@ impl Provisioner {
             Self::MemoryDbGroup(group) => {
                 delete_memorydb_group(ctx, region, group, physical_resource_id).await
             }
+            // The user and the ACL are each addressed by their own name, which is this
+            // resource's physical id. Boxed, as the arms that reach a service through another
+            // of this emulator's own are.
+            Self::MemoryDbAccess(access) => {
+                Box::pin(delete_memorydb_access(
+                    ctx,
+                    region,
+                    access,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // The delete addresses the domain by the name Amazon Connect Customer Profiles
             // keyed it by, which is this resource's physical id.
             Self::CustomerProfilesDomain => {

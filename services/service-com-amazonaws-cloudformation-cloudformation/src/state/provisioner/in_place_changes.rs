@@ -1468,6 +1468,14 @@ impl Provisioner {
             Self::MemoryDbGroup(group) => {
                 update_memorydb_group(ctx, region, group, resource, declared).await
             }
+            // What each access-control type's own service can change reaches it: a user's
+            // access string and authentication mode, and an ACL's membership as the two
+            // difference lists `UpdateACL` takes
+            // ([`memorydb_access::update_memorydb_access`]). Boxed, as the arms that reach a
+            // service through another of this emulator's own are.
+            Self::MemoryDbAccess(access) => {
+                Box::pin(update_memorydb_access(ctx, region, access, resource, declared)).await
+            }
             // `UpdateDomain` reconfigures the domain the stack created, by the name Amazon
             // Connect Customer Profiles knows it by, taking every property of the type but
             // that name — so a changed declaration is applied to that domain rather than

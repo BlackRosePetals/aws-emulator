@@ -375,6 +375,18 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         MEMORYDB_PARAMETER_GROUP | MEMORYDB_SUBNET_GROUP => {
             rules(40, Characters::LowercaseAlphanumeric)
         }
+        // Amazon MemoryDB `CreateUser.UserName` and `CreateACL.ACLName`: the user name's own
+        // `@pattern` is `^[a-zA-Z][a-zA-Z0-9\-]*$` with no `@length` at all, and that
+        // service's own rule for a resource name — the one its refusal states — is at most 40
+        // characters, beginning with a letter, letters, digits and inner hyphens only
+        // (`crate::state::provisioner::memorydb_access`). A MemoryDB name is also a
+        // CASE-INSENSITIVE identifier, stored folded, so a generated name is fitted to the
+        // lower-case spelling the resource will exist under rather than to one that only
+        // resolves to it — exactly as either group's is.
+        crate::state::provisioner::memorydb_access::MEMORYDB_USER
+        | crate::state::provisioner::memorydb_access::MEMORYDB_ACL => {
+            rules(40, Characters::LowercaseAlphanumeric)
+        }
         // Amazon SNS `CreateTopic.Name`: topic names "must be between 1 and 256 characters
         // long" (Amazon SNS API reference) — SNS's model carries no `@length` for it.
         SNS_TOPIC => rules(256, Characters::AsGenerated),
