@@ -9,6 +9,11 @@
 //! page at a time. A metric whose expression names no available function over a column a report
 //! can sum is refused with the modelled `InvalidInputException` and persists nothing.
 //!
+//! A dataset group holds AT MOST ONE metric attribution, so a create naming a group that
+//! already holds one is refused with the modelled `ResourceAlreadyExistsException` and persists
+//! nothing; `DeleteMetricAttribution` removes the attribution from state, so every later read
+//! of it resolves to nothing and its group takes a new one again.
+//!
 //! WHICH output configurations are accepted at all is the sibling rule, driven as a table
 //! against IAM, Amazon S3 and KMS in
 //! `src/state/metric_attribution_output.rs`; this suite is about what a SERVED create leaves
@@ -227,6 +232,21 @@ fn error_message(body: &Value) -> &str {
         .unwrap_or("")
 }
 
+/// The sentence a lookup of a metric attribution this service holds none of answers: it names
+/// the kind of resource the ARN addresses, with that ARN as its one variable part.
+///
+/// Written out here rather than read from `crate::state`: a test that asserted the handler's
+/// own helper would pass whatever that helper said.
+fn not_found_message(arn: &str) -> String {
+    format!("The given metric attribution does not exist: {arn}")
+}
+
+/// The sentence a create naming a dataset group that already holds a metric attribution is
+/// refused with: fixed text, with the dataset group the request named as its one variable part.
+fn already_exists_message(dataset_group_arn: &str) -> String {
+    format!("Metric Attribution already exists for dataset group: {dataset_group_arn}")
+}
+
 /// RULE: a create that was served persists the attribution, and `DescribeMetricAttribution`
 /// reports back what it was created with — its name, its dataset group, the output configuration
 /// exactly as the request spelled it, and the status the clock owes it — while an ARN this
@@ -304,6 +324,15 @@ async fn a_created_attribution_is_read_back_as_it_was_created() {
             reported["metricsOutputConfig"], output,
             "case {case:?}: expected the configuration {output:?}, got {reported:?}"
         );
+        // The switch saying whether the attribution's events are published to Amazon S3 is
+        // reported as the boolean it is on every read, and no member of this create asks for
+        // that publishing, so it reads false.
+        assert_eq!(
+            reported["publishEventsMetricToS3"],
+            Value::Bool(false),
+            "case {case:?}: expected publishEventsMetricToS3 to be reported as false, got \
+             {reported:?}"
+        );
         assert_eq!(
             reported["status"].as_str(),
             Some(STATUS_ACTIVE),
@@ -334,32 +363,184 @@ async fn a_created_attribution_is_read_back_as_it_was_created() {
         );
         assert_eq!(
             error_message(&refusal),
-            format!("Resource Arn {absent} does not exist."),
-            "case {case:?}: expected the Arn-generic not-found sentence, got {refusal:?}"
+            not_found_message(&absent),
+            "case {case:?}: expected the metric-attribution not-found sentence, got {refusal:?}"
         );
     }
 }
 
-/// RULE: a listing reports the attributions this store holds, narrowed to one dataset group's
-/// when the request names one, and pages through them a `maxResults` at a time; a `nextToken`
-/// the operation did not issue is refused rather than read as "from the start".
-#[tokio::test]
-async fn a_listing_reports_the_attributions_of_the_group_it_names() {
-    let emulator = Emulator::new();
-    let first = emulator.given_dataset_group("listed-group").await;
-    let second = emulator.given_dataset_group("other-group").await;
-    emulator.given_bucket().await;
-    let role = emulator.given_role("ListingRole").await;
+/// One row of the collision table: a second `CreateMetricAttribution` naming a dataset group
+/// that already holds one, and what this row varies about that submission.
+struct CollisionRow {
+    case: &'static str,
+    /// The name the second create asks for.
+    name: String,
+    /// The metrics it would report on.
+    metrics: Value,
+    /// The destination its reports would be written into, below the bucket.
+    folder: &'static str,
+}
 
-    let mut created: Vec<String> = Vec::new();
-    for (ordinal, group) in [&first, &first, &first, &second].into_iter().enumerate() {
-        let name = format!("listed-{ordinal}");
+/// RULE: a dataset group holds AT MOST ONE metric attribution, so a `CreateMetricAttribution`
+/// naming a group that already holds one is refused with the modelled
+/// `ResourceAlreadyExistsException` and persists nothing — the group keeps exactly the
+/// attribution it had.
+///
+/// The rows vary what the second submission changes about itself: the name it asks for
+/// (another name, and the name the attribution already there carries), the metrics it would
+/// report on, and the destination its reports would go to. None of them is what the refusal
+/// turns on, which is the dataset group alone — so a submission identical but for the group it
+/// names is served.
+#[tokio::test]
+async fn a_dataset_group_holds_at_most_one_metric_attribution() {
+    let emulator = Emulator::new();
+    let case = "a dataset group that already holds an attribution";
+    let held_group = emulator.given_dataset_group("single-attribution-group").await;
+    let free_group = emulator.given_dataset_group("free-attribution-group").await;
+    emulator.given_bucket().await;
+    let role = emulator.given_role("SingleAttributionRole").await;
+
+    let held_name = "the-one-attribution";
+    let held = given_attribution(&emulator, held_name, &held_group, &role, case).await;
+
+    let rows = vec![
+        CollisionRow {
+            case: "another name",
+            name: "a-second-attribution".to_string(),
+            metrics: metrics(),
+            folder: FOLDER,
+        },
+        CollisionRow {
+            case: "the name the attribution already there carries",
+            name: held_name.to_string(),
+            metrics: metrics(),
+            folder: FOLDER,
+        },
+        CollisionRow {
+            // `SAMPLECOUNT()` is the other function a metric expression may name
+            // (`smithy_query(query="doc", shape="MetricAttribute", member="expression")`), so
+            // this row reports on something else entirely.
+            case: "other metrics",
+            name: "a-third-attribution".to_string(),
+            metrics: json!([{
+                "eventType": "Click",
+                "metricName": "clicks",
+                "expression": "SAMPLECOUNT()",
+            }]),
+            folder: FOLDER,
+        },
+        CollisionRow {
+            case: "another destination below the same bucket",
+            name: "a-fourth-attribution".to_string(),
+            metrics: metrics(),
+            folder: "elsewhere/",
+        },
+    ];
+
+    for row in &rows {
         let (status, body) = emulator
             .call(
                 "CreateMetricAttribution",
                 json!({
-                    "name": name,
-                    "datasetGroupArn": group,
+                    "name": row.name,
+                    "datasetGroupArn": held_group,
+                    "metrics": row.metrics,
+                    "metricsOutputConfig": {
+                        "s3DataDestination": { "path": format!("s3://{BUCKET}/{}", row.folder) },
+                        "roleArn": role,
+                    },
+                }),
+            )
+            .await;
+        assert_eq!(
+            status, CLIENT_ERROR_STATUS,
+            "case {:?}: expected the second create to be refused, got {status} {body:?}",
+            row.case
+        );
+        assert_eq!(
+            error_code(&body),
+            "ResourceAlreadyExistsException",
+            "case {:?}: expected ResourceAlreadyExistsException, got {body:?}",
+            row.case
+        );
+        assert_eq!(
+            error_message(&body),
+            already_exists_message(&held_group),
+            "case {:?}: expected the sentence naming the dataset group, got {body:?}",
+            row.case
+        );
+        assert!(
+            body["metricAttributionArn"].is_null(),
+            "case {:?}: expected a refusal to mint no ARN, got {body:?}",
+            row.case
+        );
+
+        // Nothing was persisted and nothing was overwritten: the group still holds exactly
+        // the attribution it held, with the name and the destination it was created with.
+        let listed = walk_listing(&emulator, Some(&held_group), None, row.case).await;
+        assert_eq!(
+            listed,
+            vec![held.clone()],
+            "case {:?}: expected the group to still hold exactly its one attribution",
+            row.case
+        );
+        let (read, answered) = emulator
+            .call(
+                "DescribeMetricAttribution",
+                json!({ "metricAttributionArn": held }),
+            )
+            .await;
+        assert_eq!(
+            read, 200,
+            "case {:?}: expected the attribution already there to still be read back, got \
+             {read} {answered:?}",
+            row.case
+        );
+        assert_eq!(
+            answered["metricAttribution"]["name"].as_str(),
+            Some(held_name),
+            "case {:?}: expected the attribution already there to be untouched, got \
+             {answered:?}",
+            row.case
+        );
+    }
+
+    // The refusal is about the GROUP and nothing else: a submission is served against a group
+    // that holds no attribution yet. The row re-using the held attribution's name is left out
+    // and checked below — its ARN is minted from that name, so it collides on the ARN whatever
+    // group it names, which is a different rule.
+    for row in rows.iter().filter(|row| row.name != held_name) {
+        let (status, body) = emulator
+            .call(
+                "CreateMetricAttribution",
+                json!({
+                    "name": row.name,
+                    "datasetGroupArn": free_group,
+                    "metrics": row.metrics,
+                    "metricsOutputConfig": {
+                        "s3DataDestination": { "path": format!("s3://{BUCKET}/{}", row.folder) },
+                        "roleArn": role,
+                    },
+                }),
+            )
+            .await;
+        assert_eq!(
+            status, 200,
+            "case {:?}: expected the same submission to be served for a group holding none, \
+             got {status} {body:?}",
+            row.case
+        );
+        let minted = body["metricAttributionArn"]
+            .as_str()
+            .unwrap_or_else(|| panic!("case {:?}: expected an ARN, got {body:?}", row.case))
+            .to_string();
+        // That group now holds one, so a further submission for it is refused in turn.
+        let (second, refusal) = emulator
+            .call(
+                "CreateMetricAttribution",
+                json!({
+                    "name": "one-more-attribution",
+                    "datasetGroupArn": free_group,
                     "metrics": metrics(),
                     "metricsOutputConfig": {
                         "s3DataDestination": { "path": format!("s3://{BUCKET}/{FOLDER}") },
@@ -369,87 +550,211 @@ async fn a_listing_reports_the_attributions_of_the_group_it_names() {
             )
             .await;
         assert_eq!(
-            status, 200,
-            "case {name:?}: expected the create to be served, got {status} {body:?}"
+            second, CLIENT_ERROR_STATUS,
+            "case {:?}: expected the group that now holds one to take no second, got \
+             {second} {refusal:?}",
+            row.case
         );
-        if group == &first {
-            created.push(
-                body["metricAttributionArn"]
-                    .as_str()
-                    .expect("the create answers an ARN")
-                    .to_string(),
-            );
-        }
-    }
-    created.sort();
-
-    // Every page the listing of one group serves, walked to the end: the token a page carries
-    // resumes after its last entry, and the final page carries none.
-    let mut walked: Vec<String> = Vec::new();
-    let mut next: Option<String> = None;
-    let mut pages = 0;
-    loop {
-        let mut request = json!({ "datasetGroupArn": first, "maxResults": 1 });
-        if let Some(token) = next.as_deref() {
-            request["nextToken"] = json!(token);
-        }
-        let (status, body) = emulator.call("ListMetricAttributions", request).await;
+        assert_eq!(
+            error_message(&refusal),
+            already_exists_message(&free_group),
+            "case {:?}: expected the sentence naming the dataset group, got {refusal:?}",
+            row.case
+        );
+        // Freed again, so the next row meets a group holding none.
+        let (status, body) = emulator
+            .call(
+                "DeleteMetricAttribution",
+                json!({ "metricAttributionArn": minted }),
+            )
+            .await;
         assert_eq!(
             status, 200,
-            "expected the listing to answer 200, got {status} {body:?}"
+            "case {:?}: expected the delete that frees the group to be served, got {status} \
+             {body:?}",
+            row.case
         );
-        let page = body["metricAttributions"]
-            .as_array()
-            .expect("the listing answers a list")
-            .clone();
-        assert!(
-            page.len() <= 1,
-            "expected at most the page size asked for, got {page:?}"
-        );
-        for entry in &page {
-            assert_eq!(
-                entry["status"].as_str(),
-                Some(STATUS_ACTIVE),
-                "expected each summary to carry the status the clock owes it, got {entry:?}"
-            );
-            walked.push(
-                entry["metricAttributionArn"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-            );
-        }
-        pages += 1;
-        assert!(
-            pages <= created.len() + 1,
-            "expected the walk to terminate, got {pages} page(s) for {} attribution(s)",
-            created.len()
-        );
-        match body["nextToken"].as_str() {
-            Some(token) => next = Some(token.to_string()),
-            None => break,
-        }
     }
-    assert_eq!(
-        walked, created,
-        "expected the listing of one group to report exactly its own attributions"
-    );
 
+    // A name already in use is the OTHER already-exists rule of this operation, and it is
+    // worded the way every name collision of this service is — by the ARN of the resource the
+    // create collided with ([`crate::already_exists_wording`]) — so the two refusals are told
+    // apart by their sentence.
     let (status, body) = emulator
         .call(
-            "ListMetricAttributions",
-            json!({ "nextToken": "not-a-token" }),
+            "CreateMetricAttribution",
+            json!({
+                "name": held_name,
+                "datasetGroupArn": free_group,
+                "metrics": metrics(),
+                "metricsOutputConfig": {
+                    "s3DataDestination": { "path": format!("s3://{BUCKET}/{FOLDER}") },
+                    "roleArn": role,
+                },
+            }),
         )
         .await;
     assert_eq!(
         status, CLIENT_ERROR_STATUS,
-        "expected an unreadable token to be refused, got {status} {body:?}"
+        "case \"a name already in use, in another group\": expected a refusal, got {status} \
+         {body:?}"
     );
     assert_eq!(
         error_code(&body),
-        "InvalidNextTokenException",
-        "expected InvalidNextTokenException, got {body:?}"
+        "ResourceAlreadyExistsException",
+        "case \"a name already in use, in another group\": expected \
+         ResourceAlreadyExistsException, got {body:?}"
     );
+    assert_eq!(
+        error_message(&body),
+        format!("Another metric attribution with name {held_name} already exists."),
+        "case \"a name already in use, in another group\": expected the name-collision \
+         sentence, got {body:?}"
+    );
+}
+
+/// RULE: a delete REMOVES the metric attribution from this service's state, so every later
+/// read of it resolves to nothing — `DescribeMetricAttribution` answers the modelled
+/// `ResourceNotFoundException`, the listing of its dataset group no longer reports it, and
+/// that group takes a new attribution again.
+///
+/// The rows vary which attribution of a store holding several is deleted, so what the delete
+/// removes is asserted against what it leaves: each of three groups holding one, deleted in
+/// turn, with the reads of every survivor checked after each.
+#[tokio::test]
+async fn a_deleted_attribution_is_gone_from_every_read() {
+    let emulator = Emulator::new();
+    let case = "three dataset groups, each holding one attribution";
+    emulator.given_bucket().await;
+    let role = emulator.given_role("DeletedAttributionRole").await;
+
+    let mut groups: Vec<String> = Vec::new();
+    let mut held: Vec<(String, String)> = Vec::new();
+    for ordinal in 0..3 {
+        let group = emulator
+            .given_dataset_group(&format!("deleted-group-{ordinal}"))
+            .await;
+        let name = format!("deleted-{ordinal}");
+        let arn = given_attribution(&emulator, &name, &group, &role, case).await;
+        held.push((group.clone(), arn));
+        groups.push(group);
+    }
+
+    let mut surviving: Vec<String> = held.iter().map(|(_, arn)| arn.clone()).collect();
+    surviving.sort();
+    assert_eq!(
+        walk_listing(&emulator, None, None, case).await,
+        surviving,
+        "case {case:?}: expected every created attribution to be listed before any delete"
+    );
+
+    for (group, arn) in &held {
+        let (status, body) = emulator
+            .call(
+                "DeleteMetricAttribution",
+                json!({ "metricAttributionArn": arn }),
+            )
+            .await;
+        assert_eq!(
+            status, 200,
+            "case {arn:?}: expected the delete to be served, got {status} {body:?}"
+        );
+        assert_eq!(
+            error_code(&body),
+            "",
+            "case {arn:?}: expected the delete to answer no error, got {body:?}"
+        );
+
+        // The record is gone: the read of it resolves to nothing, worded as a missing metric
+        // attribution.
+        let (read, refusal) = emulator
+            .call(
+                "DescribeMetricAttribution",
+                json!({ "metricAttributionArn": arn }),
+            )
+            .await;
+        assert_eq!(
+            read, CLIENT_ERROR_STATUS,
+            "case {arn:?}: expected the deleted attribution to be refused, got {read} \
+             {refusal:?}"
+        );
+        assert_eq!(
+            error_code(&refusal),
+            "ResourceNotFoundException",
+            "case {arn:?}: expected ResourceNotFoundException, got {refusal:?}"
+        );
+        assert_eq!(
+            error_message(&refusal),
+            not_found_message(arn),
+            "case {arn:?}: expected the metric-attribution not-found sentence, got {refusal:?}"
+        );
+
+        // A second delete of the same ARN finds nothing to remove, so it is refused the same
+        // way rather than reporting a delete it did not perform.
+        let (again, answered) = emulator
+            .call(
+                "DeleteMetricAttribution",
+                json!({ "metricAttributionArn": arn }),
+            )
+            .await;
+        assert_eq!(
+            again, CLIENT_ERROR_STATUS,
+            "case {arn:?}: expected a second delete to be refused, got {again} {answered:?}"
+        );
+        assert_eq!(
+            error_code(&answered),
+            "ResourceNotFoundException",
+            "case {arn:?}: expected ResourceNotFoundException, got {answered:?}"
+        );
+
+        // Its group's listing reports it no more, and the attributions of the other groups
+        // are exactly the ones not yet deleted.
+        let (listed, enumerated) = emulator
+            .call(
+                "ListMetricAttributions",
+                json!({ "datasetGroupArn": group }),
+            )
+            .await;
+        assert_eq!(
+            listed, 200,
+            "case {arn:?}: expected the listing to answer 200, got {listed} {enumerated:?}"
+        );
+        assert_eq!(
+            enumerated["metricAttributions"].as_array().map(Vec::len),
+            Some(0),
+            "case {arn:?}: expected the group's listing to be empty after the delete, got \
+             {enumerated:?}"
+        );
+        surviving.retain(|survivor| survivor != arn);
+        assert_eq!(
+            walk_listing(&emulator, None, None, case).await,
+            surviving,
+            "case {arn:?}: expected the listing to report exactly the attributions not deleted"
+        );
+    }
+
+    // Each group holds none again, so each takes a new attribution — under the very name its
+    // deleted one carried, since the ARN minted from that name is free again.
+    for (ordinal, group) in groups.iter().enumerate() {
+        let name = format!("deleted-{ordinal}");
+        let recreated = given_attribution(&emulator, &name, group, &role, case).await;
+        let (read, answered) = emulator
+            .call(
+                "DescribeMetricAttribution",
+                json!({ "metricAttributionArn": recreated }),
+            )
+            .await;
+        assert_eq!(
+            read, 200,
+            "case {name:?}: expected the re-created attribution to be read back, got {read} \
+             {answered:?}"
+        );
+        assert_eq!(
+            answered["metricAttribution"]["status"].as_str(),
+            Some(STATUS_ACTIVE),
+            "case {name:?}: expected the re-created attribution to be active, got {answered:?}"
+        );
+    }
 }
 
 /// RULE: every metric's expression is judged before anything the request names is resolved, so
@@ -463,7 +768,6 @@ async fn a_listing_reports_the_attributions_of_the_group_it_names() {
 #[tokio::test]
 async fn an_expression_no_report_can_be_computed_from_is_refused() {
     let emulator = Emulator::new();
-    let group = emulator.given_dataset_group("expression-group").await;
     emulator.given_bucket().await;
     let role = emulator.given_role("ExpressionRole").await;
 
@@ -480,6 +784,11 @@ async fn an_expression_no_report_can_be_computed_from_is_refused() {
     .into_iter()
     .enumerate()
     {
+        // A dataset group holds at most one metric attribution, so each row submits against
+        // its own group: what is under test is the expression, not the group's occupancy.
+        let group = emulator
+            .given_dataset_group(&format!("expression-group-{ordinal}"))
+            .await;
         let name = format!("expression-{ordinal}");
         let (status, body) = emulator
             .call(
@@ -674,8 +983,8 @@ async fn walk_listing(
 /// the request names no dataset group, and only that group's when it names one — so a group
 /// this account holds no attribution for is reported as an empty listing rather than refused.
 ///
-/// The rows vary what the request narrows by: nothing at all, each of two groups that hold
-/// attributions, and a group that holds none.
+/// The rows vary what the request narrows by: nothing at all, each of two groups that hold an
+/// attribution, and a group that holds none.
 #[tokio::test]
 async fn a_listing_reports_every_attribution_it_is_not_narrowed_away_from() {
     let emulator = Emulator::new();
@@ -686,23 +995,12 @@ async fn a_listing_reports_every_attribution_it_is_not_narrowed_away_from() {
     emulator.given_bucket().await;
     let role = emulator.given_role("NarrowedRole").await;
 
-    let mut of_first = Vec::new();
-    for ordinal in 0..2 {
-        of_first.push(
-            given_attribution(
-                &emulator,
-                &format!("narrowed-first-{ordinal}"),
-                &first,
-                &role,
-                case,
-            )
-            .await,
-        );
-    }
+    // A dataset group holds at most one metric attribution, so a store holding several spreads
+    // them over several groups.
+    let of_first = vec![given_attribution(&emulator, "narrowed-first-0", &first, &role, case).await];
     let of_second =
         vec![given_attribution(&emulator, "narrowed-second-0", &second, &role, case).await];
     let mut everything: Vec<String> = of_first.iter().chain(of_second.iter()).cloned().collect();
-    of_first.sort();
     everything.sort();
 
     // Narrowed by nothing: every attribution this store holds, whichever group it reports on.
@@ -747,17 +1045,22 @@ async fn a_listing_reports_every_attribution_it_is_not_narrowed_away_from() {
 /// RULE: a listing serves one page of at most `maxResults` attributions and a cursor that
 /// resumes after its last entry, so every page size the member's range admits walks the same
 /// attributions in the same order, and the last page of a walk carries no cursor; a size
-/// outside that range is refused and serves no page at all.
+/// outside that range is refused and serves no page at all, and a cursor this operation did not
+/// issue is refused rather than read as "from the start".
 #[tokio::test]
 async fn every_page_size_the_range_admits_walks_the_same_attributions() {
     let emulator = Emulator::new();
-    let case = "one group holding more attributions than the smallest page";
-    let group = emulator.given_dataset_group("paged-group").await;
+    let case = "a store holding more attributions than the smallest page";
     emulator.given_bucket().await;
     let role = emulator.given_role("PagedRole").await;
 
+    // A dataset group holds at most one metric attribution, so the attributions a walk pages
+    // through are spread over one group each.
     let mut created = Vec::new();
     for ordinal in 0..3 {
+        let group = emulator
+            .given_dataset_group(&format!("paged-group-{ordinal}"))
+            .await;
         created.push(
             given_attribution(&emulator, &format!("paged-{ordinal}"), &group, &role, case).await,
         );
@@ -765,7 +1068,7 @@ async fn every_page_size_the_range_admits_walks_the_same_attributions() {
     created.sort();
 
     for size in ADMITTED_PAGE_SIZES {
-        let walked = walk_listing(&emulator, Some(&group), *size, case).await;
+        let walked = walk_listing(&emulator, None, *size, case).await;
         assert_eq!(
             walked, created,
             "case {case:?}: expected maxResults {size:?} to walk every attribution in ARN order"
@@ -774,10 +1077,7 @@ async fn every_page_size_the_range_admits_walks_the_same_attributions() {
 
     for size in REFUSED_PAGE_SIZES {
         let (status, body) = emulator
-            .call(
-                "ListMetricAttributions",
-                json!({ "datasetGroupArn": group, "maxResults": size }),
-            )
+            .call("ListMetricAttributions", json!({ "maxResults": size }))
             .await;
         assert_eq!(
             status, CLIENT_ERROR_STATUS,
@@ -793,4 +1093,22 @@ async fn every_page_size_the_range_admits_walks_the_same_attributions() {
             "case maxResults {size}: expected a refusal to serve no page, got {body:?}"
         );
     }
+
+    let (status, body) = emulator
+        .call(
+            "ListMetricAttributions",
+            json!({ "nextToken": "not-a-token" }),
+        )
+        .await;
+    assert_eq!(
+        status, CLIENT_ERROR_STATUS,
+        "case \"a cursor this operation did not issue\": expected a refusal, got {status} \
+         {body:?}"
+    );
+    assert_eq!(
+        error_code(&body),
+        "InvalidNextTokenException",
+        "case \"a cursor this operation did not issue\": expected InvalidNextTokenException, \
+         got {body:?}"
+    );
 }

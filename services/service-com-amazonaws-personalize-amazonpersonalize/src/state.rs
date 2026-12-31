@@ -339,6 +339,7 @@ pub enum MissingResource {
     Filter,
     EventTracker,
     Recommender,
+    MetricAttribution,
 }
 
 /// What a lookup that READS or merely REFERENCES a resource answers for `arn`, in the
@@ -356,6 +357,7 @@ pub fn resource_not_found_message(resource: MissingResource, arn: &str) -> Strin
         MissingResource::Solution => kind_not_found_message("solution", arn),
         MissingResource::DatasetImportJob => kind_not_found_message("dataset import job", arn),
         MissingResource::Filter => kind_not_found_message("filter", arn),
+        MissingResource::MetricAttribution => kind_not_found_message("metric attribution", arn),
         // Every other kind this service addresses by ARN reads the same sentence: the
         // ARN the caller named is its one variable part. A solution VERSION is among
         // them — Amazon Personalize words a version lookup Arn-generically even though

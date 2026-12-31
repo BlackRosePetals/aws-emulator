@@ -6,10 +6,11 @@
 //! attribution — its dataset group, the metrics it reports on and the output configuration
 //! its reports are written through — which `DescribeMetricAttribution` reads back.
 //!
-//! The submission is refused before anything is persisted when the configuration cannot be
-//! written through: the role has to be one Amazon Personalize can act as, the destination a
-//! bucket whose own policy together with that role's permissions admits the write, and a
-//! destination naming a KMS key has to name one KMS resolves
+//! The submission is refused before anything is persisted when the dataset group it names
+//! already holds a metric attribution — a dataset group holds at most one — or when the
+//! configuration cannot be written through: the role has to be one Amazon Personalize can act
+//! as, the destination a bucket whose own policy together with that role's permissions admits
+//! the write, and a destination naming a KMS key has to name one KMS resolves
 //! ([`crate::state::metric_attribution::withheld_output_access`] states that rule and what
 //! establishes it). Each metric's expression has to name one of the two available functions
 //! over a column a report can sum.
@@ -198,7 +199,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 return Err(not_found(&input.dataset_group_arn));
             };
             let arn = metric_attribution_arn(&group.region, &input.name);
-            if let Some(taken) = taken(&store, &arn, &input.name) {
+            if let Some(taken) = taken(&store, &arn, &input.name, &input.dataset_group_arn) {
                 return Err(taken);
             }
             arn
@@ -235,7 +236,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if !store.dataset_groups.contains_key(&input.dataset_group_arn) {
             return Err(not_found(&input.dataset_group_arn));
         }
-        if let Some(taken) = taken(&store, &arn, &input.name) {
+        if let Some(taken) = taken(&store, &arn, &input.name, &input.dataset_group_arn) {
             return Err(taken);
         }
         store.metric_attributions.insert(
@@ -265,13 +266,36 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     }
 }
 
-/// The refusal for a metric attribution name, or a store, that cannot take this submission:
-/// the ARN is minted from the name, so a name already in use collides on it.
+/// The refusal for a dataset group, a metric attribution name, or a store, that cannot take
+/// this submission.
+///
+/// A dataset group holds AT MOST ONE metric attribution, so a group that already holds one
+/// takes no second attribution whatever the submission calls it — that is judged first, since
+/// it is the question about the destination the submission names rather than about the name it
+/// asks for. A name already in use collides on the ARN minted from it, in this Region or any
+/// other group's.
 fn taken(
     store: &crate::state::ComAmazonawsPersonalizeAmazonpersonalizeState,
     arn: &str,
     name: &str,
+    dataset_group_arn: &str,
 ) -> Option<CreateMetricAttributionError> {
+    if crate::state::metric_attribution::attribution_of_dataset_group(store, dataset_group_arn)
+        .is_some()
+    {
+        return Some(
+            CreateMetricAttributionErrorModeled::ResourceAlreadyExistsException(
+                ResourceAlreadyExistsException {
+                    message: Some(
+                        crate::state::metric_attribution::already_exists_for_dataset_group_message(
+                            dataset_group_arn,
+                        ),
+                    ),
+                },
+            )
+            .into(),
+        );
+    }
     if store.metric_attributions.contains_key(arn) {
         return Some(
             CreateMetricAttributionErrorModeled::ResourceAlreadyExistsException(

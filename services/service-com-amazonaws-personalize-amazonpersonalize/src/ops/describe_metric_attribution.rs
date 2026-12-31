@@ -3,9 +3,9 @@
 //! @op DescribeMetricAttribution
 //! IMPLEMENTED: reports the metric attribution the ARN names, rebuilt from what
 //! `CreateMetricAttribution` persisted — its dataset group, the output configuration its
-//! reports are written through, its timestamps and the status the clock owes it. An ARN this
-//! service holds no metric attribution for is answered with the modelled
-//! `ResourceNotFoundException`.
+//! reports are written through, whether its events are published to Amazon S3, its timestamps
+//! and the status the clock owes it. An ARN this service holds no metric attribution for is
+//! answered with the modelled `ResourceNotFoundException`.
 //!
 //! A REPORTING operation: it writes nothing, so two callers reading at the same instant are
 //! answered alike.
@@ -153,10 +153,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(
                 DescribeMetricAttributionErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
-                        // The Arn-generic sentence this service words the class with for
-                        // every kind whose read does not name the kind
-                        // ([`crate::state::arn_generic_not_found_message`]).
-                        message: Some(crate::state::arn_generic_not_found_message(
+                        // The sentence this service words the class with for a lookup of a
+                        // metric attribution: it names the KIND of resource the ARN
+                        // addresses, with the ARN the request asked about as its one
+                        // variable part ([`crate::state::resource_not_found_message`]).
+                        message: Some(crate::state::resource_not_found_message(
+                            crate::state::MissingResource::MetricAttribution,
                             &input.metric_attribution_arn,
                         )),
                     },

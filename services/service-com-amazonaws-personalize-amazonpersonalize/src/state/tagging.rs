@@ -98,6 +98,11 @@ fn stored_tags<'a>(
         MissingResource::Campaign => &state.campaigns.get(arn)?.tags,
         MissingResource::Filter => &state.filters.get(arn)?.tags,
         MissingResource::Recommender => &state.recommenders.get(arn)?.tags,
+        // A metric attribution holds no tags: `CreateMetricAttribution` takes no `tags`
+        // member and no tagging call reaches one, so [`held_resource`] never answers this
+        // kind and the arm resolves to the missing-resource answer every unaddressed ARN
+        // reads.
+        MissingResource::MetricAttribution => return None,
     })
 }
 
@@ -122,6 +127,8 @@ pub fn tags_mut<'a>(
         MissingResource::Campaign => &mut state.campaigns.get_mut(arn)?.tags,
         MissingResource::Filter => &mut state.filters.get_mut(arn)?.tags,
         MissingResource::Recommender => &mut state.recommenders.get_mut(arn)?.tags,
+        // See [`stored_tags`]: a metric attribution keeps no tag list to hand out.
+        MissingResource::MetricAttribution => return None,
     })
 }
 

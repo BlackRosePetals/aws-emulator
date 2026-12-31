@@ -165,7 +165,46 @@ pub fn metric_attribution_of(record: &MetricAttributionRecord) -> MetricAttribut
         creation_date_time: Some(crate::state::timestamp_of(record.creation_date_time)),
         last_updated_date_time: Some(crate::state::timestamp_of(record.last_updated_date_time)),
         failure_reason: record.failure_reason.clone(),
+        // Whether the attribution's EVENTS are published to Amazon S3 — a different thing
+        // from the REPORTS its `metricsOutputConfig` names a destination for. No member of
+        // `CreateMetricAttribution` or `UpdateMetricAttribution` asks for that publishing
+        // (`smithy_query(query="operation",
+        // operation="CreateMetricAttribution,UpdateMetricAttribution")`), so no attribution
+        // this service holds carries it and the switch reads at the default its declaration
+        // gives it (`smithy-model/LOCAL-ADDITIONS.md`) — reported as the boolean it is on
+        // every read rather than left out.
+        publish_events_metric_to_s3: false,
     }
+}
+
+/// The metric attribution the dataset group `dataset_group_arn` already holds, or `None` when
+/// it holds none.
+///
+/// A dataset group holds AT MOST ONE metric attribution, so this answers the one a create
+/// naming that group would collide with: the store keys attributions by their own ARN, which
+/// is minted from the attribution's NAME, so the group an attribution reports on is a property
+/// of the record rather than of the key.
+#[must_use]
+pub fn attribution_of_dataset_group<'a>(
+    store: &'a crate::state::ComAmazonawsPersonalizeAmazonpersonalizeState,
+    dataset_group_arn: &str,
+) -> Option<&'a MetricAttributionRecord> {
+    store
+        .metric_attributions
+        .values()
+        .find(|record| record.dataset_group_arn == dataset_group_arn)
+}
+
+/// What a `CreateMetricAttribution` naming a dataset group that already holds one answers: the
+/// fixed text, with the dataset group the request named as its one variable part.
+///
+/// A dataset group's attribution is unique in the group rather than in the account, so the
+/// sentence names the GROUP and not the attribution already there — which is how Amazon
+/// Personalize words this class, and why it differs from the Arn-generic sentence a name
+/// collision reads ([`crate::state::resource_already_exists_message`]).
+#[must_use]
+pub fn already_exists_for_dataset_group_message(dataset_group_arn: &str) -> String {
+    format!("Metric Attribution already exists for dataset group: {dataset_group_arn}")
 }
 
 /// The [`MetricAttributionSummary`] a LISTING of `record` reports: the subset of
