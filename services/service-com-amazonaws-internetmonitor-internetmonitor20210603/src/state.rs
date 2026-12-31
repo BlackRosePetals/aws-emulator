@@ -241,7 +241,10 @@ pub struct MonitorRecord {
     /// empty configuration rather than no configuration at all, so `GetMonitor` reports
     /// the structure whether or not a call has filled it in.
     pub internet_measurements_log_delivery: InternetMeasurementsLogDelivery,
-    /// `HealthEventsConfig`.
+    /// `HealthEventsConfig`, as the call that stored it carried it: a monitor nothing has
+    /// configured carries no configuration at all, and a configuration carries only the
+    /// members its own call named, so what a read reports is the configuration this record
+    /// holds and never a member the caller never set.
     pub health_events_config: Option<HealthEventsConfig>,
 }
 
@@ -1089,7 +1092,9 @@ pub fn health_events_percentage_violation(
     config: &crate::ops::types::HealthEventsConfig,
 ) -> Option<String> {
     let refused = |value: f64| modelled_percentage(value) && !stored_percentage(value);
-    let thresholds: [(&str, f64, char); 2] = [
+    // A threshold the configuration does not carry has no value to measure: the member is
+    // unset, which is not a percentage this walk judges.
+    let thresholds: [(&str, Option<f64>, char); 2] = [
         (
             "AvailabilityScoreThreshold",
             config.availability_score_threshold,
@@ -1101,8 +1106,8 @@ pub fn health_events_percentage_violation(
             PERCENTAGE_MAX_EXCLUDED,
         ),
     ];
-    for (member, value, closing) in thresholds {
-        if refused(value) {
+    for (member, carried, closing) in thresholds {
+        if let Some(value) = carried.filter(|value| refused(*value)) {
             return Some(percentage_out_of_range_message(member, closing, value));
         }
     }
@@ -1321,8 +1326,12 @@ mod health_event_percentages {
             };
             let mut config = HealthEventsConfig::default();
             match self {
-                Self::AvailabilityScoreThreshold => config.availability_score_threshold = value,
-                Self::PerformanceScoreThreshold => config.performance_score_threshold = value,
+                Self::AvailabilityScoreThreshold => {
+                    config.availability_score_threshold = Some(value);
+                }
+                Self::PerformanceScoreThreshold => {
+                    config.performance_score_threshold = Some(value);
+                }
                 Self::AvailabilityLocalHealthScore => {
                     config.availability_local_health_events_config = Some(local(value, 0.0));
                 }
@@ -1408,12 +1417,12 @@ mod health_event_percentages {
         let nothing = health_events_percentage_violation(&HealthEventsConfig::default());
         assert!(
             nothing.is_none(),
-            "case \"a configuration at every member's default\": expected no refusal, got \
+            "case \"a configuration carrying no percentage at all\": expected no refusal, got \
              {nothing:?}"
         );
 
         let mut both = Carrier::AvailabilityScoreThreshold.config(PERCENTAGE_MAX);
-        both.performance_score_threshold = PERCENTAGE_MAX;
+        both.performance_score_threshold = Some(PERCENTAGE_MAX);
         both.performance_local_health_events_config = Some(LocalHealthEventsConfig {
             status: None,
             health_score_threshold: PERCENTAGE_MAX,
