@@ -1809,6 +1809,80 @@ struct Matched<'l> {
     priority: i32,
 }
 
+/// The status ONE HEALTH CHECK of a registration this load balancer stands behind is ANSWERED
+/// with: the status `record`'s own listener on `port` gives a request for `path`.
+///
+/// A target group may register a load balancer of this very store — "alb - Register a single
+/// Application Load Balancer as a target" (`TargetTypeEnum`) — and an `ip` registration may name
+/// an address one of a load balancer's own interfaces holds. What answers a connection to such a
+/// registration is that load balancer's LISTENER, exactly as it answers a `forward` of a client's
+/// request to the same target ([`forward`]'s `PassedOn`), so a health check of it is answered by
+/// the listener's own actions and the status it carries is what the checking group's `Matcher`
+/// is read against. Reading only whether a listener holds the port would report every answering
+/// listener as a passing check, however the load balancer answers.
+///
+/// The actions are matched exactly as a client's request is ([`matched_actions`]), and the
+/// terminating one with the highest `Order` is the one that answers ([`performed`] states why).
+/// `None` where this reading produces NO status to judge, because nothing is failed on silence:
+///
+/// * a load balancer whose listeners carry none on the checked port
+///   ([`listener_addressed`]) — a check of such a registration is the connection nothing accepts,
+///   which is what the check's own reachability reading already decides
+///   (`crate::state::host_counts`);
+/// * a listener whose matched list has an action GUARDING it — a user-authentication action
+///   decides the request from an identity provider this reading asks nothing of;
+/// * a `forward` the load balancer HAS a target to send the request to: the answer is then that
+///   target's own, which this reading does not perform. A `forward` with no such target anywhere
+///   in its distribution is the load balancer's own answer ([`NO_HEALTHY_TARGET_STATUS`]), which
+///   is the status it gives a client for exactly that condition.
+pub(crate) fn health_check_answer(
+    store: &ElbState,
+    record: &LoadBalancerRecord,
+    port: Option<i32>,
+    method: &str,
+    path: &str,
+    now: SystemTime,
+) -> Option<u16> {
+    let listener = listener_addressed(store, record, port)?;
+    let request = DataPlaneRequest {
+        method: method.to_string(),
+        path: path.to_string(),
+        // The name the load balancer PUBLISHES, which is the host a client reaching it
+        // addresses — and so the host a `host-header` condition of its own listener is read
+        // against for a check that arrives at that name.
+        host: host_only(&record.dns_name).to_string(),
+        port,
+        ..DataPlaneRequest::default()
+    };
+    let actions = matched_actions(listener, &request).actions;
+    if actions.iter().any(|action| !is_terminating(&action.r#type)) {
+        return None;
+    }
+    let action = actions
+        .iter()
+        .filter(|action| is_terminating(&action.r#type))
+        .max_by_key(|action| action.order.unwrap_or_default())?;
+    match action.r#type.as_str() {
+        FIXED_RESPONSE_ACTION => Some(fixed_response(action).status),
+        REDIRECT_ACTION => Some(redirect(action, listener, &request).status),
+        FORWARD_ACTION => forwarded_answer(store, action, now),
+        _ => None,
+    }
+}
+
+/// The status the load balancer ITSELF answers a `forward` with, and `None` where the answer is
+/// a target's own — see [`health_check_answer`].
+fn forwarded_answer(store: &ElbState, action: &Action, now: SystemTime) -> Option<u16> {
+    let distribution = super::target_group_selection::distribution(action);
+    let has_a_target = distribution.groups.iter().any(|(arn, _)| {
+        store
+            .target_groups
+            .get(arn)
+            .is_some_and(|group| !sent_the_request(group, now).is_empty())
+    });
+    (!has_a_target).then_some(NO_HEALTHY_TARGET_STATUS)
+}
+
 /// The actions the request matched: "rules are evaluated in priority order, from the
 /// lowest value to the highest value", and the default actions when no rule's conditions
 /// are met. The ARN breaks a tie only so the walk is stable whatever the store's
