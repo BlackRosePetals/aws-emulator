@@ -3874,7 +3874,8 @@ pub fn decode_pagination_token(scope: &str, token: &str) -> Option<String> {
 /// serves so a holder of the token can resolve that claim to the key set its signature is
 /// checked against) — the identity
 /// pool as the audience, the identity as the subject, the `amr` authentication-methods
-/// reference ([`authentication_methods`]) and the validity window (`iat`, `exp`).
+/// reference ([`authentication_methods`]), the validity window (`iat`, `exp`) and the
+/// identifier of the issuance itself (`jti`).
 ///
 /// The PRINCIPAL TAGS an issue carries are stated under
 /// [`session_tags::PRINCIPAL_TAGS_CLAIM`], as the one
@@ -3885,15 +3886,22 @@ pub fn decode_pagination_token(scope: &str, token: &str) -> Option<String> {
 /// not at all rather than an empty map — a token says what its issuer asserts about it and no
 /// member more.
 ///
-/// A vended token is the issuer's signed STATEMENT about the identity it was minted for, so
-/// what it states is exactly what the issuer asserts: a registered claim this issuer does not
-/// assert is not written into it, because every consumer reads the claim set — a trust policy
-/// condition over the published claims, a verifier that checks `iss`/`aud`/`exp`, a client
-/// that keys a cache on what the token says. In particular no per-CALL identifier (RFC 7519
-/// §4.1.7's `jti`) is added: two issuances for one identity inside one second state the same
-/// claims about it and are therefore the same statement, and the next second's are different
-/// ones because the window moved — the token is distinguished by what it asserts, never by a
-/// discriminator minted beside it.
+/// A vended token is the issuer's signed STATEMENT about ONE ISSUANCE, so beside what it
+/// asserts about the identity it carries the identifier of the issuance itself (RFC 7519
+/// §4.1.7's `jti`, "a unique identifier for the JWT [...] The identifier value MUST be
+/// assigned in a manner that ensures that there is a negligible probability that the same
+/// value will be accidentally assigned to a different data object"): the claim set otherwise
+/// states nothing but the identity, the audience, the window and what authenticated it, so a
+/// consumer that reads the claim set — a trust policy condition over the published claims, a
+/// verifier that checks `iss`/`aud`/`exp`, a client that keys a cache on what the token says
+/// — is told no member more.
+///
+/// The `jti` is what makes two issuances for one identity two tokens rather than one value
+/// handed out twice: inside one second every other claim of the second issuance is the
+/// first's, so without it the two are the same string and the registry that records what each
+/// issuance was for ([`ComAmazonawsCognitoidentityAwscognitoidentityserviceState::open_id_tokens`],
+/// keyed by the token) cannot tell them apart. It is minted for the issuance and derived from
+/// nothing the request carries ([`guid`]).
 ///
 /// `None` when the claim set could not be SIGNED ([`token_signing::signed_token`]), so a
 /// token is either signed or not issued at all and the caller answers its own server error
@@ -3918,6 +3926,7 @@ pub fn open_id_token(
         "amr": amr,
         "iat": unix_seconds(issued_at),
         "exp": unix_seconds(expiration),
+        "jti": guid(),
     });
     if let Some(tags) = session_tags::principal_tags_claim(principal_tags) {
         if let Some(stated) = claims.as_object_mut() {
