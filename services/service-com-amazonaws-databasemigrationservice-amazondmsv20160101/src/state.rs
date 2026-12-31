@@ -2355,19 +2355,21 @@ pub fn service_access_role_arns(
 /// What EC2 answered about the subnets a request named.
 #[derive(Debug, Clone)]
 pub enum PlacedSubnets {
-    /// EC2 reported every id, and they all belong to one VPC: that VPC, and each subnet
-    /// with the Availability Zone it sits in, in the order the request named them.
-    InOneVpc {
-        /// The VPC every named subnet belongs to.
-        vpc_id: String,
-        /// The named subnets, request order.
+    /// EC2 answered for the ids the request named: the subnets it reported for them, in
+    /// request order, and the VPCs those subnets belong to, in the order the subnets
+    /// introduce them.
+    ///
+    /// An id EC2 holds no subnet for is in neither list and is reported as `absent`: it
+    /// names no subnet of the account, so it puts the group in no VPC and in no
+    /// Availability Zone.
+    Reported {
+        /// The subnets EC2 reported, request order.
         subnets: Vec<SubnetRecord>,
+        /// The VPCs those subnets belong to, each once, in the order they appear.
+        vpc_ids: Vec<String>,
+        /// The ids EC2 answered it holds no subnet for, request order.
+        absent: Vec<String>,
     },
-    /// EC2 answered that this value names no subnet of the account.
-    Absent(String),
-    /// EC2 reported the subnets, and they are spread over more than one VPC — so there is
-    /// no single `VpcId` a group of them could be reported under.
-    AcrossVpcs(Vec<String>),
     /// Nothing was learned: there is no EC2 in this emulator to ask, or its answer could
     /// not be read.
     Unresolved,
@@ -2381,8 +2383,9 @@ pub enum PlacedSubnets {
 /// ([`smithy_server_runtime::OperationContext::callback`]), so this crate names no other
 /// service crate and nothing here opens a socket.
 ///
-/// Each id is asked about on its own, so the answer says WHICH value named no subnet.
-/// The list is bounded by the caller before it gets here ([`MAX_SUBNETS_PER_GROUP`]).
+/// Each id is asked about on its own, so one id the account holds no subnet for does not
+/// hide the subnets the others name. The list is bounded by the caller before it gets here
+/// ([`MAX_SUBNETS_PER_GROUP`]).
 pub async fn placed_subnets(
     ctx: &smithy_server_runtime::OperationContext<'_>,
     region: &str,
@@ -2395,6 +2398,7 @@ pub async fn placed_subnets(
     };
     let mut subnets: Vec<SubnetRecord> = Vec::with_capacity(subnet_ids.len());
     let mut vpc_ids: Vec<String> = Vec::new();
+    let mut absent: Vec<String> = Vec::new();
     for subnet_id in subnet_ids {
         let answer = ec2
             .describe_subnets()
@@ -2417,7 +2421,8 @@ pub async fn placed_subnets(
                 // `InvalidSubnetID.Malformed` for a value that is not a subnet id at
                 // all: both say the value names no subnet of the account.
                 if code.starts_with(SUBNET_ID_REFUSAL_PREFIX) {
-                    return PlacedSubnets::Absent(subnet_id.clone());
+                    absent.push(subnet_id.clone());
+                    continue;
                 }
                 // Any other answer is this emulator failing to ASK rather than EC2
                 // reporting a subnet the account does not have, so nothing is concluded
@@ -2433,7 +2438,8 @@ pub async fn placed_subnets(
         // EC2 reports one subnet per id it resolved, so an id it reported nothing for
         // names no subnet of the account.
         let Some(reported) = reported else {
-            return PlacedSubnets::Absent(subnet_id.clone());
+            absent.push(subnet_id.clone());
+            continue;
         };
         let (Some(vpc_id), Some(availability_zone)) =
             (reported.vpc_id(), reported.availability_zone())
@@ -2481,14 +2487,155 @@ pub async fn placed_subnets(
                 }),
         });
     }
-    match vpc_ids.len() {
-        1 => PlacedSubnets::InOneVpc {
-            vpc_id: vpc_ids.into_iter().next().unwrap_or_default(),
-            subnets,
-        },
-        0 => PlacedSubnets::Unresolved,
-        _ => PlacedSubnets::AcrossVpcs(vpc_ids),
+    PlacedSubnets::Reported {
+        subnets,
+        vpc_ids,
+        absent,
     }
+}
+
+/// What DMS answers a `SubnetIds` list whose subnets do not all lie in the ONE VPC the group
+/// is in: a statement that a subnet is in a different VPC than another, naming the two.
+///
+/// Which two those are follows from what the call knows: a list asked to re-make a group that
+/// already HAS a VPC names that VPC and the one a named subnet lies in outside it; a list
+/// asked to make up a group of its own names the VPCs it straddles, in the order its subnets
+/// introduce them. Either way both values come from the subnets the request named, as the
+/// service that owns them reports their VPC; the text around them, whose spacing (no space
+/// after "than") is AWS's own, is left as AWS words it.
+pub fn subnets_in_different_vpcs_message(first_vpc_id: &str, second_vpc_id: &str) -> String {
+    format!("Subnet has different VPC Id: {first_vpc_id} than{second_vpc_id}")
+}
+
+/// What DMS answers a `SubnetIds` list carrying an identifier the account holds no subnet
+/// for: `Some input subnets in :[<ids>] are invalid.`
+///
+/// The variable part is the request's WHOLE `SubnetIds` list, in the order it was sent and
+/// including the identifiers that DID resolve: the sentence reports which subnets the service
+/// was asked about and says that SOME of them are invalid, not which ones, so a client that
+/// diffs the bracketed list against what it submitted reads its own list back. The fixed text
+/// around them, whose spacing (the space before the colon, none after it) is AWS's own, is
+/// the sentence AWS words a subnet group's unusable list with — the same one the other
+/// services that hold a subnet group of the account's subnets answer for it.
+pub fn invalid_subnets_message(requested_subnet_ids: &[String]) -> String {
+    format!(
+        "Some input subnets in :[{}] are invalid.",
+        requested_subnet_ids.join(", ")
+    )
+}
+
+/// The VPC and the subnets a replication subnet group is made of, read off what EC2 answered,
+/// or the sentence DMS refuses the list with.
+///
+/// Two rules decide whether a list is a group DMS can hold, and both are read off what the
+/// service that owns subnets answered for the identifiers the request named:
+///
+/// * every identifier has to name a subnet of the account ([`invalid_subnets_message`]),
+///   since a group holds subnets rather than names; and
+/// * a replication subnet group belongs to ONE VPC — it is what a replication instance placed
+///   in the group is attached to, and the group reports a single `VpcId` — so every subnet
+///   has to lie in that VPC ([`subnets_in_different_vpcs_message`]).
+///
+/// `group_vpc_id` is the VPC the group being re-made is already in, and `None` for a list
+/// making up a group of its own, which brings its own VPC. One reading for every operation
+/// that takes a `SubnetIds` list (`CreateReplicationSubnetGroup`,
+/// `ModifyReplicationSubnetGroup`), so each reports the same verdict for the same list.
+pub fn placed_in_one_vpc(
+    placed: PlacedSubnets,
+    requested_subnet_ids: &[String],
+    group_vpc_id: Option<&str>,
+) -> Result<(String, Vec<SubnetRecord>), String> {
+    match placed {
+        PlacedSubnets::Reported {
+            subnets,
+            vpc_ids,
+            absent,
+        } => {
+            if !absent.is_empty() {
+                return Err(invalid_subnets_message(requested_subnet_ids));
+            }
+            match group_vpc_id {
+                // A list re-making a group that already has a VPC: every subnet it names
+                // has to lie in that VPC, and the refusal names the group's VPC and the one
+                // the first subnet outside it lies in.
+                Some(group) => {
+                    if let Some(outside) = vpc_ids.iter().find(|vpc_id| vpc_id.as_str() != group) {
+                        return Err(subnets_in_different_vpcs_message(group, outside));
+                    }
+                    Ok((group.to_string(), subnets))
+                }
+                // A list making up a group of its own brings the VPC the group is reported
+                // under, so it has to name exactly one; a list that straddles two names them
+                // in the order its subnets introduce them.
+                None => {
+                    if let Some(second) = vpc_ids.get(1) {
+                        return Err(subnets_in_different_vpcs_message(
+                            vpc_ids.first().map_or("", String::as_str),
+                            second,
+                        ));
+                    }
+                    Ok((
+                        vpc_ids.into_iter().next().unwrap_or_default(),
+                        subnets,
+                    ))
+                }
+            }
+        }
+        // A hop that could not be made at all is evidence of nothing about the subnets the
+        // request named, so it is reported as what it is rather than as subnets the account
+        // does not hold.
+        PlacedSubnets::Unresolved => Err("The subnets provided could not be resolved: this \
+                                          emulator holds no Amazon EC2 network to place a \
+                                          replication subnet group in"
+            .to_string()),
+    }
+}
+
+/// The DISTINCT Availability Zones `subnets` sit in, in the order they first appear.
+///
+/// The coverage a subnet list achieves is the number of zones it reaches, so two subnets of
+/// one zone cover one — the reading every operation that holds a list to
+/// [`MIN_SUBNET_GROUP_AVAILABILITY_ZONES`] shares.
+pub fn covered_zones(subnets: &[SubnetRecord]) -> Vec<&str> {
+    let mut covered: Vec<&str> = Vec::new();
+    for subnet in subnets {
+        if !covered.contains(&subnet.availability_zone.as_str()) {
+            covered.push(&subnet.availability_zone);
+        }
+    }
+    covered
+}
+
+/// Whether a `SubnetIds` list EC2 placed as `subnets` covers too few Availability Zones for
+/// a replication subnet group — and if so, the coverage to report.
+///
+/// "The VPC needs to have at least one subnet in at least two availability zones in the
+/// Amazon Web Services Region, otherwise the service will throw a
+/// ReplicationSubnetGroupDoesNotCoverEnoughAZs exception"
+/// (`CreateReplicationSubnetGroup`'s doc, the operation that states the rule a group's
+/// subnet list is held to). The coverage is the number of DISTINCT zones those subnets sit
+/// in, so two subnets of one zone do not cover two, and a list naming none covers none.
+pub fn insufficient_zone_coverage(subnets: &[SubnetRecord]) -> Option<usize> {
+    let covered = covered_zones(subnets).len();
+    (covered < MIN_SUBNET_GROUP_AVAILABILITY_ZONES).then_some(covered)
+}
+
+/// DMS's sentence for a subnet list covering `covered` Availability Zones when it requires
+/// more.
+///
+/// The message's fixed text is DMS's for this error class; its variable parts are the
+/// minimum the operations document, the coverage the REQUEST achieved, and the zones the
+/// Region has (`zones`, read from the service that owns them), because those are the zones a
+/// caller can add a subnet in. One wording for both operations that take a `SubnetIds` list.
+pub fn not_enough_zones_message(covered: usize, zones: &[String]) -> String {
+    format!(
+        "Replication Subnet Group doesn't meet availability zone coverage requirement. Please \
+         create a subnet group containing subnets to cover at least \
+         {MIN_SUBNET_GROUP_AVAILABILITY_ZONES} availability zones using the DMS console or CLI \
+         commands create-replication-subnet-group or modify-replication-subnet-group. Current AZ \
+         coverage: {covered}. Valid availability zones are: [{}]",
+        zones.join(", ")
+    )
 }
 
 /// The Availability Zones of `region`, as EC2 reports them, or an empty list when there
