@@ -3601,15 +3601,18 @@ pub fn acme_endpoint_id_from_arn(arn: &str) -> Option<&str> {
     acm_resource_id(arn, ACME_ENDPOINT_RESOURCE_TYPE)
 }
 
-/// The `InvalidArnException` message for an ARN that is not an ACM certificate ARN,
-/// built from the ARN the request asked for.
+/// The `InvalidArnException` message for an ARN that addresses no resource of the kind the
+/// member it arrived in names one of — an ACM certificate ARN that is not one
+/// ([`certificate_id_from_arn`]), or a private certificate authority ARN that addresses no
+/// authority ([`names_a_private_certificate_authority`]) — built from the ARN the request
+/// asked for.
 ///
 /// `InvalidArnException` carries one modelled member (`message: String`) and the model
 /// documents no text for it, so the sentence comes from ACM's recorded behaviour: the
-/// requested ARN followed by `is not a valid ARN`. Rendered here so every
-/// certificate-lookup path reports the same sentence.
-pub fn invalid_arn_message(certificate_arn: &str) -> String {
-    format!("{certificate_arn} is not a valid ARN")
+/// requested ARN followed by `is not a valid ARN`. Rendered here so every path that refuses
+/// an ARN reports the same sentence.
+pub fn invalid_arn_message(arn: &str) -> String {
+    format!("{arn} is not a valid ARN")
 }
 
 /// The `ResourceInUseException` message for a call that would take a certificate away
