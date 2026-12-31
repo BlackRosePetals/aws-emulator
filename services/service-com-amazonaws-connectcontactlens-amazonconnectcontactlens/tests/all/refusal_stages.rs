@@ -7,12 +7,13 @@
 //! through the `MultiServiceRouter` into the mounted service), so what is asserted is what a
 //! client sees:
 //!
-//! 1. the `InstanceId` a request names is resolved to an Amazon Connect instance BEFORE the
-//!    body's own `@length` / `@pattern` clauses are applied to it; an identifier that is not
-//!    one an Amazon Connect instance is addressed by (a GUID, bare or as the resource of that
-//!    instance's ARN — the form Amazon Connect's own model declares for `InstanceId`) resolves
-//!    to no instance and the call is refused `UnauthorizedException` with the fixed text
-//!    `Unauthorized`;
+//! 1. the `InstanceId` a request names is resolved to an Amazon Connect instance, and its
+//!    `ContactId` to a contact under it, BEFORE the body's own `@length` / `@pattern` clauses
+//!    are applied to either; an identifier that is not one a resource of its type is addressed
+//!    by (a GUID, bare or as the resource of that instance's ARN — the form Amazon Connect's
+//!    own model declares for `InstanceId`; a value of 1 to 256 characters — the bound that
+//!    model declares for `ContactId`) resolves to nothing and the call is refused
+//!    `UnauthorizedException` with the fixed text `Unauthorized`;
 //! 2. identity-based IAM policy is evaluated next, independently of whether the contact has a
 //!    session, so a caller the policies do not allow gets the modelled `AccessDeniedException`
 //!    (HTTP 403) and a privileged caller issuing the identical request reaches the lookup;
@@ -27,9 +28,13 @@
 //!    service does apply is refused for that requirement alone — while relaxing it MOVES the
 //!    clamp to this service's own ceiling on how many conditions one request carries into
 //!    evaluation, past which a filter is refused;
-//! 5. a not-found answer carries the three members this service's error envelope states beside
-//!    the sentence — the numeric status, the error shape's own name, and the instance and
-//!    contact the request addressed.
+//! 5. a tag condition of that filter states the comparison it is — the tag it reads and the
+//!    value that tag is compared against — and a filter carrying one that does not is refused
+//!    `InvalidRequestException` (HTTP 400) with the fixed sentence `Bad request.` ahead of the
+//!    lookup;
+//! 6. every error answer of this service states the status it is carried on and the error
+//!    shape's own name beside the sentence, and a not-found answer names the instance and
+//!    contact the request addressed in addition.
 //!
 //! The tables span what each rule generalises over: the form, case and length of the
 //! identifier; which member breaks which clause class; whether the request carries
@@ -570,6 +575,74 @@ async fn naming_no_instance_at_all_is_the_body_stages_refusal() {
     }
 }
 
+/// RULE: a `ContactId` that no contact can be addressed by — a value outside the length a
+/// contact identifier has, the bound Amazon Connect's own model declares for `ContactId` —
+/// resolves to no contact and the call is refused `UnauthorizedException` / "Unauthorized",
+/// BEFORE the body's own clauses are applied to it and whatever else the body carries.
+///
+/// The rows span what the rule generalises over: how far outside that length the value is (each
+/// published bound and one past it), the alphabet it is written in, and whether the request
+/// carries anything else the body stage would complain about.
+#[tokio::test]
+async fn a_contact_id_that_addresses_no_contact_is_unauthorized() {
+    let emulator = Emulator::new();
+    emulator.seed(INSTANCE, CONTACT);
+    // (case, the ContactId named, the page size carried, whether it addresses a contact)
+    let rows: [(&str, String, Option<i32>, bool); 8] = [
+        ("one character past the longest", "c".repeat(257), None, false),
+        ("far past the longest", "c".repeat(4096), None, false),
+        ("no characters at all", String::new(), None, false),
+        (
+            // The body stage would state both the broken `@range` clause and the length: the
+            // address is resolved first, so neither is reported.
+            "past the longest beside a page size outside its range",
+            "c".repeat(257),
+            Some(0),
+            false,
+        ),
+        // The control rows: a value of a contact identifier's length addresses a contact,
+        // whatever it is written with, and is answered by the stage behind this one.
+        ("the longest identifier", "c".repeat(256), None, true),
+        ("the shortest identifier", "c".to_string(), None, true),
+        // Characters, not bytes: 256 two-byte characters are 512 bytes and still an identifier
+        // of the longest admitted length.
+        (
+            "the longest identifier in two-byte characters",
+            "é".repeat(256),
+            None,
+            true,
+        ),
+        ("a guid", CONTACT.to_string(), Some(100), true),
+    ];
+
+    for (case, contact, max_results, addresses) in rows {
+        let reply = emulator
+            .list(ACCOUNT_KEY, &request(INSTANCE, Some(&contact), max_results))
+            .await;
+        if !addresses {
+            assert_eq!(
+                (reply.status, reply.error_code.as_str(), reply.message()),
+                (401, "UnauthorizedException", "Unauthorized".to_string()),
+                "case {case:?}: expected the address stage's one refusal, got {} {:?} with {:?}",
+                reply.status,
+                reply.error_code,
+                reply.body
+            );
+            assert_no_segments(case, &reply);
+            continue;
+        }
+        // The seeded contact is reported; every other addressable contact reaches the lookup
+        // and is answered by what it finds.
+        let expected = if contact == CONTACT { 200 } else { 404 };
+        assert_eq!(
+            reply.status, expected,
+            "case {case:?}: expected HTTP {expected} from the stage behind the address, got {} \
+             {:?} with {:?}",
+            reply.status, reply.error_code, reply.body
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Stage 3 — the modelled input constraints
 // ---------------------------------------------------------------------------
@@ -580,17 +653,22 @@ async fn naming_no_instance_at_all_is_the_body_stages_refusal() {
 /// the input shape declares its members, each with the statement the validator makes about an
 /// `int32` member the request carries.
 ///
-/// The rows span the clause classes a member of this input can break (pattern, length
-/// minimum/maximum, absent required member, range minimum/maximum), WHICH member breaks it
-/// (`ContactId`, `NextToken`, `MaxResults`), and whether the request also carries
-/// `MaxResults`.
+/// The rows span the clause classes a member of this input can break AT THIS STAGE (pattern,
+/// absent required member, range minimum/maximum), WHICH member breaks it (`ContactId`,
+/// `NextToken`, `MaxResults`), and whether the request also carries `MaxResults`. The `@length`
+/// clauses of the two identifier members are never reached — an identifier outside the length
+/// one has addresses no resource, which the stage AHEAD of this one answers (see
+/// [`a_contact_id_that_addresses_no_contact_is_unauthorized`]) — so the length classes are
+/// pinned on the members whose clauses this stage does reach:
+/// [`a_value_breaking_several_clauses_states_each_one`] for a minimum and
+/// [`a_refusal_beside_an_over_long_condition_list_states_the_applied_requirement_alone`] for a
+/// maximum.
 #[tokio::test]
 async fn a_broken_input_constraint_is_the_modelled_invalid_request() {
     let emulator = Emulator::new();
     emulator.seed(INSTANCE, CONTACT);
-    let over_long = "c".repeat(257);
     // (case, the request body, the whole message expected)
-    let rows: [(&str, Value, String); 9] = [
+    let rows: [(&str, Value, String); 8] = [
         (
             "a whitespace-only contact id",
             request(INSTANCE, Some("     "), None),
@@ -633,14 +711,6 @@ async fn a_broken_input_constraint_is_the_modelled_invalid_request() {
             request(INSTANCE, None, None),
             r#"Invalid request body: [object has missing required properties (["ContactId"])]"#
                 .to_string(),
-        ),
-        (
-            "a contact id past the declared maximum length",
-            request(INSTANCE, Some(&over_long), None),
-            format!(
-                "Invalid request body: [string \"{over_long}\" is too long (length: 257, \
-                 maximum allowed: 256)]"
-            ),
         ),
         (
             "a page size below the declared minimum",
@@ -838,17 +908,22 @@ async fn carrying_a_page_size_alone_refuses_nothing() {
 
 /// RULE: a value breaking SEVERAL clauses states one finding per clause, so nothing a caller
 /// has to fix is dropped from the message.
+///
+/// Stated on `NextToken`, whose `@length` minimum and `@pattern` the empty string breaks at
+/// once: the identifier members' own clauses are never reached for such a value, because a
+/// value of no length addresses no resource and the stage ahead of this one answers it (see
+/// [`a_contact_id_that_addresses_no_contact_is_unauthorized`]).
 #[tokio::test]
 async fn a_value_breaking_several_clauses_states_each_one() {
     let emulator = Emulator::new();
     emulator.seed(INSTANCE, CONTACT);
-    let reply = emulator
-        .list(ACCOUNT_KEY, &request(INSTANCE, Some(""), None))
-        .await;
+    let mut body = request(INSTANCE, Some(CONTACT), None);
+    body["NextToken"] = json!("");
+    let reply = emulator.list(ACCOUNT_KEY, &body).await;
     assert_eq!(
         (reply.status, reply.error_code.as_str()),
         (400, "InvalidRequestException"),
-        "case \"an empty contact id\": expected 400 InvalidRequestException, got {} {:?} with \
+        "case \"an empty next token\": expected 400 InvalidRequestException, got {} {:?} with \
          {:?}",
         reply.status,
         reply.error_code,
@@ -861,13 +936,13 @@ async fn a_value_breaking_several_clauses_states_each_one() {
     ] {
         assert!(
             message.contains(finding),
-            "case \"an empty contact id\": expected the finding {finding:?} in the list, got \
+            "case \"an empty next token\": expected the finding {finding:?} in the list, got \
              {message:?}"
         );
     }
     assert!(
         message.starts_with("Invalid request body: [") && message.ends_with(']'),
-        "case \"an empty contact id\": expected the bracketed finding list, got {message:?}"
+        "case \"an empty next token\": expected the bracketed finding list, got {message:?}"
     );
 }
 
@@ -1440,6 +1515,220 @@ async fn a_filter_past_the_services_own_ceiling_is_refused() {
                 "case {case:?}: expected the clause to state the ceiling that refused it, got \
                  {:?}",
                 reply.message()
+            );
+            assert_no_segments(case, &reply);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What every answer carries beside the sentence
+// ---------------------------------------------------------------------------
+
+/// RULE: every error answer of this service states the status it is carried on — as a NUMBER —
+/// and the name of the error shape it is of, beside the sentence, whichever class answered;
+/// while a failure of a class this model does NOT declare keeps the body its renderer wrote.
+///
+/// The rows span what the rule generalises over: the answering class and the status it is
+/// carried on, from the lookup's own 404 through a body refused for a modelled clause and a
+/// caller the policies refuse, to the front door's own refusal — which no shape of this model
+/// declares.
+#[tokio::test]
+async fn every_modelled_refusal_states_the_services_error_envelope() {
+    let emulator = Emulator::new();
+    emulator.seed(INSTANCE, CONTACT);
+    let denied = emulator
+        .user("envelope_denied_user", Some(&allow_all_but(ACTION)))
+        .await;
+    let unknown = "0b1c2d3e-4f50-4617-8829-9a0b1c2d3e4f";
+    let over_long = "c".repeat(257);
+    // (case, the key the call is signed with, the request body, the status, the class, whether
+    //  this model declares that class)
+    let rows: [(&str, String, Value, u16, &str, bool); 4] = [
+        (
+            "a contact with no session",
+            ACCOUNT_KEY.to_string(),
+            request(INSTANCE, Some(unknown), None),
+            404,
+            "ResourceNotFoundException",
+            true,
+        ),
+        (
+            "a body outside a modelled clause",
+            ACCOUNT_KEY.to_string(),
+            request(INSTANCE, Some("   "), None),
+            400,
+            "InvalidRequestException",
+            true,
+        ),
+        (
+            "a caller the policies refuse",
+            denied.access_key_id.clone(),
+            request(INSTANCE, Some(CONTACT), None),
+            403,
+            "AccessDeniedException",
+            true,
+        ),
+        (
+            "an address that resolves to no resource",
+            ACCOUNT_KEY.to_string(),
+            request(INSTANCE, Some(&over_long), None),
+            401,
+            "UnauthorizedException",
+            false,
+        ),
+    ];
+
+    for (case, key, body, status, class, modelled) in rows {
+        let reply = emulator.list(&key, &body).await;
+        assert_eq!(
+            (reply.status, reply.error_code.as_str()),
+            (status, class),
+            "case {case:?}: expected HTTP {status} {class}, got {} {:?} with {:?}",
+            reply.status,
+            reply.error_code,
+            reply.body
+        );
+        if !modelled {
+            assert_eq!(
+                (reply.body.get("statusCode"), reply.body.get("type")),
+                (None, None),
+                "case {case:?}: a class this model does not declare carries neither member, got \
+                 {:?}",
+                reply.body
+            );
+            continue;
+        }
+        assert_eq!(
+            reply.body.get("statusCode"),
+            Some(&json!(status)),
+            "case {case:?}: expected the status as a number, got {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.body.get("type").and_then(Value::as_str),
+            Some(class),
+            "case {case:?}: expected the answering shape's own name, got {:?}",
+            reply.body
+        );
+        assert!(
+            !reply.message().is_empty(),
+            "case {case:?}: the sentence must be kept beside them, got {:?}",
+            reply.body
+        );
+    }
+}
+
+/// RULE: a tag condition of the request's filter states the comparison it is — the tag it reads
+/// and the value that tag is compared against — and a filter carrying one that does not is
+/// refused `InvalidRequestException` (HTTP 400) with the fixed sentence `Bad request.`, before
+/// the contact is looked up.
+///
+/// The rows span what the rule generalises over: WHICH half of the comparison is left out,
+/// WHERE in the filter the condition sits (the single condition, an and-condition's list, a
+/// nested or-condition's list), and how many conditions the filter carries beside it. Each row
+/// is driven twice — against the contact that HAS a session and against one that does not — so
+/// what is pinned is that the filter is judged ahead of the lookup.
+#[tokio::test]
+async fn a_tag_condition_that_states_no_comparison_is_a_bad_request() {
+    let emulator = Emulator::new();
+    emulator.seed(INSTANCE, CONTACT);
+    let no_session = "0b1c2d3e-4f50-4617-8829-9a0b1c2d3e4f";
+    // (case, the `CategoriesAttributeFilter` the request carries, whether it is applicable)
+    let rows: [(&str, Value, bool); 8] = [
+        (
+            "a single condition naming no value",
+            json!({ "TagCondition": { "TagKey": "team-0" } }),
+            false,
+        ),
+        (
+            "a single condition naming no tag",
+            json!({ "TagCondition": { "TagValue": "support" } }),
+            false,
+        ),
+        (
+            "a single condition naming neither, with a comparison",
+            json!({ "TagCondition": { "ComparisonType": "NOT_EQUALS" } }),
+            false,
+        ),
+        (
+            "one of an and-condition's tag conditions naming no value",
+            json!({
+                "AndCondition": {
+                    "TagConditions": [
+                        tag_condition("team-0", "support"),
+                        json!({ "TagKey": "team-1" }),
+                    ]
+                }
+            }),
+            false,
+        ),
+        (
+            "a nested or-condition's tag condition naming no value",
+            json!({
+                "OrConditions": [
+                    { "TagConditions": [tag_condition("team-0", "support")] },
+                    { "TagConditions": [{ "TagKey": "team-1" }] },
+                ]
+            }),
+            false,
+        ),
+        // The control rows: a condition naming both halves is applicable, and the EMPTY STRING
+        // is one of the values a tag may be compared against (`TagValue` is `@length(min: 0)`).
+        (
+            "a single condition naming both halves",
+            json!({ "TagCondition": tag_condition("team-0", "support") }),
+            true,
+        ),
+        (
+            "a single condition comparing a tag with the empty value",
+            json!({ "TagCondition": tag_condition("team-0", "") }),
+            true,
+        ),
+        (
+            "every tag condition of a nested or-condition naming both halves",
+            json!({ "OrConditions": or_conditions(3) }),
+            true,
+        ),
+    ];
+
+    for (case, filter, applicable) in rows {
+        for (seeded, contact) in [("with a session", CONTACT), ("with none", no_session)] {
+            let reply = emulator
+                .list(
+                    ACCOUNT_KEY,
+                    &filtered(INSTANCE, contact, categories_filter(filter.clone())),
+                )
+                .await;
+            if applicable {
+                // An applicable filter is evaluated, so the answer is the lookup's.
+                let expected = if contact == CONTACT { 200 } else { 404 };
+                assert_eq!(
+                    reply.status, expected,
+                    "case {case:?} ({seeded}): expected HTTP {expected}, got {} {:?} with {:?}",
+                    reply.status, reply.error_code, reply.body
+                );
+                continue;
+            }
+            assert_eq!(
+                (reply.status, reply.error_code.as_str(), reply.message()),
+                (400, "InvalidRequestException", "Bad request.".to_string()),
+                "case {case:?} ({seeded}): expected the fixed refusal of an inapplicable \
+                 filter, got {} {:?} with {:?}",
+                reply.status,
+                reply.error_code,
+                reply.body
+            );
+            // The refusal carries this service's error envelope, like every other modelled
+            // failure.
+            assert_eq!(
+                (
+                    reply.body.get("statusCode"),
+                    reply.body.get("type").and_then(Value::as_str)
+                ),
+                (Some(&json!(400)), Some("InvalidRequestException")),
+                "case {case:?} ({seeded}): expected the envelope beside the sentence, got {:?}",
+                reply.body
             );
             assert_no_segments(case, &reply);
         }
