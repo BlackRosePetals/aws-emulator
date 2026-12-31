@@ -35,10 +35,19 @@
 //! The ORDER an enumerated type's admissible values are listed in is restated too, and it is
 //! not this module's either: it belongs to the enumerated TYPE ([`super::enum_value_sets`]),
 //! so it is applied to a grouped clause's nested set as well as to a reported member's own.
+//!
+//! One more ORDER is restated, over the CLAUSES rather than inside one: where ONE member broke
+//! several constraints, this service states that member's `@pattern` requirement before its
+//! others ([`::service_common::validation_message::in_pattern_first_order`], the tree's one
+//! derivation of that order) — the expression is the shape of the value and every other
+//! requirement is a bound on it — with the members themselves left where the validating walk
+//! found them. Only the order changes: every clause, its member path and its requirement stay
+//! the framework's.
 
 use ::aws_smithy_schema::Schema;
 use ::service_common::validation_message::{
-    element_constraint_set, element_set_requirement, hashed_enum_order, requirement,
+    element_constraint_set, element_set_requirement, hashed_enum_order, in_pattern_first_order,
+    requirement,
 };
 use ::smithy_server_runtime::{Refusal, Refused, Violation, ViolationKind};
 
@@ -130,6 +139,15 @@ pub(super) fn as_stated(
     let restated: Vec<Violation> = violations
         .iter()
         .map(super::enum_value_sets::as_this_service_states_it)
+        .collect();
+    // The ORDER the clauses are stated in: one member's `@pattern` requirement ahead of that
+    // member's other requirements, the members left where the walk found them
+    // ([`::service_common::validation_message::in_pattern_first_order`]). Applied here, over
+    // the whole refusal, so every answer this service words — the boundary's and the one the
+    // wrapper in front of every operation states — lists them alike.
+    let restated: Vec<Violation> = in_pattern_first_order(&restated)
+        .into_iter()
+        .cloned()
         .collect();
     ::service_common::validation_message::aws_validation_refusal_over_elements_stating_quoting_withholding_violations(
         &Refusal::Invalid(restated),

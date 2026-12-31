@@ -207,8 +207,12 @@ pub const STATE_FILTER_NAME: &str = "state";
 /// use"), and the work a create still owes is its initial REVISION's build and its initial
 /// endpoint's provisioning, each of which carries its own state.
 pub const FUNCTION_ACTIVE_REASON: &str = "The function is active.";
-/// `stateReason` while a revision is still being built.
-pub const REVISION_PENDING_REASON: &str = "The revision is being created.";
+/// `stateReason` while a revision is still being built: the sentence the service states for a
+/// revision whose build has been accepted and has not finished \u2014 fixed text, with no part of
+/// the request and no value of this run in it, matching the state's own documented meaning
+/// ("`Pending` \u2013 The revision is being built.", source:
+/// `smithy_query(query="shape", shape="RevisionState")`).
+pub const REVISION_PENDING_REASON: &str = "The revision is being built.";
 /// `stateReason` once a revision is built.
 pub const REVISION_ACTIVE_REASON: &str = "The revision is active.";
 

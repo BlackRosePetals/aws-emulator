@@ -6,7 +6,7 @@
 //! RULE, one level above the recorded cases: **a request this service refuses for a constraint
 //! of its model is answered with `ValidationException` and AWS's counted envelope, whose clause
 //! states the member path, the value the request carried and the requirement it broke** — and
-//! four halves of that sentence are the ones this suite pins, each a property of the MODEL
+//! five halves of that sentence are the ones this suite pins, each a property of the MODEL
 //! rather than of one request:
 //!
 //! * a `@pattern` requirement names the expression the SERVICE publishes: the model's text
@@ -20,7 +20,10 @@
 //!   was;
 //! * a map's KEY is a constrained leaf like any other, so a key outside its shape refuses the
 //!   request and stores nothing; the clause quotes the map it was held in, except for a
-//!   `@sensitive` map, whose clause states no value at all.
+//!   `@sensitive` map, whose clause states no value at all;
+//! * where ONE member broke several constraints, its `@pattern` clause is stated BEFORE its
+//!   other clauses: the expression is the shape of the value and every other requirement is a
+//!   bound on it.
 //!
 //! The rows span what each rule generalises over: which member carried the value, at which
 //! depth, which constraint class it broke, and the bounds themselves. Every expected sentence
@@ -555,6 +558,105 @@ async fn an_environment_variable_name_outside_its_shape_refuses_the_create() {
         "case an admitted name: expected 202, got {} with {:?}",
         accepted.status, accepted.body
     );
+}
+
+/// RULE, for a member that broke MORE THAN ONE constraint: the clauses of one member are
+/// stated with its `@pattern` requirement FIRST and its other requirements after it — the
+/// expression is the shape of the value and every other requirement is a bound on it — inside
+/// the same counted envelope, which counts one validation error per clause.
+///
+/// The rows span what the ordering generalises over: which member carried the value and at
+/// which depth, which expression it broke, and which `@length` bound it missed beside it (the
+/// floor, at one character under it and far under it, and the ceiling).
+#[tokio::test]
+async fn a_member_that_breaks_two_constraints_states_the_pattern_clause_first() {
+    let emulator = Emulator::new();
+    // (case, the create body, the value, the member path, the published expression, the
+    //  requirement stated after it)
+    let rows: Vec<(&str, Value, String, &str, &str, String)> = vec![
+        (
+            "an execution role too short for its bound and off its expression",
+            json!({
+                "functionName": "order-role-arn",
+                "revisionConfig": {
+                    "buildConfig": build_config("nodejs24.x", "demo-bucket", "app.zip", None),
+                    "serviceConfig": { "executionRoleArn": "arn:aws:iam::role/x" },
+                },
+            }),
+            "arn:aws:iam::role/x".to_string(),
+            "revisionConfig.serviceConfig.executionRoleArn",
+            r"arn:(aws[a-z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9+=,.@_/-]+",
+            at_least(20),
+        ),
+        (
+            "a KMS key ARN far under its bound and off its expression",
+            json!({
+                "functionName": "order-kms-key",
+                "revisionConfig": {
+                    "kmsKeyArn": "arn:aws:kms:k",
+                    "buildConfig": build_config("nodejs24.x", "demo-bucket", "app.zip", None),
+                    "serviceConfig": service_config("order-kms-key"),
+                },
+            }),
+            "arn:aws:kms:k".to_string(),
+            "revisionConfig.kmsKeyArn",
+            r"arn:(aws[a-z-]*):kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+",
+            at_least(20),
+        ),
+        (
+            "a code bucket under its floor and off its expression",
+            json!({
+                "functionName": "order-bucket-floor",
+                "revisionConfig": {
+                    "buildConfig": build_config("nodejs24.x", "A", "app.zip", None),
+                    "serviceConfig": service_config("order-bucket-floor"),
+                },
+            }),
+            "A".to_string(),
+            "revisionConfig.buildConfig.codeConfig.s3Object.bucket",
+            r"([a-z0-9][a-z0-9\.\-]{1,61}[a-z0-9])",
+            at_least(3),
+        ),
+        (
+            "a code bucket past its ceiling and off its expression",
+            json!({
+                "functionName": "order-bucket-ceiling",
+                "revisionConfig": {
+                    "buildConfig": build_config("nodejs24.x", &"B".repeat(64), "app.zip", None),
+                    "serviceConfig": service_config("order-bucket-ceiling"),
+                },
+            }),
+            "B".repeat(64),
+            "revisionConfig.buildConfig.codeConfig.s3Object.bucket",
+            r"([a-z0-9][a-z0-9\.\-]{1,61}[a-z0-9])",
+            at_most(63),
+        ),
+    ];
+    for (case, body, value, member_path, published, bound) in rows {
+        let reply = create(&emulator, body).await;
+        let pattern = format!(
+            "Value '{value}' at '{member_path}' failed to satisfy constraint: Member must \
+             satisfy regular expression pattern: {published}"
+        );
+        let length = format!(
+            "Value '{value}' at '{member_path}' failed to satisfy constraint: {bound}"
+        );
+        assert_refused(
+            case,
+            &reply,
+            &format!("2 validation errors detected: {pattern}; {length}"),
+        );
+    }
+}
+
+/// The requirement a value shorter than a `@length` minimum earns.
+fn at_least(min: usize) -> String {
+    format!("Member must have length greater than or equal to {min}")
+}
+
+/// The requirement a value longer than a `@length` maximum earns.
+fn at_most(max: usize) -> String {
+    format!("Member must have length less than or equal to {max}")
 }
 
 /// RULE, for the member a client addresses a web function by: a `functionName` that is neither

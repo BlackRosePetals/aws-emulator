@@ -344,8 +344,8 @@ fn header_of(response: &::http::Response<Vec<u8>>, name: &str) -> String {
 }
 
 /// The `host:port` this emulator answers the endpoint `endpoint` of `function` at: the
-/// listener opened for it, which IS the value that endpoint publishes as its `domainName`
-/// (`src/state/endpoint_domain.rs`) — the address a client handed the endpoint opens its
+/// listener opened for it, kept BESIDE the name that endpoint publishes as its `domainName`
+/// (`src/state/endpoint_domain.rs`) — the address a client of this emulator opens its
 /// connection to.
 pub(crate) fn dialable_authority(emulator: &Emulator, function: &str, endpoint: &str) -> String {
     let state = service_state(&**emulator.engine()).expect("this service's store");
@@ -354,12 +354,12 @@ pub(crate) fn dialable_authority(emulator: &Emulator, function: &str, endpoint: 
         .functions
         .get(&FunctionKey::new(REGION, function))
         .and_then(|stored| stored.endpoints.get(endpoint))
-        .map(|stored| stored.domain_name.clone());
+        .map(|stored| stored.served_at.clone());
     address.unwrap_or_else(|| panic!("the endpoint {endpoint} of {function} is stored"))
 }
 
-/// The NAME kept beside that address: the one this service gives the endpoint in a zone of its
-/// own, which a resolver of this emulator answers and a request may carry as its host.
+/// The NAME that endpoint PUBLISHES: the one this service gives it in a zone of its own, which
+/// a resolver of this emulator answers and a request carries as its host.
 pub(crate) fn published_host(emulator: &Emulator, function: &str, endpoint: &str) -> String {
     let state = service_state(&**emulator.engine()).expect("this service's store");
     let host = state
@@ -367,19 +367,19 @@ pub(crate) fn published_host(emulator: &Emulator, function: &str, endpoint: &str
         .functions
         .get(&FunctionKey::new(REGION, function))
         .and_then(|stored| stored.endpoints.get(endpoint))
-        .map(|stored| stored.published_host.clone());
+        .map(|stored| stored.domain_name.clone());
     host.unwrap_or_else(|| panic!("the endpoint {endpoint} of {function} is stored"))
 }
 
-/// RULE: the published `domainName` is an ADDRESS this emulator answers the endpoint at — the
-/// `host:port` of the endpoint's own listener — and it is the same value every reader of the
-/// endpoint reports. The name kept beside it is a name of this emulator's own zone rather than
-/// one AWS publishes its own endpoints in. Two endpoints never publish one address.
+/// RULE: the published `domainName` is a NAME of the modelled `DomainName` form that this
+/// emulator answers the endpoint under — never an address literal and never a value carrying a
+/// port — and it is the same value every reader of the endpoint reports. The `host:port` of
+/// the endpoint's own listener is kept beside it. Two endpoints never publish one name.
 #[tokio::test]
 async fn a_published_domain_name_is_an_address_the_emulator_answers_at() {
     let emulator = Emulator::with_object_store();
     stage_packages(&emulator).await;
-    // The rows span the `authType` values, since the address is published for both.
+    // The rows span the `authType` values, since the name is published for both.
     let mut published = Vec::new();
     for (case, auth_type) in [
         ("iam-authorized", "IamAuth"),
@@ -387,39 +387,41 @@ async fn a_published_domain_name_is_an_address_the_emulator_answers_at() {
     ] {
         let name = format!("published-{case}");
         let domain_name = create_with_endpoint(&emulator, &name, auth_type).await;
-        let host = service_common::data_plane_addressing::host_only(&domain_name);
-        let port = service_common::data_plane_addressing::addressed_port(Some(&domain_name));
         assert!(
-            emulator_server::is_loopback_host(host) && port.is_some_and(|port| port > 0),
-            "case {case:?}: expected an address this emulator answers on, got {domain_name:?}"
+            is_a_published_endpoint_domain(&domain_name),
+            "case {case:?}: expected a name this service gives the endpoint, got {domain_name:?}"
         );
         assert!(
-            is_a_served_endpoint_address(&domain_name),
-            "case {case:?}: expected the published value to be an address this emulator \
-             serves, got {domain_name:?}"
+            !domain_name.contains(':')
+                && service_common::data_plane_addressing::addressed_port(Some(&domain_name))
+                    .is_none(),
+            "case {case:?}: a published domain name carries no port, got {domain_name:?}"
         );
         assert!(
             !service_common::data_plane_addressing::addresses_an_aws_endpoint(&domain_name),
-            "case {case:?}: a published address must not sit in a zone AWS publishes its own \
+            "case {case:?}: a published name must not sit in a zone AWS publishes its own \
              endpoints in, got {domain_name:?}"
         );
-        // The NAME kept beside it: a name of this emulator's own zone, which the registers of
-        // what answers where carry for this endpoint.
+        // The name the store holds for the endpoint IS the published one.
         let named = published_host(&emulator, &name, "ep");
-        assert!(
-            is_a_published_endpoint_domain(&named),
-            "case {case:?}: expected a name this service gives the endpoint, got {named:?}"
-        );
-        assert!(
-            !service_common::data_plane_addressing::addresses_an_aws_endpoint(&named),
-            "case {case:?}: that name must not sit in a zone AWS publishes its own endpoints \
-             in, got {named:?}"
-        );
-        let address = dialable_authority(&emulator, &name, "ep");
         assert_eq!(
-            address, domain_name,
-            "case {case:?}: the published value IS the address the endpoint answers at, got \
-             {address:?}"
+            named, domain_name,
+            "case {case:?}: the published value IS the name the endpoint is known by, got \
+             {named:?}"
+        );
+        // The ADDRESS kept beside it: the endpoint's own listener, which a client of this
+        // emulator dials.
+        let address = dialable_authority(&emulator, &name, "ep");
+        assert!(
+            is_a_served_endpoint_address(&address),
+            "case {case:?}: expected the address beside the name to be one this emulator \
+             serves, got {address:?}"
+        );
+        let host = service_common::data_plane_addressing::host_only(&address);
+        let port = service_common::data_plane_addressing::addressed_port(Some(&address));
+        assert!(
+            emulator_server::is_loopback_host(host) && port.is_some_and(|port| port > 0),
+            "case {case:?}: expected an address this emulator answers on, got {address:?}"
         );
 
         // Every reader of the endpoint reports the one stored name.
@@ -446,7 +448,7 @@ async fn a_published_domain_name_is_an_address_the_emulator_answers_at() {
     }
     assert_ne!(
         published[0], published[1],
-        "two endpoints must not publish one address, got {published:?}"
+        "two endpoints must not publish one name, got {published:?}"
     );
 }
 

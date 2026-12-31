@@ -46,8 +46,11 @@ pub const ENDPOINT_NAME_MAX_CHARS: usize = 64;
 /// this bound, and a request that names only other Regions may name at most one fewer.
 pub const MAX_ENDPOINT_REGIONS: usize = 100;
 
-/// `stateReason` while an endpoint is still being created.
-pub const ENDPOINT_PENDING_REASON: &str = "The endpoint is being created.";
+/// `stateReason` while an endpoint is still coming up: the sentence the service states for an
+/// endpoint that has been accepted and is not yet serving traffic anywhere — fixed text, with
+/// no part of the request and no value of this run in it.
+pub const ENDPOINT_PENDING_REASON: &str =
+    "The endpoint is being activated and is not yet invokable in any region.";
 /// `stateReason` once an endpoint is ready to receive traffic.
 pub const ENDPOINT_ACTIVE_REASON: &str = "The endpoint is active.";
 
@@ -99,12 +102,13 @@ pub const ENDPOINT_TYPE_MULTI_REGION: &str = "MultiRegion";
 /// The `endpointType` that gives every configured Region its own endpoint.
 pub const ENDPOINT_TYPE_PER_REGION: &str = "PerRegion";
 
-// Where an endpoint's published `domainName` comes from: the `host:port` of the listener this
-// emulator answers that endpoint's own HTTP requests on ([`super::endpoint_plane`]) — the one
-// address a client handed the endpoint can reach it at, which is what the member carries (see
-// [`super::endpoint_domain`]). The NAME this service gives the endpoint in a zone of its own is
-// kept BESIDE it ([`Endpoint::published_host`]), and both are in the engine-wide registers of
-// what answers where, so an in-process client handed either reaches that endpoint's own handler.
+// Where an endpoint's published `domainName` comes from: the NAME this service gives the
+// endpoint in a zone of this emulator's own ([`super::endpoint_domain`]) — a value of the
+// modelled `DomainName` form, which is what the member carries. The `host:port` of the listener
+// this emulator answers that endpoint's own HTTP requests on is kept BESIDE it
+// ([`Endpoint::served_at`], [`super::endpoint_plane`]), and both are in the engine-wide
+// registers of what answers where, so a client handed either reaches that endpoint's own
+// handler.
 
 /// The `EndpointState` of a stored endpoint: the model's enum values
 /// (`ENDPOINT_STATE_VALUES` in `ops::types`).
@@ -250,22 +254,26 @@ pub struct Endpoint {
     pub endpoint_arn: String,
     pub description: Option<String>,
     pub endpoint_type: String,
-    /// The address the endpoint as a whole is published at, as its `domainName` reports it:
-    /// the `host:port` of the listener this emulator answers its HTTP requests on
-    /// ([`super::endpoint_plane`]), in the spelling the caller that provisioned it reaches.
+    /// The name the endpoint as a whole is published under, as its `domainName` reports it:
+    /// the name this service gives the endpoint in a zone of this emulator's own
+    /// ([`super::endpoint_domain`]) — a value of the modelled `DomainName` form, which is what
+    /// the member admits.
     ///
-    /// A client is handed this value and DIALS it, so it names an address this emulator
-    /// answers at rather than a name nothing on the machine it runs on resolves — see
-    /// [`super::endpoint_domain`].
+    /// Every reader of this emulator answers for it, so a client handed the name reaches the
+    /// endpoint: the endpoint's own listener admits it as the host a request is addressed by,
+    /// this emulator's own front door serves a request whose host is it
+    /// ([`ComAmazonawsLambdawebLambdawebState::endpoint_published_under`]) whatever port it
+    /// arrived on, and the engine-wide registers of what answers where carry it beside the
+    /// listener's own address.
     pub domain_name: String,
-    /// The NAME this service gives this endpoint in a zone of its own
-    /// ([`super::endpoint_domain`]).
+    /// The `host:port` of the listener this emulator answers this endpoint's own HTTP requests
+    /// on ([`super::endpoint_plane`]), in the spelling the caller that provisioned it reaches.
     ///
-    /// Kept beside [`Self::domain_name`]: a resolver of this emulator answers it with the
-    /// interface the endpoint's listener is bound on, and a request addressed to it is served
-    /// as this endpoint's ([`ComAmazonawsLambdawebLambdawebState::endpoint_published_under`]),
-    /// whatever port of this emulator it arrived on.
-    pub published_host: String,
+    /// Kept BESIDE [`Self::domain_name`] rather than published, because a `domainName` is a
+    /// DNS name and admits neither a colon nor a port: the port the core assigned the socket
+    /// travels here, where a client of this emulator that dials the published name in process
+    /// is routed by it.
+    pub served_at: String,
     pub auth_type: String,
     pub auto_deployment_mode: String,
     /// Which revisions the endpoint serves, and with how much of the traffic.
@@ -990,9 +998,9 @@ pub fn connector_endpoint_type_violation(
 /// per Region (the member is optional on the modelled `RegionalEndpoint` for exactly
 /// that case).
 ///
-/// The domain a Region reports is the endpoint's own published address: this emulator
-/// answers every Region's traffic for one endpoint at the ONE address that endpoint
-/// publishes, so that is the address each Region is reached at too.
+/// The domain a Region reports is the endpoint's own published name: this emulator
+/// answers every Region's traffic for one endpoint under the ONE name that endpoint
+/// publishes, so that is the name each Region is reached by too.
 fn endpoint_regions(
     endpoint_type: &str,
     requested: Option<&[String]>,
@@ -1020,13 +1028,13 @@ impl ComAmazonawsLambdawebLambdawebState {
     /// Mint and persist an endpoint of `function_name`, returning its
     /// `endpointName`, or `None` when no such function is stored.
     ///
-    /// `published_domain_name` is the address this endpoint is published at
-    /// ([`super::endpoint_domain`]), which is what it reports as its `domainName` — the
-    /// `host:port` of the listener this emulator answers that endpoint's own HTTP requests on
-    /// — and `published_host` the NAME this service gives the endpoint in a zone of its own,
-    /// kept beside it ([`super::endpoint_plane`]): the create opens that address before it
-    /// stores the endpoint, so no endpoint is ever stored announcing an address nothing
-    /// serves.
+    /// `published_domain_name` is the NAME this endpoint is published under
+    /// ([`super::endpoint_domain`]), which is what it reports as its `domainName` — a value of
+    /// the modelled `DomainName` form, written in a zone of this emulator's own — and
+    /// `served_at` the `host:port` of the listener this emulator answers that endpoint's own
+    /// HTTP requests on, kept beside it ([`super::endpoint_plane`]): the create opens that
+    /// listener before it stores the endpoint, so no endpoint is ever stored publishing a name
+    /// nothing serves.
     ///
     /// Creating an endpoint mutates the function, so its `updated_at` moves to
     /// `now`. The endpoint is `Pending` and the clock owes it `Active`: it serves a
@@ -1046,7 +1054,7 @@ impl ComAmazonawsLambdawebLambdawebState {
         new: NewEndpoint,
         home_region: &str,
         published_domain_name: &str,
-        published_host: &str,
+        served_at: &str,
         now: SystemTime,
     ) -> Option<String> {
         let function = self.functions.get_mut(key)?;
@@ -1062,7 +1070,7 @@ impl ComAmazonawsLambdawebLambdawebState {
             ),
             endpoint_type: new.endpoint_type,
             domain_name: published_domain_name.to_string(),
-            published_host: published_host.to_string(),
+            served_at: served_at.to_string(),
             auth_type: new.auth_type,
             auto_deployment_mode: new
                 .auto_deployment_mode
@@ -1166,8 +1174,8 @@ impl ComAmazonawsLambdawebLambdawebState {
     /// of this store answers for that host.
     ///
     /// The host a request STATED is the whole of what names a web function endpoint to a
-    /// client that resolves names through this emulator: the NAME kept beside an endpoint's
-    /// published address ([`Endpoint::published_host`]) is the endpoint's identity written as
+    /// client that resolves names through this emulator: the name an endpoint PUBLISHES
+    /// ([`Endpoint::domain_name`]) is the endpoint's identity written as
     /// a host, so a request addressed to it addresses THAT endpoint whatever port of this
     /// emulator it arrived on ([`super::endpoint_domain`]). Read without regard to case,
     /// because a DNS name is compared that way (RFC 4343) and a client writes its `Host` in
@@ -1187,7 +1195,7 @@ impl ComAmazonawsLambdawebLambdawebState {
             function
                 .endpoints
                 .values()
-                .find(|endpoint| endpoint.published_host.eq_ignore_ascii_case(named))
+                .find(|endpoint| endpoint.domain_name.eq_ignore_ascii_case(named))
                 .map(|endpoint| (key.clone(), endpoint.endpoint_name.clone()))
         })
     }
@@ -1208,9 +1216,9 @@ mod tests {
             description: None,
             regions: BTreeMap::new(),
             endpoint_type: ENDPOINT_TYPE_HOME_REGION.to_string(),
-            domain_name: "127.0.0.1:8080".to_string(),
-            published_host: "0123456789abcdef0123456789abcdef.lambda-web.us-east-1.localhost"
+            domain_name: "0123456789abcdef0123456789abcdef.lambda-web.us-east-1.localhost"
                 .to_string(),
+            served_at: "127.0.0.1:8080".to_string(),
             auth_type: AUTH_TYPE_IAM.to_string(),
             auto_deployment_mode: DEFAULT_AUTO_DEPLOYMENT_MODE.to_string(),
             revision_weights: weights

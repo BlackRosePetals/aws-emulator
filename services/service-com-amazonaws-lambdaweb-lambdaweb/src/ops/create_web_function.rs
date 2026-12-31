@@ -462,12 +462,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             );
         }
 
-        // The ADDRESS the initial endpoint is published at, opened before anything is
-        // stored: this emulator answers the endpoint's own HTTP requests there, and that
-        // `host:port` is what the endpoint reports as its `domainName`
-        // (`crate::state::endpoint_domain`), with the name this service gives the endpoint in
-        // a zone of its own kept beside it. An emulator that vends no listener answers a
-        // modelled server error rather than publishing an address nothing serves.
+        // The LISTENER the initial endpoint is served on, opened before anything is
+        // stored: this emulator answers the endpoint's own HTTP requests there, and the NAME
+        // this service gives the endpoint in a zone of its own is what the endpoint reports as
+        // its `domainName` (`crate::state::endpoint_domain`), with that listener's `host:port`
+        // kept beside it. An emulator that vends no listener answers a
+        // modelled server error rather than publishing a name nothing serves.
         //
         // The listener is handed WHICH endpoint it publishes and no decision of this
         // create's: what a request there has to present is the stored endpoint's own
@@ -574,8 +574,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     }],
                 },
                 &region,
-                plane.authority(),
                 plane.published_host(),
+                plane.authority(),
                 now,
             );
         }

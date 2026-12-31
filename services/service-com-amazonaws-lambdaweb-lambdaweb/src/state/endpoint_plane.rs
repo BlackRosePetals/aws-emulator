@@ -5,14 +5,13 @@
 //! `FunctionEndpointSummary$domainName` and `GetWebFunctionEndpointResponse$domainName` are
 //! "The domain name assigned to the endpoint", and that domain is the whole DATA PLANE of a
 //! web function endpoint: a client reads it off the endpoint and issues its HTTP request to
-//! it. So the value published there is the one address a client of THIS emulator can reach
-//! the endpoint at ([`super::endpoint_domain`], which carries that reading): the `host:port`
-//! of the endpoint's OWN listener, a socket the core owns (`engine.listeners()`, which owns
-//! the socket, the bind interface and the TLS). The NAME this service would give the endpoint
-//! in a zone of its own is composed beside it and kept beside it, because nothing on the
-//! machine this emulator runs on resolves such a name — it is what a resolver OF this emulator
-//! answers for and what a request carrying it as its host is served as, never the value a
-//! client is handed.
+//! it. The value published there is the NAME this service gives the endpoint in a zone of this
+//! emulator's own ([`super::endpoint_domain`], which carries that reading) — a value of the
+//! modelled `DomainName` form, which admits neither a colon nor a port — and the `host:port`
+//! of the endpoint's OWN listener, a socket the core owns (`engine.listeners()`, which owns the
+//! socket, the bind interface and the TLS), is kept BESIDE it: that is where the port the core
+//! assigned travels, and every reader of this emulator answers for the name so a client handed
+//! it reaches the endpoint all the same.
 //!
 //! ONE listener per endpoint, and one NAME per endpoint, so either identifies it: a client
 //! that was handed `domainName` dials it with the endpoint's own path and nothing else, so
@@ -249,14 +248,15 @@ const PLANE_KIND: &str = ::service_common::published_data_planes::LAMBDA_WEB_END
 /// One endpoint's data-plane listener: the address it answers on, and the handle that keeps
 /// it open.
 pub struct EndpointPlane {
-    /// The `host:port` the CORE says this listener is dialable at, which is what the endpoint
-    /// PUBLISHES as its `domainName` ([`super::Endpoint::domain_name`]): the one address a
-    /// client handed the endpoint can reach it at.
+    /// The `host:port` the CORE says this listener is dialable at, kept BESIDE the name the
+    /// endpoint publishes ([`super::Endpoint::served_at`]): the port the core assigned travels
+    /// here, because a `domainName` is a DNS name and carries none.
     authority: String,
     /// The NAME this service gives this endpoint in a zone of its own
-    /// ([`super::endpoint_domain`]), kept BESIDE the address it published: a resolver of this
-    /// emulator answers it with the interface this listener is bound on, and a request
-    /// addressed to it is served as this endpoint's
+    /// ([`super::endpoint_domain`]), which is what the endpoint PUBLISHES as its `domainName`
+    /// ([`super::Endpoint::domain_name`]): a resolver of this emulator answers it with the
+    /// interface this listener is bound on, and a request addressed to it is served as this
+    /// endpoint's
     /// ([`crate::service::published_endpoint_host`]).
     published_host: String,
     /// The engine-wide records of WHAT answers at [`EndpointPlane::authority`] and at
@@ -280,25 +280,24 @@ pub struct EndpointPlane {
 
 impl EndpointPlane {
     /// The `host:port` of the listener this emulator answers this endpoint's own HTTP
-    /// requests on — the address the endpoint publishes as its `domainName`.
+    /// requests on — the address kept beside the name the endpoint publishes.
     #[must_use]
     pub fn authority(&self) -> &str {
         &self.authority
     }
 
-    /// The name this service gives this endpoint in a zone of its own, kept beside the
-    /// address it published.
+    /// The name this service gives this endpoint in a zone of its own, which is what the
+    /// endpoint publishes as its `domainName`.
     #[must_use]
     pub fn published_host(&self) -> &str {
         &self.published_host
     }
 }
 
-/// The port a client that dials the NAME kept beside the published address as it stands
-/// addresses it at: the default port of `https`, the scheme a web function endpoint is reached
-/// over ("an HTTPS request to the endpoint's domain reaches the revision's HTTP server"), since
-/// a bare host name carries no port of its own and this emulator cannot bind the port a scheme
-/// is served on.
+/// The port a client that dials the PUBLISHED NAME as it stands addresses it at: the default
+/// port of `https`, the scheme a web function endpoint is reached over ("an HTTPS request to
+/// the endpoint's domain reaches the revision's HTTP server"), since a bare host name carries
+/// no port of its own and this emulator cannot bind the port a scheme is served on.
 ///
 /// It is the port the engine-wide register of dialable planes records that name under, so a
 /// client of this emulator that resolves it and connects to it — a running function's code, a
@@ -398,7 +397,7 @@ pub async fn open_endpoint_plane<Eng: Send + Sync + 'static>(
         reached.as_deref(),
     );
     // The NAME this service gives this endpoint in a zone of its own
-    // ([`super::endpoint_domain`]), kept BESIDE the address published below: a resolver of
+    // ([`super::endpoint_domain`]), which is the value published below: a resolver of
     // this emulator answers it with the interface this listener is bound on. The ARN it is
     // derived from is this endpoint's own identity, minted the same way the store mints it
     // ([`super::endpoint_arn`]), so the name the create records is the name every later reader

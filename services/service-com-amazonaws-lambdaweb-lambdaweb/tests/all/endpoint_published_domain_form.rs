@@ -1,32 +1,29 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The FORM of the address a web function endpoint publishes, and that this emulator answers
-//! the endpoint at it.
+//! The FORM of the name a web function endpoint publishes, and that this emulator answers
+//! the endpoint under it.
 //!
 //! RULE, one level above the recorded case: **every member that publishes a web function
-//! endpoint's domain carries the one address a client handed it can REACH that endpoint at —
-//! "the domain name assigned to the endpoint" is the whole data plane of the endpoint, so a
-//! client reads the value and sends its HTTP request there — which for this emulator is the
-//! `host:port` of the endpoint's own listener: a host naming the interface this emulator's
-//! listeners bind and the port the core assigned that socket, answered by the endpoint's own
-//! handler and by the register of dialable planes.** What is never published is a name in a
-//! zone AWS serves, nor one of this service's own invention: nothing on the machine this
-//! emulator runs on resolves either, so a client handed one reaches nothing at all. The NAME
-//! this service gives the endpoint in a zone of its own is kept BESIDE the published address
-//! and answered for by this emulator's own front door, which is what a client resolving names
-//! through this emulator is served at.
+//! endpoint's domain carries a value of the modelled `DomainName` — 4 to 256 characters
+//! matching `^([a-z0-9-]+\.)+[a-z]+$`, a dotted DNS name with no port and no address literal —
+//! that this emulator answers the endpoint under: the name this service gives it in a zone of
+//! this emulator's own, answered for by the endpoint's own listener, by the register of
+//! dialable planes and by this emulator's own front door.** What is never published is a name
+//! in a zone AWS serves: a client that resolved one would leave this emulator entirely. The
+//! `host:port` of the endpoint's own socket is kept BESIDE the published name, because a DNS
+//! name carries no port.
 //!
 //! The rows span what the rule generalises over: both creates that publish an endpoint (the
 //! function create's initial endpoint and the endpoint create), every `endpointType` a
 //! domain is published for, both `authType` values, and the form of the function's own name.
-//! The host, the port and the id label are values, not part of the contract, so what a case
-//! asserts is the FORM and that the address is answered.
+//! The id label and the zone are values, not part of the contract, so what a case
+//! asserts is the FORM and that the name is answered.
 //!
-//! Everything is read off the wire: the address comes from the create's own answer and the
+//! Everything is read off the wire: the name comes from the create's own answer and the
 //! `Active` read beside it, and what answers there is driven through the same
 //! `MultiServiceRouter` the production emulator mounts. The control-plane harness is this
-//! crate's own ([`super::web_function_endpoint`]) and the store's own reading of the address
-//! and the name beside it is read through [`super::endpoint_data_plane`]; this suite adds no
+//! crate's own ([`super::web_function_endpoint`]) and the store's own reading of the name and
+//! the address beside it is read through [`super::endpoint_data_plane`]; this suite adds no
 //! second copy of either, and the socket dial of that address is the sibling suite's
 //! ([`super::endpoint_published_address_readers`]).
 
@@ -37,7 +34,9 @@ use service_common::data_plane_addressing::{
     addressed_port, addresses_an_aws_endpoint, host_only,
 };
 use service_common::dialable_data_planes::DialablePlanes;
-use service_com_amazonaws_lambdaweb_lambdaweb::state::is_a_served_endpoint_address;
+use service_com_amazonaws_lambdaweb_lambdaweb::state::{
+    is_a_published_endpoint_domain, is_a_served_endpoint_address,
+};
 
 use super::endpoint_data_plane::{
     dialable_authority, forbidden_page, published_host, REQUEST_ID_HEADER,
@@ -214,10 +213,10 @@ fn matches_the_modelled_shape(value: &str) -> bool {
     labels.len() >= 2 && labels.iter().all(admits) && last_is_alphabetic
 }
 
-/// RULE: the `domainName` a create publishes is an ADDRESS this emulator answers the endpoint
-/// at — a host naming the interface its listeners bind, with the port of that endpoint's own
-/// socket — it is not a host AWS publishes its own endpoints at, and the `Active` read of the
-/// same endpoint reports that very value. One address per endpoint.
+/// RULE: the `domainName` a create publishes is a NAME of the modelled form that this emulator
+/// answers the endpoint under — a dotted DNS name carrying no port — it is not a host AWS
+/// publishes its own endpoints at, and the `Active` read of the same endpoint reports that very
+/// value. One name per endpoint.
 #[tokio::test]
 async fn a_published_endpoint_domain_is_a_value_of_the_modelled_shape() {
     let emulator = Emulator::new();
@@ -226,30 +225,42 @@ async fn a_published_endpoint_domain_is_a_value_of_the_modelled_shape() {
         let case = row.case;
         let name = published_address(&emulator, &row).await;
         assert!(
-            is_a_served_endpoint_address(&name),
-            "case {case:?}: expected an address this emulator answers the endpoint at, got \
-             {name:?}"
+            matches_the_modelled_shape(&name),
+            "case {case:?}: expected a value of the modelled DomainName form, got {name:?}"
         );
         assert!(
-            addressed_port(Some(&name)).is_some_and(|port| port > 0),
-            "case {case:?}: a published address carries the port of the endpoint's own socket, \
-             got {name:?}"
+            is_a_published_endpoint_domain(&name),
+            "case {case:?}: expected a name this service gives the endpoint, got {name:?}"
+        );
+        assert!(
+            !name.contains(':') && host_only(&name) == name,
+            "case {case:?}: a published name carries no port, got {name:?}"
+        );
+        assert!(
+            addressed_port(Some(&name)).is_none(),
+            "case {case:?}: a published name carries no port, got {name:?}"
+        );
+        assert!(
+            DOMAIN_NAME_LENGTH.contains(&name.len()),
+            "case {case:?}: expected a name within the modelled length bound, got {name:?}"
         );
         assert!(
             !addresses_an_aws_endpoint(&name),
-            "case {case:?}: a published address must not sit in a zone AWS publishes its own \
+            "case {case:?}: a published name must not sit in a zone AWS publishes its own \
              endpoints in, got {name:?}"
         );
-        // The NAME kept beside it is of the modelled form, and is not what a client is handed.
+        // The name the store holds for the endpoint IS the one the create published, and the
+        // address kept beside it is the socket a client of this emulator dials.
         let named = published_host(&emulator, row.function, row.endpoint_name);
-        assert!(
-            matches_the_modelled_shape(&named),
-            "case {case:?}: expected the name beside the address to be of the modelled \
-             DomainName form, got {named:?}"
+        assert_eq!(
+            named, name,
+            "case {case:?}: the store holds another published name, got {named:?}"
         );
+        let served_at = dialable_authority(&emulator, row.function, row.endpoint_name);
         assert!(
-            !named.contains(':') && host_only(&named) == named,
-            "case {case:?}: that name carries no port, got {named:?}"
+            is_a_served_endpoint_address(&served_at),
+            "case {case:?}: expected the address beside the name to be one this emulator \
+             serves, got {served_at:?}"
         );
         let active = poll_until_active(&emulator, row.function, row.endpoint_name).await;
         assert_eq!(
@@ -275,46 +286,45 @@ async fn a_published_endpoint_domain_is_a_value_of_the_modelled_shape() {
     }
 }
 
-/// RULE: the published `domainName` is an address this emulator ANSWERS the endpoint at, and
-/// the NAME kept beside it is answered for too: the register of dialable planes answers the
-/// address on its own port and the name at the port a client dialling it as it stands
+/// RULE: the published `domainName` is a name this emulator ANSWERS the endpoint under, and so
+/// is the address kept beside it: the register of dialable planes answers that address on its
+/// own port and the published name at the port a client dialling it as it stands
 /// addresses, and this emulator's own endpoint serves a request addressed to that name with
 /// the ENDPOINT's own answer — which names the response it is in its own header. A name this
 /// store publishes nothing under is answered by neither.
 ///
-/// That the endpoint's own LISTENER answers a request dialled at the published address is
+/// That the endpoint's own LISTENER answers a request dialled at the address beside the name is
 /// driven over a real socket by the sibling suite
-/// ([`super::endpoint_published_address_readers`]), which reads the address off every reader
+/// ([`super::endpoint_published_address_readers`]), which reads the name off every reader
 /// of an endpoint and dials it; this suite adds no second copy of that dial.
 #[tokio::test]
 async fn a_published_endpoint_domain_is_a_host_this_emulator_answers_at() {
     let emulator = Emulator::new();
     for row in rows() {
         let case = row.case;
-        let address = published_address(&emulator, &row).await;
+        let published = published_address(&emulator, &row).await;
         poll_until_active(&emulator, row.function, row.endpoint_name).await;
 
-        // A client INSIDE this emulator that opens a connection to the published address.
+        // A client INSIDE this emulator that opens a connection to the address kept beside the
+        // published name.
         let planes = DialablePlanes::of(&**emulator.engine()).expect("the engine vends planes");
+        let address = dialable_authority(&emulator, row.function, row.endpoint_name);
         let at_the_listener = addressed_port(Some(&address))
             .and_then(|port| u16::try_from(port).ok())
             .and_then(|port| planes.dialable(host_only(&address), port));
         assert!(
             at_the_listener.is_some(),
-            "case {case:?}: expected the published address {address:?} to be dialable inside \
-             this emulator, got nothing"
-        );
-        // The address the store holds for the endpoint IS the published one.
-        let dialled_at = dialable_authority(&emulator, row.function, row.endpoint_name);
-        assert_eq!(
-            dialled_at, address,
-            "case {case:?}: expected the stored address to be the published one, got \
-             {dialled_at:?}"
+            "case {case:?}: expected the address {address:?} beside the published name to be \
+             dialable inside this emulator, got nothing"
         );
 
-        // The NAME kept beside it, resolved and dialled as it stands by a client inside this
+        // The PUBLISHED name, resolved and dialled as it stands by a client inside this
         // emulator, and addressed at this emulator's own endpoint by one outside it.
         let named = published_host(&emulator, row.function, row.endpoint_name);
+        assert_eq!(
+            named, published,
+            "case {case:?}: expected the stored name to be the published one, got {named:?}"
+        );
         assert!(
             planes.dialable(&named, HTTPS_DEFAULT_PORT).is_some(),
             "case {case:?}: expected {named:?} to be dialable at {HTTPS_DEFAULT_PORT} inside \

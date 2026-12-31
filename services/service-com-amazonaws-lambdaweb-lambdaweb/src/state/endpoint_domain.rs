@@ -1,37 +1,25 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The ADDRESS a web function endpoint is published at: the value every endpoint reader
-//! reports as `domainName`, and the name kept beside it.
+//! The NAME a web function endpoint is published under: the value every endpoint reader
+//! reports as `domainName`, and the address kept beside it.
 //!
 //! RULE: `domainName` is "the domain name assigned to the endpoint" (source:
 //! `smithy_query(query="shape", shape="DomainName,FunctionEndpointSummary")`, targeted by
 //! `FunctionEndpointSummary$domainName`, `RegionalEndpoint$domainName` and the three
-//! endpoint responses' own member), and that value is the whole DATA PLANE of the endpoint: a
-//! client reads it off the endpoint and sends its HTTP request THERE. So the one thing the
-//! member has to be is an address a client of this emulator can reach the endpoint at —
-//! `domainName` is the only address such a client is handed, and a value nothing answers at
-//! leaves a deployed function uninvokable.
+//! endpoint responses' own member), a `DomainName`: 4 to 256 characters matching
+//! `^([a-z0-9-]+\.)+[a-z]+$`, which is a dotted DNS name and by construction carries neither a
+//! colon, a port nor an address literal. That value is also the whole DATA PLANE of the
+//! endpoint — a client reads it off the endpoint and sends its HTTP request THERE — so what is
+//! published has to be BOTH: a name of that form, and a name this emulator answers the endpoint
+//! at.
 //!
-//! What is published is therefore the `host:port` of the endpoint's OWN listener, a socket
-//! the core opened for it ([`super::endpoint_plane`], reported through the workspace's one
-//! reading of the address a service publishes for a plane it serves on a core listener,
-//! `service_common::data_plane_addressing::published_listener_authority_reached_at`). The port
-//! travels in the value because the core assigns the port of every socket it opens and cannot
-//! take the port a scheme implies, so the socket's own port is what distinguishes one
-//! endpoint's address from another's: one host of this emulator's own with no port would be
-//! the published address of EVERY endpoint at once. The same reading every other service of
-//! this emulator publishes a data-plane address with (`LoadBalancer$DNSName`, an IoT endpoint
-//! address), and the reason it is an address rather than a name in a zone of this service's
-//! own: nothing on the machine this emulator runs on resolves such a name, so a client handed
-//! one reaches nothing at all.
-//!
-//! The NAME is kept BESIDE the address, not published ([`endpoint_domain_name`],
-//! [`super::Endpoint::published_host`]): `<id>.lambda-web.<region>.<zone>`, the form Lambda's
-//! own zone gives a web function endpoint, written over the zone this emulator may announce a
-//! name of its own in ([`announced_zone`]) — never a zone AWS publishes its OWN endpoints in,
-//! which resolves nowhere near this process or, worse, at genuine Lambda infrastructure. Three
-//! readers of this emulator answer for that name, so a client INSIDE this emulator that was
-//! given it still reaches the endpoint:
+//! What is published is therefore the NAME this service gives the endpoint in a zone of this
+//! emulator's own ([`endpoint_domain_name`]): `<id>.lambda-web.<region>.<zone>`, the form
+//! Lambda's own zone gives a web function endpoint, written over the zone this emulator may
+//! announce a name of its own in ([`announced_zone`]) — never a zone AWS publishes its OWN
+//! endpoints in, which resolves nowhere near this process or, worse, at genuine Lambda
+//! infrastructure. Three readers of this emulator answer for that name, so a client handed it
+//! reaches the endpoint:
 //!
 //! * the endpoint's OWN listener ([`super::endpoint_plane`]) admits it as the host a request
 //!   is addressed by;
@@ -41,6 +29,15 @@
 //!   fronting this endpoint that dials the name reaches this endpoint's own handler;
 //! * this emulator's own front door answers it ([`crate::service`]): a request whose host is
 //!   that name is served by that endpoint whatever port of this emulator it arrived on.
+//!
+//! The `host:port` of that listener is kept BESIDE the published name
+//! ([`super::Endpoint::served_at`], [`is_a_served_endpoint_address`]) rather than published in
+//! the member: the core assigns the port of every socket it opens and cannot take the port a
+//! scheme implies, so the port is what distinguishes one endpoint's socket from another's and
+//! it travels where a DNS name cannot carry it. The same reading every other service of this
+//! emulator publishes a data-plane address with
+//! (`service_common::data_plane_addressing::published_listener_authority_reached_at`) stands
+//! behind it.
 
 use ::sha2::{Digest as _, Sha256};
 
@@ -63,8 +60,7 @@ const ENDPOINT_HOST_ID_HEX: usize = 32;
 
 /// The shortest a name of the modelled `DomainName` form may be and the longest it may be:
 /// `@length(min: 4, max: 256)` (source: `smithy_query(query="shape", shape="DomainName")`) —
-/// the bound the NAME kept beside the published address is composed within
-/// ([`endpoint_domain_name`]).
+/// the bound the PUBLISHED name is composed within ([`endpoint_domain_name`]).
 const DOMAIN_NAME_LENGTH: std::ops::RangeInclusive<usize> = 4..=256;
 
 /// The DNS ZONE this emulator may announce a name of its own in, for the emulator serving
@@ -98,9 +94,9 @@ pub fn announced_zone(ctx: &::smithy_server_runtime::OperationContext<'_>) -> St
 /// service's own stands. What is FIXED is the [`ENDPOINT_DNS_LABEL`] label and the dots; what
 /// is VARIABLE is the id, the Region the endpoint belongs to and the zone.
 ///
-/// It is the name kept BESIDE the address the endpoint publishes, not the published value
-/// itself (see the module docs): a resolver of this emulator answers it with the interface the
-/// endpoint's listener is bound on, and a request addressed to it is served as that endpoint's.
+/// It is the name the endpoint PUBLISHES as its `domainName` (see the module docs): a resolver
+/// of this emulator answers it with the interface the endpoint's listener is bound on, and a
+/// request addressed to it is served as that endpoint's.
 ///
 /// The id is DERIVED from the endpoint's own ARN ([`endpoint_host_id`]), so the name is the
 /// endpoint's identity written as a host: two endpoints never take one name, every reader of
@@ -177,8 +173,9 @@ pub fn matches_the_modelled_domain_name(value: &str) -> bool {
 /// this service's own label ([`ENDPOINT_DNS_LABEL`]), in a zone this emulator may announce a
 /// name of its own in rather than one AWS publishes its endpoints in.
 ///
-/// The predicate the name kept beside an endpoint's published address is held to — the half of
-/// the rule that can be decided from the value alone. The zone is any zone but AWS's own
+/// The predicate the PUBLISHED `domainName` is held to ([`super::Endpoint::domain_name`]) — the
+/// half of the rule that can be decided from the value alone. The zone is any zone but AWS's
+/// own
 /// (`service_common::data_plane_addressing::addresses_an_aws_endpoint`), because which zone
 /// this emulator announces in is the OPERATOR's ([`announced_zone`]): the loopback zone a
 /// resolver answers with the interface the core binds its listeners on, or the name an
@@ -196,9 +193,10 @@ pub fn is_a_published_endpoint_domain(value: &str) -> bool {
 /// Whether `value` is an address this emulator SERVES an endpoint at: a `host:port` whose host
 /// names an interface the core binds its listeners on and whose port is a port a client dials.
 ///
-/// The predicate the PUBLISHED `domainName` is held to ([`super::Endpoint::domain_name`], the
-/// core's own reading of the listener opened for the endpoint): that value is a `host:port`,
-/// which is what a client handed the endpoint dials it by. The host is read through the tree's
+/// The predicate the address kept BESIDE the published name is held to
+/// ([`super::Endpoint::served_at`], the core's own reading of the listener opened for the
+/// endpoint): that value is a `host:port`, which is what a client of this emulator dials the
+/// endpoint's own socket by. The host is read through the tree's
 /// one reading of which hosts name the interface the core binds on
 /// (`service_common::data_plane_addressing::names_the_loopback_interface`).
 #[must_use]
@@ -217,7 +215,7 @@ pub fn is_a_served_endpoint_address(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// RULE: the NAME kept beside a web function endpoint's published address is a name of the
+    /// RULE: the name a web function endpoint PUBLISHES is a name of the
     /// modelled `DomainName` form — 4 to 256 characters of dot-separated lowercase labels
     /// ending in an all-alphabetic one, with no port and no address literal — so an authority
     /// carrying a port, an address literal, a single label or a character no label admits is
@@ -317,7 +315,8 @@ mod tests {
         }
     }
 
-    /// RULE: the value a web function endpoint PUBLISHES is one this emulator answers at — a
+    /// RULE: the address kept BESIDE the name a web function endpoint publishes is one this
+    /// emulator answers at — a
     /// host naming the interface the core binds on, and the port of the endpoint's own
     /// listener — so a value naming any other host, or no port at all, is not one.
     ///
