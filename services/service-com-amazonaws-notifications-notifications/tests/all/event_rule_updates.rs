@@ -156,7 +156,7 @@ fn cases() -> Vec<UpdateCase> {
             changes_the_rule: true,
         },
         UpdateCase {
-            case: "a disjoint Region set, at both bounds the Region constraints admit",
+            case: "a disjoint Region set, at the shortest and longest codes the catalog holds",
             regions: Some(vec![
                 SHORTEST_REGION.to_string(),
                 LONGEST_REGION.to_string(),
@@ -612,4 +612,97 @@ async fn an_update_is_served_at_the_region_bound_and_refused_past_it() {
             );
         }
     }
+}
+
+/// RULE: a Region that satisfies the modelled `Region` shape but names no Region at all
+/// cannot send events to an EventRule, so an update naming one is refused with the modelled
+/// `ValidationException` (HTTP 400) — `reason` `fieldValidationFailed`, a `fieldList` entry
+/// naming `regions` and carrying the offending codes, and a message naming those codes and
+/// the partition — before the rule it names is resolved, and the stored rule is left exactly
+/// as it was.
+#[tokio::test]
+async fn an_update_naming_a_region_outside_the_partition_is_refused() {
+    let emulator = Emulator::new();
+    let (_, arn) = create_base_rule(&emulator).await;
+
+    // Rows differ in HOW a code fails to name a Region, and in how many of them offend among
+    // Regions the catalog does hold. Catalog source: `state::REGION_CATALOG`, which holds
+    // none of the offending codes.
+    let rows: &[(&str, &[&str], &[&str])] = &[
+        (
+            "a plausible index no Region carries",
+            &["us-east-9"],
+            &["us-east-9"],
+        ),
+        (
+            "a geography no Region uses",
+            &["zz-nowhere-1"],
+            &["zz-nowhere-1"],
+        ),
+        (
+            "one offending code among Regions the catalog holds",
+            &[COMMONPLACE_REGION, "zz-nowhere-1"],
+            &["zz-nowhere-1"],
+        ),
+        (
+            "two offending codes",
+            &["us-east-9", "abcd-efghijklmnopqrs-tu-1"],
+            &["us-east-9", "abcd-efghijklmnopqrs-tu-1"],
+        ),
+    ];
+
+    for (case, regions, offending) in rows {
+        let asked_for: Vec<String> = regions.iter().map(|region| (*region).to_string()).collect();
+        let (status, refused) = update_event_rule(&emulator, &arn, Some(&asked_for), None).await;
+        assert_eq!(
+            status, 400,
+            "case {case:?}: expected the modelled 400, got {status} {refused:?}"
+        );
+        assert!(
+            error_code(&refused).contains("ValidationException"),
+            "case {case:?}: that refusal is a ValidationException, got {refused:?}"
+        );
+        let listed = offending.join(", ");
+        let expected = format!("Regions '[{listed}]' are not supported in the aws partition");
+        assert_eq!(
+            refused["message"].as_str(),
+            Some(expected.as_str()),
+            "case {case:?}: expected {expected:?}, got {refused:?}"
+        );
+        assert_eq!(
+            refused["reason"].as_str(),
+            Some("fieldValidationFailed"),
+            "case {case:?}: the refusal states the reason, got {refused:?}"
+        );
+        assert_eq!(
+            refused["fieldList"][0]["name"].as_str(),
+            Some("regions"),
+            "case {case:?}: the fieldList names the member, got {refused:?}"
+        );
+        let (_, fetched) = get_event_rule(&emulator, &arn).await;
+        assert_eq!(
+            fetched["regions"],
+            json!(base_regions()),
+            "case {case:?}: a refused update leaves the rule as it was, got {fetched:?}"
+        );
+    }
+
+    // The same refusal for a rule arn nothing is stored under: the Region is a fact of the
+    // request, decided ahead of the lookup.
+    let (status, refused) = update_event_rule(
+        &emulator,
+        UNMINTED_EVENT_RULE_ARN,
+        Some(&["us-east-9".to_string()]),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "an offending Region is refused whether or not the rule exists, got {status} {refused:?}"
+    );
+    assert_eq!(
+        refused["message"].as_str(),
+        Some("Regions '[us-east-9]' are not supported in the aws partition"),
+        "that refusal names the Regions rather than the missing rule, got {refused:?}"
+    );
 }

@@ -826,6 +826,129 @@ fn distinct(regions: &[String]) -> Vec<String> {
     seen
 }
 
+/// RULE: a Region that satisfies the modelled `Region` shape but names no Region at all
+/// cannot send events to an EventRule, so the create is refused with the modelled
+/// `ValidationException` (HTTP 400) — `reason` `fieldValidationFailed`, a `fieldList` entry
+/// naming `regions` and carrying the offending codes, and a message naming those codes and
+/// the partition — BEFORE the `notificationConfigurationArn` is resolved, and nothing is
+/// persisted.
+#[tokio::test]
+async fn a_region_outside_the_partition_is_refused_before_the_configuration_is_resolved() {
+    let emulator = Emulator::new();
+    let configuration = emulator.create_configuration("partition-host").await;
+
+    // Rows differ in HOW a code fails to name a Region — a plausible index no Region
+    // carries, a geography no Region uses, a code of no geography at all, and both extremes
+    // of the shape the modelled `Region` admits — in how many Regions offend, and in where
+    // they sit among Regions the catalog does hold. Catalog source:
+    // `state::REGION_CATALOG`, which holds none of the offending codes.
+    let rows: &[(&str, &[&str], &[&str])] = &[
+        (
+            "a plausible index no Region carries",
+            &["us-east-9"],
+            &["us-east-9"],
+        ),
+        (
+            "a code of no geography at all",
+            &["abcd-efghijklmnopqrs-tu-1"],
+            &["abcd-efghijklmnopqrs-tu-1"],
+        ),
+        (
+            "a geography no Region uses",
+            &["zz-nowhere-1"],
+            &["zz-nowhere-1"],
+        ),
+        (
+            "the shortest code the modelled pattern admits",
+            &["a-b-1"],
+            &["a-b-1"],
+        ),
+        (
+            "the longest code the modelled pattern admits",
+            &["abcd-efghijklmnop-opqrs-1"],
+            &["abcd-efghijklmnop-opqrs-1"],
+        ),
+        (
+            "one offending code among Regions the catalog holds",
+            &[COMMONPLACE_REGION, "zz-nowhere-1", SECOND_REGION],
+            &["zz-nowhere-1"],
+        ),
+        (
+            // The codes are stated AS SUBMITTED, so a Region named twice is listed twice.
+            "two offending codes, one of them named twice",
+            &["us-east-9", "eu-west-9", "us-east-9"],
+            &["us-east-9", "eu-west-9", "us-east-9"],
+        ),
+    ];
+
+    for (case, regions, offending) in rows {
+        // The same refusal whether or not the arn names a configuration this account holds:
+        // the Region is a fact of the request, decided ahead of the lookup.
+        for (addressed, arn) in [
+            ("a configuration this account holds", configuration.as_str()),
+            ("an arn no configuration is stored under", UNMINTED_CONFIGURATION_ARN),
+        ] {
+            let body = json!({
+                "notificationConfigurationArn": arn,
+                "source": "aws.ec2",
+                "eventType": "EC2 Instance State-change Notification",
+                "regions": regions,
+            });
+            let (status, refused) = emulator.create_event_rule(body).await;
+            assert_eq!(
+                status, 400,
+                "case {case:?} against {addressed}: expected the modelled 400, got {status} {refused:?}"
+            );
+            assert!(
+                error_code(&refused).contains("ValidationException"),
+                "case {case:?} against {addressed}: that refusal is a ValidationException, got {refused:?}"
+            );
+            let listed = offending.join(", ");
+            let expected =
+                format!("Regions '[{listed}]' are not supported in the aws partition");
+            assert_eq!(
+                refused["message"].as_str(),
+                Some(expected.as_str()),
+                "case {case:?} against {addressed}: expected {expected:?}, got {refused:?}"
+            );
+            assert_eq!(
+                refused["reason"].as_str(),
+                Some("fieldValidationFailed"),
+                "case {case:?} against {addressed}: the refusal states the reason, got {refused:?}"
+            );
+            assert_eq!(
+                refused["fieldList"][0]["name"].as_str(),
+                Some("regions"),
+                "case {case:?} against {addressed}: the fieldList names the member, got {refused:?}"
+            );
+            assert_eq!(
+                refused["fieldList"][0]["message"].as_str(),
+                Some(format!("[{listed}]").as_str()),
+                "case {case:?} against {addressed}: the fieldList carries the offending codes, got {refused:?}"
+            );
+            assert_eq!(
+                stored_event_rule_count(&emulator),
+                0,
+                "case {case:?} against {addressed}: a refused create persists nothing"
+            );
+        }
+    }
+
+    // A list every one of whose Regions the catalog holds is served, so the refusal is
+    // about the Regions and not about the member being read at all.
+    let served = json!({
+        "notificationConfigurationArn": configuration,
+        "source": "aws.ec2",
+        "eventType": "EC2 Instance State-change Notification",
+        "regions": [COMMONPLACE_REGION, LONGEST_REGION],
+    });
+    let (status, created) = emulator.create_event_rule(served).await;
+    assert_eq!(
+        status, 201,
+        "a list of Regions the catalog holds is served, got {status} {created:?}"
+    );
+}
+
 /// RULE: `ListEventRules` reports the EventRules OF the configuration it names, newest
 /// first, as the same records a Get reports — and nothing of another configuration's.
 /// A page carries at most `maxResults` entries and the pages of one listing concatenate

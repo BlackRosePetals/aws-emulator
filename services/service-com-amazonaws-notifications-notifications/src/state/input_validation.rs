@@ -17,54 +17,16 @@
 //! The refusals are built here, once per class, so every operation carrying the
 //! same member states the same sentence: the `ValidationException` (HTTP 400) the
 //! model declares for each of these operations, with its `reason` and `fieldList`
-//! populated where the service populates them.
+//! populated where the service populates them. WHICH Regions exist and WHICH
+//! partition this endpoint answers in are facts about the endpoint rather than
+//! wording, and live beside this file in [`super::partition_regions`].
 //!
 //! Split out of the [`crate::state`] module root so each file holds one concern,
 //! and re-exported from it, so a handler reaches these as `crate::state::<item>`
 //! like every other primitive there.
 
-use std::sync::OnceLock;
-
+use super::partition_regions::{endpoint_partition, is_catalog_region};
 use crate::ops::types::{ValidationException, ValidationExceptionField};
-
-/// Every AWS Region that EXISTS, as opposed to text merely shaped like a Region
-/// code.
-///
-/// Neither this service's model nor any of its operations carries a Region
-/// catalog — `Region` is constrained by `@length(2..25)` and
-/// `@pattern("^([a-z]{1,4})-([a-z]{1,15}-)+([0-9])$")` and by nothing else, and no
-/// operation creates a Region — so the catalog is the one this tree already
-/// publishes (`emulator_telemetry::policy::KNOWN_REGIONS`, "every AWS region the
-/// wire may carry", already sorted for binary search), the same source every other
-/// service here checks a caller-supplied Region against, rather than a second
-/// hand-written list that would drift from it.
-pub const REGION_CATALOG: &[&str] = ::emulator_telemetry::policy::KNOWN_REGIONS;
-
-/// Whether `region` names a Region of [`REGION_CATALOG`]. The catalog is sorted,
-/// so one binary search answers it.
-pub fn is_catalog_region(region: &str) -> bool {
-    REGION_CATALOG.binary_search(&region).is_ok()
-}
-
-/// The partition the endpoint this emulator serves belongs to, named as a
-/// refusal names it.
-///
-/// Read off the ARNs this emulator mints (`::engine::emulator_arn`, whose second
-/// segment is the partition) rather than written here a second time, so the
-/// partition a refusal names cannot disagree with the partition the resources it
-/// is refusing about live in.
-pub fn endpoint_partition() -> &'static str {
-    static PARTITION: OnceLock<String> = OnceLock::new();
-    PARTITION
-        .get_or_init(|| {
-            ::engine::emulator_arn("notifications", "", "partition")
-                .split(':')
-                .nth(1)
-                .unwrap_or_default()
-                .to_string()
-        })
-        .as_str()
-}
 
 /// `fieldValidationFailed`, the `ValidationExceptionReason` a refusal about ONE
 /// member of the request carries — "the request has one or more validation errors
@@ -172,33 +134,38 @@ pub fn invalid_page_token() -> ValidationException {
 mod tests {
     use super::*;
 
-    /// RULE: the catalog is the shared one, sorted, so the lookup that reads it is
-    /// a binary search and every entry of it is found.
+    /// RULE: a `regions` list naming something that is not a Region is refused, naming the
+    /// offending codes as the request listed them, the member they arrived at, and the
+    /// partition they are not of; a list of Regions the catalog holds is not refused at all.
     #[test]
-    fn every_catalog_region_is_a_catalog_region() {
-        let mut sorted = REGION_CATALOG.to_vec();
-        sorted.sort_unstable();
+    fn a_regions_list_is_refused_over_the_codes_that_are_not_regions() {
+        let asked_for = [
+            "us-east-1".to_string(),
+            "us-east-9".to_string(),
+            "eu-west-1".to_string(),
+            "zz-nowhere-1".to_string(),
+        ];
+        let refusal = regions_outside_the_partition(&asked_for)
+            .expect("a list naming codes that are no Regions is refused");
         assert_eq!(
-            sorted, REGION_CATALOG,
-            "the catalog must stay sorted for the binary search that reads it"
+            refusal.message,
+            format!(
+                "Regions '[us-east-9, zz-nowhere-1]' are not supported in the {} partition",
+                endpoint_partition()
+            ),
+            "the sentence names the offending codes and the partition, got {:?}",
+            refusal.message
         );
-        for region in REGION_CATALOG {
-            assert!(
-                is_catalog_region(region),
-                "case {region:?}: a catalog Region is a Region, got false"
-            );
-        }
-    }
-
-    /// RULE: the partition a refusal names is the one the emulator's own ARNs
-    /// carry.
-    #[test]
-    fn the_partition_is_the_one_the_emulators_arns_carry() {
-        let arn = ::engine::emulator_arn("notifications", "", "configuration/x");
-        let stated = endpoint_partition();
+        assert_eq!(
+            refusal.reason.as_deref(),
+            Some(VALIDATION_REASON_FIELD_VALIDATION_FAILED),
+            "the refusal states the reason, got {:?}",
+            refusal.reason
+        );
         assert!(
-            arn.starts_with(&format!("arn:{stated}:")),
-            "the partition must be the one the minted arn {arn:?} carries, got {stated:?}"
+            regions_outside_the_partition(&["us-east-1".to_string(), "ca-central-1".to_string()])
+                .is_none(),
+            "a list of Regions the catalog holds is not refused"
         );
     }
 }
