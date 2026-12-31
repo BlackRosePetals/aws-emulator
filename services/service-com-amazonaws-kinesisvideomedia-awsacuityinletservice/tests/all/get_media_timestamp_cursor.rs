@@ -1121,9 +1121,27 @@ async fn a_server_timestamp_read_delivers_a_fragment_received_after_the_requeste
     );
 
     // And a read at the instant the MOST RECENTLY received chunk reached the service starts
-    // at that chunk — the only one stamped at or after it — and carries what the stream
-    // numbered after it, which is nothing: the delivered run can only shrink as the
-    // requested instant moves later.
+    // at the chunks stamped AT OR AFTER that instant and carries what the stream numbered
+    // after them, which is nothing: the delivered run can only shrink as the requested
+    // instant moves later.
+    //
+    // WHICH chunks those are is read off the stamps the log just reported, not assumed: the
+    // stamps are the instants the service really received the two ingests at, so the newest
+    // chunk is alone in that run only when the earlier ingest landed in an earlier
+    // millisecond — on a host that ran the two puts inside one millisecond both chunks are
+    // stamped at that instant and both belong to the run, which is the same rule either way.
+    let (expected_numbers, expected_media): (Vec<String>, Vec<Vec<u8>>) = held
+        .iter()
+        .zip(&answered_media)
+        .filter(|(framing, _)| framing.server_millis >= newest_server)
+        .map(|(framing, media)| (framing.number.clone(), media.clone()))
+        .unzip();
+    assert_eq!(
+        expected_numbers.last(),
+        Some(&issued_fragment_number(&arn, 2)),
+        "case \"SERVER_TIMESTAMP at the newest instant\": the chunk received at the newest \
+         instant must be the last one the stream numbered, got {expected_numbers:?}"
+    );
     let later = harness
         .get_media(
             stream_name,
@@ -1143,12 +1161,11 @@ async fn a_server_timestamp_read_delivers_a_fragment_received_after_the_requeste
     let later_numbers = numbers_of(&delivered(
         "SERVER_TIMESTAMP at the newest instant",
         later.body(),
-        &stored[..1],
+        &expected_media,
     ));
     assert_eq!(
-        later_numbers,
-        vec![issued_fragment_number(&arn, 2)],
-        "case \"SERVER_TIMESTAMP at the newest instant\": expected the chunk received most \
-         recently alone, got {later_numbers:?}"
+        later_numbers, expected_numbers,
+        "case \"SERVER_TIMESTAMP at the newest instant\": expected the chunks received at that \
+         instant, {expected_numbers:?}, got {later_numbers:?}"
     );
 }
