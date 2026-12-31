@@ -76,8 +76,18 @@
 //! through the AUDITED operations ([`management_events`]), each of them served behind the
 //! refusal wording above. The agent data-plane calls are served from that same table and
 //! recorded nowhere, for the reason that module states.
+//!
+//! ## Who may make an agent call
+//!
+//! The permissions a profiling group's resource-based policy grants are the agent's
+//! (`PutPermission`: the action group "grants permission to perform actions required by the
+//! profiling agent, ConfigureAgent and PostAgentProfile permissions"), and that policy is a
+//! document about ONE group. So those two operations decide the caller against the policy of
+//! the group the request addresses before they touch it — [`authorization`], which holds that
+//! decision, the stores it is read from and the sentence a refusal carries.
 
 pub mod management_events;
+pub mod authorization;
 mod validation;
 
 use aws_smithy_runtime_api::http::{Request as RtRequest, Response as RtResponse};
