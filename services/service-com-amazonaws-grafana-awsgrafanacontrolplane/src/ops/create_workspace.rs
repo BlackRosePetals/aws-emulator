@@ -361,8 +361,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         let now = ::std::time::SystemTime::now();
-        // The endpoint a workspace announces is its own DNS name in the region this request
-        // was served in (see `crate::state::announced_endpoint`).
         let region = crate::state::request_region(ctx.parts());
 
         // `kmsKeyId` is "The ID or ARN of the Key Management Service key to use for encrypting
@@ -405,7 +403,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
             if let Some(workspace) = store.settled_mut(&spent.workspace_id, now) {
                 return Ok(CreateWorkspaceOutput {
-                    workspace: workspace.to_description(&region),
+                    workspace: workspace.to_description(ctx),
                 });
             }
         }
@@ -495,7 +493,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             modified: now,
         };
 
-        let description = workspace.to_description(&region);
+        // The endpoint a workspace announces is an address this emulator answers its
+        // Grafana HTTP API on, read off the request this create was made by (see
+        // `crate::state::announced_endpoint`).
+        let description = workspace.to_description(ctx);
         store.workspaces.insert(id.clone(), workspace);
         if let Some(token) = input.client_token {
             store.idempotency_tokens.insert(

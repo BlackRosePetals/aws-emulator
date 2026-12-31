@@ -962,18 +962,22 @@ impl Workspace {
     }
 
     /// The `WorkspaceDescription` the create / describe / update / delete
-    /// operations return, announced in the `region` the request was served in.
+    /// operations return, announced to the caller of `ctx`.
     ///
-    /// The endpoint is composed per read rather than stored, because what it names is this
-    /// workspace's own DNS name in the region the reading request was signed for
+    /// The endpoint is read per request rather than stored, because what it names is the
+    /// address THIS emulator answers this workspace's Grafana HTTP API on, which is a
+    /// property of the process and the request rather than of the record
     /// ([`announced_endpoint`]).
-    pub fn to_description(&self, region: &str) -> WorkspaceDescription {
+    pub fn to_description(
+        &self,
+        ctx: &::smithy_server_runtime::OperationContext<'_>,
+    ) -> WorkspaceDescription {
         WorkspaceDescription {
             account_access_type: Some(self.account_access_type.clone()),
             created: ::aws_smithy_types::DateTime::from(self.created),
             data_sources: self.data_sources.clone(),
             description: self.description.clone(),
-            endpoint: workspace_endpoint(&self.id, region),
+            endpoint: announced_authority(ctx),
             grafana_version: self.grafana_version.clone(),
             id: self.id.clone(),
             modified: ::aws_smithy_types::DateTime::from(self.modified),
@@ -1017,13 +1021,16 @@ impl Workspace {
         }
     }
 
-    /// The `WorkspaceSummary` projection `ListWorkspaces` returns, announced in the
-    /// `region` the request was served in (see [`Workspace::to_description`]).
-    pub fn to_summary(&self, region: &str) -> WorkspaceSummary {
+    /// The `WorkspaceSummary` projection `ListWorkspaces` returns, announced to the caller
+    /// of `ctx` (see [`Workspace::to_description`]).
+    pub fn to_summary(
+        &self,
+        ctx: &::smithy_server_runtime::OperationContext<'_>,
+    ) -> WorkspaceSummary {
         WorkspaceSummary {
             created: ::aws_smithy_types::DateTime::from(self.created),
             description: self.description.clone(),
-            endpoint: workspace_endpoint(&self.id, region),
+            endpoint: announced_authority(ctx),
             grafana_version: self.grafana_version.clone(),
             id: self.id.clone(),
             modified: ::aws_smithy_types::DateTime::from(self.modified),
