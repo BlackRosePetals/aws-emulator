@@ -881,6 +881,46 @@ impl QuotedRefusals {
         )
     }
 
+    /// [`Self::over_grouping_elements_keeping_withheld_quoting_up_to`], with the POSITIONS
+    /// the collecting walk may visit and the BYTES its renderings may hold stated by the
+    /// SERVICE as well.
+    ///
+    /// What it is for: a composite renders only from children the walk REACHED, and its own
+    /// rendering is recorded after theirs, so a collection longer than the shared position
+    /// count — a model may admit a thousand elements, and a request that breaks that maximum
+    /// carries more than that — is answered with no rendering at all, leaving the clause
+    /// about the collection's own `@length` with the framework's size summary where AWS
+    /// quotes the collection itself. A service whose model declares such a collection states
+    /// both ceilings from its declared maximum, so they are MODEL constants and no response
+    /// is sized by the request, and past either of them the framework's own summary stands —
+    /// the fail-safe direction.
+    ///
+    /// Everything else is
+    /// [`Self::over_grouping_elements_keeping_withheld_quoting_up_to`]'s: ONE collecting walk,
+    /// the same violations, the same two restoring rules with a value the validating walk
+    /// WITHHELD left withheld, the same statement asked of the service, and the framework's
+    /// own refusal channel and status.
+    ///
+    /// The ceilings are named FIRST, so a caller spells them and leaves the operation they
+    /// are collected against to be named after them.
+    pub fn over_grouping_elements_keeping_withheld_rendering_up_to<
+        const MAX_POSITIONS: usize,
+        const MAX_RENDER: usize,
+        S: Operation,
+    >(
+        operation: Box<dyn ErasedOperation>,
+        state: StatedGroupedRefusal,
+    ) -> Self {
+        Self::grouping(
+            operation,
+            crate::validation::read_of::<S>(),
+            <S as Operation>::INPUT_SCHEMA,
+            crate::validation::Echoes::MappedRenderingsRenderingUpTo(MAX_POSITIONS, MAX_RENDER),
+            Restored::ValuesAndCollectionsKeepingWithheld,
+            state,
+        )
+    }
+
     /// How this service answers the refusal this wrapper renders.
     ///
     /// A refusal this wrapper renders is answered BEFORE the operation behind it runs, so it
