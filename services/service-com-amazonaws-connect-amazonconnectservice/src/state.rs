@@ -967,6 +967,37 @@ impl ComAmazonawsConnectAmazonconnectserviceState {
             .any(|retired| retired == instance_id)
     }
 
+    /// The IDENTIFIER of the instance the label `label` addresses, or `None` when it addresses
+    /// no instance at all.
+    ///
+    /// A member naming an instance takes either of the two forms the identifier is published in,
+    /// and the two are addressed differently because they are scoped differently:
+    ///
+    /// * the IDENTIFIER itself is scoped to the account and the Region the call is signed for,
+    ///   so it addresses the instance of that id as given — whether or not this account holds
+    ///   one. What a nested call then looks for INSIDE that instance is what it reports as
+    ///   missing, so an absent instance is never the ANSWER to a request that addressed one by
+    ///   identifier;
+    /// * the instance's own ARN ([`addresses_an_instance_by_arn`]) carries the instance it names
+    ///   in its own resource element ([`instance_arn`]), so it addresses an instance only where
+    ///   this account holds the one that element names, and otherwise addresses nothing at all.
+    ///   The ARN's Region and account fields are not compared, because the emulator serves one
+    ///   account and the instance element is what names the instance; a resource element that
+    ///   reaches PAST the instance names no instance of this account, so it addresses nothing
+    ///   either.
+    ///
+    /// Operations whose members are NESTED read this before anything the instance holds, so a
+    /// label that addresses no instance is answered by naming the instance member, and one that
+    /// addresses an instance by what the lookup INSIDE it finds.
+    pub fn addressed_instance_id(&self, label: &str) -> Option<String> {
+        if !addresses_an_instance_by_arn(label) {
+            return Some(label.to_string());
+        }
+        ::service_common::arn::resource_id_of_type(label, INSTANCE_RESOURCE_TYPE)
+            .filter(|instance_id| self.instances.contains_key(*instance_id))
+            .map(ToString::to_string)
+    }
+
     /// The instance a phone-number operation's target names, resolved from the
     /// `InstanceId` and `TargetArn` members both `SearchAvailablePhoneNumbers` and
     /// `ClaimPhoneNumber` carry ("You must enter InstanceId or TargetArn").
@@ -2769,6 +2800,26 @@ pub fn is_resource_id(value: &str) -> bool {
             .all(|(length, group)| {
                 group.len() == *length && group.chars().all(|c| c.is_ascii_hexdigit())
             })
+}
+
+/// The service namespace this service's own ARNs carry in their vendor field, which is what
+/// tells an ARN of an Amazon Connect resource from an ARN of any other service's.
+pub const CONNECT_ARN_VENDOR: &str = "connect";
+
+/// Whether `label` addresses an instance by its own ARN rather than by the identifier itself:
+/// a well-formed ARN of THIS service naming a resource of type `instance`
+/// ([`instance_arn`]).
+///
+/// "You can find the instance ID in the Amazon Resource Name (ARN) of the instance"
+/// (`smithy_query(query="doc",shape="InstanceId")`), and the operations whose `InstanceId`
+/// member publishes a pattern spell BOTH forms in it
+/// (`^(arn:(aws|aws-us-gov):connect:…:instance/)?[a-f0-9]{8}-…$`,
+/// `smithy_query(query="operation",operation="CreateTestCase")` -> `InstanceId`), so a caller
+/// holding the ARN its create reported addresses the instance by it.
+fn addresses_an_instance_by_arn(label: &str) -> bool {
+    ::service_common::arn::is_resource_arn_of(label, CONNECT_ARN_VENDOR)
+        && ::service_common::arn::resource_id_of_type(label, INSTANCE_RESOURCE_TYPE)
+            .is_some_and(|instance_id| !instance_id.is_empty())
 }
 
 /// Whether an identifier label carries an Amazon Resource NAME rather than the identifier
