@@ -1725,6 +1725,14 @@ pub const FAILURE_MISSING: &str = "MISSING";
 /// `TASK_NOT_VALID` failure."
 pub const FAILURE_TASK_NOT_VALID: &str = "TASK_NOT_VALID";
 
+/// `Failure$reason` for a task whose PROTECTION is holding a deployment of its service up: the
+/// rollout wants that task gone and the protection on it keeps the scheduler from taking it
+/// ([`ComAmazonawsEcsAmazonec2containerservicev20141113State::stop_unprotected_service_tasks`]),
+/// so a protection call about it is answered with the task rather than confirmed — the one
+/// answer that names WHICH task is parking the rollout. RECORDED behaviour, in the structured
+/// form every other `Failure$reason` of the "API failure reasons" list takes.
+pub const FAILURE_DEPLOYMENT_BLOCKED: &str = "DEPLOYMENT_BLOCKED";
+
 /// How many tasks ONE `UpdateTaskProtection` may name.
 /// `UpdateTaskProtection$tasks`: "A list of up to 10 task IDs or full ARN entries."
 pub const MAX_UPDATE_TASK_PROTECTION_TASKS: usize = 10;

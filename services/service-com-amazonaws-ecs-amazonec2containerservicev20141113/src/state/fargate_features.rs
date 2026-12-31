@@ -211,6 +211,26 @@ pub fn fargate_feature_violation(
     None
 }
 
+/// The member a revision declares the ISOLATION its tasks run under in, as the API spells it.
+pub const TRUSTED_EXECUTION_MEMBER: &str = "trustedExecutionConfiguration";
+
+/// The refusal a FARGATE registration earns for declaring that isolation, or `None` when it
+/// declares none.
+///
+/// "Trusted execution is supported only for Amazon ECS Managed Instances"
+/// (`TrustedExecutionConfiguration`): the isolation is a property of the MACHINE a task runs
+/// on — a sandbox of the Nitro System the instance provides — which Fargate capacity presents
+/// nothing of to the caller, so a registration that REQUIRES Fargate and asks for it is refused
+/// naming the member, in the one sentence this API states that condition in
+/// ([`fargate_unsupported_member_message`]). Whichever `isolationMode` it names: the member's
+/// PRESENCE is what asks for the isolation, which is the same reading the launch types a stored
+/// revision admits are derived under ([`TaskDefinitionRecord::needs_trusted_execution`]).
+pub fn fargate_trusted_execution_violation(
+    configuration: Option<&TrustedExecutionConfiguration>,
+) -> Option<String> {
+    configuration.map(|_| fargate_unsupported_member_message(TRUSTED_EXECUTION_MEMBER))
+}
+
 /// The member a revision declares its IPC resource namespace in, as the API spells it.
 ///
 /// `RegisterTaskDefinition$ipcMode` is "the IPC resource namespace to use for the containers in
@@ -514,5 +534,31 @@ mod tests {
                 "case {case:?}: expected refused == {refused}, got {answer:?}"
             );
         }
+    }
+
+    /// RULE: a Fargate registration is refused for the ISOLATION it asks its tasks to run
+    /// under, whichever mode it names, and accepted when it asks for none.
+    #[test]
+    fn trusted_execution_is_refused_on_fargate() {
+        // The rows span every `IsolationMode` the API publishes
+        // (`crate::ops::types::ISOLATION_MODE_VALUES`), plus the revision asking for none.
+        let refusal = fargate_unsupported_member_message(TRUSTED_EXECUTION_MEMBER);
+        for mode in crate::ops::types::ISOLATION_MODE_VALUES {
+            let configuration = TrustedExecutionConfiguration {
+                isolation_mode: (*mode).to_string(),
+                attestation_policy: None,
+            };
+            let answer = fargate_trusted_execution_violation(Some(&configuration));
+            assert_eq!(
+                answer.as_deref(),
+                Some(refusal.as_str()),
+                "case {mode:?}: expected the isolation to be refused on Fargate, got {answer:?}"
+            );
+        }
+        let answer = fargate_trusted_execution_violation(None);
+        assert_eq!(
+            answer, None,
+            "case \"no isolation at all\": expected no refusal, got {answer:?}"
+        );
     }
 }

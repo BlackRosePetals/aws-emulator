@@ -572,7 +572,10 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
         for instance in candidates {
             let (reason, detail) = if !self.instance_satisfies_constraints(instance, policy.query())
             {
-                (MEMBER_OF_UNSATISFIED_REASON.to_string(), None)
+                (
+                    MEMBER_OF_UNSATISFIED_REASON.to_string(),
+                    Some(MEMBER_OF_UNSATISFIED_REASON.to_string()),
+                )
             } else if let Some(resource) = self.instance_resource_shortfall(instance, needs) {
                 (
                     resource_failure_reason(resource),
@@ -664,6 +667,41 @@ pub fn record_placement_failures(failures: &mut Vec<Failure>, earned: Vec<Failur
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RULE: a placement short of the MEMORY a task reserves states the figures it was decided
+    /// on — what the task asked for and what the host had left.
+    #[test]
+    fn a_shortfall_states_what_was_asked_for_and_what_was_left() {
+        // The rows span what the rule generalises over: the figures the sentence carries, down
+        // to a host with nothing left at all.
+        let rows: [(&str, i64, i64, &str); 3] = [
+            (
+                "memory, with room left over",
+                7000,
+                1192,
+                "Insufficient memory available (7000 requested, 1192 available).",
+            ),
+            (
+                "memory, with nothing left",
+                512,
+                0,
+                "Insufficient memory available (512 requested, 0 available).",
+            ),
+            (
+                "a reservation of one MiB",
+                1,
+                0,
+                "Insufficient memory available (1 requested, 0 available).",
+            ),
+        ];
+        for (case, requested, available, expected) in rows {
+            let stated = memory_shortfall_detail(requested, available);
+            assert_eq!(
+                stated, expected,
+                "case {case:?}: expected {expected:?}, got {stated:?}"
+            );
+        }
+    }
 
     /// A revision stating `cpu`/`memory` at the task level and/or on its containers.
     fn revision(

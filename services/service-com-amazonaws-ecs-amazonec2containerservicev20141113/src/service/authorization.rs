@@ -883,7 +883,10 @@ fn not_authorized(
 /// principal's settings alone unless the principal it resolves to is the account's root user.
 #[derive(Debug, Clone)]
 pub struct CallingPrincipal {
-    /// The principal's ARN, as `sts:GetCallerIdentity` reports it for this credential.
+    /// The principal's ARN: the IAM identity the credential is of
+    /// ([`crate::state::account_setting_principal`]), which is what
+    /// `sts:GetCallerIdentity` reports for it except for a role session, whose settings are
+    /// the ROLE's.
     pub arn: String,
 }
 
@@ -904,7 +907,10 @@ pub fn calling_principal<Eng: Send + Sync + 'static>(
     ctx: &::smithy_server_runtime::OperationContext<'_>,
 ) -> CallingPrincipal {
     CallingPrincipal {
-        arn: caller(engine, ctx).arn,
+        // The IAM identity the credential is OF, which for a credential obtained by assuming
+        // a role is that role rather than the session it minted
+        // ([`crate::state::account_setting_principal`]).
+        arn: crate::state::account_setting_principal(&caller(engine, ctx).arn),
     }
 }
 

@@ -4092,12 +4092,25 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
         }
         let task_id = self.next_task_id();
         let task_arn = task_arn(region, &service.cluster_name, &task_id);
+        // WHICH subnet of the placement's own network configuration this task's interface goes
+        // in: the tasks of a service are balanced across the Availability Zones of the subnets
+        // it was given, so each further task goes into the zone holding the fewest of them
+        // ([`Self::zone_balanced_network_configuration`]). A placement with nothing to choose
+        // between runs under the configuration exactly as it was named.
+        let balanced = self.zone_balanced_network_configuration(
+            &service.cluster_name,
+            &group,
+            placement.network_configuration.as_ref(),
+        );
+        let network_configuration = balanced
+            .as_ref()
+            .or(placement.network_configuration.as_ref());
         // The interface an `awsvpc` task is allocated is allocated to EVERY task of it,
         // whoever places it, out of the network configuration the placement runs under —
         // for a service's task, the service's own.
         let attachments = self.mint_task_attachments(
             &definition.network_mode,
-            placement.network_configuration.as_ref(),
+            network_configuration,
             now,
         );
         let schedule = placement_schedule(awaiting_capacity, &attachments, now);
@@ -4142,7 +4155,7 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
         // resolved above — before anything of the task was minted.
         let availability_zone = self.task_availability_zone(
             container_instance_arn.as_deref(),
-            &configured_subnets(placement.network_configuration.as_ref()),
+            &configured_subnets(network_configuration),
         );
         // The HOST ports the containers of a task placed on a container instance are bound to,
         // recorded once the host is known ([`super::host_port_bindings`]).
@@ -4244,10 +4257,8 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
             // its scheduler placed carries none of its own.
             volume_configurations: Vec::new(),
             // The networking the placement runs under, which for a service's task is the
-            // service's own — the placement the image fetch is decided against.
-            awsvpc_configuration: placement
-                .network_configuration
-                .as_ref()
+            // service's own, with the subnet this task was balanced into named first.
+            awsvpc_configuration: network_configuration
                 .and_then(|configuration| configuration.awsvpc_configuration.clone()),
             // Whether the images this task's containers run can be fetched from that
             // placement is the launching call's to decide, with this store's guard

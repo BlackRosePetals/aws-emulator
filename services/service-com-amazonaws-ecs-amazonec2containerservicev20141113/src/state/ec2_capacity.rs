@@ -9,12 +9,14 @@
 //! cluster", and `RegisterContainerInstance` — "this action is only used by the Amazon ECS
 //! agent, and it is not intended for use outside of the agent" — is how an instance becomes
 //! one of them. The agent is not a client: it runs ON the instance, reads the cluster it is
-//! to join from its own configuration file ([`AGENT_CONFIG_PATH`]), and registers itself once
-//! the instance is up. That file is what the instance's own user-data program writes — the
+//! to join from the configuration its platform keeps ([`AGENT_CONFIG_PATH`] on Linux), and
+//! registers itself once the instance is up. That configuration is what the instance's own
+//! user-data program writes, in the documented form for the platform the launch booted — the
 //! agent's `ECS_CLUSTER` variable, which the documented way of joining a cluster appends to
-//! it — and Amazon EC2 RUNS that program in the instance's guest when it comes up, so the
-//! file on the machine's storage is what this module reads ([`joined_cluster`]), whatever the
-//! document the launch carried did to write it.
+//! the file, and on Windows the `-Cluster` parameter of the agent's own initialisation cmdlet
+//! ([`windows_configured_cluster`]) — and Amazon EC2 RUNS that program in the instance's guest
+//! when it comes up, so the file on the machine's storage is what this module reads
+//! ([`joined_cluster`]), whatever the document the launch carried did to write it.
 //!
 //! So: an instance of the account whose user data configures the agent with a cluster of the
 //! account is a registered container instance of that cluster, from the instant the LAUNCH
@@ -121,6 +123,17 @@ pub const ATTRIBUTE_INSTANCE_TYPE: &str = "ecs.instance-type";
 
 /// The built-in attribute naming the AMI the instance booted.
 const ATTRIBUTE_AMI_ID: &str = "ecs.ami-id";
+
+/// The built-in attribute naming the OPERATING SYSTEM the agent runs on, which is what a
+/// placement constraint selecting hosts of one platform is written over (`ListAttributes`: "see
+/// which container instances in a cluster are running a Linux AMI (`ecs.os-type=linux`)").
+pub const ATTRIBUTE_OS_TYPE: &str = "ecs.os-type";
+
+/// The two values that attribute carries, as the Amazon ECS Developer Guide spells them
+/// ("Amazon ECS container agent configuration": `ecs.os-type` is `linux` or `windows`) — the
+/// same two the `OSFamily` of a revision's `runtimePlatform` is read in.
+pub const OS_TYPE_LINUX: &str = "linux";
+pub const OS_TYPE_WINDOWS: &str = "windows";
 
 /// What ONE running instance's agent reports when it registers the instance.
 #[derive(Debug, Clone)]
@@ -473,7 +486,7 @@ fn read_launched_capacity(
                     region,
                     registered_at,
                     resources: reported_resources(store, instance),
-                    attributes: reported_attributes(instance),
+                    attributes: reported_attributes(store, instance),
                     image_id: instance.image_id.clone(),
                     // Filled in once the instances have been read, out of the publication read
                     // once per publication ([`reported_agent_versions`]).
@@ -692,6 +705,12 @@ fn auto_scaling_group_of(
 /// it runs — and, for user data that gives the guest no program at all, the document's own
 /// text ([`configured_value`]), since a file of `NAME=value` lines configures the agent
 /// without running anything.
+///
+/// The CLUSTER is the one setting a launch can also name in another documented form: a Windows
+/// launch configures the agent by invoking its initialisation cmdlet with the cluster as a
+/// parameter rather than by assigning a variable ([`windows_configured_cluster`]), so that form
+/// is read for that setting — the setting is the same one, named the documented way for the
+/// platform the launch booted.
 fn launched_value(user_data: Option<&str>, variable: &str) -> Option<String> {
     let program = ::service_com_amazonaws_ec2_amazonec2::state::guest_program(user_data);
     program
@@ -708,6 +727,70 @@ fn launched_value(user_data: Option<&str>, variable: &str) -> Option<String> {
                 .find_map(|command| assigned_value_in(command, variable))
         })
         .or_else(|| configured_value(user_data, variable))
+        // And the WINDOWS form of the same configuration, which names the cluster as a
+        // parameter of the agent's own initialisation rather than as a variable
+        // ([`windows_configured_cluster`]).
+        .or_else(|| {
+            (variable == AGENT_CLUSTER_VARIABLE)
+                .then(|| windows_configured_cluster(user_data))
+                .flatten()
+        })
+}
+
+/// The cmdlet the documented WINDOWS launch initialises the container agent with, as the Amazon
+/// ECS Developer Guide spells it ("Launching an Amazon ECS Windows container instance": the
+/// instance's user data imports `ECSTools` and calls `Initialize-ECSAgent -Cluster <cluster>
+/// -EnableTaskIAMRole").
+const INITIALIZE_AGENT_CMDLET: &str = "initialize-ecsagent";
+
+/// The parameter that invocation names the cluster with, in the same spelling.
+const INITIALIZE_AGENT_CLUSTER_PARAMETER: &str = "-cluster";
+
+/// The cluster a WINDOWS launch configures the agent with, or `None` when its user data
+/// configures none.
+///
+/// A Windows container instance joins its cluster the way that platform documents: the launch's
+/// user data runs the agent's own initialisation cmdlet and names the cluster as a PARAMETER of
+/// it ([`INITIALIZE_AGENT_CMDLET`]), rather than appending the agent's configuration variable to
+/// a file as a Linux launch does — so a launch configured the documented way for its platform
+/// names its cluster either way. The LAST such invocation is the one in force, as the last
+/// assignment of the variable is ([`assigned_value_in`]).
+///
+/// The invocation is read case-insensitively: PowerShell resolves a cmdlet and its parameters
+/// without regard to case, so `initialize-ecsagent -cluster` names the same thing as
+/// `Initialize-ECSAgent -Cluster`.
+fn windows_configured_cluster(user_data: Option<&str>) -> Option<String> {
+    let text = decoded_user_data(user_data?);
+    text.lines()
+        .rev()
+        .find_map(initialize_ecs_agent_cluster)
+}
+
+/// The cluster ONE line invoking that cmdlet names, or `None` for a line that invokes it with
+/// no cluster — and for a line that does not invoke it at all.
+///
+/// The line is read as the WORDS PowerShell parses it into: the cmdlet and the parameter are
+/// matched as whole words, so a line that merely mentions the cmdlet's name inside another word
+/// invokes nothing, and a parameter whose name only begins the same way (`-ClusterName`) names
+/// no cluster. The value is the word after the parameter, with either quoting form stripped,
+/// exactly as a configuration variable's value is ([`assigned_value`]); a parameter followed by
+/// another parameter names nothing.
+fn initialize_ecs_agent_cluster(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let lowered = |word: &str| word.to_ascii_lowercase();
+    if !words
+        .iter()
+        .any(|word| lowered(word) == INITIALIZE_AGENT_CMDLET)
+    {
+        return None;
+    }
+    let at = words
+        .iter()
+        .position(|word| lowered(word) == INITIALIZE_AGENT_CLUSTER_PARAMETER)?;
+    let named = words
+        .get(at + 1)?
+        .trim_matches(|value| value == '"' || value == '\'');
+    (!named.is_empty() && !named.starts_with('-')).then(|| named.to_string())
 }
 
 /// Whether `path` names the agent's configuration file ([`AGENT_CONFIG_PATH`]), resolved the
@@ -841,17 +924,26 @@ fn reported_resources(
 }
 
 /// The attributes a registration of `instance` reports: the built-in ones the agent reads off
-/// the machine it runs on — the instance type, the Availability Zone, the AMI it booted and its
-/// processor architecture, each read off the instance's own Amazon EC2 record, so a placement
+/// the machine it runs on — the instance type, the Availability Zone, the AMI it booted, its
+/// processor architecture and the OPERATING SYSTEM it runs ([`ATTRIBUTE_OS_TYPE`]), each read off
+/// the instance's own Amazon EC2 record, so a placement
 /// constraint written over one is evaluated against what that service holds — and the
 /// CAPABILITIES the agent publishes about itself beside them
 /// ([`super::agent_capability_attributes`]).
 fn reported_attributes(
+    store: &::service_com_amazonaws_ec2_amazonec2::ComAmazonawsEc2Amazonec2State,
     instance: &::service_com_amazonaws_ec2_amazonec2::state::InstanceRecord,
 ) -> Vec<Attribute> {
     let mut attributes = vec![
         attribute(ATTRIBUTE_INSTANCE_TYPE, instance.instance_type.clone()),
         attribute(ATTRIBUTE_AVAILABILITY_ZONE, instance.placement_az.clone()),
+        // Which OPERATING SYSTEM the machine runs, which is the image's own fact: Amazon EC2
+        // publishes it as the platform of the image the instance booted
+        // ([`reported_os_type`]).
+        attribute(
+            ATTRIBUTE_OS_TYPE,
+            reported_os_type(store, instance.image_id.as_deref()),
+        ),
     ];
     if let Some(image_id) = instance.image_id.clone() {
         attributes.push(attribute(ATTRIBUTE_AMI_ID, image_id));
@@ -871,6 +963,26 @@ fn attribute(name: &str, value: String) -> Attribute {
         name: name.to_string(),
         value: Some(value),
         ..Attribute::default()
+    }
+}
+
+/// The operating system a machine booted from `image_id` runs, as the built-in attribute
+/// [`ATTRIBUTE_OS_TYPE`] reports it.
+///
+/// It is the IMAGE's own fact: Amazon EC2 publishes the platform of every image it holds
+/// (`Image$PlatformDetails`, which is where a Windows image is told from a Linux one), and the
+/// agent on a machine reports the system it is running on, so the two cannot disagree. An image
+/// Amazon EC2 holds nothing about is read the way that service reads one: as the platform its
+/// own default carries.
+fn reported_os_type(
+    store: &::service_com_amazonaws_ec2_amazonec2::ComAmazonawsEc2Amazonec2State,
+    image_id: Option<&str>,
+) -> String {
+    let platform = store.instance_platform_details(image_id);
+    if platform == ::service_com_amazonaws_ec2_amazonec2::state::PLATFORM_DETAILS_WINDOWS {
+        OS_TYPE_WINDOWS.to_string()
+    } else {
+        OS_TYPE_LINUX.to_string()
     }
 }
 
@@ -1185,6 +1297,72 @@ mod tests {
         ];
         for (case, user_data, expected) in rows {
             let read = configured_value(user_data, AGENT_CLUSTER_VARIABLE);
+            let expected = (!expected.is_empty()).then(|| expected.to_string());
+            assert_eq!(
+                read, expected,
+                "case {case:?}: expected the configured cluster {expected:?}, got {read:?}"
+            );
+        }
+    }
+
+    /// RULE: a WINDOWS launch names its cluster as a parameter of the agent's own
+    /// initialisation, so a launch configured the documented way for that platform names its
+    /// cluster as plainly as a launch carrying the configuration variable does.
+    #[test]
+    fn the_cluster_is_read_out_of_a_windows_agent_initialisation() {
+        /// The documented Windows user data for `cluster`, as the launch carries it.
+        fn launched_into(cluster: &str) -> String {
+            format!(
+                "<powershell>\nImport-Module ECSTools\nInitialize-ECSAgent -Cluster {cluster} \
+                 -EnableTaskIAMRole\n</powershell>"
+            )
+        }
+
+        // The rows span what the rule generalises over: the documented invocation, a quoted
+        // value, the lower-case spelling PowerShell resolves the same cmdlet under, the LAST
+        // invocation winning, an invocation naming no cluster, and user data that invokes the
+        // cmdlet not at all.
+        let documented = launched_into("windowsfleet");
+        let rows: [(&str, &str, &str); 8] = [
+            ("the documented invocation", documented.as_str(), "windowsfleet"),
+            (
+                "a quoted cluster",
+                "Initialize-ECSAgent -Cluster \"quoted\" -EnableTaskIAMRole",
+                "quoted",
+            ),
+            (
+                "the lower-case spelling of the cmdlet",
+                "initialize-ecsagent -cluster lowered",
+                "lowered",
+            ),
+            (
+                "the last invocation is the one in force",
+                "Initialize-ECSAgent -Cluster first\nInitialize-ECSAgent -Cluster second",
+                "second",
+            ),
+            (
+                "an invocation naming no cluster",
+                "Initialize-ECSAgent -EnableTaskIAMRole",
+                "",
+            ),
+            (
+                "a parameter naming another parameter",
+                "Initialize-ECSAgent -Cluster -EnableTaskIAMRole",
+                "",
+            ),
+            (
+                "a parameter whose name only begins the same way",
+                "Initialize-ECSAgent -ClusterName named",
+                "",
+            ),
+            (
+                "user data that initialises nothing",
+                "<powershell>\nImport-Module ECSTools\n</powershell>",
+                "",
+            ),
+        ];
+        for (case, user_data, expected) in rows {
+            let read = windows_configured_cluster(Some(user_data));
             let expected = (!expected.is_empty()).then(|| expected.to_string());
             assert_eq!(
                 read, expected,

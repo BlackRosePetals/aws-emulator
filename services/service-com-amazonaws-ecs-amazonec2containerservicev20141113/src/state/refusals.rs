@@ -1718,6 +1718,44 @@ pub fn invalid_principal_arn_message(principal_arn: &str) -> String {
     format!("Invalid PrincipalArn: {principal_arn}")
 }
 
+/// The IAM resource type the role behind an assumed-role session is named under:
+/// `arn:<partition>:iam::<account>:role/<role name>`.
+const ROLE_RESOURCE_TYPE: &str = "role";
+
+/// The PRINCIPAL an account setting made by a request signed with `caller_arn` belongs to:
+/// the IAM identity that credential is of.
+///
+/// `Setting$principalArn` is "the ARN of the principal. It can be a user, role, or the root
+/// user. If this field is omitted, the authenticated user is assumed" — a user, a role or the
+/// root user, which are IAM identities ([`is_principal_arn`]). A credential obtained by
+/// ASSUMING a role is reported by `sts:GetCallerIdentity` as the session it minted
+/// (`assumed-role/<role name>/<session name>`) rather than as the role, and a session is no
+/// principal a setting could belong to: it is one credential of the role, while the setting is
+/// the ROLE's — which is what makes an opt-in taken for the role an agent assumes apply to
+/// every host whose agent assumes it. So a session ARN names the role it is a session of, and
+/// every other identity names itself.
+///
+/// The session is read through the workspace's ONE reading of that form
+/// ([`::service_common::iam_role::assumed_role_session_role_name`], the same reading this
+/// service's authorization takes of the same value) and the partition and account through the
+/// crate's one ARN parse, so nothing of the grammar is spelled here.
+pub fn account_setting_principal(caller_arn: &str) -> String {
+    let Some(role_name) = ::service_common::iam_role::assumed_role_session_role_name(caller_arn)
+    else {
+        return caller_arn.to_string();
+    };
+    // The role is of the same partition and account the session is, and the value parses as an
+    // ARN by the reading above — which has also settled that it carries no Region, as an
+    // identity ARN does not.
+    let Some(session) = ::service_common::arn::parse(caller_arn) else {
+        return caller_arn.to_string();
+    };
+    format!(
+        "arn:{}:iam::{}:{ROLE_RESOURCE_TYPE}/{role_name}",
+        session.partition, session.account
+    )
+}
+
 /// `InvalidParameterException$message` for an account-setting request that names a
 /// principal OTHER than the one it is signed for, from a caller that is not the account's
 /// root user.
