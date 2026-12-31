@@ -3615,8 +3615,8 @@ pub fn invoke_turn(
     let parsed_body = serde_json::from_slice::<serde_json::Value>(body).ok();
     // The generation cap the body carries for this family, bounded by the model's
     // own ceiling. It is a ceiling, so the completion is composed to fit it and
-    // the family's length stop reason is reported only for a completion that
-    // really reached it.
+    // the family's length stop reason is reported for every completion that ran
+    // into it.
     let max_output_tokens = parsed_body
         .as_ref()
         .and_then(|value| body_max_tokens(family, value))
