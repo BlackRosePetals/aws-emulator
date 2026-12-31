@@ -107,3 +107,59 @@ Model citations: Smithy iam#GetPolicy (output Policy; errors NoSuchEntity 404 / 
 6. Fixture iam-catalog-get-policy-version, step task#5: GetPolicyVersion for the CloudWatch read-only managed policy at VersionId v29 -> emulator answers 404 with no body, recording answers 200.
 7. Fixture iam-catalog-get-policy-version, step task#30: GetPolicyVersion for the SSM managed-instance policy version -> compare PolicyVersion.Document and PolicyVersion.CreateDate.
 8. Fixture iam-service-access-analysis-and-role-template-reports, step task#4: GenerateServiceLastAccessedDetails then GetServiceLastAccessedDetails -> walk ServicesLastAccessed and compare ServiceNamespace/ServiceName pairwise; the lists diverge from index 63 onward because 'codeconnections' and 'codewhisperer' are absent.
+
+## Resolution
+
+The rule every cause here is a face of: a policy in AWS's own `arn:aws:iam::aws:policy/`
+namespace is PUBLISHED by AWS, so every member a read reports for it — its id, the version it
+is published at, the instants it was published and last revised, its description and that
+version's document — is the value AWS publishes for that policy, and the revision instant a
+read reports is the instant the version in force was published; likewise a last-accessed
+report enumerates one entry per published service prefix access-advisor data COVERS, under
+the name that data publishes for the prefix.
+
+Fixed:
+
+- Cause 1 — `GetPolicy`'s `UpdateDate` is now read off the version the policy is published
+  at rather than carried beside it, and the entry for the policy `task#17` reads carries
+  AWS's own revision instant. Replay: the bound step is no longer among the divergences.
+- Cause 2 — the deny-everything policy the cluster's representative step (`task#18`) reads
+  now carries AWS's own id, the second version AWS publishes it at, both of its instants and
+  the sentence AWS describes it by. Replay: `task#18` passes.
+- Cause 3, for the one aspect the report's own evidence states — the LAYOUT AWS stores that
+  document in. The recorded body opens `%7B%22`, an object brace immediately followed by its
+  first member's quote, where an indented document opens `%7B%0A`: AWS holds that policy's
+  text on one line with no spacing. The catalog's per-policy layout now has that third class
+  and the account-wide read-only grant is in it, so the served text is written the way AWS
+  writes it.
+- Cause 4, for the CloudWatch read-only grant — it is now published at the version AWS
+  publishes it at (`v29`, the version two recorded reports pin), so a read of that version is
+  served rather than refused as a missing entity.
+- Cause 6, for every position the recorded reports pin — the access-advisor roster now covers
+  the prefix the connection service was renamed to and the coding-assistant prefix, and
+  enumerates nothing for the code-security capability prefix or the document database's
+  elastic-cluster prefix. That satisfies members [54], [55], [56], [63], [64], [67] and [71]
+  of the recorded reports and keeps [0] through [121] matching.
+
+Declined, each for ONE datum class no source in this checkout carries and the replay
+withholds — AWS's published document bytes and version instant for a named policy version.
+Nothing was invented for them, and no answer was re-worded: these steps are served 200 as the
+recording is, and the catalog's own rule is that a policy whose text has not been read carries
+what it was read with rather than a document written for it.
+
+- Cause 3's remaining half — the ACTION LIST of the account-wide read-only grant. AWS
+  enumerates it service by service, far past the character count a managed policy's document
+  is held to in this crate, so the entry states the same reach in the action grammar's
+  whole-namespace form. Closing it needs AWS's enumerated text for that version.
+- Cause 5 — the document and the publication instant of one Systems Manager version. The
+  report names neither the policy's ARN nor its values, and the replay withholds them.
+- Cause 2 for `task#19`: that step reads another policy, which the report does not identify
+  and whose published id, version, instants and description it withholds, so the entry keeps
+  data standing for the form AWS publishes it in.
+- Cause 4 past the version the report names: the cluster's remaining steps ask for versions of
+  other policies, which the report likewise does not name.
+- Cause 6 past member [121]: AWS reports a (ServiceNamespace, ServiceName) pair at member
+  [122] that is none of the catalog's next rows — replaying with the experimentation prefix
+  and with the virtualisation prefix at that position leaves both members mismatched — and
+  the replay withholds the recorded value. Closing it needs the ServiceNamespace AWS reports
+  there and the ServiceName it reports for it.

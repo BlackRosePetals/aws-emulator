@@ -281,15 +281,21 @@ impl AwsManagedPolicy {
     /// [`ComAmazonawsIamAwsidentitymanagementv20100508State::resolve_policy`]).
     pub(super) fn record(&self, attachment_count: i32, permissions_boundary_usage_count: i32) -> ManagedPolicy {
         let published = published_instant(self.published);
-        let revised = published_instant(self.revised);
         let version = PolicyVersion {
             document: self.stored_document(),
             version_id: Some(self.default_version_id.to_string()),
             is_default_version: true,
             // The version in force came into being when the policy was last revised,
             // which is the instant that revision is published under.
-            create_date: revised,
+            create_date: published_instant(self.revised),
         };
+        // "The date and time when the policy was last updated. When a policy has only one
+        // version, this field contains the date and time when the policy was created"
+        // (`Policy$UpdateDate`): a managed policy is updated by PUBLISHING a version, so the
+        // instant reported is the one the version in force came into being at — read off that
+        // version rather than carried a second time beside it, so the two can never disagree
+        // and an entry revised again reports the new version's instant by carrying it.
+        let revised = version.create_date;
         ManagedPolicy {
             policy: Policy {
                 arn: Some(self.arn()),
