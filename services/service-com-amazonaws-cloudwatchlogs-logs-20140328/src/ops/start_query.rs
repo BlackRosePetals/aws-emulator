@@ -641,6 +641,28 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // stand for, so the list is judged against the quota before anything — the clause, the
         // compiler, the store — is handed it.
         let named_log_groups = parameter_log_groups(&input)?;
+        let sql = query_language == crate::state::insights::QUERY_LANGUAGE_SQL;
+        // "To specify the log groups to query, a StartQuery operation must include one of the
+        // following: Either exactly one of the following parameters: logGroupName, logGroupNames,
+        // or logGroupIdentifiers; Or the queryString must include a SOURCE command to select log
+        // groups for the query." A pipelined query selects its own log groups by OPENING with that
+        // command ([`crate::state::query_admission::pipeline_selects_its_own_sources`]), and a
+        // request that names none of the three members leaves the query string as the one place
+        // they can be selected: the string is then read as a query definition SNIPPET, whose
+        // opening command has to be the one that selects them, and a string opening with anything
+        // else is refused as that snippet before the PIPELINE it opens is compiled
+        // ([`log_groups_unnamed`]) — so a query whose selection stands after a command of the
+        // pipeline is refused for selecting no log groups rather than for a fault inside the
+        // pipeline. For the SQL language the statement's own source clause is that place, which is
+        // read where the statement is ([`crate::state::insights::sql::statement_sources`]).
+        let selects_own_sources = sql
+            || crate::state::query_admission::pipeline_selects_its_own_sources(&query_string);
+        let names_log_groups = input.log_group_name.is_some()
+            || input.log_group_names.is_some()
+            || input.log_group_identifiers.is_some();
+        if !names_log_groups && !selects_own_sources {
+            return Err(log_groups_unnamed(&query_string));
+        }
         // The query this request STATES: CloudWatch Logs Insights names the log groups to read
         // and the range to read them over inside a query, so a request that names them as
         // parameters states the query those parameters stand for — the clause they stand for,
@@ -667,7 +689,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // them is not judged against Logs Insights QL's.
             None
         };
-        let sql = query_language == crate::state::insights::QUERY_LANGUAGE_SQL;
 
         // A SQL statement filtering its groups on an aggregate function expression is one the
         // language does not compile: it filters on the columns the projection names, so the
@@ -741,13 +762,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // Whether the SUBMITTED query string names the log groups it reads itself, which is the
         // second of the two forms `StartQuery` documents ("Or the queryString must include a
-        // SOURCE command to select log groups for the query"). A statement of the SQL query
-        // language names them in its own source clause, so it always does; both pipelined
-        // languages open the pipeline with the command that names them, so for those it is a
-        // question about the submitted text — which is also the text the clause a parameter
-        // stands for is or is not prepended to ([`statement_prefix`]).
-        let selects_own_sources = sql
-            || crate::state::query_admission::pipeline_selects_its_own_sources(&query_string);
+        // SOURCE command to select log groups for the query") — read once, above, over the query
+        // string the invocation of a saved query expands to and before that query was compiled,
+        // because a request that names them NOWHERE is refused as the snippet it is read as
+        // rather than compiled at all.
 
         // "The ARN of the user who ran the query" (`QueryInfo$userIdentity`): the principal
         // the request was signed for, read the way every other decision of this service reads
@@ -808,9 +826,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // identifier for each, so each selected group is identified by its own name.
             (selected.clone(), selected)
         } else {
-            if named_members.is_empty() && !selects_own_sources {
-                return Err(log_groups_unnamed(&query_string));
-            }
+            // A request naming the log groups NOWHERE is refused before the query is compiled at
+            // all (the query string is read as the snippet it would have to be, above), so every
+            // request reaching here names them in a parameter or selects them in the query itself.
             // The groups the parameters named, resolved and bounded before the query was
             // compiled ([`parameter_log_groups`]) — the same reading the clause the compiled
             // query opens with is written from, so the two cannot name different log groups.

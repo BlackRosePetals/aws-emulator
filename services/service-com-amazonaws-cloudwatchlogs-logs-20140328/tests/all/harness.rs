@@ -472,11 +472,15 @@ pub fn compiled_query(
     end_time_secs: i64,
     query_string: &str,
 ) -> String {
-    let selects_its_own = query_string.split('|').any(|stage| {
-        stage.split_whitespace().next().is_some_and(|command| {
+    // The selection OPENS the pipeline — it selects what the whole pipeline reads from — so it is
+    // the FIRST stage that decides whether the query selects its own log groups.
+    let selects_its_own = query_string
+        .split('|')
+        .next()
+        .and_then(|stage| stage.split_whitespace().next())
+        .is_some_and(|command| {
             command.eq_ignore_ascii_case("source") || command.eq_ignore_ascii_case("search")
-        })
-    });
+        });
     if selects_its_own {
         return query_string.to_string();
     }

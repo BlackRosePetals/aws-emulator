@@ -857,35 +857,41 @@ const INDEX_FILTER_FIELD_MESSAGE: &str =
     "FilterIndex compilation Failed : FilterIndex operation does not support a function \
      expression as an operand";
 
-/// Refuse a `sort` command whose key CALLS a function.
+/// Refuse a `sort` or `dedup` command whose key CALLS a function.
 ///
-/// That command orders the records by the FIELDS it names, so a key of the order is a reference
-/// to a field: the grammar reads the name and then the next key or the order to sort it in, and a
-/// bracket opening a call's operands is none of those — so the parse STOPS at that bracket, which
-/// is the symbol the compiler reports and where it sits ([`super::stopped_at`]). `query` is the
-/// whole query the compiler read, which is the text that place is a place in.
+/// Those commands take the FIELDS they name — `sort` orders the records by them and `dedup` keeps
+/// the first record of each distinct combination of them — so a key of either is a reference to a
+/// field: the grammar reads the name and then the next key, the order to sort it in, or the end of
+/// the command, and a bracket opening a call's operands is none of those — so the parse STOPS at
+/// that bracket, which is the symbol the compiler reports and where it sits
+/// ([`super::stopped_at`]). `query` is the whole query the compiler read, which is the text that
+/// place is a place in.
 ///
 /// Whether the field a key names is one the records carry is a question about the log events
 /// rather than about the query string, so it is not asked here.
-pub(super) fn sort_key_call(
+pub(super) fn field_key_call(
     query: &str,
+    command: &str,
     arguments: &str,
     arguments_offset: usize,
 ) -> Result<(), QueryCompileFailure> {
-    let masked: Vec<char> = masked_literals(super::SORT, arguments).chars().collect();
+    let masked: Vec<char> = masked_literals(command, arguments).chars().collect();
     let Some(call) = calls(&masked).into_iter().next() else {
         return Ok(());
     };
     Err(super::stopped_at(
         query,
-        SORT_KEY_FIELD_MESSAGE.to_string(),
+        field_key_message(command),
         arguments_offset + call.at + call.name.chars().count(),
     ))
 }
 
-/// What the compile error states for a `sort` command whose key is a call. Fixed text — it names
-/// nothing of the query, the symbol the parse stopped on being stated beside it.
-const SORT_KEY_FIELD_MESSAGE: &str = "The sort command orders by the fields it names.";
+/// What the compile error states for such a command. It names the COMMAND the query wrote — its
+/// one variable part — and nothing else of the query, the symbol the parse stopped on being stated
+/// beside it.
+fn field_key_message(command: &str) -> String {
+    format!("The {command} command takes the fields it names, not a value computed per record.")
+}
 
 /// The failure a stage that writes a function's NAME where the brackets its operands go in never
 /// open is refused with — `None` for a stage whose function names are all written as calls.
@@ -963,7 +969,7 @@ pub(super) fn uncalled_function_failure(
 /// Source: the CloudWatch Logs Insights query syntax `StartQuery` refers to, which writes each of
 /// these as part of a command's own grammar — so a word standing after a name is an OPERAND only
 /// when it is none of them.
-const CLAUSE_WORDS: [&str; 12] = [
+pub(super) const CLAUSE_WORDS: [&str; 12] = [
     super::AS, "by", "into", "output", "asc", "desc", "any", "like", "in", "and", "or", "not",
 ];
 
@@ -1775,7 +1781,7 @@ fn function_arity(name: &str) -> Option<Arity> {
 /// `parse` or `filter` command matches with, which is read where that command's own check
 /// reads it ([`super::regex_literal`]). Blanking keeps every offset, so a failure found after
 /// one still points at the query's own characters.
-fn masked_literals(command: &str, arguments: &str) -> String {
+pub(super) fn masked_literals(command: &str, arguments: &str) -> String {
     let mut masked: Vec<char> = arguments.chars().collect();
     let mut index = 0usize;
     while index < masked.len() {
