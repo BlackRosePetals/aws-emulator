@@ -1759,6 +1759,57 @@ pub fn in_float_value_rendering(
     }
 }
 
+/// Every requirement the ELEMENT shape of the collection member `collection` declares, read off
+/// a MODEL's own shape graph rather than off an operation's input schemas, in the order a clause
+/// states them — and empty where that graph declares none.
+///
+/// THE HOME for the model-read half of a grouped clause. [`element_constraint_set`] answers the
+/// same question off the operation input SCHEMAS a caller hands over, which reaches a collection
+/// held as a top-level member of an input and nothing below it: a member schema carries its
+/// member's name and type rather than its target shape's members. This reading resolves the
+/// reported path against the shape graph instead
+/// ([`crate::member_path::ModelledPaths::declared_constraints`], a traversal through structures,
+/// unions, lists and map entries alike), so the set is found at whatever depth the collection
+/// sits, for every collection of every operation.
+///
+/// `collection` is the dotted member path the validating walk reports a collection at — the
+/// offending element's path without its position and `member` step
+/// ([`crate::validation::list_of_element`]) — and the element is read at the first position of
+/// it, the step being the framework's own spelling. `quote_pattern` renders a `@pattern` the way
+/// the calling service publishes one, which is the one choice in a requirement sentence that is
+/// a service's own ([`requirement`] writes every sentence).
+///
+/// An enumerated element shape contributes nothing here: Smithy declares those values as the
+/// target shape's own members rather than as a trait on it
+/// ([`crate::member_path::ModelledPaths::declared_enum_values`]), and the ORDER a refusal lists
+/// a value set in is the calling service's own, so a service that states one appends it to what
+/// this returns.
+///
+/// `service-com-amazonaws-bedrockagentcore-amazonbedrockagentcore` and
+/// `service-com-amazonaws-directoryservice-directoryservice-20150416` each carry their own copy
+/// of this body, written before this module had one, and are to be MIGRATED onto it rather than
+/// copied again.
+#[must_use]
+pub fn modelled_element_requirements(
+    modelled: &crate::member_path::ModelledPaths,
+    collection: &str,
+    quote_pattern: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let element = constraints::path::join(&[collection.to_string(), constraints::path::element(1)]);
+    modelled
+        .declared_constraints(&element)
+        .into_iter()
+        .map(|kind| match kind {
+            // The CHECK ran the model's expression as written; only the rendering of it is the
+            // calling service's choice.
+            ViolationKind::Pattern(pattern) => {
+                requirement(ViolationKind::Pattern(quote_pattern(&pattern)))
+            }
+            other => requirement(other),
+        })
+        .collect()
+}
+
 /// The trait entry a `@range` is declared under.
 const RANGE_TRAIT: &str = "smithy.api#range";
 

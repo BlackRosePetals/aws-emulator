@@ -3763,6 +3763,28 @@ pub fn is_valid_health_check_type(health_check_type: &str) -> bool {
             .all(|part| HEALTH_CHECK_TYPES.contains(&part))
 }
 
+/// Whether `health_check_type` names [`DEFAULT_HEALTH_CHECK_TYPE`] BESIDE another type.
+///
+/// The Amazon EC2 health check is the one every group runs and "cannot be disabled", so it is
+/// the default rather than one of the additional checks a group is configured with: a list that
+/// names it beside another check states the default twice, and the service refuses it rather
+/// than storing a list of its own making.
+pub fn names_the_default_health_check_beside_another(health_check_type: &str) -> bool {
+    let named: Vec<&str> = health_check_type.split(',').collect();
+    named.len() > 1 && named.contains(&DEFAULT_HEALTH_CHECK_TYPE)
+}
+
+/// What the service answers a `HealthCheckType` that names the default check beside another.
+///
+/// Fixed text with no variable part: it states what is not supported and the change the caller
+/// has to make, naming the member it has to make it on.
+pub fn default_health_check_beside_another_message() -> String {
+    format!(
+        "Specifying {DEFAULT_HEALTH_CHECK_TYPE} in addition to other health check types is not \
+         supported. Remove {DEFAULT_HEALTH_CHECK_TYPE} from HealthCheckType and try again."
+    )
+}
+
 /// The policies a `TerminationPolicies` entry may name, from the model's own
 /// documentation for `CreateAutoScalingGroup$TerminationPolicies`: "Valid values:
 /// Default | AllocationStrategy | ClosestToNextInstanceHour | NewestInstance |
