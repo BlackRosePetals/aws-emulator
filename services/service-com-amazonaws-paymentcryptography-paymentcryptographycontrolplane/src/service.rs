@@ -82,10 +82,23 @@
 //! Whether the CALLER may perform the action at all is not a property of the request's shape:
 //! it is the IAM decision [`authorization`] takes from the policies in force on the principal
 //! that signed, which every implemented operation asks for before it reads or writes anything.
+//!
+//! ## The record every served call leaves, and the id its answer names
+//!
+//! A control-plane call of this service is a management event of the account, and every
+//! response of this service names the request it answered in the header this protocol reports
+//! that id in — neither of which is a property of any modelled shape, so neither can be
+//! written by a handler. Both are owned by the layer every call passes through: each modelled
+//! operation below is served AUDITED ([`management_events`]), with this service's own
+//! [`StatedPerOperation`] front door INSIDE that layer, so the record reports the operation's
+//! own input and outcome whatever the front door does to the rendered answer.
 
 pub mod authorization;
+pub mod management_events;
 mod message_member;
 mod modes_of_use_type_discriminator;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod validation;
 
 use aws_smithy_runtime_api::http::{Request as RtRequest, Response as RtResponse};
@@ -124,28 +137,14 @@ pub struct EmulatedService<Eng: Send + Sync + 'static> {
     /// of the status a modelled error is answered with. Built once here, never per
     /// request, because [`Service::override_protocol`] hands back a borrow of it.
     protocol: wire::ClientErrorStatusProtocol<Eng>,
-    /// The same modelled operations the generated table holds, each wrapped in
-    /// [`StatedPerOperation`] so a refused request is worded and carried the way this
-    /// service answers it. Keyed by the routing key the protocol resolves — the key the
-    /// generated table uses — and built from the SAME shared engine, so a wrapped operation
-    /// reads and writes the one store.
+    /// The same modelled operations the generated table holds, each served AUDITED
+    /// ([`management_events`]) with [`StatedPerOperation`] inside that layer, so a refused
+    /// request is worded and carried the way this service answers it, every served call is
+    /// recorded as a management event of the account, and every response names the request
+    /// it answered. Keyed by the routing key the protocol resolves — the key the generated
+    /// table uses — and built from the SAME shared engine, so a wrapped operation reads and
+    /// writes the one store.
     stated: OperationRoutingTable,
-}
-
-/// Wire one `crate::ops::<module>::<Operation>` per line into `table`, each wrapped in
-/// [`StatedPerOperation`] and keyed by its operation shape name — the routing key
-/// `ServerProtocol::routing_key` resolves and the generated table is keyed by.
-macro_rules! wrap_operations {
-    ($table:expr, $engine:expr, $($module:ident :: $operation:ident),+ $(,)?) => {
-        $(
-            $table.add_operation(
-                stringify!($operation),
-                ::std::boxed::Box::new(StatedPerOperation::new(
-                    crate::ops::$module::$operation::new(::std::sync::Arc::clone(&$engine)),
-                )) as ::std::boxed::Box<dyn ErasedOperation>,
-            );
-        )+
-    };
 }
 
 impl EmulatedService<::engine::InMemoryEngine> {
@@ -153,49 +152,15 @@ impl EmulatedService<::engine::InMemoryEngine> {
     /// generated [`ServiceDefinition`], which constructs each operation from it; the
     /// operation's behaviour lives in that operation's own `impl Operation`.
     pub fn new(engine: Arc<::engine::InMemoryEngine>) -> Self {
-        let mut stated = OperationRoutingTable::new();
-        // EVERY modelled operation (32 of them, one per file in `src/ops/`), because the
-        // rule is the service's and not one operation's: an operation whose input declares
-        // no constraint simply never has a violation to state, which the wrapper reads off
-        // that operation's own input schema. An operation added later is added here as
-        // well, or it answers a refusal in the framework's wording and member rather than
-        // this service's; `tests` below fails when one is missing.
-        wrap_operations!(
-            stated,
-            engine,
-            add_key_replication_regions::AddKeyReplicationRegions,
-            associate_mpa_team::AssociateMpaTeam,
-            create_alias::CreateAlias,
-            create_key::CreateKey,
-            delete_alias::DeleteAlias,
-            delete_key::DeleteKey,
-            delete_resource_policy::DeleteResourcePolicy,
-            disable_default_key_replication_regions::DisableDefaultKeyReplicationRegions,
-            disassociate_mpa_team::DisassociateMpaTeam,
-            enable_default_key_replication_regions::EnableDefaultKeyReplicationRegions,
-            export_key::ExportKey,
-            get_alias::GetAlias,
-            get_certificate_signing_request::GetCertificateSigningRequest,
-            get_default_key_replication_regions::GetDefaultKeyReplicationRegions,
-            get_key::GetKey,
-            get_mpa_team_association::GetMpaTeamAssociation,
-            get_parameters_for_export::GetParametersForExport,
-            get_parameters_for_import::GetParametersForImport,
-            get_public_key_certificate::GetPublicKeyCertificate,
-            get_resource_policy::GetResourcePolicy,
-            import_key::ImportKey,
-            list_aliases::ListAliases,
-            list_keys::ListKeys,
-            list_tags_for_resource::ListTagsForResource,
-            put_resource_policy::PutResourcePolicy,
-            remove_key_replication_regions::RemoveKeyReplicationRegions,
-            restore_key::RestoreKey,
-            start_key_usage::StartKeyUsage,
-            stop_key_usage::StopKeyUsage,
-            tag_resource::TagResource,
-            untag_resource::UntagResource,
-            update_alias::UpdateAlias,
-        );
+        // EVERY modelled operation (32 of them, one per file in `src/ops/`), each served
+        // AUDITED with this service's own front door inside that layer
+        // ([`management_events::audited_table`]), because both rules are the service's and
+        // not one operation's: an operation whose input declares no constraint simply never
+        // has a violation to state, and every control-plane call of the account is a
+        // management event of it. An operation added to the model is added to that table as
+        // well, or it is served by a path that states neither; `tests` below fails when one
+        // is missing.
+        let stated = management_events::audited_table(&engine);
         let entry = Arc::new(crate::ServiceDefinition::new(engine));
         Self {
             protocol: wire::ClientErrorStatusProtocol::new(Arc::clone(&entry)),
