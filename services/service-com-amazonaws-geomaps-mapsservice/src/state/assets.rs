@@ -30,8 +30,9 @@ use crate::service::validation;
 use super::{
     boundaries, labels, ColorSchemeKind, ComAmazonawsGeomapsMapsserviceState, FontRecord, Hsla,
     IconShape, MapStyleKind, PaintValue, Palette, Rgba, SpriteSheetRecord, StyleRecord, TileFormat,
-    TilesetRecord, VariantKind, ADMIN_LAYER, BUILDING_LAYER, GROUND_LAYER, POI_LAYER, ROAD_LAYER,
-    TRAFFIC_FLOW_LAYER, TRAFFIC_INCIDENT_LAYER, WATER_LAYER,
+    TilesetRecord, VariantKind, ADMIN_LAYER, BUILDING_LAYER, CONTOUR_LAYER, GROUND_LAYER,
+    HILLSHADE_LAYER, LOGISTICS_LAYER, POI_LAYER, ROAD_LAYER, TRAFFIC_FLOW_LAYER,
+    TRAFFIC_INCIDENT_LAYER, TRANSIT_LAYER, WATER_LAYER,
 };
 
 /// Earth's equatorial circumference in metres, the constant that turns a
@@ -487,9 +488,12 @@ const TRAFFIC_SOURCE: &str = "traffic";
 
 /// The `TileAdditionalFeature` members whose layers a request knob changes the
 /// drawing of: the contour lines a `ContourDensity` sets the weight of, and
-/// the hillshade shading drawn over the ground.
+/// the hillshade shading drawn over the ground. The two a travel mode asks for
+/// follow.
 const CONTOUR_FEATURE: &str = "ContourLines";
 const HILLSHADE_FEATURE: &str = "Hillshade";
+const LOGISTICS_FEATURE: &str = "Logistics";
+const TRANSIT_FEATURE: &str = "Transit";
 
 /// Whether `name` is the tile layer that the additional feature `feature`
 /// adds. Asked through [`additional_feature_layer`] rather than against a
@@ -511,16 +515,35 @@ const TERRAIN_SOURCE: &str = "terrain";
 /// `TILE_ADDITIONAL_FEATURE_VALUES` is the generated list of
 /// `TileAdditionalFeature`'s members, so a value the model adds later is
 /// accepted here — and refused with the same list `GetTile`'s refusal message
-/// quotes — without this function being edited. The layer name is then DERIVED
-/// from the member name (PascalCase to snake_case), which is the convention the
-/// tileset records' own layer names follow, so there is no second hand-written
-/// table to drift from the first.
+/// quotes — without this function being edited. WHICH layer such a value adds
+/// is then the published tileset's own schema ([`ADDITIONAL_FEATURE_LAYERS`]),
+/// not a spelling derived from the member name: the two agree for most members
+/// and not for the contour lines, which the tileset publishes as
+/// [`CONTOUR_LAYER`].
 pub fn additional_feature_layer(feature: &str) -> Option<String> {
     if !TILE_ADDITIONAL_FEATURE_VALUES.contains(&feature) {
         return None;
     }
-    Some(snake_case(feature))
+    let published = ADDITIONAL_FEATURE_LAYERS
+        .iter()
+        .find(|(member, _)| *member == feature)
+        .map(|(_, layer)| (*layer).to_string());
+    // A member the published schema does not name — one the model adds later —
+    // still reaches a layer of its own, under the convention the tileset
+    // records' other layer names follow.
+    Some(published.unwrap_or_else(|| snake_case(feature)))
 }
+
+/// The tile layer the published tileset carries for each `TileAdditionalFeature`
+/// member, as that tileset publishes it. Each name is the one the state module
+/// declares for the layer, so the tiles, the style documents' `source-layer` and
+/// the style catalogue cannot name it differently.
+const ADDITIONAL_FEATURE_LAYERS: &[(&str, &str)] = &[
+    (CONTOUR_FEATURE, CONTOUR_LAYER),
+    (HILLSHADE_FEATURE, HILLSHADE_LAYER),
+    (LOGISTICS_FEATURE, LOGISTICS_LAYER),
+    (TRANSIT_FEATURE, TRANSIT_LAYER),
+];
 
 /// `ContourLines` -> `contour_lines`: a word boundary is an uppercase letter
 /// that follows a lowercase one or a digit.
@@ -548,10 +571,10 @@ fn requested_features(options: &StyleOptions) -> Vec<&'static str> {
         features.push(HILLSHADE_FEATURE);
     }
     if options.travel_modes.iter().any(|mode| mode == "Transit") {
-        features.push("Transit");
+        features.push(TRANSIT_FEATURE);
     }
     if options.travel_modes.iter().any(|mode| mode == "Truck") {
-        features.push("Logistics");
+        features.push(LOGISTICS_FEATURE);
     }
     features
 }

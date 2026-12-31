@@ -1453,6 +1453,18 @@ pub const TRAFFIC_FLOW_LAYER: &str = "traffic_flow";
 /// traffic the rest of that tileset's layers carry.
 pub const TRAFFIC_INCIDENT_LAYER: &str = "traffic_incidents";
 
+/// The basemap layers a tile carries only when the request asked for the
+/// additional feature that brings them, each under the name the published
+/// tileset gives it — which is the tileset's own published schema and not the
+/// spelling of the feature member that asks for it: the elevation contours are
+/// published as `contours`. A style layer that read any other name would draw
+/// nothing, so [`assets::additional_feature_layer`] answers these same
+/// constants and the style catalogue reads them from here.
+pub const CONTOUR_LAYER: &str = "contours";
+pub const HILLSHADE_LAYER: &str = "hillshade";
+pub const LOGISTICS_LAYER: &str = "logistics";
+pub const TRANSIT_LAYER: &str = "transit";
+
 /// The scope part of a published style's identity: the style, its coverage, its
 /// colour scheme and its variant, in the order the canonical name writes them.
 pub fn style_scope(style: MapStyleKind, scheme: ColorSchemeKind, variant: VariantKind) -> String {
