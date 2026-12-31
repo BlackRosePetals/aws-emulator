@@ -4398,6 +4398,12 @@ pub use bulk_operations::*;
 mod bulk_operation_objects;
 pub use bulk_operation_objects::*;
 
+/// Whether the TABLE a bulk operation addresses admits one at all: the replication it carries
+/// and the index work still running on it. Re-exported below, so every caller still names
+/// them `crate::state::…`.
+mod bulk_operation_admission;
+pub use bulk_operation_admission::*;
+
 /// The source objects one import READS out of Amazon S3, and the items it makes of them.
 /// Re-exported below, so every caller still names them `crate::state::…`.
 mod import_objects;
