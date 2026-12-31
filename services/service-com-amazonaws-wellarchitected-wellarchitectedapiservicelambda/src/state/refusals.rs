@@ -716,6 +716,34 @@ pub fn invalid_parameter_sentence(subject: &str) -> String {
     format!("The {subject} that was passed in is invalid.")
 }
 
+/// The sentence a layer that PUBLISHES the values a filter accepts states for a value
+/// outside them: the request parameter the value arrived in, and the values that parameter
+/// accepts, in the order that layer lists them.
+///
+/// The subject is the parameter a caller SENT rather than the type it was parsed into, and
+/// the list is what a caller needs to correct the value, so both halves of the sentence are
+/// the ones the request can be fixed by. [`invalid_parameter_sentence`] is the same refusal
+/// where no accepted set is published for the parameter.
+pub fn invalid_filter_sentence(parameter: &str, accepted: &[&str]) -> String {
+    format!(
+        "Invalid {parameter} (allowed values are: {})",
+        accepted.join(", ")
+    )
+}
+
+/// The sentence a request that carries more than one of a set of MUTUALLY EXCLUSIVE members
+/// is refused with: the members, in the order the model declares them, as the one of them the
+/// request may carry.
+///
+/// The rule is the RELATIONSHIP between the members rather than a bound on any one value, so
+/// the sentence names them all and no member is reported as the one at fault.
+pub fn only_one_member_sentence(members: &[&str]) -> String {
+    format!(
+        "Request can include only one of the following: [{}].",
+        members.join(", ")
+    )
+}
+
 /// `ValidationExceptionReason$FIELD_VALIDATION_FAILED` — the modelled classification for
 /// a request whose members were read but whose values the service refused. See
 /// `VALIDATION_EXCEPTION_REASON_VALUES` for the enum's whole value set.
@@ -846,14 +874,42 @@ pub fn unclassified_field_validation_exception(
 pub fn nested_field_validation_exception(
     fields: &[(String, String)],
 ) -> crate::ops::types::ValidationException {
-    let inner = field_validation_exception(fields);
-    let entries: Vec<String> = fields
+    nested_exception(field_validation_exception(fields))
+}
+
+/// [`nested_field_validation_exception`] over the refusal whose inner `Message` states the
+/// CLASS of the failure alone ([`fields_failed_exception`]): the same layer, answering a
+/// finding it words as a field detail rather than as a sentence of its own.
+///
+/// Which of the two inner envelopes a nested refusal carries follows the validator that
+/// produced the finding, exactly as it does for the refusal that is not nested — a page size
+/// that layer measured states its sentence, a FILTER value it could not accept states the
+/// class and leaves the accepted values to the field.
+pub fn nested_fields_failed_exception(
+    member: &str,
+    detail: String,
+) -> crate::ops::types::ValidationException {
+    nested_exception(fields_failed_exception(member, detail))
+}
+
+/// `inner` as the message of the exception the caller sees: the whole inner envelope — its
+/// tagged message, its `Fields` rendered as the JSON text they travel in, and its
+/// classification — inside this service's tagged message.
+///
+/// The one place a nested refusal is assembled, so every layer that answers one words it
+/// identically.
+fn nested_exception(
+    inner: crate::ops::types::ValidationException,
+) -> crate::ops::types::ValidationException {
+    let entries: Vec<String> = inner
+        .fields
         .iter()
-        .map(|(name, message)| {
+        .flatten()
+        .map(|field| {
             format!(
                 "{{\"Name\":{},\"Message\":{}}}",
-                json_text(name),
-                json_text(message)
+                json_text(&field.name),
+                json_text(&field.message)
             )
         })
         .collect();

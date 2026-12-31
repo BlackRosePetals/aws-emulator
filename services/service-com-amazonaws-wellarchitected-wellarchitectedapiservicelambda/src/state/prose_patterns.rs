@@ -83,8 +83,10 @@ const CONTEXT_RESOURCE_TAGS_MEMBER: &str = "content.resourceTags";
 /// that admits every character outside the Unicode `Other` category
 /// (`ContextAwsServiceList` / `ContextResourceTypeList`, `smithy_query(query="shape",
 /// shape="ContextContent")`), each paired with the path a finding about one of its elements
-/// names: the member the list arrived in, the POSITION the element was sent at (counted from
-/// one) and the collection step the walk takes into an element.
+/// names: the member the list arrived in, and nothing below it — an element has no member of
+/// its own to name, so a value the list carried that its elements' expression does not admit
+/// is reported against the list member the caller sent, exactly as the boundary reports one
+/// ([`crate::service::INVALID_VALUE_FIELD_DIAGNOSTIC`]).
 const CONTEXT_FREE_TEXT_LISTS: [&str; 2] = ["content.awsServices", "content.resourceTypes"];
 
 /// The expression the elements of those lists carry: every character outside the Unicode
@@ -111,14 +113,8 @@ pub fn context_prose_findings(
     content: Option<&crate::ops::types::ContextContent>,
 ) -> Vec<(String, String)> {
     let mut findings: Vec<(String, String)> = Vec::new();
-    let mut hold = |member: String, pattern: &'static str, value: Option<&str>| {
-        if let Some(value) = value {
-            if !service_common::unapplied_patterns::modelled_pattern_admits(pattern, value) {
-                findings.push((member, crate::service::FORMAT_FIELD_DIAGNOSTIC.to_string()));
-            }
-        }
-    };
     hold(
+        &mut findings,
         TITLE_MEMBER.to_string(),
         SINGLE_LINE_PROSE_PATTERN,
         title,
@@ -136,13 +132,19 @@ pub fn context_prose_findings(
             content.and_then(|content| content.resource_types.as_deref()),
         ),
     ] {
-        for (position, element) in elements.unwrap_or_default().iter().enumerate() {
-            let position = position + 1;
-            hold(
-                format!("{member}.{position}.member"),
+        // ONE finding per list however many of its elements carry a value the expression does
+        // not admit: the finding names the member that carried them.
+        let unadmitted = elements.unwrap_or_default().iter().any(|element| {
+            !service_common::unapplied_patterns::modelled_pattern_admits(
                 CONTEXT_FREE_TEXT_ELEMENT_PATTERN,
-                Some(element.as_str()),
-            );
+                element.as_str(),
+            )
+        });
+        if unadmitted {
+            findings.push((
+                member.to_string(),
+                crate::service::INVALID_VALUE_FIELD_DIAGNOSTIC.to_string(),
+            ));
         }
     }
     for (position, tag) in content
@@ -153,11 +155,13 @@ pub fn context_prose_findings(
     {
         let position = position + 1;
         hold(
+            &mut findings,
             format!("{CONTEXT_RESOURCE_TAGS_MEMBER}.{position}.member.key"),
             SINGLE_LINE_PROSE_PATTERN,
             Some(tag.key.as_str()),
         );
         hold(
+            &mut findings,
             format!("{CONTEXT_RESOURCE_TAGS_MEMBER}.{position}.member.value"),
             CONTEXT_PROSE_PATTERN,
             Some(tag.value.as_str()),
@@ -181,9 +185,32 @@ pub fn context_prose_findings(
             content.and_then(|content| content.additional_context.as_deref()),
         ),
     ] {
-        hold(member.to_string(), CONTEXT_PROSE_PATTERN, value);
+        hold(
+            &mut findings,
+            member.to_string(),
+            CONTEXT_PROSE_PATTERN,
+            value,
+        );
     }
     findings
+}
+
+/// Hold one value to the expression its member declares, recording the FORMAT finding for
+/// that member when the expression does not admit it.
+///
+/// A member whose value is absent is held to nothing: these members are all optional, so a
+/// value that was not sent broke no rule.
+fn hold(
+    findings: &mut Vec<(String, String)>,
+    member: String,
+    pattern: &'static str,
+    value: Option<&str>,
+) {
+    if let Some(value) = value {
+        if !service_common::unapplied_patterns::modelled_pattern_admits(pattern, value) {
+            findings.push((member, crate::service::FORMAT_FIELD_DIAGNOSTIC.to_string()));
+        }
+    }
 }
 
 /// The modelled `ValidationException` a context write answers for those findings, or `None`

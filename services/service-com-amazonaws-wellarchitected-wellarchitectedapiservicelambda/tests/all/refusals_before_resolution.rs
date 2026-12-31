@@ -13,7 +13,9 @@
 //!    when the profile it names is not stored, with nothing recorded. The same request
 //!    carrying a value the expression admits reaches the lookup. Which ENVELOPE the refusal
 //!    carries follows the surface: the context surface states one diagnostic per offending
-//!    member, the goal and profile surfaces state the rule that was broken.
+//!    member — naming a value inside a COLLECTION by the collection member the request
+//!    carried, and one inside a structure below a collection by its whole path — while the
+//!    goal and profile surfaces state the rule that was broken.
 //! 2. Each surface words a resource it could not resolve ITS OWN way: the CONTEXT surface
 //!    reports a missing agent profile with the fixed sentence `Profile not found` under the
 //!    `ResourceType` `Profile`, and the GENERATION surface with the fixed sentence `Profile
@@ -51,6 +53,11 @@ const FIELD_VALIDATION_FAILED: &str = "FIELD_VALIDATION_FAILED";
 
 /// The diagnostic a member whose value is outside its `@pattern` carries.
 const FORMAT: &str = "Value does not match the required format";
+
+/// The diagnostic a member one of whose COLLECTION's values it does not admit carries: the
+/// finding names the member the request carried, so it states neither the element's position
+/// nor its class.
+const INVALID_VALUE: &str = "Value is invalid";
 
 /// A fragment the prose members' `@pattern` forbids wherever it appears: the `${name:`
 /// variable reference the negative look-ahead excludes
@@ -118,11 +125,12 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
     let client = Client::new();
     let absent = absent_profile_arn("no-profile-for-the-field-rows");
 
-    // (case, the member the refusal must name, the body)
-    let refused: Vec<(&str, &str, Value)> = vec![
+    // (case, the member the refusal must name, the diagnostic it must carry, the body)
+    let refused: Vec<(&str, &str, &str, Value)> = vec![
         (
             "a variable reference in the title",
             "title",
+            FORMAT,
             body_with(
                 &format!("plan for {FORBIDDEN_REFERENCE}"),
                 json!({ "regions": [SIGNED_REGION] }),
@@ -131,21 +139,25 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         (
             "a title that is only the reference",
             "title",
+            FORMAT,
             body_with(FORBIDDEN_REFERENCE, json!({})),
         ),
         (
             "a line break in the title, which its own expression does not admit",
             "title",
+            FORMAT,
             body_with("first line\nsecond line", json!({})),
         ),
         (
             "a control character in the title",
             "title",
+            FORMAT,
             body_with(&format!("plan{CONTROL_CHARACTER}"), json!({})),
         ),
         (
             "a variable reference in the application overview",
             "content.applicationOverview",
+            FORMAT,
             body_with(
                 "a title",
                 json!({ "applicationOverview": format!("runs as {FORBIDDEN_REFERENCE}") }),
@@ -154,6 +166,7 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         (
             "a variable reference opening the industry",
             "content.industry",
+            FORMAT,
             body_with(
                 "a title",
                 json!({ "industry": format!("{FORBIDDEN_REFERENCE} retail") }),
@@ -162,6 +175,7 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         (
             "a control character in the architecture overview",
             "content.architectureOverview",
+            FORMAT,
             body_with(
                 "a title",
                 json!({ "architectureOverview": format!("tier one{CONTROL_CHARACTER}tier two") }),
@@ -170,14 +184,19 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         (
             "a variable reference in the additional context",
             "content.additionalContext",
+            FORMAT,
             body_with(
                 "a title",
                 json!({ "additionalContext": format!("see {FORBIDDEN_REFERENCE}") }),
             ),
         ),
+        // A value inside a COLLECTION is reported against the collection member the request
+        // carried, with the diagnostic for a value that member does not admit: a scalar
+        // element has no member of its own to name.
         (
             "a control character in a free-text service name",
-            "content.awsServices.1.member",
+            "content.awsServices",
+            INVALID_VALUE,
             body_with(
                 "a title",
                 json!({ "awsServices": [format!("Amazon{CONTROL_CHARACTER}S3")] }),
@@ -185,7 +204,8 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         ),
         (
             "a control character in the second resource type",
-            "content.resourceTypes.2.member",
+            "content.resourceTypes",
+            INVALID_VALUE,
             body_with(
                 "a title",
                 json!({
@@ -196,9 +216,12 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
                 }),
             ),
         ),
+        // A member of a STRUCTURE inside a collection is a member a caller can name on its
+        // own, so it keeps its whole path and its own class diagnostic.
         (
             "a variable reference in a resource tag key",
             "content.resourceTags.1.member.key",
+            FORMAT,
             body_with(
                 "a title",
                 json!({ "resourceTags": [{ "key": FORBIDDEN_REFERENCE, "value": "web" }] }),
@@ -207,6 +230,7 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         (
             "a variable reference in the second resource tag's value",
             "content.resourceTags.2.member.value",
+            FORMAT,
             body_with(
                 "a title",
                 json!({
@@ -219,7 +243,7 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         ),
     ];
 
-    for (case, member, body) in &refused {
+    for (case, member, diagnostic, body) in &refused {
         let answer = create_context(&client, &absent, body.clone()).await;
         assert_eq!(
             (answer.status, answer.error_code.as_str()),
@@ -239,7 +263,7 @@ async fn a_field_outside_its_pattern_is_refused_before_the_profile_is_resolved()
         );
         assert_eq!(
             fields_of(&answer),
-            vec![((*member).to_string(), FORMAT.to_string())],
+            vec![((*member).to_string(), (*diagnostic).to_string())],
             "case {case:?}: expected one finding naming {member:?}, got {answer:?}"
         );
         assert_ne!(
