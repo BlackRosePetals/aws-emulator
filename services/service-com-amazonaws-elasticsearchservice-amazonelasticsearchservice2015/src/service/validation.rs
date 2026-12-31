@@ -62,6 +62,14 @@
 //!   report ([`reports_no_value`]) rather than one per clause.
 //!
 //! Everything else keeps the framework's own clause, verbatim.
+//!
+//! ONE refusal of this surface is not a wording of the modelled constraints at all: a
+//! `CognitoOptions$RoleArn` that is not a well-formed IAM role ARN is refused for NOT BEING
+//! ONE ([`invalid_role_arn`], over the rule `crate::state::role_arn_refusal` states once for
+//! the handlers as well). That form rule holds for a value of any length, and the member's
+//! `@length` lower bound is a bound a value of the wrong form usually trips too, so the
+//! report is decided here — where the value the request carried is in hand — rather than
+//! being left to the length clause the boundary walk found.
 
 mod published_clauses;
 
@@ -158,6 +166,9 @@ pub(super) fn refusal(
     if violations.is_empty() {
         return None;
     }
+    if let Some(stated) = invalid_role_arn(violations) {
+        return Some(stated);
+    }
     let lists = if violations.iter().any(needs_the_submitted_collection) {
         lists
     } else {
@@ -178,6 +189,39 @@ pub(super) fn refusal(
         published_clauses::stated_element_set,
     )
 }
+
+/// The refusal this API gives a Cognito role ARN that is not a well-formed IAM role ARN,
+/// when the boundary walk ALSO found that value outside the `@length` its shape declares —
+/// or `None` when no violation of this refusal names such a value.
+///
+/// The FORM rule is the service's own ([`crate::state::role_arn_refusal`], where the surface
+/// states it once for the handlers that store Cognito options too), and it is decided before
+/// the modelled constraints are worded because that is the reason the service gives: a value
+/// that is not a role ARN is refused for not being one, whatever its length, and the member's
+/// `@length` lower bound is a bound a value of the wrong FORM frequently trips as well.
+/// Wording the length clause instead would tell a caller to pad a value that cannot be made
+/// into a role ARN by padding.
+///
+/// It is stated over the value the REQUEST carried — the violation's own echo, restored to
+/// the caller's bytes by the collecting walk `crate::service::stated_refusal` runs — so the
+/// sentence names the ARN as supplied. The whole report is this one sentence: it is the
+/// reason the request was refused, not one clause among the modelled ones.
+fn invalid_role_arn(violations: &[Violation]) -> Option<Refused> {
+    let path = crate::state::cognito_role_arn_path();
+    let message = violations
+        .iter()
+        .filter(|violation| violation.path == path && !violation.sensitive)
+        .find_map(|violation| crate::state::role_arn_refusal(violation.value.as_deref()?))?;
+    Some(Refused {
+        code: VALIDATION_EXCEPTION.to_string(),
+        message,
+    })
+}
+
+/// The error code this API answers a constraint refusal with on its JSON protocol, and the
+/// code the framework's own default picks there — named here so a message this module
+/// chooses always travels with its matching code.
+const VALIDATION_EXCEPTION: &str = "ValidationException";
 
 /// Whether the REPORT states no submitted value in any of its clauses.
 ///

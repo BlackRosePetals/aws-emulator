@@ -3,7 +3,7 @@
 //! The input constraints THIS surface applies itself, and how it words a refusal of one.
 //!
 //! The boundary walk in front of a handler checks every constraint the model declares on
-//! a member it can reach. Three classes it cannot reach are this module's:
+//! a member it can reach. Four classes it cannot reach are this module's:
 //!
 //! * a member whose string shape in THIS model declares no syntax while the RESOURCE it
 //!   addresses declares one. `PackageID` here is a bare string
@@ -26,8 +26,18 @@
 //!   enumerated type, carried into `UpgradeElasticsearchDomain` under
 //!   `DeploymentStrategyOptions.ClonedBlueGreenOptions` and into `UpdateClone` at the top
 //!   level of the request.
+//! * a member whose VALUE has a FORM the service requires and the model states no syntax
+//!   for. `CognitoOptions$RoleArn` is this model's one such member: it targets a shape
+//!   carrying a `@length` and no `@pattern`
+//!   (`smithy_query(query="shape",shape="CognitoOptions,RoleArn")`), while the service
+//!   requires an IAM ROLE ARN there and names THAT as the reason it rejects a value which is
+//!   not one ([`role_arn_refusal`]) — a reason no length bound expresses, and one that holds
+//!   for a value of any length. It is the one class of the four a value can break while
+//!   ALSO breaking a modelled constraint the boundary walk does reach, so
+//!   `crate::service`'s refusal seam states it there too, over the value the request
+//!   carried, rather than letting the length clause stand in for it.
 //!
-//! All three are INPUT constraints, and an input constraint is evaluated BEFORE the
+//! All four are INPUT constraints, and an input constraint is evaluated BEFORE the
 //! request's resources are resolved: a value outside a member's declared syntax or value
 //! set is refused by naming that member, never reported as a resource that does not exist —
 //! which is a different claim, about a different thing, and sends a caller to fix the wrong
@@ -49,7 +59,8 @@ use ::aws_smithy_schema_server::{envelope, Violation, ViolationKind};
 use ::service_common::validation_message::{map_key_requirements_refusal, requirement};
 
 use crate::ops::types::{
-    LogPublishingOption, RetentionOptions, LOG_TYPE_VALUES, RETENTION_ACTION_VALUES,
+    CognitoOptions, LogPublishingOption, RetentionOptions, LOG_TYPE_VALUES,
+    RETENTION_ACTION_VALUES,
 };
 
 /// The syntax a VPC endpoint id has to satisfy, as this model declares it
@@ -215,6 +226,54 @@ fn nested_member_refusal(members: &[&str], value: &str, kind: ViolationKind) -> 
     let clause = violation.message();
     envelope(std::slice::from_ref(&violation)).unwrap_or(clause)
 }
+
+/// The fixed half of the refusal this surface gives a Cognito role ARN that is not a
+/// well-formed IAM role ARN, up to and including the separator the value follows.
+///
+/// The service names the REASON it rejects the value — the value is not a role ARN — rather
+/// than reporting the `@length` bound `CognitoOptions$RoleArn` happens to break as well
+/// (`smithy_query(query="shape",shape="CognitoOptions,RoleArn")`: `@length` 20..2048 and no
+/// `@pattern`, so the modelled constraints cannot express the form rule at all). One
+/// variable part follows: the ARN exactly as the request supplied it.
+pub const INVALID_ROLE_ARN_PREFIX: &str = "Invalid Role Arn : ";
+
+/// `Some(message)` when `role_arn` is not a well-formed IAM role ARN — the whole
+/// `ValidationException` message, the fixed reason followed by the value as submitted.
+///
+/// What a well-formed one IS comes from the fleet's one reading of that form
+/// ([`::service_common::iam_role::is_role_arn`]): the six-field ARN shape, the `iam` vendor,
+/// the empty Region field an IAM ARN carries, and a `role<path><name>` resource. A value of
+/// any length outside that form is refused — a user ARN, an ARN with no account field, a
+/// bare string — so the form rule holds independently of the `@length` bound the boundary
+/// walk applies to the same member.
+pub fn role_arn_refusal(role_arn: &str) -> Option<String> {
+    (!::service_common::iam_role::is_role_arn(role_arn))
+        .then(|| format!("{INVALID_ROLE_ARN_PREFIX}{role_arn}"))
+}
+
+/// `Some(message)` when the Cognito options a request carries name a `RoleArn` that is not a
+/// well-formed IAM role ARN.
+///
+/// The one place every operation that takes `CognitoOptions` — the domain create and the
+/// configuration update — asks the question, so neither can store a role the other would
+/// have refused.
+pub fn cognito_options_refusal(options: &CognitoOptions) -> Option<String> {
+    options.role_arn.as_deref().and_then(role_arn_refusal)
+}
+
+/// The member path a clause about the Cognito role ARN is stated at, as the framework's own
+/// walk spells it ([`::aws_smithy_schema_server::constraints::path`]): the enclosing member
+/// and then the role ARN's own, each lowerCamel.
+///
+/// `CognitoOptions$RoleArn` is this model's ONLY member targeting `RoleArn` (the shape is
+/// reached nowhere else), so a violation at this path is a role-ARN value whichever
+/// operation carried it.
+pub fn cognito_role_arn_path() -> String {
+    path::join(&[path::member("CognitoOptions"), path::member(ROLE_ARN)])
+}
+
+/// The member a role-ARN refusal is stated at, as the model names it.
+const ROLE_ARN: &str = "RoleArn";
 
 /// The retention actions this surface admits, in the ORDER its refusal states them — the
 /// same walk of the front door's own hash table the map-key clause below states a set with
