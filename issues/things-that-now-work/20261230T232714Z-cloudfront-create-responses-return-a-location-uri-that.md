@@ -59,3 +59,31 @@ In all three clusters only `$headers.location` fails: the response body (includi
 3. cloudfront-connection-function-publish-lifecycle#task#1 - POST /2020-05-31/connection-function and compare the ARN in `Location` with ConnectionFunctionSummary.ConnectionFunctionArn in the body.
 4. cloudfront-distribution-tenant-create-and-invalidate#task#5 - POST /2020-05-31/distribution-tenant/{Id}/invalidation and compare `Location`'s trailing segment with Invalidation.Id.
 5. In each case the path prefix matches the recording exactly and only the resource-id segment diverges, so compare the id against the response's own body rather than against the recorded literal.
+
+## Resolution
+
+All three causes DECLINED as per-run, server-generated identifier values, and the derivation
+they name pinned and made structural instead.
+
+The requirement this issue states — that `Location`'s resource segment be the identifier of
+the resource that response created, equal to the id/ARN the body reports for it — is already
+what the three handlers answer, on every branch, and the step's residual difference is the
+minted identifier itself:
+
+- `CreateInvalidation` and `CreateInvalidationForDistributionTenant` report the stored
+  invalidation and announce the SAME record's id; `CreateConnectionFunction` announces the ARN
+  its `ConnectionFunctionSummary` publishes. Proved end to end over HTTP by
+  `tests/all/create_location_header.rs`, `tests/all/announced_location_identifier.rs` and
+  `tests/all/replayed_invalidation_create_announces_one_invalidation.rs` (which now also pins
+  that the announced segment is the identifier the service published and not the
+  `CallerReference` the request carried), and by the new
+  `tests/all/announced_location_of_a_repeated_invalidation.rs`: a repeat of a batch the clock
+  has already FINISHED is announced at that invalidation, and one caller reference used under
+  two parents announces each parent's own invalidation under its own path.
+- The derivation is now a function of the projection the answer reports
+  (`state::announced_invalidation_uri`, `state::announced_tenant_invalidation_uri`, and the
+  connection function's URI read from the summary's ARN), so the header's identifier is the
+  body's by construction rather than by two code paths agreeing.
+- An invalidation id and a connection function id are values the service generates per
+  request: they carry the modelled form, they are stable across reads and distinct per
+  resource, and reproducing one recording's token is not a requirement.
