@@ -912,6 +912,10 @@ pub mod json_text_encoding;
 /// that reads the same body a second time outside that reader, so what such a layer states
 /// follows from the request rather than from how its body travelled.
 pub mod transport_decoded_body;
+/// The ONE reading of the content codings a client says it ACCEPTS for the answer
+/// (`Accept-Encoding`) — the response-side counterpart of the reading above — for every
+/// service that answers a client which negotiated a coding with the body compressed under it.
+pub mod response_content_coding;
 /// The ONE evaluation of a caller-supplied JSON path that has to name a SINGLE value,
 /// for every service whose API takes such a path as a string — bounded to a reference
 /// path, so what it costs is its segment count rather than the size of the document.

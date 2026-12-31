@@ -91,6 +91,14 @@
 //! operation produced, at the endpoint's own surface ([`front_door`]), and at the definition
 //! wrapper for every response produced ahead of an operation.
 //!
+//! ## The coding an answer travels under
+//!
+//! A request that accepts `gzip` is answered with the same document COMPRESSED, under the
+//! coding that decodes it, on a success exactly as on a refusal; one that accepts no coding
+//! this endpoint serves is answered with the bytes as they were. That layer lives in
+//! [`response_encoding`] and is stamped at the same layers, ahead of the checksum above,
+//! because the checksum is of the bytes that go on the wire.
+//!
 //! ## Naming the request a response answers
 //!
 //! Every response AWS sends names the request it answered, in the response header the
@@ -173,6 +181,10 @@ mod request_id;
 /// The checksum every response of this service reports its own body under
 /// (`x-amz-crc32`), stamped at the two layers below every response passes through.
 mod body_checksum;
+
+/// The content CODING an answer travels under: a request that accepts `gzip` is answered with
+/// the same document compressed, under the coding that decodes it.
+mod response_encoding;
 
 /// The endpoint's own HTTP surface: the root's method surface, the media types the API is
 /// served under, and what a target naming no bound operation is refused with.
@@ -258,19 +270,24 @@ fn reported(
     body_checksum::with_body_checksum_header(with_request_id_header(resp))
 }
 
-/// One answer of this service as a client reads it off the wire: what the response reports
-/// about itself ([`reported`]), the media type the REQUEST named this endpoint's API under
+/// One answer of this service as a client reads it off the wire: the coding the REQUEST asked
+/// the answer to travel under ([`response_encoding`]), what the response reports about itself
+/// ([`reported`]), the media type the REQUEST named this endpoint's API under
 /// ([`front_door::announced`]), and what a BROWSER is told about reading it
 /// ([`cross_origin::stated`]).
 ///
-/// The three statements every layer that has both the request and the rendered response in
-/// hand makes, in one place, so a response an operation produced and a response produced
-/// ahead of one cannot state a different set of them.
+/// The statements every layer that has both the request and the rendered response in hand
+/// makes, in one place, so a response an operation produced and a response produced ahead of
+/// one cannot state a different set of them. The coding comes FIRST, because the checksum
+/// [`reported`] stamps is of the bytes that go on the wire.
 fn answering(
     req: &aws_smithy_runtime_api::http::Request,
     resp: aws_smithy_runtime_api::http::Response,
 ) -> aws_smithy_runtime_api::http::Response {
-    cross_origin::stated(req, front_door::announced(req, reported(resp)))
+    cross_origin::stated(
+        req,
+        front_door::announced(req, reported(response_encoding::encoded(req, resp))),
+    )
 }
 
 /// The error code this service answers an input-constraint violation with: the
@@ -4677,7 +4694,9 @@ const AUTHENTICATION_REFUSAL: StatedAuthenticationRefusal = StatedAuthentication
 /// this endpoint is serving a request whose signature it verified ITSELF
 /// ([`sigv4_verification`]), inside that what a browser is told about reading such a response
 /// ([`cross_origin`]), inside that so a response no operation produced still
-/// names the request it answers, inside that the layer that states an authentication refusal
+/// names the request it answers, inside that the CODING such a response travels under
+/// ([`response_encoding`], inside the report because the checksum it stamps is of the bytes on
+/// the wire), inside that the layer that states an authentication refusal
 /// in this service's own codes ([`AUTHENTICATION_REFUSAL`]), and INSIDE all of them the AUDITED
 /// routing table every request this service serves is resolved through
 /// ([`management_events`]).
@@ -4687,9 +4706,11 @@ const AUTHENTICATION_REFUSAL: StatedAuthenticationRefusal = StatedAuthentication
 type StatedEntry<Eng> = sigv4_verification::SelfVerifiedDefinition<
     cross_origin::CrossOriginStatedDefinition<
         RequestIdEnvelopeDefinition<
-            request_signature::FaultStatedDefinition<
-                AuthenticationRefusalDefinition<
-                    management_events::AuditedDefinition<crate::ServiceDefinition<Eng>>,
+            response_encoding::EncodedDefinition<
+                request_signature::FaultStatedDefinition<
+                    AuthenticationRefusalDefinition<
+                        management_events::AuditedDefinition<crate::ServiceDefinition<Eng>>,
+                    >,
                 >,
             >,
         >,
@@ -4728,6 +4749,11 @@ impl EmulatedService<::engine::InMemoryEngine> {
             entry: sigv4_verification::SelfVerifiedDefinition::new(
             cross_origin::CrossOriginStatedDefinition::new(
                 RequestIdEnvelopeDefinition::reporting(
+                    // The CODING layer sits INSIDE the report, because the checksum the
+                    // report stamps is of the bytes that go on the wire: a body encoded
+                    // for the transfer is encoded before it is checksummed
+                    // ([`response_encoding`]).
+                    response_encoding::EncodedDefinition::new(
                     // The SIGNATURE-fault layer is outside the credential one, because it
                     // answers the refusals that are about the REQUEST's signature material and
                     // leaves the identity failures — a key id that resolves to no credential —
@@ -4745,6 +4771,7 @@ impl EmulatedService<::engine::InMemoryEngine> {
                             ),
                             AUTHENTICATION_REFUSAL,
                         ),
+                    ),
                     ),
                     reported,
                 ),
