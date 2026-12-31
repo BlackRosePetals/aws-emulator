@@ -288,6 +288,12 @@ fn states_a_bound(violation: &Violation) -> bool {
 /// rule is per MEMBER: a clause about another member of the same request states a
 /// requirement this one says nothing about, so it is left where it is.
 ///
+/// The members whose refusal states a clause for EVERY constraint the value broke are the
+/// exception, and they are named per member beside the service's other per-member readings of
+/// a refusal ([`crate::state::states_every_broken_constraint`]): both clauses survive, and the
+/// one about the FORM is stated before the one about the bound
+/// ([`states_the_form_before_the_bound`]).
+///
 /// This orders the clauses the model-level WALK states. Which layer takes a member at all is
 /// the question before it ([`self_taken_sentence`]): a member IAM takes ITSELF answers that
 /// member's one fixed sentence for its whole published form, a form every such expression
@@ -298,10 +304,42 @@ fn states_the_bound_before_the_form(violations: Vec<Violation>) -> Vec<Violation
         .filter(|violation| states_a_bound(violation))
         .map(|violation| violation.path.clone())
         .collect();
-    violations
+    let kept: Vec<Violation> = violations
         .into_iter()
-        .filter(|violation| states_a_bound(violation) || !bounded.contains(&violation.path))
-        .collect()
+        .filter(|violation| {
+            states_a_bound(violation)
+                || !bounded.contains(&violation.path)
+                || crate::state::states_every_broken_constraint(&violation.path)
+        })
+        .collect();
+    states_the_form_before_the_bound(kept)
+}
+
+/// `violations` with the clauses of a member whose refusal states EVERY constraint its value
+/// broke put in the order IAM states them: the FORM its value has to take, then the member's
+/// own BOUND.
+///
+/// The reordering is WITHIN one member — the members keep the order the walk reported the
+/// first clause about each of them in — so a clause about another member of the same request
+/// stays where the walk put it.
+fn states_the_form_before_the_bound(mut violations: Vec<Violation>) -> Vec<Violation> {
+    let mut members: Vec<String> = Vec::new();
+    for violation in &violations {
+        if !members.contains(&violation.path) {
+            members.push(violation.path.clone());
+        }
+    }
+    violations.sort_by_key(|violation| {
+        (
+            members
+                .iter()
+                .position(|path| *path == violation.path)
+                .unwrap_or(members.len()),
+            crate::state::states_every_broken_constraint(&violation.path)
+                && states_a_bound(violation),
+        )
+    });
+    violations
 }
 
 /// A refusal stated as IAM states it, or `None` when there was nothing to state.

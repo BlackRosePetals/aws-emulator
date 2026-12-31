@@ -173,6 +173,22 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .into());
         };
 
+        // "The private key must be a .pem file that uses AES-GCM or AES-CBC encryption
+        // algorithm to decrypt SAML assertions" (`$AddPrivateKey`), so a value that is not a
+        // readable private key is an invalid value for that parameter and the held provider is
+        // left as it was — the one reading of that member this crate holds, which the create of
+        // a provider asks too (`crate::state::invalid_private_key_refusal`).
+        if let Some(message) =
+            crate::state::invalid_private_key_refusal(input.add_private_key.as_deref())
+        {
+            return Err(UpdateSAMLProviderErrorModeled::InvalidInputException(
+                InvalidInputException {
+                    message: Some(message.to_string()),
+                },
+            )
+            .into());
+        }
+
         // A supplied context provider configuration is read exactly as the create of a
         // provider reads the one it is supplied (`crate::state::context_provider_refusal`):
         // the subject type named both ways, and key mappings that write two source values
