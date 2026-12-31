@@ -63,20 +63,6 @@ use crate::ops::types::{
     Target,
 };
 
-/// How many `CreateChannel` idempotency records this emulator keeps.
-///
-/// The records are the emulator's own bookkeeping rather than an emulated resource, and
-/// no operation in the API deletes one, so the map needs a bound of its own or a caller
-/// could grow it without limit: past this many records the OLDEST is dropped. The worst
-/// consequence is that a replay of a very old `CreateChannel` mints a new channel
-/// instead of answering with the first one's ARN. A record is a `ChimeArn` (modelled
-/// `len 5..1600`) keyed by an `AppInstanceArn` (1600) and a `ClientRequestToken`
-/// (modelled `len 2..64`), so 4096 records bound this map at about 13 MiB.
-///
-/// `CreateChannelFlow`'s ledger is bounded the same way, for the same reason and with the
-/// same consequence.
-pub const MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS: usize = 4096;
-
 /// How many tags one resource of THIS service carries at once: the bound its own model
 /// declares on `TagList` (`@length(min: 1, max: 50)`,
 /// `smithy_query(query="operation",operation="TagResource")`), which is the family's
@@ -545,21 +531,12 @@ pub struct ComAmazonawsChimesdkmessagingChimemessagingserviceState {
     /// of that request, so it outlives the channel itself — which is why it is read and
     /// written through [`Self::remembered_channel`] / [`Self::remember_channel`], which
     /// keep the map inside [`MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS`].
-    create_channel_idempotency: IdempotencyLedger,
+    create_channel_idempotency: CreateChannelIdempotencyLedger,
     /// The same ledger for `CreateChannelFlow`, whose `ClientRequestToken` is modelled
-    /// `@idempotencyToken` too — read and written through
+    /// `@idempotencyToken` too, under its own bound
+    /// ([`MAX_CREATE_CHANNEL_FLOW_IDEMPOTENCY_RECORDS`]) — read and written through
     /// [`Self::remembered_channel_flow`] / [`Self::remember_channel_flow`].
-    create_channel_flow_idempotency: IdempotencyLedger,
-    /// The same ledger for `ChannelFlowCallback`, keyed by the channel the callback was
-    /// addressed to and the `CallbackId` it carried — modelled `@idempotencyToken` as well.
-    ///
-    /// A callback APPLIES a processor's answer, so a replay of one must not apply it twice,
-    /// and a replay of a callback that DENIED a message has no message left to resolve: the
-    /// record is what answers either, and the fingerprint beside it is what tells a replay
-    /// from a different answer carried on the same token. Read and written through
-    /// [`Self::remembered_channel_flow_callback`] /
-    /// [`Self::remember_channel_flow_callback`].
-    channel_flow_callback_idempotency: IdempotencyLedger,
+    create_channel_flow_idempotency: CreateChannelFlowIdempotencyLedger,
     /// Draws [`Self::id_digest`], so two ids minted in the same nanosecond differ.
     id_counter: u64,
     /// The secret every `NextToken` this store issues is sealed under
@@ -677,75 +654,6 @@ impl StreamingConfigurationDirectory {
     }
 }
 
-/// What the FIRST request carrying an `@idempotencyToken` produced, and the fingerprint of
-/// the request that produced it.
-///
-/// One token stands for one request ([`TOKEN_CONFLICT_MESSAGE`]), so answering a replay
-/// takes BOTH: the result to hand back, and enough of the first request to tell a replay
-/// of it from a different request carrying the same token. The request is kept as a
-/// [`request_fingerprint`] rather than as its members, so a remembered record is a fixed
-/// size however large the request was and nothing the caller sent is held a second time.
-#[derive(Debug, Clone)]
-pub struct RememberedRequest {
-    /// What the first request returned and a replay of it is answered with: the ARN of the
-    /// resource it minted, or the id of the message it appended.
-    pub result: String,
-    /// The fingerprint of that first request ([`request_fingerprint`]).
-    pub fingerprint: String,
-}
-
-/// A fixed-size fingerprint of a rendered request, so what one remembered idempotency
-/// record holds can never be request-sized however large the request was.
-///
-/// The caller renders every member of the request that DETERMINES the resource, with
-/// modelled defaults already resolved and every map rendered in sorted-key order (a map's
-/// iteration order is no part of its value, while a list's own order is). Two requests that
-/// differ in any of those members therefore fingerprint differently, which is what deciding
-/// a replay from a reused token needs. The mixing is SHA-256 from the maintained `sha2`
-/// crate — the same one every id this service mints is drawn from — so a caller-supplied
-/// value, including a `@sensitive` one, is not recoverable from what is stored.
-pub fn request_fingerprint(rendered: &str) -> String {
-    ::hex::encode(<sha2::Sha256 as sha2::Digest>::digest(rendered.as_bytes()))
-}
-
-/// The ledger of those records, keyed by the token's scope and the token itself.
-///
-/// One type for every operation in this slice that models such a token, so the bound and
-/// the eviction order are stated once: the oldest record is dropped past
-/// [`MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS`], because no operation in the API deletes
-/// one and the map would otherwise grow with the request stream.
-#[derive(Debug, Default)]
-struct IdempotencyLedger {
-    /// `(resource scope, ClientRequestToken) -> what that request produced`.
-    records: HashMap<(String, String), RememberedRequest>,
-    /// The order those records were written in, so the oldest can be dropped first.
-    order: VecDeque<(String, String)>,
-}
-
-impl IdempotencyLedger {
-    /// What an earlier request with this key returned, if the record is still held.
-    fn remembered(&self, key: &(String, String)) -> Option<&RememberedRequest> {
-        self.records.get(key)
-    }
-
-    /// Record what this request returned, dropping the oldest record once the ledger is
-    /// at [`MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS`].
-    fn remember(&mut self, key: (String, String), arn: String, fingerprint: String) {
-        let record = RememberedRequest {
-            result: arn,
-            fingerprint,
-        };
-        if self.records.insert(key.clone(), record).is_none() {
-            self.order.push_back(key);
-        }
-        while self.order.len() > MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS {
-            if let Some(oldest) = self.order.pop_front() {
-                self.records.remove(&oldest);
-            }
-        }
-    }
-}
-
 impl ComAmazonawsChimesdkmessagingChimemessagingserviceState {
     /// The key this store's `NextToken`s are sealed under, for a listing that is about to
     /// issue one or read one back ([`encode_next_token`], [`decode_next_token`]).
@@ -842,7 +750,7 @@ impl ComAmazonawsChimesdkmessagingChimemessagingserviceState {
 
     /// Record what this `CreateChannelFlow` returned, for the request `fingerprint`
     /// describes, dropping the oldest record once the ledger is at
-    /// [`MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS`].
+    /// [`MAX_CREATE_CHANNEL_FLOW_IDEMPOTENCY_RECORDS`].
     pub fn remember_channel_flow(
         &mut self,
         key: (String, String),
@@ -884,27 +792,6 @@ impl ComAmazonawsChimesdkmessagingChimemessagingserviceState {
     /// streamed under one — what `DeleteMessagingStreamingConfigurations` writes.
     pub fn delete_streaming_configurations(&mut self, app_instance_arn: &str) -> bool {
         self.streaming_configurations.remove(app_instance_arn)
-    }
-
-    /// What an earlier `ChannelFlowCallback` with this `(ChannelArn, CallbackId)` applied,
-    /// if the record is still held.
-    pub fn remembered_channel_flow_callback(
-        &self,
-        key: &(String, String),
-    ) -> Option<&RememberedRequest> {
-        self.channel_flow_callback_idempotency.remembered(key)
-    }
-
-    /// Record what this `ChannelFlowCallback` applied — the `MessageId` it answered for —
-    /// for the request `fingerprint` that applied it.
-    pub fn remember_channel_flow_callback(
-        &mut self,
-        key: (String, String),
-        message_id: String,
-        fingerprint: String,
-    ) {
-        self.channel_flow_callback_idempotency
-            .remember(key, message_id, fingerprint);
     }
 
     /// The channel-flow processing a message accepted at `now` by the channel
@@ -1578,6 +1465,22 @@ pub struct ChannelRecord {
     /// fingerprint of that first send, so the same token carrying a DIFFERENT message is
     /// told from a replay of the first one ([`RememberedSend`]).
     pub message_idempotency: MessageIdempotencyLedger,
+    /// `CallbackId -> the `MessageId` the `ChannelFlowCallback` it was first carried on
+    /// settled` for the callbacks addressed to THIS channel: the answer a retry of one is
+    /// given, and the fingerprint of that first callback, so the same id carrying a DIFFERENT
+    /// answer is told from a retry of the first one ([`RememberedRequest`]).
+    ///
+    /// Held on the channel rather than store-wide, bounded per channel
+    /// ([`MAX_FLOW_CALLBACK_IDEMPOTENCY_RECORDS_PER_CHANNEL`], which states why): the
+    /// callbacks addressed to other channels then cost this channel none of its records, and
+    /// deleting the channel takes them with it, which is the instant a call addressed to this
+    /// ARN stops being answerable at all. Read and written through
+    /// [`Self::remembered_flow_callback`] / [`Self::remember_flow_callback`].
+    ///
+    /// A record is NOT dropped when the message it names leaves the channel, which is the one
+    /// way it differs from [`Self::message_idempotency`]: a denial takes the message away
+    /// itself, so the record is exactly what a retry of that denial is answered from.
+    pub flow_callback_idempotency: FlowCallbackIdempotencyLedger,
     /// The channel's members, in the order they were added — the set `SendChannelMessage`
     /// and the privacy rule read, `ListChannelMemberships` pages and `SearchChannels`
     /// matches on.
@@ -2057,6 +1960,27 @@ impl ChannelRecord {
         Ok(self
             .membership(member_arn)
             .and_then(|membership| membership.sub_channel_id.clone()))
+    }
+
+    /// What an earlier `ChannelFlowCallback` addressed to this channel under `callback_id`
+    /// settled, if the record is still held — what a retry of that callback is answered from.
+    #[must_use]
+    pub fn remembered_flow_callback(&self, callback_id: &str) -> Option<&RememberedRequest> {
+        self.flow_callback_idempotency.remembered(callback_id)
+    }
+
+    /// Record what the `ChannelFlowCallback` carried on `callback_id` settled — the
+    /// `MessageId` it answered for — for the request `fingerprint` describes, dropping this
+    /// channel's oldest record once its ledger is at
+    /// [`MAX_FLOW_CALLBACK_IDEMPOTENCY_RECORDS_PER_CHANNEL`].
+    pub fn remember_flow_callback(
+        &mut self,
+        callback_id: String,
+        message_id: String,
+        fingerprint: String,
+    ) {
+        self.flow_callback_idempotency
+            .remember(callback_id, message_id, fingerprint);
     }
 
     /// The message with `message_id`, if this channel holds it, whichever of its sub-channels
@@ -3192,6 +3116,17 @@ mod channel_expiry;
 pub use channel_expiry::{
     delete_expired_channels, CREATED_TIMESTAMP_CRITERION, DELETION_WINDOW_MILLIS,
     MILLIS_PER_EXPIRATION_DAY,
+};
+
+/// What this service remembers about the requests its `@idempotencyToken`s stood for, the
+/// ledgers those records are kept in and the bound each one of them carries — see
+/// [`idempotency_ledger`].
+mod idempotency_ledger;
+pub use idempotency_ledger::{
+    request_fingerprint, CreateChannelFlowIdempotencyLedger, CreateChannelIdempotencyLedger,
+    FlowCallbackIdempotencyLedger, IdempotencyLedger, RememberedRequest,
+    MAX_CREATE_CHANNEL_FLOW_IDEMPOTENCY_RECORDS, MAX_CREATE_CHANNEL_IDEMPOTENCY_RECORDS,
+    MAX_FLOW_CALLBACK_IDEMPOTENCY_RECORDS_PER_CHANNEL,
 };
 
 /// What one channel remembers about the `SendChannelMessage` calls its `ClientRequestToken`s
