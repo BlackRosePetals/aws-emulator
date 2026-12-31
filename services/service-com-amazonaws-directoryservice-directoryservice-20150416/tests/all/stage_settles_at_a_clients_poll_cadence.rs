@@ -34,13 +34,13 @@
 
 use std::time::{Duration, SystemTime};
 
-use serde_json::{json, Value};
+use serde_json::json;
 use service_com_amazonaws_directoryservice_directoryservice_20150416::state;
 
 use crate::directory_lifecycle::{describe_one, string};
 use crate::harness::{
-    chain_runs_out, clock_reaches, creates, ok, service_with_its_store, AN_HOUR, A_DAY,
-    WAITER_INTERVAL,
+    chain_runs_out, clock_reaches, creates, ok, reported_instant, service_with_its_store,
+    servers_up, AN_HOUR, A_DAY, WAITER_INTERVAL,
 };
 
 /// How far apart two instants the wire reports in seconds may be and still count as the same
@@ -93,9 +93,22 @@ fn probes() -> Vec<Probe> {
         },
         Probe {
             case: "a look inside the window the servers come up in",
-            at: state::DIRECTORY_REQUESTED_SPAN.saturating_add(state::DIRECTORY_BUILD_SPAN / 2),
+            at: state::DIRECTORY_REQUESTED_SPAN
+                .saturating_add(state::DIRECTORY_CREATING_SPAN / 2),
             stage: state::STAGE_CREATING,
             reached: state::DIRECTORY_REQUESTED_SPAN,
+        },
+        Probe {
+            case: "a look the instant the servers are up",
+            at: servers_up(),
+            stage: state::STAGE_CREATED,
+            reached: servers_up(),
+        },
+        Probe {
+            case: "a look inside the leg the directory is brought into service in",
+            at: servers_up().saturating_add(state::DIRECTORY_CREATED_SPAN / 2),
+            stage: state::STAGE_CREATED,
+            reached: servers_up(),
         },
         Probe {
             case: "a look the instant the chain runs out",
@@ -124,13 +137,6 @@ fn probes() -> Vec<Probe> {
     ]
 }
 
-/// A timestamp member of a description, in the seconds the wire carries it in.
-fn instant(described: &Value, member: &str, case: &str) -> f64 {
-    described[member]
-        .as_f64()
-        .unwrap_or_else(|| panic!("case {case:?}: expected a {member} timestamp, got {described}"))
-}
-
 /// RULE: a client that only polls is told the stage the CLOCK had already made due at the
 /// instant of its look, reported as reached at the instant that step fell due — so its first
 /// probe after the chain a create owes has run out reads the settled stage, whatever cadence
@@ -154,7 +160,7 @@ async fn a_poll_is_told_the_stage_the_clock_made_due_however_late_it_looks() {
             // row is computed from it, so the case states an offset from the create rather
             // than a reading of this test's clock.
             let described = describe_one(&router, &directory_id, case).await;
-            let launched = instant(&described, "LaunchTime", case);
+            let launched = reported_instant(&described, "LaunchTime", case);
             let look = SystemTime::UNIX_EPOCH
                 + Duration::from_secs_f64(launched)
                 + probe.at
@@ -170,7 +176,7 @@ async fn a_poll_is_told_the_stage_the_clock_made_due_however_late_it_looks() {
                  create, got {described}",
                 probe.at
             );
-            let reported = instant(&described, "StageLastUpdatedDateTime", case);
+            let reported = reported_instant(&described, "StageLastUpdatedDateTime", case);
             let expected = launched + probe.reached.as_secs_f64();
             assert!(
                 (reported - expected).abs() < SAME_INSTANT,

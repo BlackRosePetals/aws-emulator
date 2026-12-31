@@ -249,11 +249,31 @@ pub(crate) const WAITER_INTERVAL: Duration = Duration::from_secs(20);
 pub(crate) const AN_HOUR: Duration = Duration::from_secs(60 * 60);
 pub(crate) const A_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// When the whole chain a create owes has fallen due: one leg in the stage the request is
-/// accepted in, then one in the stage the directory's servers come up in. Read off the
-/// service's own published spans, so a case states the rule and not a clock reading.
+/// When the whole chain a create owes has fallen due: the legs the walk divides
+/// [`state::DIRECTORY_CREATE_CHAIN_SPAN`] into. Read off the service's own published spans, so
+/// a case states the rule and not a clock reading.
 pub(crate) fn chain_runs_out() -> Duration {
     state::DIRECTORY_REQUESTED_SPAN.saturating_add(state::DIRECTORY_BUILD_SPAN)
+}
+
+/// How long after the create the servers a directory is made of are up, which is when the last
+/// leg of the chain — the directory being brought into service — falls due: the leg the request
+/// is accepted in, then the leg the servers come up in.
+///
+/// Shared with [`chain_runs_out`] so every suite that lands a look inside one leg of the walk
+/// reads the boundaries off the same published spans.
+pub(crate) fn servers_up() -> Duration {
+    state::DIRECTORY_REQUESTED_SPAN.saturating_add(state::DIRECTORY_CREATING_SPAN)
+}
+
+/// A timestamp member of a description, in the seconds the wire carries it in.
+///
+/// THE one reading of a reported instant in this crate's suites, so a case that compares one
+/// against an instant it computed reads it the one way.
+pub(crate) fn reported_instant(described: &Value, member: &str, case: &str) -> f64 {
+    described[member]
+        .as_f64()
+        .unwrap_or_else(|| panic!("case {case:?}: expected a {member} timestamp, got {described}"))
 }
 
 /// The creates this control plane answers EARLY, each with a minimal well-formed body for
