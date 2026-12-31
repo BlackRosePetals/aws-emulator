@@ -39,19 +39,21 @@
 //!    `ConflictException` naming both versions, and every refusal leaves the store
 //!    exactly as it was;
 //! 7. a request the MODEL's own rules refuse is answered with the constraint report AWS
-//!    states for this endpoint: a clause about a member of the operation's own input shape
-//!    names that member's POSITION ALONE — the value the request carried there appears
-//!    nowhere in it — while a clause about a member NESTED inside the body that input
-//!    carried quotes the value that member held, and a member the request carried no value
-//!    at is named by position at whatever depth, without the `null` the framework writes
-//!    there. The clauses are ordered by member path and counted by the envelope, and a
-//!    member reached through the VARIANT of a union is named at the position the request
-//!    wrote it under. A create that names no supported provider is the service's OWN
-//!    `ValidationException`, whose sentence is carried by the capital-`M` `Message` the shape
-//!    declares rather than by the lowercase `message` the constraint report travels under.
-//!    A LIST or MAP member held to its own `@length` is the one clause that quotes its value
-//!    at EVERY depth, the collection the request carried; that half of the rule is driven
-//!    through the same wire path beside the layer that states it
+//!    states for this endpoint, whose value half is a property of the ENDPOINT the request
+//!    reached rather than of the member or the requirement: a clause from an endpoint of the
+//!    connector or third-party telemetry-enrichment feature names the refused member's
+//!    POSITION ALONE at whatever depth — the value the request carried appears nowhere in it
+//!    — while a clause from any other endpoint quotes the value that member held, and a
+//!    member the request carried no value at is named by position at either, without the
+//!    `null` the framework writes there. An enumerated type's value set is named in the order
+//!    this endpoint states one in, which is not the order the model declares its values. The
+//!    clauses are ordered by member path and counted by the envelope, and a member reached
+//!    through the VARIANT of a union is named at the position the request wrote it under. A
+//!    create that names no supported provider is the service's OWN `ValidationException`,
+//!    whose sentence is carried by the capital-`M` `Message` the shape declares rather than by
+//!    the lowercase `message` the constraint report travels under. Which endpoints quote a
+//!    value, and the collection a clause about a collection member quotes, are driven through
+//!    the same wire path beside the layer that decides them
 //!    (`src/service/quoted_collections.rs`).
 //!
 //! The sentences and the `ResourceType` values asserted below are written out rather
@@ -1421,21 +1423,21 @@ fn reported(body: &Value) -> String {
     member(body, "message")
 }
 
-/// Every clause of this endpoint's constraint report about a member of the OPERATION'S OWN
-/// input shape names that member's POSITION and never the value the request carried there,
-/// whatever the rule that was broken. (The one clause that quotes its value at every depth is
-/// the one about a collection member held to its own `@length`, driven beside the layer that
-/// states it, `src/service/quoted_collections.rs`.)
+/// Every clause of a constraint report from an endpoint of the CONNECTOR feature names the
+/// refused member's POSITION and never the value the request carried there, whatever the rule
+/// that was broken and at whatever depth the member sits. (Which endpoints state a member that
+/// way, and which state the value with it, is driven beside the layer that decides it,
+/// `src/service/quoted_collections.rs`.)
 ///
 /// The rows span the classes a clause can be about — a value above a declared maximum, below
 /// a declared minimum, outside an enumerated type's value set, and longer than a declared
-/// length — over two paging members with different bounds and two operations, so what is
-/// pinned is the rendering rather than one member or one operation. The bounds and the value
-/// set are the model's:
+/// length — over two paging members with different bounds and four operations of that feature,
+/// so what is pinned is the rendering rather than one member or one operation. The bounds and
+/// the value set are the model's:
 /// `smithy_query(query="operation",operation="ListConnectors,ListResourcesByConnector,\
 /// GetConnectorTelemetrySetup,CreateConnector")`.
 #[tokio::test]
-async fn every_constraint_clause_for_an_input_member_states_the_position_alone() {
+async fn every_constraint_clause_of_a_connector_endpoint_states_the_position_alone() {
     let emulator = emulator();
     let over_long_name = "a".repeat(257);
     let rows: Vec<(&str, &str, Value, String)> = vec![
@@ -1559,19 +1561,86 @@ const TELEMETRY_TYPE_VALUES: &[&str] = &["Logs", "Metrics", "Traces", "Insights"
 /// The value set of `DestinationType`, carried under the rule's destination configuration.
 const DESTINATION_TYPE_VALUES: &[&str] = &["cloud-watch-logs"];
 
-/// The clause this endpoint states for a value outside `values`, written at `path` with the
-/// value the request carried quoted into it.
-fn enum_clause(path: &str, submitted: &str, values: &[&str]) -> String {
+/// Those same three value sets as a clause of this endpoint NAMES them: the model's values in
+/// the order this endpoint states a value set in, written out so a change to that order is a
+/// failure here. The order is not the model's own (see `RESOURCE_TYPE_VALUES` above), and the
+/// rule behind it — which of the two tables the tree holds this endpoint's refusals walk — is
+/// pinned against this service's own recorded value set in `src/service/value_set_order.rs`;
+/// the test below pins that each of these holds exactly the values the model declares.
+const RESOURCE_TYPE_VALUE_SET: &[&str] = &[
+    "AWS::BedrockAgentCore::PaymentManager",
+    "AWS::Bedrock::KnowledgeBase",
+    "AWS::CloudWatch::OTelEnrichment",
+    "AWS::S3::Bucket",
+    "AWS::BedrockAgentCore::Gateway",
+    "AWS::EKS::Cluster",
+    "AWS::Route53Resolver::ResolverEndpoint",
+    "AWS::EC2::Instance",
+    "AWS::BedrockAgentCore::Browser",
+    "AWS::CloudTrail",
+    "AWS::CloudWatchOmni",
+    "AWS::BedrockAgentCore::WorkloadIdentity",
+    "AWS::NetworkFirewall::Firewall",
+    "AWS::WAFv2::WebACL",
+    "AWS::MSK::Cluster",
+    "AWS::BedrockAgentCore::CodeInterpreter",
+    "AWS::EC2::VPC",
+    "AWS::ElasticLoadBalancingV2::LoadBalancer",
+    "AWS::Config::ConfigurationRecorder",
+    "AWS::CloudFront::Distribution",
+    "AWS::XRay::TransactionSearchConfig",
+    "AWS::SecurityHub::HubV2",
+    "AWS::BedrockAgentCore::Memory",
+    "AWS::Lambda::Function",
+    "AWS::SecurityHub::Hub",
+    "AWS::BedrockAgentCore::Runtime",
+];
+
+/// See [`RESOURCE_TYPE_VALUE_SET`].
+const TELEMETRY_TYPE_VALUE_SET: &[&str] = &["Metrics", "Traces", "Logs", "Insights"];
+
+/// See [`RESOURCE_TYPE_VALUE_SET`].
+const DESTINATION_TYPE_VALUE_SET: &[&str] = &["cloud-watch-logs"];
+
+/// RULE: a value set a clause names holds exactly the values the model declares for that
+/// enumerated type — the order is this endpoint's, the membership is the model's — so a value
+/// the model gains or loses is a failure here rather than a silently shorter set.
+#[test]
+fn every_named_value_set_holds_the_values_the_model_declares() {
+    let rows: Vec<(&str, &[&str], &[&str])> = vec![
+        ("the resource types a rule configures", RESOURCE_TYPE_VALUES, RESOURCE_TYPE_VALUE_SET),
+        ("the kinds of telemetry a rule configures", TELEMETRY_TYPE_VALUES, TELEMETRY_TYPE_VALUE_SET),
+        ("the destinations a rule delivers to", DESTINATION_TYPE_VALUES, DESTINATION_TYPE_VALUE_SET),
+    ];
+    for (case, declared, stated) in rows {
+        let mut declared: Vec<&str> = declared.to_vec();
+        let mut named: Vec<&str> = stated.to_vec();
+        declared.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(
+            named, declared,
+            "case {case:?}: expected the model's own values, got {named:?}"
+        );
+    }
+}
+
+/// The clause this endpoint states for a value outside `stated_values`, written at `path` with
+/// the value the request carried quoted into it.
+///
+/// `stated_values` are the values in the order a clause NAMES them
+/// ([`RESOURCE_TYPE_VALUE_SET`]), written out rather than computed, so both halves of the
+/// sentence can fail here.
+fn enum_clause(path: &str, submitted: &str, stated_values: &[&str]) -> String {
     format!(
         "1 validation error detected: Value '{submitted}' at '{path}' failed to satisfy \
          constraint: Member must satisfy enum value set: [{}]",
-        values.join(", ")
+        stated_values.join(", ")
     )
 }
 
-/// A clause about a member NESTED inside the body the request carried quotes the value that
-/// member held: `Value '<value>' at '<member path>'`, so a body carrying several members of
-/// one enumerated type says WHICH of them was refused.
+/// A clause from an endpoint that quotes the value states the value the refused member held:
+/// `Value '<value>' at '<member path>'`, so a body carrying several members of one enumerated
+/// type says WHICH of them was refused.
 ///
 /// The rows span what the rule generalises over: which member of the rule document was
 /// refused and which enumerated type it targets, how deep the member sits (a member of the
@@ -1581,7 +1650,7 @@ fn enum_clause(path: &str, submitted: &str, values: &[&str]) -> String {
 /// The value sets and the bound are the model's:
 /// `smithy_query(query="shape",shape="TelemetryRule,TelemetryDestinationConfiguration")`.
 #[tokio::test]
-async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
+async fn a_clause_of_a_telemetry_rule_endpoint_quotes_the_value_it_carried() {
     let emulator = emulator();
     let rows: Vec<(&str, &str, Value, String)> = vec![
         (
@@ -1594,7 +1663,7 @@ async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
             enum_clause(
                 "rule.resourceType",
                 "AWS::TotallyBogus::NotAResource",
-                RESOURCE_TYPE_VALUES,
+                RESOURCE_TYPE_VALUE_SET,
             ),
         ),
         (
@@ -1604,7 +1673,7 @@ async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
                 "RuleName": "nested-resource-type-case",
                 "Rule": { "TelemetryType": "Logs", "ResourceType": "aws::ec2::vpc" },
             }),
-            enum_clause("rule.resourceType", "aws::ec2::vpc", RESOURCE_TYPE_VALUES),
+            enum_clause("rule.resourceType", "aws::ec2::vpc", RESOURCE_TYPE_VALUE_SET),
         ),
         (
             "a telemetry type no value of the enum names",
@@ -1613,7 +1682,7 @@ async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
                 "RuleName": "nested-telemetry-type",
                 "Rule": { "TelemetryType": "Dashboards" },
             }),
-            enum_clause("rule.telemetryType", "Dashboards", TELEMETRY_TYPE_VALUES),
+            enum_clause("rule.telemetryType", "Dashboards", TELEMETRY_TYPE_VALUE_SET),
         ),
         (
             "a destination type no value of the enum names",
@@ -1628,7 +1697,7 @@ async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
             enum_clause(
                 "rule.destinationConfiguration.destinationType",
                 "s3",
-                DESTINATION_TYPE_VALUES,
+                DESTINATION_TYPE_VALUE_SET,
             ),
         ),
         (
@@ -1656,7 +1725,7 @@ async fn a_clause_about_a_nested_member_quotes_the_value_it_carried() {
             enum_clause(
                 "rule.resourceType",
                 "AWS::TotallyBogus::NotAResource",
-                RESOURCE_TYPE_VALUES,
+                RESOURCE_TYPE_VALUE_SET,
             ),
         ),
     ];

@@ -3769,16 +3769,32 @@ pub(crate) fn is_elision_of(stored: &str, submitted: &str) -> bool {
 /// full copy of a request's strings. A body the codec cannot read at all yields nothing:
 /// there is no input to read a member off.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn submitted_request_leaves<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
 ) -> Vec<(String, String)> {
-    let Ok(mut deserializer) = protocol.deserialize_input(req, O::INPUT_SCHEMA) else {
+    request_leaves_read(read_of::<O>(), O::INPUT_SCHEMA, protocol, req)
+}
+
+/// [`submitted_request_leaves`] with the per-operation read handed in, so this body — the
+/// deserializer it prepares, the read and the collecting walk — is compiled ONCE for every
+/// operation of every service rather than once per operation that asks for it.
+fn request_leaves_read(
+    read: ReadInput,
+    schema: &'static Schema,
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> Vec<(String, String)> {
+    let Ok(mut deserializer) = protocol.deserialize_input(req, schema) else {
         return Vec::new();
     };
-    let read = <O::Input as DeserializableStruct>::deserialize(&mut *deserializer);
+    let built = read(&mut *deserializer);
     drop(deserializer);
-    read.map(|input| submitted_leaves(&input, O::INPUT_SCHEMA))
+    built
+        .map(|input| submitted_leaves(&*input, schema))
         .unwrap_or_default()
 }
 
@@ -3797,16 +3813,32 @@ pub fn submitted_request_leaves<O: Operation>(
 /// that could not collect the leaves in full included, so a clause can never state a list
 /// the caller did not send. A body the codec cannot read at all yields nothing.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn submitted_request_lists<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
 ) -> HashMap<String, String> {
-    let Ok(mut deserializer) = protocol.deserialize_input(req, O::INPUT_SCHEMA) else {
+    request_lists_read(read_of::<O>(), O::INPUT_SCHEMA, protocol, req)
+}
+
+/// [`submitted_request_lists`] with the per-operation read handed in, for the reason
+/// [`request_leaves_read`] states: one body for the whole workspace rather than one per
+/// operation.
+fn request_lists_read(
+    read: ReadInput,
+    schema: &'static Schema,
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> HashMap<String, String> {
+    let Ok(mut deserializer) = protocol.deserialize_input(req, schema) else {
         return HashMap::new();
     };
-    let read = <O::Input as DeserializableStruct>::deserialize(&mut *deserializer);
+    let built = read(&mut *deserializer);
     drop(deserializer);
-    read.map(|input| submitted_lists(&input, O::INPUT_SCHEMA))
+    built
+        .map(|input| submitted_lists(&*input, schema))
         .unwrap_or_default()
 }
 
@@ -3827,16 +3859,32 @@ pub fn submitted_request_lists<O: Operation>(
 /// [`submitted_renderings`] states applies — nothing here is sized by the request. A body the
 /// codec cannot read at all yields nothing.
 #[must_use]
+// Inlined: see the note on [`read_of`] — a per-operation copy of a body that only names the
+// operation's schema and input reader is a stack frame per operation and nothing else.
+#[inline(always)]
 pub fn submitted_request_rendered_lists<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
 ) -> HashMap<String, String> {
-    let Ok(mut deserializer) = protocol.deserialize_input(req, O::INPUT_SCHEMA) else {
+    request_rendered_lists_read(read_of::<O>(), O::INPUT_SCHEMA, protocol, req)
+}
+
+/// [`submitted_request_rendered_lists`] with the per-operation read handed in, for the reason
+/// [`request_leaves_read`] states: one body for the whole workspace rather than one per
+/// operation.
+fn request_rendered_lists_read(
+    read: ReadInput,
+    schema: &'static Schema,
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> HashMap<String, String> {
+    let Ok(mut deserializer) = protocol.deserialize_input(req, schema) else {
         return HashMap::new();
     };
-    let read = <O::Input as DeserializableStruct>::deserialize(&mut *deserializer);
+    let built = read(&mut *deserializer);
     drop(deserializer);
-    read.map(|input| rendered_positions(submitted_renderings(&input, O::INPUT_SCHEMA)))
+    built
+        .map(|input| rendered_positions(submitted_renderings(&*input, schema)))
         .unwrap_or_default()
 }
 
