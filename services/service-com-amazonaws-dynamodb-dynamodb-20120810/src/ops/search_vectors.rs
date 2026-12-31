@@ -421,10 +421,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 if let crate::state::AttributeRead::Ordering(operator) = reference.read {
                     let declared = declared_attribute_type(&reference.attribute, table);
                     if declared != Some(crate::state::NUMBER_ATTRIBUTE_TYPE) {
-                        return Err(lift(crate::state::operand_type_not_taken(
-                            SEARCH_CONDITION_EXPRESSION,
-                            operator,
-                            declared.unwrap_or_default(),
+                        return Err(lift(crate::state::RequestError::Validation(
+                            ordering_needs_a_number_message(
+                                operator,
+                                &reference.attribute,
+                                declared.unwrap_or_default(),
+                            ),
                         )));
                     }
                 }
@@ -580,9 +582,8 @@ const SEARCH_CONDITION_REQUIRED_MESSAGE: &str =
 /// and the `BETWEEN` range they bound together — ask the index for the values ABOVE or
 /// BELOW one, which it answers only for the type it holds as a quantity
 /// ([`crate::state::NUMBER_ATTRIBUTE_TYPE`]). A condition that orders an element of any
-/// other declared type has given that operator an operand of a type it does not take, which
-/// is how every expression grammar of this service states such a refusal
-/// ([`crate::state::operand_type_not_taken`]).
+/// other declared type is refused over that restriction
+/// ([`ordering_needs_a_number_message`]).
 fn declared_attribute_type<'t>(
     attribute: &str,
     table: &'t crate::state::Table,
@@ -592,6 +593,30 @@ fn declared_attribute_type<'t>(
         .iter()
         .find(|definition| definition.attribute_name == attribute)
         .map(|definition| definition.attribute_type.as_str())
+}
+
+/// How a condition that ORDERS a search-schema element the table does not declare a number
+/// is refused.
+///
+/// A vector index filters an `INLINE_FILTER` element "at the storage layer during search"
+/// (`SearchSchemaElement$SearchSchemaElementType`), and the orderings — `<`, `<=`, `>`, `>=`
+/// and the `BETWEEN` range they bound together — read that element as a QUANTITY, which the
+/// index holds only for an element the table declares a number
+/// ([`crate::state::NUMBER_ATTRIBUTE_TYPE`]). So the refusal states that restriction itself
+/// rather than the condition language's generic operand-type clause: the sentence is fixed
+/// apart from the three values it names, each read off the request and the index it
+/// addresses — the comparator as the expression wrote it, the attribute the expression named
+/// it on, and the type the table's `AttributeDefinitions` declares for that attribute
+/// ([`declared_attribute_type`]).
+fn ordering_needs_a_number_message(
+    operator: &str,
+    attribute: &str,
+    attribute_type: &str,
+) -> String {
+    format!(
+        "SearchConditionExpression allows this operator only on Number (N) attributes; \
+         operator: {operator}, attribute: {attribute}, attribute type: {attribute_type}"
+    )
 }
 
 /// How a condition that names the `HASH` element somewhere other than in one equality the

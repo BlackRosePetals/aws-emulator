@@ -2312,18 +2312,6 @@ fn check_paths_agree(member: &'static str, paths: &[&DocumentPath]) -> Result<()
     Ok(())
 }
 
-/// The same refusal for a member whose grammar admits a NARROWER set of operand types
-/// than the condition language's own — the one statement of that clause, so a member
-/// stating its own domain for an operator words the refusal exactly as the shared grammar
-/// words it for a type no operator takes at all.
-pub fn operand_type_not_taken(
-    member: &str,
-    operator_or_function: &str,
-    operand_type: &str,
-) -> RequestError {
-    incorrect_operand_type(member, operator_or_function, operand_type)
-}
-
 /// The refusal for an operand whose type the operator or function it was given to does
 /// not take: AWS names the operator or function and the type of the offending operand,
 /// both read off the request.

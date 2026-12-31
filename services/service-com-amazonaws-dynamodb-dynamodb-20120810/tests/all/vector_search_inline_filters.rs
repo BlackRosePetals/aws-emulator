@@ -16,7 +16,7 @@
 //!    satisfy it, and what is refused is an expression that is itself invalid — a `BETWEEN`
 //!    whose bounds are the wrong way round, an `IN` list longer than the hundred values the
 //!    operator takes — or an ordering of an element whose declared type is no quantity,
-//!    which has given that operator an operand type it does not take;
+//!    which that operator is allowed only on a Number (N) attribute;
 //! 2. a `HASH` search-schema element "partitions the vector index for independent scaling.
 //!    When specified, you must provide this attribute's value in the
 //!    SearchConditionExpression" (the same member), so the condition has to name it in
@@ -418,10 +418,11 @@ async fn an_ordering_reads_only_a_number_inline_filter() {
 
     // An ordering reads an attribute as a QUANTITY, which the index filters by only for an
     // inline filter the table declares a number — so an ordering of an element of any other
-    // declared type has been given an operand type that operator does not take. Rows pair
-    // each ordering comparator with each declared type the schema carries — `tier` is an
-    // `N` and `coat` an `S` — and add the comparisons that hold of either type, so the
-    // difference the rule makes is visible in both directions.
+    // declared type is refused over that restriction, which names the operator, the
+    // attribute and its declared type. Rows pair each ordering comparator with each declared
+    // type the schema carries — `tier` is an `N` and `coat` an `S` — and add the comparisons
+    // that hold of either type, so the difference the rule makes is visible in both
+    // directions.
     let cases: [(&str, Value, Option<&str>); 12] = [
         (
             "tenant = :t AND tier < :a",
@@ -505,12 +506,12 @@ async fn an_ordering_reads_only_a_number_inline_filter() {
                 400,
                 "ValidationException".to_string(),
                 format!(
-                    "Invalid SearchConditionExpression: Incorrect operand type for operator or \
-                     function; operator or function: {operator}, operand type: S"
+                    "SearchConditionExpression allows this operator only on Number (N) \
+                     attributes; operator: {operator}, attribute: coat, attribute type: S"
                 )
             ),
-            "case {condition:?}: expected the operand-type refusal for the ordering, got \
-             {status} with {body}"
+            "case {condition:?}: expected the Number-only refusal for the ordering, naming the \
+             attribute and its declared type, got {status} with {body}"
         );
     }
 }
@@ -723,5 +724,213 @@ async fn a_search_schema_may_declare_the_services_inline_filter_count() {
             "case \"{count} inline filters\": the last declared element filters the search, got \
              {searched}"
         );
+    }
+}
+
+/// What one row of [`an_ordering_is_refused_over_the_number_only_rule`] expects of the
+/// search: the items a served condition selects, or the refusal an ordering earns on an
+/// element the index does not hold as a quantity.
+enum Ordered<'a> {
+    /// The keys the condition selects, sorted.
+    Selects(&'a [&'a str]),
+    /// The comparator, the attribute it was written on, and that attribute's declared type,
+    /// which the refusal names.
+    Refused(&'a str, &'a str, &'a str),
+}
+
+#[tokio::test]
+async fn an_ordering_is_refused_over_the_number_only_rule() {
+    let router = crate::emulator::emulator();
+    let table = "VectorOrderingOperandTypes";
+
+    // One index over three inline filters, one of EVERY type an attribute definition may
+    // declare — "S - the attribute is of type String, N - the attribute is of type Number,
+    // B - the attribute is of type Binary" (`AttributeDefinition$AttributeType`, whose
+    // `ScalarAttributeType` carries exactly those three) — so the rows below span the whole
+    // declared-type catalogue rather than the one type the orderings are allowed on.
+    table_with_schema(
+        &router,
+        table,
+        json!([
+            {"AttributeName": "pk", "AttributeType": "S"},
+            {"AttributeName": "size", "AttributeType": "N"},
+            {"AttributeName": "label", "AttributeType": "S"},
+            {"AttributeName": "seal", "AttributeType": "B"},
+        ]),
+        json!([
+            element("size", "INLINE_FILTER"),
+            element("label", "INLINE_FILTER"),
+            element("seal", "INLINE_FILTER"),
+        ]),
+    )
+    .await;
+    for (key, size, label, seal) in [
+        ("r1", 10, "ash", "AQ=="),
+        ("r2", 20, "birch", "Ag=="),
+        ("r3", 30, "cedar", "Aw=="),
+    ] {
+        ok(
+            &router,
+            "PutItem",
+            json!({
+                "TableName": table,
+                "Item": {
+                    "pk": {"S": key},
+                    "size": {"N": size.to_string()},
+                    "label": {"S": label},
+                    "seal": {"B": seal},
+                    "emb": {"L": [{"N": "1"}, {"N": "0"}]},
+                },
+            }),
+        )
+        .await;
+    }
+
+    // Rows differ along the comparator, along the declared type of the element it is written
+    // on, and along whether the comparison reads that element as a QUANTITY at all: each of
+    // the five orderings is served on the Number element and refused on the String and the
+    // Binary one, naming the operator, the attribute and its declared type; the comparisons
+    // that test VALUES rather than order are served on every type. Every ordering's bounds
+    // are stated in order, so no row can be answered the BETWEEN bound-order refusal
+    // instead.
+    let cases: [(&str, Value, Ordered); 24] = [
+        ("size < :n", json!({":n": {"N": "20"}}), Ordered::Selects(&["r1"])),
+        ("size <= :n", json!({":n": {"N": "20"}}), Ordered::Selects(&["r1", "r2"])),
+        ("size > :n", json!({":n": {"N": "20"}}), Ordered::Selects(&["r3"])),
+        ("size >= :n", json!({":n": {"N": "20"}}), Ordered::Selects(&["r2", "r3"])),
+        (
+            "size BETWEEN :lo AND :hi",
+            json!({":lo": {"N": "10"}, ":hi": {"N": "20"}}),
+            Ordered::Selects(&["r1", "r2"]),
+        ),
+        (
+            "label < :s",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Refused("<", "label", "S"),
+        ),
+        (
+            "label <= :s",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Refused("<=", "label", "S"),
+        ),
+        (
+            "label > :s",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Refused(">", "label", "S"),
+        ),
+        (
+            "label >= :s",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Refused(">=", "label", "S"),
+        ),
+        (
+            "label BETWEEN :lo AND :hi",
+            json!({":lo": {"S": "ash"}, ":hi": {"S": "cedar"}}),
+            Ordered::Refused("BETWEEN", "label", "S"),
+        ),
+        (
+            "seal < :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Refused("<", "seal", "B"),
+        ),
+        (
+            "seal <= :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Refused("<=", "seal", "B"),
+        ),
+        (
+            "seal > :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Refused(">", "seal", "B"),
+        ),
+        (
+            "seal >= :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Refused(">=", "seal", "B"),
+        ),
+        (
+            "seal BETWEEN :lo AND :hi",
+            json!({":lo": {"B": "AQ=="}, ":hi": {"B": "Aw=="}}),
+            Ordered::Refused("BETWEEN", "seal", "B"),
+        ),
+        // An ordering stated the other way round reads the same element as a quantity, and
+        // an ordering anywhere in the condition is refused over the element it names.
+        (
+            ":s > label",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Refused(">", "label", "S"),
+        ),
+        (
+            "size = :n OR label < :s",
+            json!({":n": {"N": "10"}, ":s": {"S": "birch"}}),
+            Ordered::Refused("<", "label", "S"),
+        ),
+        (
+            "NOT seal >= :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Refused(">=", "seal", "B"),
+        ),
+        // The comparisons that test a VALUE rather than an order hold of every declared
+        // type, so the rule narrows the orderings alone.
+        ("label = :s", json!({":s": {"S": "birch"}}), Ordered::Selects(&["r2"])),
+        (
+            "label <> :s",
+            json!({":s": {"S": "birch"}}),
+            Ordered::Selects(&["r1", "r3"]),
+        ),
+        (
+            "label IN (:s, :t)",
+            json!({":s": {"S": "ash"}, ":t": {"S": "birch"}}),
+            Ordered::Selects(&["r1", "r2"]),
+        ),
+        ("seal = :b", json!({":b": {"B": "Ag=="}}), Ordered::Selects(&["r2"])),
+        (
+            "seal <> :b",
+            json!({":b": {"B": "Ag=="}}),
+            Ordered::Selects(&["r1", "r3"]),
+        ),
+        (
+            "begins_with(label, :s)",
+            json!({":s": {"S": "bi"}}),
+            Ordered::Selects(&["r2"]),
+        ),
+    ];
+
+    for (condition, values, expected) in cases {
+        let (status, body) = call(&router, "SearchVectors", search(table, condition, values)).await;
+        match expected {
+            Ordered::Selects(keys) => {
+                assert_eq!(
+                    status,
+                    200,
+                    "case {condition:?}: the comparison reads the element's declared type, got \
+                     {status} with {}: {}",
+                    error_code(&body),
+                    message(&body)
+                );
+                let selected = selected(&body);
+                assert_eq!(
+                    selected,
+                    keys.iter().map(|key| (*key).to_string()).collect::<Vec<String>>(),
+                    "case {condition:?}: expected {keys:?}, got {selected:?} from {body}"
+                );
+            }
+            Ordered::Refused(operator, attribute, attribute_type) => {
+                assert_eq!(
+                    (status, error_code(&body), message(&body)),
+                    (
+                        400,
+                        "ValidationException".to_string(),
+                        format!(
+                            "SearchConditionExpression allows this operator only on Number (N) \
+                             attributes; operator: {operator}, attribute: {attribute}, \
+                             attribute type: {attribute_type}"
+                        )
+                    ),
+                    "case {condition:?}: expected the Number-only refusal naming the operator, \
+                     the attribute and its declared type, got {status} with {body}"
+                );
+            }
+        }
     }
 }
