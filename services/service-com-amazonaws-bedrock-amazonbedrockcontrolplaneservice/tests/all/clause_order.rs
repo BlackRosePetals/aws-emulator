@@ -78,7 +78,10 @@ const TEST_CASE_ID_MAX_LENGTH: usize = 12;
 /// `AdvancedPromptOptimizationJobIdentifier`'s `@length` maximum (`query="operation"`,
 /// `GetAdvancedPromptOptimizationJob$jobIdentifier`: `max: 1011`, beside the `@pattern`
 /// [`APO_JOB_IDENTIFIER`] quotes).
-const APO_JOB_IDENTIFIER_MAX_LENGTH: usize = 1011;
+///
+/// `pub(crate)` because `tests/all/read_identifier_clause_order.rs` states the same maximum
+/// for the same member rather than keeping a second copy of it.
+pub(crate) const APO_JOB_IDENTIFIER_MAX_LENGTH: usize = 1011;
 
 /// The value set `ModelInvocationType` declares, in the model's own order (`query="shape"`,
 /// shape `ModelInvocationType`) — which is the set an enum clause about that member states.
@@ -91,7 +94,10 @@ const ASSET_TYPE: &str = "BUILD_LOG";
 
 /// A well-formed `AutomatedReasoningPolicyArn` naming no policy: every row is refused by the
 /// constraint walk before a handler reads state, so no policy need exist.
-fn unminted_policy_arn() -> String {
+///
+/// `pub(crate)` because `tests/all/read_identifier_clause_order.rs` addresses the same
+/// unminted policy rather than keeping a second spelling of one.
+pub(crate) fn unminted_policy_arn() -> String {
     format!("arn:aws:bedrock:{REGION}:{ACCOUNT}:automated-reasoning-policy/zzzzzzzzzzzz")
 }
 
@@ -116,12 +122,16 @@ fn well_formed_definition_hash() -> String {
 // ---------------------------------------------------------------------------------------
 
 /// One clause, as this service states it for a member it reports by position alone.
-fn clause(member: &str, requirement: &str) -> String {
+///
+/// `pub(crate)` for the reason [`unminted_policy_arn`] is: the suite that pins the same order
+/// over a table of value FORMS states its clauses through these three builders rather than
+/// through a second copy of them.
+pub(crate) fn clause(member: &str, requirement: &str) -> String {
     format!("Value at '{member}' failed to satisfy constraint: {requirement}")
 }
 
 /// The `@length` maximum, as a requirement reads.
-fn max_length(max: usize) -> String {
+pub(crate) fn max_length(max: usize) -> String {
     format!("Member must have length less than or equal to {max}")
 }
 
@@ -131,7 +141,7 @@ fn enum_value_set(values: &[&str]) -> String {
 }
 
 /// The whole message a refusal of `clauses` carries, in the order they are given.
-fn envelope(clauses: &[String]) -> String {
+pub(crate) fn envelope(clauses: &[String]) -> String {
     match clauses.len() {
         1 => format!("1 validation error detected: {}", clauses[0]),
         n => format!("{n} validation errors detected: {}", clauses.join("; ")),
