@@ -3475,6 +3475,11 @@ fn state_reason_data(
     Value::Object(document).to_string()
 }
 
+/// What a metric alarm reports while the series it grades is PUBLISHED INTO without a gap: the
+/// state it reaches, and the transitions its history records, over a simulated feed.
+#[cfg(test)]
+mod live_feed_tests;
+
 #[cfg(test)]
 mod tests {
     use super::{
