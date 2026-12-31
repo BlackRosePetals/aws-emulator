@@ -50,3 +50,34 @@ affected_count=1; stub_path=""; owned_by=[].
 2. Replay the wire corpus (trace set simparity-wire-aws-v1).
 3. Replay fixture bedrock-catalog-list-inference-profiles, step task#1 - GET /inference-profiles with no typeEquals filter.
 4. Compare inferenceProfileSummaries against the recorded page position by position: the profile at each position (id, name, description, models[].modelArn set, status, type, createdAt/updatedAt) must match AWS's system-defined catalog and its order; today every one of the 104 compared positions diverges.
+
+## Resolution
+
+A cross-region inference profile is the capability turned ON for one model, so the instant
+it came into being belongs to that pair: it is the later of the day Amazon Bedrock began
+publishing cross-region profiles and the model's own published launch instant, unless AWS
+turned the capability on for the model LATER than both — and that one instant is now stated
+ONCE. The published-profile table used to carry a publication day and a revision day for
+every row it held; thirteen of its fifteen rows merely restated the instant the rule already
+reads off the model's published row, and the Llama 3.3 70B row restated its model's launch
+day where AWS publishes a turn-on of its own, so that profile reported a day no AWS record
+carries (`2024-12-06T00:00:00Z` against the recorded `2024-12-17T19:17:00Z`). The two
+instants are now `Option`s a row fills only for the case the rule cannot give — the Llama 3.1
+pair, whose line predates the capability, and the Llama 3.3 profile, whose turn-on the
+recording pins — so the copy that drifted is gone and one published fact is written in one
+place. `tests/all/published_profile_publication_instant.rs` pins the equality end to end,
+against the launch the SAME catalogue reports through `GetFoundationModel`.
+
+Residue, deliberately left: the replay key
+`bedrock|ListInferenceProfiles|2xx->2xx|$.inferenceProfileSummaries[*]` still reports the
+recorded page as unmatched position for position. A published profile's membership, name,
+description, routed model ARNs and publication instant are all READ OFF its base model's
+published row, and the recorded page carries roughly 104 profiles against this catalogue's
+smaller set of text models — the published FOUNDATION-MODEL catalogue's membership and
+per-model attributes, which the open issue
+`20261228T072533Z-bedrock-listfoundationmodels-serves-a-stale-hand-maintained-foundation-model.md`
+owns key by key. Nothing in this service's model states which profiles exist or what each was
+published at, so those per-profile values follow the model rows rather than being written out
+a second time here; the two recorded positions this report quotes are consistent with the
+ascending creation order the listing already reports, so the order rule itself is not what
+diverges.
