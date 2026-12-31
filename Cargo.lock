@@ -16941,6 +16941,7 @@ dependencies = [
  "service-com-amazonaws-rbin-amazonrecyclebin",
  "service-com-amazonaws-resourcegroups-ardi",
  "service-com-amazonaws-s3-amazons3",
+ "service-com-amazonaws-secretsmanager-secretsmanager",
  "service-com-amazonaws-sqs-amazonsqs",
  "service-com-amazonaws-ssm-amazonssm",
  "service-com-amazonaws-sts-awssecuritytokenservicev20110615",

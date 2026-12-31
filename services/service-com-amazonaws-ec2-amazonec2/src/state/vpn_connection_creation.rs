@@ -396,15 +396,26 @@ pub fn invalid_vpn_option_value<E>(
     ))
 }
 
-/// The same refusal for a member whose VALUE must not be echoed back: the pre-shared key is
-/// the secret the two ends authenticate with (`TunnelOption$PreSharedKey` is `@sensitive`), so
-/// what is reported is the member and its published constraint, never the key the request
-/// sent.
-pub fn invalid_vpn_option_form<E>(parameter: &str, expected: &str) -> Scaffolded<E> {
+/// Refuse a pre-shared key outside the charset its member publishes: HTTP 400
+/// `InvalidParameterValue`, `Value for parameter PreSharedKey is invalid.`
+///
+/// The member is named as the MODEL declares it and the rest is fixed text, so nothing of one
+/// run's request is written into the template — and nothing of the VALUE either: the pre-shared
+/// key is the secret the two ends authenticate with (`TunnelOption$PreSharedKey` is
+/// `@sensitive`), so neither the key the request sent nor the constraint it broke is reported.
+///
+/// One site for that refusal, answered by both the create of a tunnel and the modify of one, so
+/// a caller reads one sentence whichever operation it reached.
+pub fn invalid_pre_shared_key<E>() -> Scaffolded<E> {
     invalid_parameter_value(format!(
-        "Value for parameter {parameter} is invalid. Expected: {expected}."
+        "Value for parameter {PRE_SHARED_KEY_MEMBER} is invalid."
     ))
 }
+
+/// The member a pre-shared key travels in, as the model declares it
+/// (`VpnTunnelOptionsSpecification$PreSharedKey` and
+/// `ModifyVpnTunnelOptionsSpecification$PreSharedKey`), which is how the refusal above names it.
+pub const PRE_SHARED_KEY_MEMBER: &str = "PreSharedKey";
 
 /// Whether `value` is a pre-shared key the API accepts: "Allowed characters are alphanumeric
 /// characters, periods (.), and underscores (_). Must be between 8 and 64 characters in
@@ -417,17 +428,6 @@ pub fn pre_shared_key_is_well_formed(value: &str) -> bool {
         && value
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_'))
-}
-
-/// What the published constraint on a pre-shared key says, for the refusal of one that
-/// breaks it.
-pub fn pre_shared_key_expectation() -> String {
-    format!(
-        "{minimum} to {maximum} alphanumeric characters, periods (.) or underscores (_), not \
-         starting with zero (0)",
-        minimum = PRE_SHARED_KEY_CHARS.start(),
-        maximum = PRE_SHARED_KEY_CHARS.end(),
-    )
 }
 
 /// A pre-shared key this service generates for a tunnel the request named none for.
@@ -734,10 +734,7 @@ fn tunnel_option<E>(
     };
     if let Some(pre_shared_key) = requested.pre_shared_key.as_deref() {
         if !pre_shared_key_is_well_formed(pre_shared_key) {
-            return Err(invalid_vpn_option_form(
-                "preSharedKey",
-                &pre_shared_key_expectation(),
-            ));
+            return Err(invalid_pre_shared_key());
         }
     }
     let phase1_lifetime_seconds = requested

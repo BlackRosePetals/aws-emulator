@@ -149,6 +149,11 @@ aws-sdk-kms = { version = "1", default-features = false, features = ["rt-tokio",
 # than keeping a second copy of it. Neither principal of such a grant is a form `kms:CreateGrant`
 # takes from a caller, so it cannot be taken over the in-process callback.
 service-com-amazonaws-kms-trentservice = { workspace = true }
+# A SECRET is Secrets Manager's resource: the pre-shared keys of a Site-to-Site VPN connection
+# whose `PreSharedKeyStorage` is `SecretsManager` are "stored in Amazon Web Services Secrets
+# Manager", so `state::vpn_pre_shared_key_storage` writes and reads them through THAT service's
+# own state accessor in the shared engine, rather than keeping a second copy of the keys here.
+service-com-amazonaws-secretsmanager-secretsmanager = { workspace = true }
 # `state::ssm_image_aliases`: the AWS Systems Manager client an `ImageId` of the
 # `resolve:ssm:` form is resolved through, over the in-process callback into this same
 # emulator — the parameter such a value names is Parameter Store's own resource, so the launch

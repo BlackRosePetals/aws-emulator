@@ -208,6 +208,13 @@ pub mod integer_parameters;
 /// [`FinishedEnvelope::served`] with EC2's own `UnknownParameter`.
 pub mod unrecognized_parameters;
 
+/// The SPECIFICATION an ec2Query request states by naming none of its members: a structure has
+/// no key of its own on that wire, so a `@required` structure member the request states nothing
+/// under is one it stated empty, which the reader
+/// [`Ec2QueryEnvelope::deserialize_input`] hands the framework's walk answers as the empty
+/// specification it is rather than as a parameter the request left out.
+pub mod empty_specifications;
+
 /// How this front door reads the value of every BLOB request parameter — as the base64 text an
 /// ec2Query request carries a blob member's bytes as — and the refusal it answers for a value no
 /// blob can be read out of, which [`Ec2QueryEnvelope::deserialize_input`] asks beside the integer
@@ -896,7 +903,9 @@ impl ServerProtocol for Ec2QueryEnvelope {
         // that failure.
         let Some(parameters) = request_parameters::parameter_list(request) else {
             let read = self.inner.deserialize_input(request, input_schema)?;
-            return Ok(Box::new(boolean_parameters::Flags::over(read)));
+            let flagged: Box<dyn ShapeDeserializer> =
+                Box::new(boolean_parameters::Flags::over(read));
+            return Ok(Box::new(empty_specifications::Specified::over(flagged)));
         };
         let read: Box<dyn ShapeDeserializer> = match recased_body(parameters, input_schema) {
             Some(rewritten) => Box::new(QueryShapeDeserializer::new(&rewritten, true)),
@@ -909,10 +918,17 @@ impl ServerProtocol for Ec2QueryEnvelope {
         // handler reads a request EC2 refuses, and the front door answers EC2's own
         // `UnknownParameter` for it ([`FinishedEnvelope::served`]).
         let flagged: Box<dyn ShapeDeserializer> = Box::new(boolean_parameters::Flags::over(read));
-        Ok(Box::new(unrecognized_parameters::Declared::over(
+        // AND the specification a request states by stating NONE of its members: a structure
+        // carries no key of its own in an ec2Query parameter list, so a `@required` structure
+        // member nothing is stated under is one the request stated EMPTY and the walk is handed
+        // that empty reading of it ([`empty_specifications`]). Asked along the walk for the same
+        // reason the question below is: the shape nested under a member becomes known only where
+        // the walk reads it.
+        let declared: Box<dyn ShapeDeserializer> = Box::new(unrecognized_parameters::Declared::over(
             flagged,
             unrecognized_parameters::StatedKeys::of(parameters),
-        )))
+        ));
+        Ok(Box::new(empty_specifications::Specified::over(declared)))
     }
 
     fn serialize_output(
