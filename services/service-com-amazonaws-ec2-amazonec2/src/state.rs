@@ -3718,6 +3718,16 @@ mod ipam_prefix_list_resolver_deletion;
 /// more lines here. Everything it declares is re-exported below, so a handler reaches these as
 /// `crate::state::<item>` like any primitive of this module.
 mod ipam_prefix_list_resolver_rules;
+/// What an IPAM prefix list resolver SELECTS — the evaluation of its CIDR selection rules
+/// against the IPAM data this store holds, and the snapshot each of its versions keeps — in a
+/// file of its own rather than as more lines here. Everything it declares is re-exported below,
+/// so a handler reaches these as `crate::state::<item>` like any primitive of this module.
+mod ipam_prefix_list_resolver_selection;
+/// ENABLING the delegated RPKI setup of an IPAM internet registry association — the states that
+/// move names, the messages they report and the one writer that starts the move — in a file of
+/// its own rather than as more lines here. Everything it declares is re-exported below, so a
+/// handler reaches these as `crate::state::<item>` like any primitive of this module.
+mod ipam_internet_registry_enablement;
 /// What an IPAM prefix list resolver TARGET synchronizes — the prefix list version a created
 /// target records as synchronized, and what a `ModifyIpamPrefixListResolverTarget` does to a
 /// stored one — in a file of its own rather than as more lines here. Everything it declares is
@@ -4112,7 +4122,9 @@ pub use ipam_resource_discovery_deletion::*;
 pub use ipam_verification_tokens::*;
 pub use ipam_policy_enablement::*;
 pub use ipam_prefix_list_resolver_deletion::*;
+pub use ipam_internet_registry_enablement::*;
 pub use ipam_prefix_list_resolver_rules::*;
+pub use ipam_prefix_list_resolver_selection::*;
 pub use ipam_prefix_list_resolver_target_sync::*;
 pub use ipam_prefix_list_resolver_versions::*;
 pub use ipam_pool_cidrs::*;
@@ -4415,7 +4427,12 @@ impl ComAmazonawsEc2Amazonec2State {
             IpamRoutingPolicyRegistrationDeltaRecord {
                 view,
                 ipam_internet_registry_association_id: spec.ipam_internet_registry_association_id,
-                cidr: spec.cidr,
+                cidrs: spec.cidrs,
+                // "The JSON specification describing the changes applied in this delta" is the
+                // record of a change that happened at an instant, so the delta carries this
+                // service's own reading of the wall clock at the write — what an ordered report
+                // of one association's deltas reads its chronology off.
+                created_at: system_time_to_date_time(SystemTime::now()),
                 pending: Some(PendingStateMove::starting_now(
                     IPAM_ROUTING_POLICY_REGISTRATION_DELTA_STATE_PUBLISHED,
                 )),

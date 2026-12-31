@@ -4187,6 +4187,17 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// message names is read off this rather than written into the message by its writer
     /// ([`Self::create_ipam_prefix_list_resolver_version`]).
     pub ipam_prefix_list_resolver_versions: BTreeMap<String, i64>,
+    /// The CIDRs each VERSION of a resolver snapshotted, by the resolver and the version
+    /// together — see [`super::ipam_prefix_list_resolver_selection`].
+    ///
+    /// "Each version is a snapshot of what CIDRs matched your rules at that moment in time"
+    /// (`IpamPrefixListResolverVersion`): the set is a fact about the instant the version was
+    /// created, so it is written once by
+    /// [`Self::create_ipam_prefix_list_resolver_version`] and reported unchanged by
+    /// `GetIpamPrefixListResolverVersionEntries` rather than recomputed by whoever reads it.
+    /// The key order puts a resolver's versions in ascending order, which is the order a report
+    /// of them pages over.
+    pub ipam_prefix_list_resolver_version_entries: BTreeMap<(String, i64), Vec<String>>,
     /// Every IPAM prefix list resolver target the account holds, by
     /// `IpamPrefixListResolverTargetId`, as the modelled [`IpamPrefixListResolverTarget`]
     /// shape itself, for the same reason the scope store holds [`IpamScope`]s:
@@ -4233,6 +4244,15 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// a previous request, the operation ignores the request, but does not return an error"
     /// (`CreateIpamInternetRegistryAssociationRequest$ClientToken`).
     pub ipam_internet_registry_association_client_tokens: HashMap<String, String>,
+    /// An `EnableIpamInternetRegistryAssociation` `ClientToken` and the
+    /// `IpamInternetRegistryAssociationId` that call enabled, so a replay of the same request
+    /// answers that association as it then stands instead of enabling it a second time: "if this
+    /// token matches a previous request, the operation ignores the request, but does not return
+    /// an error" (`EnableIpamInternetRegistryAssociationRequest$ClientToken`).
+    ///
+    /// Kept APART from the create's token map above: one token names the one call it was first
+    /// given with, so a token a create used must not make an enable read as a replay of it.
+    pub ipam_internet_registry_association_enable_client_tokens: HashMap<String, String>,
     /// Every routing policy registration delta the account's registrations have produced,
     /// by `DeltaId` — see [`IpamRoutingPolicyRegistrationDeltaRecord`]. A delta is the
     /// record of ONE change to one registration, so it outlives the call that made it and
