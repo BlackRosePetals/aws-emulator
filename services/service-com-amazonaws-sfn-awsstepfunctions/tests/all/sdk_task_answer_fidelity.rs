@@ -74,9 +74,9 @@ const CLIENT_ERROR: u16 = 400;
 /// The bucket this suite's objects live in.
 const BUCKET: &str = "sdk-task-answers";
 /// The object a copy is made FROM.
-const SOURCE_KEY: &str = "source/dataset.csv";
+pub(crate) const SOURCE_KEY: &str = "source/dataset.csv";
 /// The bytes it holds.
-const SOURCE_BODY: &str = "id,name\n1,first\n";
+pub(crate) const SOURCE_BODY: &str = "id,name\n1,first\n";
 
 /// Step Functions, S3 and DynamoDB over ONE engine, so every answer a `Task` state's call
 /// reports is the one those services' own handlers wrote.
@@ -84,12 +84,17 @@ const SOURCE_BODY: &str = "id,name\n1,first\n";
 /// This suite drives three services, where `tests/all/map_item_reader.rs` drives two and
 /// holds no refusal of its own, so the chain is built here rather than shared: what this one
 /// needs is the DynamoDB mount, which is what makes the "no extended id" row possible.
-struct Chain {
+///
+/// `pub(crate)` because `tests/all/s3_copy_object_task_output.rs` asks the OTHER half of rule
+/// 3's question — the version id a copy's DESTINATION bucket addresses the version the copy
+/// created by — of the same services, and `tests/all/main.rs` is one crate root: one wiring
+/// and one set of S3 calls for both, so neither can drift from how a client reaches them.
+pub(crate) struct Chain {
     router: MultiServiceRouter,
 }
 
 impl Chain {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
         let mut router = MultiServiceRouter::new();
         router.set_request_authentication(false);
@@ -195,7 +200,7 @@ impl Chain {
     }
 
     /// One bucket in this Region, through S3's own `CreateBucket`.
-    async fn bucket(&self, name: &str) {
+    pub(crate) async fn bucket(&self, name: &str) {
         let configuration = format!(
             "<CreateBucketConfiguration><LocationConstraint>{REGION}</LocationConstraint>\
              </CreateBucketConfiguration>"
@@ -213,7 +218,7 @@ impl Chain {
     }
 
     /// One object, stored through S3's own `PutObject`.
-    async fn object(&self, bucket: &str, key: &str, body: &str) {
+    pub(crate) async fn object(&self, bucket: &str, key: &str, body: &str) {
         let stored = self
             .s3("PUT", &format!("/{bucket}/{key}"), body.as_bytes(), &[])
             .await;
@@ -228,7 +233,7 @@ impl Chain {
 
     /// `PUT /<bucket>?versioning` with one `BucketVersioningStatus`, through S3's own
     /// `PutBucketVersioning`.
-    async fn versioning(&self, bucket: &str, status: &str) {
+    pub(crate) async fn versioning(&self, bucket: &str, status: &str) {
         let payload = format!(
             "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
              <Status>{status}</Status></VersioningConfiguration>"
@@ -255,7 +260,7 @@ impl Chain {
     /// whatever `query` addresses it — a `versionId`, or nothing for the key's current
     /// version — as the answer's status beside its bytes, so a row can require the id a copy
     /// NAMED to address the version that copy was read from.
-    async fn read(&self, bucket: &str, key: &str, query: &str) -> (u16, String) {
+    pub(crate) async fn read(&self, bucket: &str, key: &str, query: &str) -> (u16, String) {
         let answer = self
             .s3("GET", &format!("/{bucket}/{key}{query}"), &[], &[])
             .await;
@@ -266,7 +271,7 @@ impl Chain {
     /// the execution ended as, looked for again until it has left `RUNNING` or the suite-wide
     /// deadline passes: the wait is for the CONDITION, so a host that settles an execution
     /// quickly spends none of the deadline.
-    async fn ran(&self, name: &str, resource: &str, parameters: &Value) -> Value {
+    pub(crate) async fn ran(&self, name: &str, resource: &str, parameters: &Value) -> Value {
         let definition = json!({
             "StartAt": "Call",
             "States": {
@@ -525,19 +530,31 @@ async fn a_task_result_carries_only_the_members_the_answer_carried() {
 /// The member a copy's answer names the version it was READ from by: "Version ID of the
 /// source object that was copied" (`CopyObjectOutput$CopySourceVersionId`), bound to the
 /// `x-amz-copy-source-version-id` header.
-const SOURCE_VERSION_MEMBER: &str = "CopySourceVersionId";
+pub(crate) const SOURCE_VERSION_MEMBER: &str = "CopySourceVersionId";
+
+/// The member a copy's answer names the version it CREATED by: "Version ID of the newly
+/// created copy" (`CopyObjectOutput$VersionId`), bound to the `x-amz-version-id` header.
+///
+/// Declared beside [`SOURCE_VERSION_MEMBER`] so the two members of one answer are named in one
+/// place; the destination's half of the rule is asserted in
+/// `tests/all/s3_copy_object_task_output.rs`.
+pub(crate) const VERSION_ID_MEMBER: &str = "VersionId";
 
 /// The members a copy's answer carries for EVERY row of the table below besides the source
 /// version: the container its body is ("Container for all response elements",
 /// `CopyObjectOutput$CopyObjectResult`) and the encryption the destination bucket stored the
 /// copy under, which every object S3 holds has.
-const COPY_ANSWER_MEMBERS: &[&str] = &["CopyObjectResult", "ServerSideEncryption"];
+pub(crate) const COPY_ANSWER_MEMBERS: &[&str] = &["CopyObjectResult", "ServerSideEncryption"];
 
-/// What a copy out of one source bucket must name the source version by.
+/// What a copy must name one of its two versions by — the SOURCE version here, and the version
+/// the copy CREATED for the sibling suite that asks the destination's half of the question.
+///
+/// `pub(crate)` for the reason [`Chain`] is: the addressing a bucket reports is ONE rule, so
+/// both halves name the three answers it has the same way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SourceVersion {
-    /// No version at all: the source bucket carries no versioning configuration, so it
-    /// addresses none and the answer leaves the member out.
+pub(crate) enum SourceVersion {
+    /// No version at all: the bucket carries no versioning configuration, so it addresses
+    /// none and the answer leaves the member out.
     Absent,
     /// The literal `null` version id.
     Null,
