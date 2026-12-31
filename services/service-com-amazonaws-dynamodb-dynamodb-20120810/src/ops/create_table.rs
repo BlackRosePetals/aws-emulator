@@ -961,35 +961,31 @@ impl<'d> DeclaredTable<'d> {
         // limit either way ([`crate::state::check_vector_index_count`]).
         crate::state::check_vector_index_count(self.vector_indexes.len())?;
         for index in self.vector_indexes {
-            clamped_search_schema(
-                &index.index_name,
-                index.search_schema.as_ref().map_or(0, Vec::len),
-            )?;
+            clamped_search_schema(index.search_schema.as_deref())?;
         }
         Ok(())
     }
 }
 
-/// Hold ONE vector index's search schema to the elements it may carry.
+/// Hold ONE vector index's search schema to the elements of each ROLE it may carry.
 ///
 /// The caller-chosen list is both WALKED (once per element, against the table's attribute
 /// definitions) and STORED, so it is clamped before either happens — and it is clamped
 /// wherever a vector index is declared, so `CreateTable` and `UpdateTable`'s `Create` state
 /// one rule with one sentence. Each caller applies it where its own request is still
-/// request-level, which is why this is a check of a COUNT rather than part of
+/// request-level, which is why this is a check of the role COUNTS rather than part of
 /// [`DeclaredVectorIndex::validated`]: that runs with the store already locked.
+///
+/// The two roles are the whole of `SearchSchemaElementType`, so holding each to its own
+/// count ([`crate::state::check_search_schema_partition_keys`],
+/// [`crate::state::check_search_schema_inline_filters`]) bounds the list's length too.
 pub(crate) fn clamped_search_schema(
-    index_name: &str,
-    elements: usize,
+    search_schema: Option<&[SearchSchemaElement]>,
 ) -> Result<(), crate::state::RequestError> {
-    if elements > crate::state::MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS {
-        return Err(crate::state::RequestError::Validation(format!(
-            "Invalid SearchSchema for index {index_name}: a vector index's search schema may \
-             carry at most {} elements, got {elements}",
-            crate::state::MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS
-        )));
-    }
-    Ok(())
+    let (partition_keys, inline_filters) =
+        crate::state::search_schema_role_counts(search_schema.unwrap_or_default());
+    crate::state::check_search_schema_partition_keys(partition_keys)?;
+    crate::state::check_search_schema_inline_filters(inline_filters)
 }
 
 /// The English ordinal DynamoDB names a `KeySchemaElement` by, for every position a key

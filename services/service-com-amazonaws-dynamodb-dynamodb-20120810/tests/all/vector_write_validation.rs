@@ -446,10 +446,11 @@ async fn more_than_one_vector_index_action_in_one_call_is_refused() {
         );
     }
 
-    // The create's own caller-chosen list is bounded too: a search schema longer than a
-    // vector index may carry is refused before anything walks or stores it, with the same
-    // sentence `CreateTable` states for an index declared with the table.
-    let elements: Vec<Value> = (0..=service_com_amazonaws_dynamodb_dynamodb_20120810::state::MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS)
+    // The create's own caller-chosen list is bounded too: a search schema declaring more
+    // inline filters than a vector index may carry is refused before anything walks or
+    // stores it, with the same sentence `CreateTable` states for an index declared with the
+    // table.
+    let elements: Vec<Value> = (0..=service_com_amazonaws_dynamodb_dynamodb_20120810::state::MAX_VECTOR_SEARCH_SCHEMA_INLINE_FILTERS)
         .map(|index| json!({"AttributeName": format!("a{index}"),
                             "SearchSchemaElementType": "INLINE_FILTER"}))
         .collect();
@@ -467,14 +468,15 @@ async fn more_than_one_vector_index_action_in_one_call_is_refused() {
             400,
             "ValidationException".to_string(),
             format!(
-                "Invalid SearchSchema for index idx-wide: a vector index's search schema may \
-                 carry at most {} elements, got {}",
-                service_com_amazonaws_dynamodb_dynamodb_20120810::state::MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS,
-                elements.len()
+                "One or more parameter values were invalid: Value '{}' at 'SearchSchema' failed \
+                 to satisfy constraint: Member must have INLINE_FILTER count less than or equal \
+                 to {}",
+                elements.len(),
+                service_com_amazonaws_dynamodb_dynamodb_20120810::state::MAX_VECTOR_SEARCH_SCHEMA_INLINE_FILTERS,
             )
         ),
-        "case \"a search schema one element past the bound\": expected the per-index element \
-         bound, got {status} with {body}"
+        "case \"a search schema one element past the bound\": expected the per-index \
+         inline-filter bound, got {status} with {body}"
     );
 }
 

@@ -1797,8 +1797,9 @@ fn vector_index_actions_over_limit(updates: &[VectorIndexUpdate]) -> Option<Stri
 ///
 /// A `Create`'s own caller-chosen list is clamped here too: a vector index's search schema
 /// carries at most [`crate::state::MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS`] elements, the bound
-/// `CreateTable` holds a vector index declared WITH the table to, so neither the walk below
-/// nor the stored index can be grown by one request.
+/// `CreateTable` holds a vector index declared WITH the table to — counted per ROLE, which
+/// is how the service states it — so neither the walk below nor the stored index can be
+/// grown by one request.
 fn validated_vector_index_updates(
     input: &UpdateTableInput,
 ) -> Result<Vec<VectorIndexUpdate>, crate::state::RequestError> {
@@ -1850,10 +1851,7 @@ fn validated_vector_index_updates(
         // to the per-index element bound before either happens — by the one statement of
         // that rule, which `CreateTable` holds a declared index to as well.
         if let Some(create) = &update.create {
-            crate::ops::create_table::clamped_search_schema(
-                &create.index_name,
-                create.search_schema.as_ref().map_or(0, Vec::len),
-            )?;
+            crate::ops::create_table::clamped_search_schema(create.search_schema.as_deref())?;
         }
     }
     Ok(updates)

@@ -589,7 +589,7 @@ pub fn vector_projected_non_key_attributes(index: &VectorIndex) -> usize {
     let inline_filters = index
         .search_schema
         .iter()
-        .filter(|element| element.search_schema_element_type == "INLINE_FILTER")
+        .filter(|element| element.search_schema_element_type == SEARCH_SCHEMA_INLINE_FILTER)
         .count();
     projected_non_key_attributes(&index.projection)
         .saturating_add(1)
@@ -627,14 +627,23 @@ pub const MAX_VECTOR_INDEXES: usize = 5;
 
 /// The most elements one vector index's `SearchSchema` may carry.
 ///
-/// The model bounds that list below ("@length min 1") and not above, so this ceiling is
-/// this emulator's own: the widest key schema this service accepts for an index
-/// ([`MAX_INDEX_KEY_ELEMENTS`]), because a search schema plays the same part for a vector
-/// index — "the search schema that defines partition key and inline filter attributes"
-/// (`VectorIndex$SearchSchema`). It is what bounds the work of matching a request's
-/// attribute definitions against its vector indexes, since both counts come from the
-/// request body.
-pub const MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS: usize = MAX_INDEX_KEY_ELEMENTS;
+/// The model bounds that list below ("@length min 1") and not above, so what bounds it is
+/// how many elements of each ROLE a schema may claim: one partitioning element
+/// ([`MAX_VECTOR_SEARCH_SCHEMA_PARTITION_KEYS`]) and the service's limit of inline filters
+/// ([`MAX_VECTOR_SEARCH_SCHEMA_INLINE_FILTERS`]), which are the whole of
+/// `SearchSchemaElementType`. It is what bounds the work of matching a request's attribute
+/// definitions against its vector indexes, since both counts come from the request body.
+pub const MAX_VECTOR_SEARCH_SCHEMA_ELEMENTS: usize =
+    MAX_VECTOR_SEARCH_SCHEMA_PARTITION_KEYS + MAX_VECTOR_SEARCH_SCHEMA_INLINE_FILTERS;
+
+/// How many `INLINE_FILTER` elements one vector index's search schema may declare.
+///
+/// "INLINE_FILTER - An attribute projected into the vector index for filtering at the
+/// storage layer during search" (`SearchSchemaElement$SearchSchemaElementType`): each one
+/// is filtered on in the index itself, and the service admits this many of them per index,
+/// refusing a schema that declares more as the count of one member's elements
+/// ([`check_search_schema_inline_filters`]).
+pub const MAX_VECTOR_SEARCH_SCHEMA_INLINE_FILTERS: usize = 18;
 
 /// How many `HASH` elements one vector index's search schema may declare.
 ///
@@ -1689,6 +1698,16 @@ impl GlobalSecondaryIndex {
 /// the vector index for filtering at the storage layer during search", which an item may
 /// leave out.
 pub const SEARCH_SCHEMA_PARTITION_KEY: &str = "HASH";
+
+/// The other `SearchSchemaElementType`, the one every element that does not partition the
+/// index takes: "INLINE_FILTER - An attribute projected into the vector index for filtering
+/// at the storage layer during search" (`SearchSchemaElement$SearchSchemaElementType`).
+pub const SEARCH_SCHEMA_INLINE_FILTER: &str = "INLINE_FILTER";
+
+/// The `AttributeType` a table declares for an attribute holding NUMBERS: "N" of
+/// `ScalarAttributeType` ("S | N | B"), the one declared type whose values an index
+/// compares as QUANTITIES.
+pub const NUMBER_ATTRIBUTE_TYPE: &str = "N";
 
 /// One stored vector index: the vector attribute it indexes, the schema it is searched
 /// through, and its lifecycle instants.
