@@ -284,7 +284,7 @@ const DESCRIPTOR_ROWS: &[DescriptorRow] = &[
         )
     },
     DescriptorRow {
-        published_account: Some("Google Ads auth code URL."),
+        published_account: Some("Google Ads Production auth code URL."),
         default_value: Some("https://accounts.google.com/o/oauth2/v2/auth"),
         ..row(
             "one vendor's authorization server, as its ads connector publishes it",
@@ -294,7 +294,7 @@ const DESCRIPTOR_ROWS: &[DescriptorRow] = &[
         )
     },
     DescriptorRow {
-        published_account: Some("Google Search Console auth code URL."),
+        published_account: Some("Google Search Console Production auth code URL."),
         default_value: Some("https://accounts.google.com/o/oauth2/v2/auth"),
         ..row(
             "the same address, as another connector of that vendor publishes it",
@@ -467,6 +467,11 @@ struct GrantRow {
     connection_type: &'static str,
     /// The grant the connector's own flow obtains its token by.
     grant: &'static str,
+    /// Whether a create that presents the caller's own client application has to carry that
+    /// application's credential, which this connector's own entry records: one provider issues
+    /// an application the connection cannot be authorized without, another authorizes a caller
+    /// that registers none.
+    client_secret_required: bool,
 }
 
 /// The rows: a connector authorized through the user's own authorization leg, one whose
@@ -477,16 +482,19 @@ const GRANT_ROWS: &[GrantRow] = &[
         case: "a connector whose provider authorizes a user",
         connection_type: "ADOBEANALYTICS",
         grant: AUTHORIZATION_CODE,
+        client_secret_required: true,
     },
     GrantRow {
         case: "a connector whose provider authorizes the client application",
         connection_type: "DOMO",
         grant: CLIENT_CREDENTIALS,
+        client_secret_required: false,
     },
     GrantRow {
         case: "a second connector whose provider authorizes a user",
         connection_type: "GOOGLESHEETS",
         grant: AUTHORIZATION_CODE,
+        client_secret_required: false,
     },
 ];
 
@@ -544,13 +552,14 @@ async fn the_grants_a_connector_admits_are_the_ones_its_own_flow_obtains_a_token
             );
         }
         // The credential the CALLER's own client application is presented with is one the
-        // service holds none of, so the caller has to supply it for the case it belongs to.
+        // service holds none of, so whether a create that presents the application has to carry
+        // it is this connector's own record.
         let secret = &oauth2["USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET"];
         assert_eq!(
             secret.get("Required").and_then(Value::as_bool),
-            Some(true),
-            "case {case:?}: the caller's own client secret is one the caller supplies, got \
-             {secret}"
+            Some(row.client_secret_required),
+            "case {case:?}: expected the requirement this entry records for the caller's own \
+             client secret, got {secret}"
         );
         assert_eq!(
             secret["ConditionallyRequired"][0]["UseAWSManagedClientApplication"].as_str(),

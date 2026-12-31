@@ -1836,10 +1836,7 @@ fn oauth2_properties(
         let label = display_label(grant);
         let mut admitted = allowed_value(grant, Some(label.clone()));
         admitted.display_name = Some(label);
-        let mut property = required_input(
-            "OAuth2GrantType",
-            "The OAuth2 grant the access token is obtained by.",
-        );
+        let mut property = required_input("OAuth2GrantType", &grant_type_description(connector));
         property.allowed_values = Some(vec![admitted]);
         defaulting(property, grant)
     };
@@ -2053,6 +2050,17 @@ fn oauth2_properties(
         Some(profile) => profile.published_oauth2_properties(shared),
         None => shared,
     }
+}
+
+/// What the `OAuth2GrantType` property IS, as the catalog publishes the descriptor: the grant
+/// a create of a connection of THIS connector obtains its access token by, stated as what
+/// stating it does — asking the provider for access to the data this connector reads — so the
+/// sentence names the connector whose data that is, exactly as the descriptors of the client
+/// application the caller registered name the provider they registered it with
+/// ([`user_managed_client_id_description`]). One sentence per connector, its one variable part
+/// the name the catalog publishes that connector under.
+fn grant_type_description(connector: &str) -> String {
+    format!("The authorization grant type used when requesting access to your {connector} data.")
 }
 
 /// What each member of the OAuth2 configuration IS, as the catalog publishes the descriptor:

@@ -178,7 +178,9 @@ const OAUTH2_ROWS: &[Oauth2Row] = &[
         description: Some("The Token URL used to access Domo instance."),
         display_name: None,
         default_value: Some("https://api.domo.com/oauth/token"),
-        required: false,
+        // The provider runs one token endpoint for every account, so the service supplies the
+        // address — and this entry records that every create of such a connection carries it.
+        required: true,
         property_type: "READ_ONLY",
         grants: &[CLIENT_CREDENTIALS],
         validated: false,

@@ -516,6 +516,23 @@ pub fn table_names(page: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The provider a connection type's OAuth2 configuration names, read off the descriptor of the
+/// client application the CALLER registered with it
+/// (`AuthenticationConfiguration$OAuth2Properties$UserManagedClientApplicationClientId`, whose
+/// account is "Enter the clientId of your &lt;provider&gt; connected app.").
+///
+/// One copy, shared: the catalog states a connector's provider ONCE, so every suite that reads
+/// which provider a member names reads it the same way and a change to that sentence is chased
+/// in one place.
+pub fn provider_named_by(oauth2: &Value) -> String {
+    oauth2["UserManagedClientApplicationClientId"]["Description"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches("Enter the clientId of your ")
+        .trim_end_matches(" connected app.")
+        .to_string()
+}
+
 /// The strings of a top-level list member of a response body, which must be present even
 /// when it is empty.
 ///

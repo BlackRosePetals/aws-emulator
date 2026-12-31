@@ -278,11 +278,15 @@ const CLIENT_APPLICATION_ROWS: &[ClientApplicationRow] = &[
         client_id_required: true,
         client_secret_required: true,
     },
+    // The spreadsheet connector of the vendor whose authorization server authorizes a caller
+    // that registers no connected app of its own: its rows record the credential of the
+    // caller's application as NOT due, the same record every connector of that provider
+    // carries.
     ClientApplicationRow {
         connection_type: "GOOGLESHEETS",
         connector: "Google Sheets",
         client_id_required: true,
-        client_secret_required: true,
+        client_secret_required: false,
     },
     // The fundraising platform, whose connected app is registered with the VENDOR: the listing
     // publishes the type under the vendor's PRODUCT, and the app is the vendor's own.
@@ -454,6 +458,10 @@ struct TokenEndpointRow {
     /// An address of that provider's endpoint, which the published form must admit, where the
     /// entry records a form at all.
     admitted: Option<&'static str>,
+    /// Whether a create of such a connection has to carry the address, which the entry records
+    /// of the MEMBER rather than following from who supplies it: a provider that runs one
+    /// endpoint for every account still records whether the connection is created with it.
+    required: bool,
 }
 
 /// One row per shape the catalog records for a token endpoint: two whose entries record that a
@@ -465,18 +473,21 @@ const TOKEN_ENDPOINT_ROWS: &[TokenEndpointRow] = &[
         connection_type: "ASANA",
         description: "Asana Production token URL.",
         admitted: Some("https://app.asana.com/-/oauth_token"),
+        required: true,
     },
     TokenEndpointRow {
         case: "a fundraising platform whose create writes the address",
         connection_type: "BLACKBAUD",
         description: "Blackbaud's token URL.",
         admitted: Some("https://oauth2.sky.blackbaud.com/token"),
+        required: true,
     },
     TokenEndpointRow {
         case: "a platform whose entry publishes the address for the caller to read",
         connection_type: "DOMO",
         description: "The Token URL used to access Domo instance.",
         admitted: None,
+        required: true,
     },
 ];
 
@@ -510,7 +521,7 @@ async fn a_token_endpoint_is_published_as_the_connectors_own_entry_records_it() 
         );
         assert_eq!(
             endpoint.get("Required").and_then(Value::as_bool),
-            Some(written_by_the_caller),
+            Some(row.required),
             "case {case:?}: expected a create to carry the address where this entry records it, \
              got {endpoint}"
         );

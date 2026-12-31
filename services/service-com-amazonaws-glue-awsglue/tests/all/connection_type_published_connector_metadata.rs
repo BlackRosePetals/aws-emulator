@@ -26,7 +26,7 @@
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
-use crate::wire::{emulator, ok};
+use crate::wire::{emulator, ok, provider_named_by};
 
 /// Read one connection type's published catalog, which must be answered.
 async fn describe(router: &MultiServiceRouter, connection_type: &str) -> Value {
@@ -494,16 +494,32 @@ async fn a_connectors_own_oauth2_endpoints_are_published_as_its_row_records_them
     );
 }
 
-/// One connector authorized through an OAuth2 authorization server, and the grant its own flow
-/// obtains its token by: a connector whose row records no grant, authorized the way every such
-/// connector is, and connectors whose rows record the other two grants the catalog serves.
-const GRANTED_CONNECTORS: &[(&str, &str, &str)] = &[
-    ("MICROSOFTTEAMS", "AUTHORIZATION_CODE", "Authorization Code"),
-    ("BLACKBAUD", "AUTHORIZATION_CODE", "Authorization Code"),
-    ("DOMO", "CLIENT_CREDENTIALS", "Client Credentials"),
+/// One connector authorized through an OAuth2 authorization server: the grant its own flow
+/// obtains its token by, the label that grant is published under, and the account its own row
+/// records of that grant — the label where the row records no account of its own.
+const GRANTED_CONNECTORS: &[(&str, &str, &str, &str)] = &[
+    (
+        "MICROSOFTTEAMS",
+        "AUTHORIZATION_CODE",
+        "Authorization Code",
+        "Authorization Code",
+    ),
+    (
+        "BLACKBAUD",
+        "AUTHORIZATION_CODE",
+        "Authorization Code",
+        "Authorization Code",
+    ),
+    (
+        "DOMO",
+        "CLIENT_CREDENTIALS",
+        "Client Credentials",
+        "Client Credentials.",
+    ),
     (
         "WORKDAYICEBERGRESTCATALOG",
         "REFRESH_TOKEN",
+        "Refresh Token",
         "Refresh Token",
     ),
 ];
@@ -517,7 +533,7 @@ const GRANTED_CONNECTORS: &[(&str, &str, &str)] = &[
 async fn an_oauth2_connector_publishes_the_one_grant_its_flow_uses() {
     let router = emulator();
 
-    for (connection_type, grant, label) in GRANTED_CONNECTORS {
+    for (connection_type, grant, label, account) in GRANTED_CONNECTORS {
         let case = format!("{connection_type}/OAuth2GrantType");
         let read = describe(&router, connection_type).await;
         let descriptor = &read["AuthenticationConfiguration"]["OAuth2Properties"]["OAuth2GrantType"];
@@ -547,8 +563,21 @@ async fn an_oauth2_connector_publishes_the_one_grant_its_flow_uses() {
         );
         assert_eq!(
             admitted[0]["Description"].as_str(),
-            Some(*label),
-            "case {case}: expected the grant published as {label:?}, got {descriptor}"
+            Some(*account),
+            "case {case}: expected the grant published as {account:?}, got {descriptor}"
+        );
+        // What the grant property itself IS names the PROVIDER whose data the token it obtains
+        // reaches — the same provider the descriptors of the caller's own connected app name —
+        // so a client renders that provider's own field rather than one sentence shared by every
+        // connector.
+        let expected = format!(
+            "The authorization grant type used when requesting access to your {} data.",
+            provider_named_by(&read["AuthenticationConfiguration"]["OAuth2Properties"])
+        );
+        assert_eq!(
+            descriptor.get("Description").and_then(Value::as_str),
+            Some(expected.as_str()),
+            "case {case}: expected the grant described as {expected:?}, got {descriptor}"
         );
     }
 }

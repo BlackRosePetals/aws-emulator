@@ -1590,19 +1590,18 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             PropertySpec::new("AccessType", ACCESS_TYPE_DESCRIPTION)
                 .published()
                 .supplied_at_authentication()
-                .defaulting_to("offline")
+                .defaulting_to(OFFLINE_ACCESS)
                 .due_of_the_connectors_grant(),
             prompt(ASK_FOR_THE_USERS_CONSENT_PROMPT),
         ]),
+    // The page-metrics connector of the same Graph API: authorized against the same releases of
+    // it, one address per release, and the one the exchange is sent to follows the release this
+    // connector reads through rather than being picked by the caller — so its row publishes the
+    // address as the SERVICE's to supply.
     profile("FACEBOOKPAGEINSIGHTS")
-        .authorization_urls(&[described_value(
-            "https://www.facebook.com/v21.0/dialog/oauth",
-            "FacebookPageInsights v21.0 auth code URL.",
-        )])
-        .token_urls(&[described_value(
-            "https://graph.facebook.com/v21.0/oauth/access_token",
-            "FacebookPageInsights v21.0 token URL.",
-        )])
+        .authorization_urls(FACEBOOK_PAGE_INSIGHTS_AUTHORIZATION_URLS)
+        .token_urls(FACEBOOK_PAGE_INSIGHTS_TOKEN_URLS)
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl").published()])
         .asking_for("pages_read_engagement read_insights"),
     profile("INSTAGRAMADS")
         .authorization_urls(INSTAGRAM_ADS_AUTHORIZATION_URLS)
@@ -1816,10 +1815,10 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         ])
         .authorization_urls(GOOGLE_ADS_AUTHORIZATION_URLS)
         .token_urls(GOOGLE_ADS_TOKEN_URLS)
-        .oauth2(&[GOOGLE_TOKEN_URL])
+        .oauth2(GOOGLE_AUTHORIZED_OAUTH2_PROPERTIES)
         // The provider authorizes a caller that names no connected app of its own, so the
         // credential of the caller's application is not due of a create that presents it.
-        .requiring(&[("USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET", false)])
+        .requiring(GOOGLE_AUTHORIZED_OAUTH2_REQUIREMENTS)
         .asking_for("https://www.googleapis.com/auth/adwords"),
     profile("GOOGLESHEETS")
         .authorization_urls(GOOGLE_SHEETS_AUTHORIZATION_URLS)
@@ -1842,15 +1841,22 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             )
             .credential(),
             GOOGLE_TOKEN_URL,
+            GOOGLE_OFFLINE_ACCESS_TYPE,
+            GOOGLE_PROMPT,
         ])
+        .requiring(GOOGLE_AUTHORIZED_OAUTH2_REQUIREMENTS)
         .asking_for("https://www.googleapis.com/auth/spreadsheets.readonly"),
     profile("GOOGLEANALYTICS4")
         .authorization_urls(GOOGLE_ANALYTICS_AUTHORIZATION_URLS)
         .token_urls(GOOGLE_ANALYTICS_TOKEN_URLS)
+        .oauth2(GOOGLE_AUTHORIZED_OAUTH2_PROPERTIES)
+        .requiring(GOOGLE_AUTHORIZED_OAUTH2_REQUIREMENTS)
         .asking_for("https://www.googleapis.com/auth/analytics.readonly"),
     profile("GOOGLESEARCHCONSOLE")
         .authorization_urls(GOOGLE_SEARCH_CONSOLE_AUTHORIZATION_URLS)
         .token_urls(GOOGLE_SEARCH_CONSOLE_TOKEN_URLS)
+        .oauth2(GOOGLE_AUTHORIZED_OAUTH2_PROPERTIES)
+        .requiring(GOOGLE_AUTHORIZED_OAUTH2_REQUIREMENTS)
         .asking_for("https://www.googleapis.com/auth/webmasters.readonly"),
     // The object store of the same vendor, reached not through its authorization server but
     // with the service-account key its connector is given — the same credential the vendor's
@@ -2403,13 +2409,30 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )])
         .oauth2(&[
             PropertySpec::new("ACCESS_TOKEN", "Access Token.").credential(),
+            // The provider authorizes the client APPLICATION, so the one grant its flow obtains
+            // a token by is the only value its grant property admits, published under the label
+            // and with the account this row records for it.
+            PropertySpec::restating("OAuth2GrantType")
+                .required()
+                .admitting(&[described_value(
+                    OAUTH2_GRANT_CLIENT_CREDENTIALS,
+                    "Client Credentials.",
+                )
+                .named("Client Credentials")]),
+            // The token endpoint is the provider's own single address, which the service
+            // supplies and every create of such a connection carries.
+            PropertySpec::restating("TokenUrl").published().required(),
             // What the provider's authorization server asks the user for is published by this
-            // connector as the consent its own exchange asks for.
-            PropertySpec::new("Prompt", PROMPT_DESCRIPTION)
+            // connector as the consent its own exchange asks for, with this row's own account
+            // of what the prompt does.
+            PropertySpec::new("Prompt", DOMO_PROMPT_DESCRIPTION)
                 .published()
                 .supplied_at_authentication()
-                .defaulting_to("consent"),
+                .defaulting_to(ASK_FOR_THE_USERS_CONSENT_PROMPT),
         ])
+        // The provider authorizes a caller that registers no connected app of its own, so the
+        // credential of the caller's application is not due of a create that presents it.
+        .requiring(&[(USER_MANAGED_CLIENT_SECRET_PROPERTY, false)])
         .asking_for("data"),
     profile("MONDAY")
         .credentials(&[PropertySpec::new(
@@ -2917,9 +2940,30 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 ICEBERG_REST_TOKEN_URL_PATTERN,
                 ICEBERG_REST_TOKEN_URL_VALIDATION,
             )]),
+    // The table catalog of the warehouse vendor, served by a catalog server of the POLARIS kind:
+    // the catalog's token exchange authorizes the client APPLICATION rather than sending a user
+    // to an authorization server, so the client-credentials grant is the one every conditional
+    // requirement of its credentials names, its token is asked for the scope such a catalog's own
+    // principal roles are granted under, and the endpoint that exchange is served at is one of
+    // the vendor's own — the account's host under that vendor's domain, on the path a Polaris
+    // catalog serves its token exchange at, which is the form the address a create states is
+    // matched against. What a connection of it names beside the catalog is what every table
+    // catalog read over this protocol publishes ([`ICEBERG_REST_CATALOG_SERVER_PROPERTIES`]).
     profile("SNOWFLAKEICEBERGRESTCATALOG")
-        .properties(ICEBERG_REST_CATALOG_PROPERTIES)
-        .credentials(ICEBERG_REST_CATALOG_CREDENTIALS),
+        .properties(ICEBERG_REST_CATALOG_SERVER_PROPERTIES)
+        .credentials(ICEBERG_REST_CATALOG_CREDENTIALS)
+        .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
+        .oauth2(&[PropertySpec::new(
+            "TokenUrl",
+            "Snowflake Iceberg REST Catalog token URL.",
+        )
+        .required()
+        .supplied_at_connection_creation()
+        .matching(
+            SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN,
+            PUBLISHED_FORM_VALIDATION,
+        )])
+        .asking_for(POLARIS_PRINCIPAL_ROLE_SCOPE),
     // The table catalog of the human-capital vendor, served by a catalog server of the Polaris
     // kind: its token exchange is called with the credential and the REALM of that catalog, each
     // in a header of the request the exchange posts, and asks for the scope such a catalog's own
@@ -3296,6 +3340,14 @@ const REST_CATALOG_CUSTOM_CERTIFICATE: PropertySpec = PropertySpec::new(
 /// connector's own published form follows.
 const ICEBERG_REST_TOKEN_URL_PATTERN: &str = r"^https?://[a-zA-Z0-9_\-.]+(:\d+)?(\/[^\s]*)?$";
 
+/// The form the token endpoint of the WAREHOUSE VENDOR's own catalog server is written in, as
+/// that connector's row records it: an account's host under that vendor's domain, on the path a
+/// catalog server of the Polaris kind serves its token exchange at — so an address of any other
+/// host or path is rejected before a connection is created with it. See
+/// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a connector's own
+/// published form follows.
+const SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN: &str = r"^https://[a-zA-Z0-9_\-.]+\.snowflakecomputing\.com/polaris/api/catalog/v1/oauth/tokens$";
+
 /// What a form the catalog publishes as a PATTERN requires of the value, as the catalog words
 /// it for a connector whose row records a form of its own: the value matches the pattern
 /// published beside it.
@@ -3489,6 +3541,16 @@ const SHOW_THE_LOGON_SCREEN_PROMPT: &str = "login";
 /// The prompt a provider asked to show the user its CONSENT screen is published with; see
 /// [`SHOW_THE_LOGON_SCREEN_PROMPT`].
 const ASK_FOR_THE_USERS_CONSENT_PROMPT: &str = "consent";
+
+/// What the prompt parameter IS, as the row of the business-intelligence platform records it:
+/// the same account the shared descriptor carries, in that row's own words.
+///
+/// RECORDED catalog text, as every connector row is ([`CONNECTOR_PROFILES`]): what the catalog
+/// states a member IS is published per connector wherever its row records an account of its
+/// own, so the wording of one connector's sentence is that connector's and is not composed from
+/// another's ([`PROMPT_DESCRIPTION`](super::PROMPT_DESCRIPTION)).
+const DOMO_PROMPT_DESCRIPTION: &str =
+    "Prompt provide helpful content to users where they are working.";
 
 /// What a provider's authorization server prompts the user for when the user is sent to it, as
 /// the connector whose row records a value for it publishes: a value the SERVICE supplies and
@@ -3722,51 +3784,53 @@ const MARKETO_TOKEN_URL_PATTERN: &str =
 /// even where two connectors are authorized at one address.
 const GOOGLE_ADS_AUTHORIZATION_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_AUTHORIZATION_ENDPOINT,
-    "Google Ads auth code URL.",
+    "Google Ads Production auth code URL.",
 )];
 
 /// The address of Google's own token endpoint, as that same connector publishes it; see
 /// [`GOOGLE_ADS_AUTHORIZATION_URLS`].
-const GOOGLE_ADS_TOKEN_URLS: &[PublishedValue] =
-    &[described_value(GOOGLE_TOKEN_ENDPOINT, "Google Ads token URL.")];
+const GOOGLE_ADS_TOKEN_URLS: &[PublishedValue] = &[described_value(
+    GOOGLE_TOKEN_ENDPOINT,
+    "Google Ads Production token URL.",
+)];
 
 /// The same two addresses, as the SPREADSHEET connector publishes them; see
 /// [`GOOGLE_ADS_AUTHORIZATION_URLS`].
 const GOOGLE_SHEETS_AUTHORIZATION_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_AUTHORIZATION_ENDPOINT,
-    "Google Sheets auth code URL.",
+    "Google Sheets Production auth code URL.",
 )];
 
 /// See [`GOOGLE_SHEETS_AUTHORIZATION_URLS`].
 const GOOGLE_SHEETS_TOKEN_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_TOKEN_ENDPOINT,
-    "Google Sheets token URL.",
+    "Google Sheets Production token URL.",
 )];
 
 /// The same two addresses, as the ANALYTICS connector publishes them; see
 /// [`GOOGLE_ADS_AUTHORIZATION_URLS`].
 const GOOGLE_ANALYTICS_AUTHORIZATION_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_AUTHORIZATION_ENDPOINT,
-    "Google Analytics 4 auth code URL.",
+    "Google Analytics 4 Production auth code URL.",
 )];
 
 /// See [`GOOGLE_ANALYTICS_AUTHORIZATION_URLS`].
 const GOOGLE_ANALYTICS_TOKEN_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_TOKEN_ENDPOINT,
-    "Google Analytics 4 token URL.",
+    "Google Analytics 4 Production token URL.",
 )];
 
 /// The same two addresses, as the SEARCH CONSOLE connector publishes them; see
 /// [`GOOGLE_ADS_AUTHORIZATION_URLS`].
 const GOOGLE_SEARCH_CONSOLE_AUTHORIZATION_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_AUTHORIZATION_ENDPOINT,
-    "Google Search Console auth code URL.",
+    "Google Search Console Production auth code URL.",
 )];
 
 /// See [`GOOGLE_SEARCH_CONSOLE_AUTHORIZATION_URLS`].
 const GOOGLE_SEARCH_CONSOLE_TOKEN_URLS: &[PublishedValue] = &[described_value(
     GOOGLE_TOKEN_ENDPOINT,
-    "Google Search Console token URL.",
+    "Google Search Console Production token URL.",
 )];
 
 /// The authorization server every connector reading a Google product sends the user to.
@@ -3789,7 +3853,70 @@ const GOOGLE_TOKEN_URL_PATTERN: &str = r"^https:\/\/oauth2\.googleapis\.com\/tok
 const GOOGLE_TOKEN_URL: PropertySpec = PropertySpec::restating("TokenUrl")
     .required()
     .supplied_at_connection_creation()
-    .matching(GOOGLE_TOKEN_URL_PATTERN, PUBLISHED_FORM_VALIDATION);
+    .matching(GOOGLE_TOKEN_URL_PATTERN, GOOGLE_TOKEN_URL_VALIDATION);
+
+/// What that form requires of the value, as the rows of the Google products word it: a valid
+/// token URL of that provider, which is the address the pattern beside it admits — the same
+/// rule a connector recording a form of its own words it by
+/// ([`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN)), rather than the sentence a
+/// form published as nothing but a pattern carries ([`PUBLISHED_FORM_VALIDATION`]).
+const GOOGLE_TOKEN_URL_VALIDATION: &str = "entry must be a valid Google token url";
+
+/// The access the exchange of a connector authorized through that provider's authorization
+/// server asks for, as those rows publish it: access that outlives the user's own session, which
+/// is what the provider issues a refresh token for. A value the SERVICE fills into the exchange
+/// and the caller only reads, in the exchange that uses it, and due of a create stating the
+/// grant whose leg that exchange is.
+const GOOGLE_OFFLINE_ACCESS_TYPE: PropertySpec = PropertySpec::new(
+    "AccessType",
+    ACCESS_TYPE_DESCRIPTION,
+)
+.published()
+.supplied_at_authentication()
+.defaulting_to(OFFLINE_ACCESS)
+.due_of_the_connectors_grant();
+
+/// The access a provider is asked for when the token it issues has to outlive the user's own
+/// session, as that parameter's value is written.
+const OFFLINE_ACCESS: &str = "offline";
+
+/// What the authorization server of the Google products prompts the user for when the user is
+/// sent to it, as those rows publish it: the provider is asked to show its consent screen, and
+/// the account the rows record of the parameter is what the parameter DOES rather than what a
+/// prompt is in general ([`PROMPT_DESCRIPTION`](super::PROMPT_DESCRIPTION)).
+const GOOGLE_PROMPT: PropertySpec = PropertySpec::new("Prompt", GOOGLE_PROMPT_DESCRIPTION)
+    .published()
+    .supplied_at_authentication()
+    .defaulting_to(ASK_FOR_THE_USERS_CONSENT_PROMPT);
+
+/// What the prompt parameter IS, as the rows of the Google products publish it.
+///
+/// RECORDED catalog text, as every connector row is ([`CONNECTOR_PROFILES`]).
+const GOOGLE_PROMPT_DESCRIPTION: &str =
+    "OAuth2 Prompt parameter controls the authentication and consent behavior of the \
+     application.";
+
+/// The descriptors every connector authorized through Google's own authorization server
+/// publishes over the shared OAuth2 configuration: the token endpoint the CALLER writes and the
+/// form it is written in, the access the exchange asks for so that a refresh token is issued,
+/// and the prompt the user is shown when they are sent to that server. Recorded once for the
+/// provider, because these are statements about ONE authorization server rather than about one
+/// of the products read through it.
+const GOOGLE_AUTHORIZED_OAUTH2_PROPERTIES: &[PropertySpec] =
+    &[GOOGLE_TOKEN_URL, GOOGLE_OFFLINE_ACCESS_TYPE, GOOGLE_PROMPT];
+
+/// The key a create states the credential of the client application the CALLER registered with
+/// the provider under: the member whose requirement a connector's own row records, because one
+/// provider issues an application the connection cannot be authorized without and another
+/// authorizes a caller that registers none.
+pub(super) const USER_MANAGED_CLIENT_SECRET_PROPERTY: &str =
+    "USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET";
+
+/// The members of that configuration whose REQUIREMENT those rows record: the provider
+/// authorizes a caller that names no connected app of its own, so the credential of the
+/// caller's application is not due of a create that presents it.
+const GOOGLE_AUTHORIZED_OAUTH2_REQUIREMENTS: &[(&str, bool)] =
+    &[(USER_MANAGED_CLIENT_SECRET_PROPERTY, false)];
 
 /// The form the developer token of a Google Ads account is written in: the token the provider's
 /// API Center issues, which is twenty-two characters of its own alphabet.
@@ -3811,12 +3938,64 @@ const FACEBOOK_GRAPH_API_VERSIONS: &[PublishedValue] = &[
     described_value("v21.0", "The v21.0 release of the Facebook Graph API."),
 ];
 
+/// The addresses the PAGE-METRICS connector of that API is authorized against, one per release
+/// of it, each under what the catalog records that address to be — every release the connector
+/// reads through, so a connection pinned to any of them can be created.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const FACEBOOK_PAGE_INSIGHTS_AUTHORIZATION_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://www.facebook.com/v17.0/dialog/oauth",
+        "FacebookPageInsights v17.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v18.0/dialog/oauth",
+        "FacebookPageInsights v18.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v19.0/dialog/oauth",
+        "FacebookPageInsights v19.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v20.0/dialog/oauth",
+        "FacebookPageInsights v20.0 auth code URL.",
+    ),
+    described_value(
+        "https://www.facebook.com/v21.0/dialog/oauth",
+        "FacebookPageInsights v21.0 auth code URL.",
+    ),
+];
+
+/// The token endpoints of the same connector, one per release of that API; see
+/// [`FACEBOOK_PAGE_INSIGHTS_AUTHORIZATION_URLS`].
+const FACEBOOK_PAGE_INSIGHTS_TOKEN_URLS: &[PublishedValue] = &[
+    described_value(
+        "https://graph.facebook.com/v17.0/oauth/access_token",
+        "FacebookPageInsights v17.0 token URL.",
+    ),
+    described_value(
+        "https://graph.facebook.com/v18.0/oauth/access_token",
+        "FacebookPageInsights v18.0 token URL.",
+    ),
+    described_value(
+        "https://graph.facebook.com/v19.0/oauth/access_token",
+        "FacebookPageInsights v19.0 token URL.",
+    ),
+    described_value(
+        "https://graph.facebook.com/v20.0/oauth/access_token",
+        "FacebookPageInsights v20.0 token URL.",
+    ),
+    described_value(
+        "https://graph.facebook.com/v21.0/oauth/access_token",
+        "FacebookPageInsights v21.0 token URL.",
+    ),
+];
+
 /// What the `AccessType` property IS, as the catalog publishes the descriptor for a connector
-/// whose provider takes it: the access the authorization exchange asks the provider for, named
-/// as the catalog names the value rather than described in a sentence of its own — the way the
-/// catalog publishes every parameter of the exchange it states nothing more about
-/// ([`ACCESS_TOKEN_DESCRIPTION`](super::ACCESS_TOKEN_DESCRIPTION)).
-const ACCESS_TYPE_DESCRIPTION: &str = "Access Type";
+/// whose provider takes it: what the authorization exchange asks that provider for — access
+/// that outlives the user's own session, which is the access a REFRESH TOKEN is issued for, so
+/// the sentence states what asking for it yields rather than naming the parameter again.
+const ACCESS_TYPE_DESCRIPTION: &str = "Access type for generating refresh token";
 
 /// The addresses of the Docusign authorization server, one per environment of the product an
 /// account lives on, each under the label of that environment: the account the user is sent to
@@ -3826,12 +4005,12 @@ const ACCESS_TYPE_DESCRIPTION: &str = "Access Type";
 const DOCUSIGN_AUTHORIZATION_URLS: &[PublishedValue] = &[
     described_value(
         "https://account.docusign.com/oauth/auth",
-        "Docusign Monitor Production auth code URL.",
+        "DocuSign Production auth code URL",
     )
     .named(PRODUCTION_ENVIRONMENT),
     described_value(
         "https://account-d.docusign.com/oauth/auth",
-        "Docusign Monitor Developer auth code URL.",
+        "DocuSign Developer auth code URL",
     )
     .named(DEVELOPER_ENVIRONMENT),
 ];
@@ -3846,12 +4025,12 @@ const DOCUSIGN_AUTHORIZATION_URLS: &[PublishedValue] = &[
 const DOCUSIGN_TOKEN_URLS: &[PublishedValue] = &[
     described_value(
         "https://account.docusign.com/oauth/token",
-        "Docusign Monitor Production token URL.",
+        "DocuSign Production token URL",
     )
     .named(PRODUCTION_ENVIRONMENT),
     described_value(
         "https://account-d.docusign.com/oauth/token",
-        "Docusign Monitor Developer token URL.",
+        "DocuSign Developer token URL",
     )
     .named(DEVELOPER_ENVIRONMENT),
 ];

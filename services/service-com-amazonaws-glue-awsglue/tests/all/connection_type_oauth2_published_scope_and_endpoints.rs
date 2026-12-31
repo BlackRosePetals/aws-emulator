@@ -337,9 +337,15 @@ const GOOGLE_TOKEN_URLS: &[(&str, bool)] = &[
 /// What a form the catalog publishes as a pattern requires of the value.
 const PUBLISHED_FORM_VALIDATION: &str = "Entry must match the regular expression.";
 
+/// What the form the rows of the Google products record requires of the value, as those rows
+/// word it: a valid token URL of that provider.
+const GOOGLE_TOKEN_URL_VALIDATION: &str = "entry must be a valid Google token url";
+
 /// One row of the recorded-form table: what the row is about, the type read, the member whose
-/// endpoint it reads, and the addresses the published form is read against.
+/// endpoint it reads, what the published form requires of the value, and the addresses it is
+/// read against.
 type FormRow = (
+    &'static str,
     &'static str,
     &'static str,
     &'static str,
@@ -359,22 +365,25 @@ async fn an_endpoint_whose_entry_records_a_form_keeps_what_the_configuration_pub
             "the authorization endpoint of a provider served per region",
             "INTERCOM",
             "AuthorizationCodeUrl",
+            PUBLISHED_FORM_VALIDATION,
             INTERCOM_ADDRESSES,
         ),
         (
             "the token endpoint of one vendor's ads connector",
             "GOOGLEADS",
             "TokenUrl",
+            GOOGLE_TOKEN_URL_VALIDATION,
             GOOGLE_TOKEN_URLS,
         ),
         (
             "the token endpoint of that vendor's spreadsheet connector",
             "GOOGLESHEETS",
             "TokenUrl",
+            GOOGLE_TOKEN_URL_VALIDATION,
             GOOGLE_TOKEN_URLS,
         ),
     ];
-    for (case, connection_type, member, addresses) in rows {
+    for (case, connection_type, member, requires, addresses) in rows {
         let read = describe(&router, connection_type).await;
         let endpoint = &read["AuthenticationConfiguration"]["OAuth2Properties"][*member];
         assert_eq!(
@@ -403,8 +412,9 @@ async fn an_endpoint_whose_entry_records_a_form_keeps_what_the_configuration_pub
         );
         assert_eq!(
             validation.get("Description").and_then(Value::as_str),
-            Some(PUBLISHED_FORM_VALIDATION),
-            "case {case:?}: expected what a published form requires of the value, got {endpoint}"
+            Some(*requires),
+            "case {case:?}: expected what this entry's published form requires of the value, got \
+             {endpoint}"
         );
         let patterns = string_list(validation, "Patterns");
         let pattern = Regex::new(&patterns[0]).unwrap_or_else(|error| {
