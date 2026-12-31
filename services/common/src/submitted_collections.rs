@@ -67,10 +67,11 @@
 //! # What a service states, and what it does not
 //!
 //! THE HOME for this wrapper: a service states only the facts that are its own — the error
-//! CODE its refusals carry, the ORDER it states a map's entries in, how it answers a
-//! rendered response, and which of its operations are served through the pass
-//! ([`StatedClauseTable`]). Everything else is here, so two services cannot disagree about
-//! how one collection is quoted.
+//! CODE its refusals carry, the ORDER it states a map's entries in, how it words ONE
+//! violation's clause ([`StatedClause::stating_clauses`], the same wording its own refusal seam
+//! states), how it answers a rendered response, and which of its operations are served through
+//! the pass ([`StatedClauseTable`]). Everything else is here, so two services cannot disagree
+//! about how one collection is quoted.
 //!
 //! A map's entries have an order on the wire, none in the value the codec builds from it (a
 //! string map arrives as a `HashMap`), and possibly a third in the clause the service

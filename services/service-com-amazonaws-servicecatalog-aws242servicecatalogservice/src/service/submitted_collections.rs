@@ -33,10 +33,12 @@
 //! `constraints::validate`, and owns every bound on what one clause may quote), each clause's
 //! own sentence and the envelope over them are the tree's shared ones
 //! (`service_common::submitted_collections`). This file supplies only the facts that are this
-//! service's own — the error code its constraint refusals carry — and which of its operations
-//! are served through the pass. A refusal with no such clause is left to the framework's own
-//! channel untouched, so a request this layer changes nothing about is answered exactly as
-//! before.
+//! service's own — the error code its constraint refusals carry, and the one wording it states
+//! a clause with ([`super::published_patterns`], which its own refusal seam states too, so the
+//! expression a `@pattern` requirement quotes cannot read two ways) — and which of its
+//! operations are served through the pass. A refusal with no such clause is left to the
+//! framework's own channel untouched, so a request this layer changes nothing about is
+//! answered exactly as before.
 //!
 //! # Which operations are served through it
 //!
@@ -80,7 +82,14 @@ pub(super) fn quoting_submitted_collections<Eng: Send + Sync + 'static>(
         // request carried, where the framework's own walk has only a summary of its size — and
         // every clause quotes the value the member held however long it was, because the
         // walk's elision marker is text no service emits.
-        StatedClause::under(VALIDATION_EXCEPTION).restoring_elided_values(),
+        StatedClause::under(VALIDATION_EXCEPTION)
+            .restoring_elided_values()
+            // ...and every clause is worded by the one wording this service's own refusal seam
+            // words a clause with (`super::published_patterns`), so a `@pattern` requirement
+            // quotes the expression this service publishes whichever layer answered: a request
+            // refused for a malformed identifier beside an over-long value may not word that
+            // expression differently from one refused for the identifier alone.
+            .stating_clauses(super::published_patterns::constraint_clause),
     );
     quoting_operations!(
         table,

@@ -3858,9 +3858,15 @@ fn grouped_clauses_stating(
 /// `violation` with its `@pattern` requirement quoted the way the caller chose, and
 /// everything else untouched.
 ///
-/// The ONE place that mapping is made, so the two entry points cannot drift in how an
+/// The ONE place that mapping is made, so the entry points here cannot drift in how an
 /// expression is quoted back.
-fn requoted(violation: &Violation, quote_pattern: &dyn Fn(&str) -> String) -> Violation {
+///
+/// `pub` for the OTHER layer a service words a constraint clause at: the per-operation pass
+/// that has the request ([`crate::submitted_collections::StatedClause::stating_clauses`], whose
+/// wording is handed one violation and renders its clause). An expression requoted there is
+/// requoted by this one body too, so the two layers of one service cannot quote it differently.
+#[must_use]
+pub fn requoted(violation: &Violation, quote_pattern: &dyn Fn(&str) -> String) -> Violation {
     match &violation.kind {
         ViolationKind::Pattern(pattern) => Violation {
             path: violation.path.clone(),
