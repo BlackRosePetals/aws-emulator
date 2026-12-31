@@ -172,6 +172,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::state as st;
 
         let _ = ctx;
+        // A `tags` entry the modelled `RequestTagMap` does not admit is a fact about the
+        // REQUEST, so it is reported before the `resourceArn` is resolved: a caller that
+        // sent a malformed tag learns that, and not that the resource it addressed is
+        // missing ([`crate::state::check_request_tags`]).
+        st::check_request_tags(Some(&input.tags))?;
+
         let Some(state) = st::service_state(&*self.engine) else {
             return Err(TagResourceErrorModeled::InternalServerException(
                 InternalServerException {

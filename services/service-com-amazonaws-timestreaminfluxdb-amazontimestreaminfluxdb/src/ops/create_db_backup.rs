@@ -203,6 +203,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as st;
 
+        // A `tags` entry the modelled `RequestTagMap` does not admit is a fact about the
+        // REQUEST, so it is reported before the request's `dbResourceId` is resolved: a
+        // caller that sent a malformed tag learns that, and not that the resource it named
+        // is missing. The keys are what the boundary walk cannot check
+        // ([`crate::state::check_request_tags`]).
+        st::check_request_tags(input.tags.as_ref())?;
+
         let Some(state) = st::service_state(&*self.engine) else {
             return Err(CreateDbBackupErrorModeled::InternalServerException(
                 InternalServerException {

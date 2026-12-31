@@ -416,6 +416,77 @@ impl SerializableStruct for InvalidResourceArn {
     }
 }
 
+/// The `message` member of the shape a refusal of the `tags` map's own constraints
+/// carries.
+static INVALID_TAG_PARAMETER_MESSAGE_MEMBER: Schema = Schema::new_member(
+    ShapeId::from_static(
+        "smithy.framework#InvalidTagParameter$message",
+        "smithy.framework",
+        "message",
+    ),
+    ShapeType::String,
+    "message",
+    0,
+)
+.with_xml_name("Message")
+.with_json_name("message");
+
+/// Schema for that refusal's body, in the `smithy.framework` namespace for the same reason
+/// as the shapes above: the sentence is the whole body, and the class it is named by is
+/// the parameter-validation layer's rather than any shape of this model.
+pub static INVALID_TAG_PARAMETER_SCHEMA: Schema = Schema::new_struct(
+    ShapeId::from_static(
+        "smithy.framework#InvalidTagParameter",
+        "smithy.framework",
+        "InvalidTagParameter",
+    ),
+    ShapeType::Structure,
+    &[&INVALID_TAG_PARAMETER_MESSAGE_MEMBER],
+);
+
+/// The wire error code a parameter value this service will not accept is refused under,
+/// fully qualified in the namespace of the layer that decides it — the id a client
+/// classifying by `__type` matches whole.
+///
+/// It is NOT the modelled `ValidationException`: the check is taken on the parameter's own
+/// value by the layer in front of the operation, so the class the refusal carries is that
+/// layer's.
+pub const INVALID_PARAMETER_VALUE_CODE: &str = "com.amazon.coral.service#InvalidParameterValueException";
+
+/// The sentence that layer states for a tag KEY outside the bounds the modelled `TagKey`
+/// declares: FIXED text, which names neither the offending key, the member it arrived at
+/// nor the bound it missed.
+pub const INVALID_TAG_KEY_MESSAGE: &str = "Invalid Tag Key";
+
+/// The sentence it states for a tag VALUE outside the bounds the modelled `TagValue`
+/// declares — fixed in the same way, and naming nothing of the request either.
+pub const INVALID_TAG_VALUE_MESSAGE: &str = "Invalid Tag Value";
+
+/// The body of that refusal: the one fixed sentence it states, which is
+/// [`INVALID_TAG_KEY_MESSAGE`] or [`INVALID_TAG_VALUE_MESSAGE`] — the half of the tag entry
+/// whose constraint the request broke.
+#[derive(Debug, Clone, Copy)]
+pub struct InvalidTagParameter {
+    /// The fixed sentence, which is why it is `&'static str`: a refusal of this class
+    /// states one of the two published sentences and never a value from the request.
+    pub message: &'static str,
+}
+
+impl std::fmt::Display for InvalidTagParameter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{INVALID_PARAMETER_VALUE_CODE}: {}", self.message)
+    }
+}
+
+impl std::error::Error for InvalidTagParameter {}
+
+impl SerializableStruct for InvalidTagParameter {
+    fn serialize_members(&self, s: &mut dyn ShapeSerializer) -> Result<(), SerdeError> {
+        s.write_string(&INVALID_TAG_PARAMETER_MESSAGE_MEMBER, self.message)?;
+        Ok(())
+    }
+}
+
 /// An operation's error channel: either the synthetic scaffold signal, or one of the
 /// operation's own modeled errors.
 #[derive(Debug)]
@@ -437,6 +508,11 @@ pub enum Scaffolded<E> {
     /// service at all, so there is no resource for it to resolve to: refused as request
     /// validation, under [`INVALID_RESOURCE_ARN_CODE`], before any lookup.
     InvalidResourceArn(InvalidResourceArn),
+    /// A request carried a `tags` entry outside the bounds the modelled `RequestTagMap`
+    /// declares for its keys or its values: refused under
+    /// [`INVALID_PARAMETER_VALUE_CODE`] with the published sentence for the half that
+    /// broke, answered before the operation resolves any resource.
+    InvalidTagParameter(InvalidTagParameter),
     /// The request was refused as invalid. Renders as HTTP 400 with the error code
     /// `ValidationException`.
     ///
@@ -497,6 +573,22 @@ impl<E> Scaffolded<E> {
     pub fn invalid_resource_arn() -> Self {
         Self::InvalidResourceArn(InvalidResourceArn)
     }
+
+    /// Refuse a request whose `tags` carry a KEY the modelled `TagKey` does not admit:
+    /// [`INVALID_PARAMETER_VALUE_CODE`] with [`INVALID_TAG_KEY_MESSAGE`].
+    pub fn invalid_tag_key() -> Self {
+        Self::InvalidTagParameter(InvalidTagParameter {
+            message: INVALID_TAG_KEY_MESSAGE,
+        })
+    }
+
+    /// Refuse a request whose `tags` carry a VALUE the modelled `TagValue` does not admit:
+    /// [`INVALID_PARAMETER_VALUE_CODE`] with [`INVALID_TAG_VALUE_MESSAGE`].
+    pub fn invalid_tag_value() -> Self {
+        Self::InvalidTagParameter(InvalidTagParameter {
+            message: INVALID_TAG_VALUE_MESSAGE,
+        })
+    }
 }
 
 impl<E: std::fmt::Display> std::fmt::Display for Scaffolded<E> {
@@ -506,6 +598,7 @@ impl<E: std::fmt::Display> std::fmt::Display for Scaffolded<E> {
             Self::Modeled(e) => e,
             Self::ArnResourceNotFound(e) => e,
             Self::InvalidResourceArn(e) => e,
+            Self::InvalidTagParameter(e) => e,
             Self::ValidationException(e) => e,
         };
         write!(f, "{shown}")
@@ -521,6 +614,7 @@ impl<E: std::error::Error + 'static> std::error::Error for Scaffolded<E> {
             Self::Modeled(e) => e.source(),
             Self::ArnResourceNotFound(e) => e.source(),
             Self::InvalidResourceArn(e) => e.source(),
+            Self::InvalidTagParameter(e) => e.source(),
             Self::ValidationException(e) => e.source(),
         }
     }
@@ -537,6 +631,7 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
             Self::Modeled(e) => e.as_serializable(),
             Self::ArnResourceNotFound(e) => e,
             Self::InvalidResourceArn(e) => e,
+            Self::InvalidTagParameter(e) => e,
             Self::ValidationException(e) => e,
         }
     }
@@ -547,6 +642,7 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
             Self::Modeled(e) => e.variant_schema(),
             Self::ArnResourceNotFound(_) => &ARN_RESOURCE_NOT_FOUND_SCHEMA,
             Self::InvalidResourceArn(_) => &INVALID_RESOURCE_ARN_SCHEMA,
+            Self::InvalidTagParameter(_) => &INVALID_TAG_PARAMETER_SCHEMA,
             Self::ValidationException(_) => &VALIDATION_EXCEPTION_SCHEMA,
         }
     }
@@ -561,6 +657,7 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
             Self::Modeled(e) => e.shape_name(),
             Self::ArnResourceNotFound(_) => ARN_RESOURCE_NOT_FOUND_CODE,
             Self::InvalidResourceArn(_) => INVALID_RESOURCE_ARN_CODE,
+            Self::InvalidTagParameter(_) => INVALID_PARAMETER_VALUE_CODE,
             Self::ValidationException(_) => "ValidationException",
         }
     }
@@ -572,14 +669,15 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
     ///
     /// A modeled error is reported with the status THIS service answers that error's class
     /// at ([`modeled_error_status`]), which for the not-found class is not the code the
-    /// shape's `@httpError` trait names. The two refusals this module words itself are
-    /// about the request, so each is answered in the client-error status.
+    /// shape's `@httpError` trait names. The refusals this module words itself are about
+    /// the request, so each is answered in the client-error status.
     fn http_status(&self) -> u16 {
         match self {
             Self::NotImplemented(_) => 501,
             Self::Modeled(e) => modeled_error_status(e.shape_name(), e.http_status()),
             Self::ArnResourceNotFound(_) => RESOURCE_NOT_FOUND_STATUS,
             Self::InvalidResourceArn(_) => 400,
+            Self::InvalidTagParameter(_) => 400,
             Self::ValidationException(_) => 400,
         }
     }
@@ -594,6 +692,7 @@ impl<E: OperationError> OperationError for Scaffolded<E> {
             // Same reason: neither synthetic shape carries an `awsQueryError` trait.
             Self::ArnResourceNotFound(_) => None,
             Self::InvalidResourceArn(_) => None,
+            Self::InvalidTagParameter(_) => None,
             // Same reason: the synthetic shape carries no `awsQueryError` trait.
             Self::ValidationException(_) => None,
         }
