@@ -1451,11 +1451,12 @@ struct InForce {
 /// `@range(min: 1, max: 10000)`, in `smithy-model/com-amazonaws-pipes-pipes.json`.
 #[tokio::test]
 async fn the_batch_size_in_force_is_the_one_the_last_write_to_name_one_named() {
-    // The `BatchSize` a QUEUE source polls with when no request ever stated one, written out
+    // The `BatchSize` a pipe polls with when no request ever stated one, written out
     // here rather than imported from the crate, so this row fails if the service's number
     // changes: it is RECORDED, from a read of an Amazon SQS-sourced pipe created with no
-    // `SourceParameters` at all — one record per batch.
-    let default_batch_size: i64 = 1;
+    // `SourceParameters` at all whose target is handed a whole batch per delivery (`TARGET_A`,
+    // a Lambda function, is) — ten records per batch.
+    let default_batch_size: i64 = 10;
 
     let cases = vec![
         InForce {

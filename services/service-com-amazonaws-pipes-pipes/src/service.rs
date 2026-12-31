@@ -178,6 +178,11 @@ use std::sync::Arc;
 // for. See "A value its member's expression does not account for".
 mod single_line_values;
 
+// What a value at a UNION-valued member has to be, for the positions of this model's requests
+// that carry one: the framework's constraint walk reaches no value inside a union, so the
+// choice is judged there, from the document the caller sent.
+mod union_alternatives;
+
 /// The error code the layer that fronts this service's tagging operations refuses a
 /// broken tag rule with. No operation of this model declares it — the layer is not the
 /// service — so a refusal worded with it cannot come from the modelled error enums; see
@@ -497,8 +502,12 @@ where
                 if serves_past_the_walk(O::NAME, &violations) {
                     AtTheDoor::PastTheWalk
                 } else {
-                    let stated =
-                        front_door_refusal(O::INPUT_SCHEMA, &violations).map(|exception| {
+                    // The document the caller SENT carries the one thing the framework's
+                    // constraint walk cannot reach: the value at a UNION-valued member, which
+                    // the walk sees as a variant rather than as a position of its own (see
+                    // [`union_alternatives`]).
+                    let stated = front_door_refusal(O::INPUT_SCHEMA, &violations, req).map(
+                        |exception| {
                             protocol
                                 .serialize_error(
                                     &exception,
@@ -509,7 +518,8 @@ where
                                 .unwrap_or_else(|error| {
                                     svc.definition().framework_error_response(error, req)
                                 })
-                        });
+                        },
+                    );
                     // The tagging layer's own refusal, worded HERE rather than in
                     // `override_refusal` because its clause echoes the tag's value and the
                     // validating walk withholds the value of a `@sensitive` member — which a
@@ -711,10 +721,14 @@ fn tag_rule_refusal(refused: &[(Violation, SubmittedEcho)]) -> Option<Refused> {
 ///
 /// A value that breaks SEVERAL of its member's constraints is reported by one finding per
 /// constraint, the `@pattern` first: the expression states the whole form that value had to
-/// take, and the `@length` maximum it is also past follows it.
+/// take, and the `@length` maximum it is also past follows it. The findings about one value
+/// stay TOGETHER, and the values follow the class of the first finding about each of them
+/// ([`value_order`]), values that class ranks alike in the order the walk takes them
+/// ([`walked_before`]).
 fn front_door_refusal(
     input_schema: &::aws_smithy_schema::Schema,
     refused: &[(Violation, SubmittedEcho)],
+    req: &RtRequest,
 ) -> Option<crate::ops::types::ValidationException> {
     if let Some(field) = refused
         .iter()
@@ -736,24 +750,63 @@ fn front_door_refusal(
         .collect();
 
     // The body schema states one finding per constraint a value breaks, and lists the
-    // findings of one refusal by CLASS: every value under a minimum first, then every value
-    // outside its expression, then every value over a maximum ([`finding_order`]). The order
-    // holds across members as well as within one value, and findings of one class keep the
-    // order the validating walk found them in — which is what walking the violations once per
-    // class leaves them in, at no cost in compiled code (this file is linked into a binary at
-    // its reach limit, and a sort over the violations is a copy of the sort machinery).
+    // findings of one refusal VALUE BY VALUE: every finding about one value together, in
+    // their class order ([`finding_order`] — the minimum it is under, then the expression it
+    // is outside, then the maximum it is past), and the values themselves in the order of the
+    // class their FIRST finding is of ([`value_order`] — a value outside its numeric range or
+    // past a length maximum, then one outside its expression, then one under a length
+    // minimum). Two values that order ranks alike are stated in the order the validating walk
+    // takes them: the members of one object by NAME and a collection's entries by index
+    // ([`walked_before`]).
+    //
+    // Placed as each value is met rather than by sorting the violations: this file is linked
+    // into a binary at its reach limit, and a sort over them is a copy of the sort machinery.
+    //
+    // (the class the value's first finding is of, its path, the clauses about it)
+    let mut stated: Vec<(usize, String, Vec<String>)> = Vec::new();
+    let mut walked: Vec<&str> = Vec::new();
+    for (met, _) in refused {
+        let at = met.path.as_str();
+        if walked.contains(&at) {
+            continue;
+        }
+        walked.push(at);
+        let broke = refused
+            .iter()
+            .filter(|(violation, _)| violation.path == at)
+            .min_by_key(|(violation, _)| finding_order(&violation.kind))
+            .map_or(LAST_VALUE_CLASS, |(violation, _)| {
+                value_order(&violation.kind)
+            });
+        let mut about: Vec<String> = Vec::new();
+        for class in 0..=LAST_FINDING_CLASS {
+            for (violation, echo) in refused {
+                if violation.path != at || finding_order(&violation.kind) != class {
+                    continue;
+                }
+                let moot = empty_members.contains(&member_of(violation))
+                    && !matches!(violation.kind, ViolationKind::MinLength(_));
+                if moot {
+                    continue;
+                }
+                about.push(clause(input_schema, violation, echo)?);
+            }
+        }
+        place(&mut stated, broke, at.to_string(), about);
+    }
+    // The CHOICES beside them: a value at a UNION-valued member that is none of the
+    // alternatives the model declares for it is reported by the clause for that class, ranked
+    // with a value outside its numeric range and placed, like every other value, at its own
+    // position. Such a value is judged from the document the caller sent, because the
+    // constraint walk reaches nothing inside a union, so it can be the ONLY thing wrong with a
+    // request: a refusal carrying just this clause is still a refusal.
+    for (at, about) in union_alternatives::unmatched_alternatives(submitted_document(req).as_ref())
+    {
+        place(&mut stated, CHOICE_VALUE_CLASS, at, vec![about]);
+    }
     let mut clauses: Vec<String> = Vec::new();
-    for class in 0..=LAST_FINDING_CLASS {
-        for (violation, echo) in refused {
-            if finding_order(&violation.kind) != class {
-                continue;
-            }
-            let moot = empty_members.contains(&member_of(violation))
-                && !matches!(violation.kind, ViolationKind::MinLength(_));
-            if moot {
-                continue;
-            }
-            let clause = clause(input_schema, violation, echo)?;
+    for (_, _, about) in stated {
+        for clause in about {
             if !clauses.contains(&clause) {
                 clauses.push(clause);
             }
@@ -771,16 +824,97 @@ fn front_door_refusal(
     })
 }
 
-/// Where the finding for one constraint class sits among the findings of one refusal.
+/// Put the clauses `about` one value among the clauses `stated` about the others: after every
+/// value whose own class ranks before this one's ([`value_order`]) and, among the values that
+/// class ranks alike, after those the walk takes first ([`walked_before`]).
 ///
-/// The body-schema validator lists them by CLASS, not by member: every value under a
-/// `@length` minimum first, then every value outside its `@pattern`, then every value over a
-/// `@length` maximum — within one value, which can break several at once (a string under the
-/// minimum is outside most expressions too), and across the members of one request alike.
-/// Recorded behaviour, from the refusal of a value under its minimum beside one over its
-/// maximum and from a value outside both its expression and its maximum. Every other class
-/// comes last, in the order the validating walk found it, there being no recorded refusal
-/// that states one of them beside another finding.
+/// An insertion rather than a sort: this file is linked into a binary at its reach limit, and a
+/// sort over the values is a copy of the sort machinery.
+fn place(stated: &mut Vec<(usize, String, Vec<String>)>, broke: usize, at: String, about: Vec<String>) {
+    let place = stated
+        .iter()
+        .take_while(|(ranked, seen, _)| {
+            *ranked < broke || (*ranked == broke && walked_before(seen, &at))
+        })
+        .count();
+    stated.insert(place, (broke, at, about));
+}
+
+/// Where the findings about ONE value sit among the findings about the OTHER values a refusal
+/// is about: the class of that value's FIRST finding decides ([`finding_order`] says which of
+/// its findings that is) — a value outside its numeric `@range` or past its `@length` MAXIMUM
+/// first, then one outside its `@pattern`, then one under its `@length` minimum.
+///
+/// Recorded behaviour, from the refusals of requests two of whose values broke different
+/// classes: a list entry past its maximum is stated before a path outside its expression, a
+/// number under its range's minimum is stated before a name outside its expression, and an
+/// EMPTY list entry — whose first finding is the minimum it is under — is stated AFTER that
+/// same path. It is the reverse of the order the findings about ONE value take, which is why a
+/// value is ranked by its first finding rather than by all of them. The two bounds of a numeric
+/// range rank alike, there being no recorded refusal that states one beside the other.
+fn value_order(kind: &ViolationKind) -> usize {
+    match kind {
+        ViolationKind::MaxLength(_) | ViolationKind::MinValue(_) | ViolationKind::MaxValue(_) => 0,
+        ViolationKind::Pattern(_) => 1,
+        ViolationKind::MinLength(_) => 2,
+        _ => LAST_VALUE_CLASS,
+    }
+}
+
+/// The last class [`value_order`] states, which every class it does not name shares.
+const LAST_VALUE_CLASS: usize = 3;
+
+/// Where a value that is none of the alternatives its union declares sits among the other
+/// values: with a value outside its numeric range, which is the class the refusal of a request
+/// breaking both states it beside.
+const CHOICE_VALUE_CLASS: usize = 0;
+
+/// The document the caller SENT, for a request whose body is JSON text, read with its members
+/// in the order that text declares them.
+///
+/// `None` for a body that is not readable as such a document (one that could not be replayed,
+/// one that is not JSON text), which carries no union value to judge either. The body is read
+/// HERE, in the layer that already re-reads the request to quote the values a clause states.
+fn submitted_document(req: &RtRequest) -> Option<::service_common::ordered_json::Document> {
+    let body = req.body().bytes()?;
+    ::service_common::ordered_json::Document::read(::std::str::from_utf8(body).ok()?).ok()
+}
+
+/// Whether the validating walk takes the value at the path `earlier` BEFORE the one at `later`.
+///
+/// The walk reaches a value through the positions above it, so the two paths are compared
+/// segment by segment from the outermost in: the first segment they differ at decides, an
+/// object's members by their NAME and a collection's entries by their position, and a value
+/// whose whole path is the start of the other's — a collection beside an entry of it — is taken
+/// first. A segment is a member name as the walk spells one (the model's name with its first
+/// character lowered), so the members of one object are taken in the order their names put
+/// them.
+fn walked_before(earlier: &str, later: &str) -> bool {
+    for (one, other) in earlier.split('.').zip(later.split('.')) {
+        if one == other {
+            continue;
+        }
+        return match (one.parse::<usize>(), other.parse::<usize>()) {
+            (Ok(one), Ok(other)) => one < other,
+            _ => one < other,
+        };
+    }
+    earlier.split('.').count() < later.split('.').count()
+}
+
+/// Where the finding for one constraint class sits among the findings about ONE value.
+///
+/// A value can break several constraints at once — a string under its `@length` minimum is
+/// outside most expressions too, and one past its maximum often is as well — and the
+/// body-schema validator states the finding for each: the minimum it is under first, then the
+/// expression it is outside, then the maximum it is past. Recorded behaviour, from the
+/// refusal of a value under both its minimum and its expression and from one outside both its
+/// expression and its maximum. Every other class comes last, in the order the validating walk
+/// found it, there being no recorded refusal that states one of them beside another finding
+/// about the same value.
+///
+/// It orders the findings about one value only: WHERE those findings sit among the findings
+/// about the other values is [`value_order`]'s.
 fn finding_order(kind: &ViolationKind) -> usize {
     match kind {
         ViolationKind::MinLength(_) => 0,

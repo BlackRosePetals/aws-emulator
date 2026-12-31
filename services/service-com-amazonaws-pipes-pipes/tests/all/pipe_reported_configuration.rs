@@ -12,7 +12,7 @@
 //!    `SourceParameters`, `EnrichmentParameters`, `TargetParameters` — and `Tags` are
 //!    always present, empty where the pipe carries nothing under them, and the source's
 //!    parameters carry the `BatchSize` the pipe polls its source with: the configured one,
-//!    or the default for that kind of source where the configuration names none.
+//!    or the one the pipe has in force where the configuration names none.
 //! 2. `DeletePipe` answers with the RUN state the pipe is wound down to, `STOPPED`, while
 //!    `CurrentState` moves to `DELETING`.
 //!
@@ -46,18 +46,20 @@ const BATCH_SIZE_MIN: i64 = 1;
 const BATCH_SIZE_MAX: i64 = 10_000;
 
 /// The `BatchSize` a source polls with when its parameters name none, written out here
-/// rather than imported from the crate, so a row fails if the service's number changes:
-/// one number per kind of source.
+/// rather than imported from the crate, so a row fails if the service's number changes.
 ///
 /// It is RECORDED — a read of a pipe whose configuration names no `BatchSize` reports ten
-/// records per batch over a STREAM source and one record per batch over a QUEUE source. The
+/// records per batch, whatever kind of source it polls, as long as the pipe's TARGET is
+/// handed a whole batch per delivery (every pipe of these rows delivers to a Lambda
+/// function, which is). A pipe whose target takes ONE event per delivery has one record per
+/// batch in force instead, which is the table of
+/// `a_pipe_reports_the_batch_size_its_target_leaves_in_force`. The
 /// STREAM-threshold number beside them is not a default a read reports at all: it is the
 /// largest batch a
 /// source read per shard may be configured for without a batching window, the number this
 /// service's own refusal of such a configuration calls the default
 /// (`"… greater than the default 100 value."`).
 const DEFAULT_BATCH_SIZE: i64 = 10;
-const DEFAULT_SQS_BATCH_SIZE: i64 = 1;
 const DEFAULT_STREAM_BATCH_SIZE: i64 = 100;
 
 /// One row of the reported-configuration table.
@@ -83,7 +85,7 @@ fn rows() -> Vec<Row> {
             case: "sqs-source-nothing-configured",
             source: SOURCE_SQS,
             configured: json!({}),
-            source_parameters: json!({"SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE}}),
+            source_parameters: json!({"SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE}}),
             enrichment_parameters: json!({}),
             target_parameters: json!({}),
             tags: json!({}),
@@ -122,7 +124,7 @@ fn rows() -> Vec<Row> {
             }),
             source_parameters: json!({
                 "SqsQueueParameters": {
-                    "BatchSize": DEFAULT_SQS_BATCH_SIZE,
+                    "BatchSize": DEFAULT_BATCH_SIZE,
                     "MaximumBatchingWindowInSeconds": 30,
                 },
             }),
@@ -142,7 +144,7 @@ fn rows() -> Vec<Row> {
             }),
             source_parameters: json!({
                 "FilterCriteria": {"Filters": [{"Pattern": "{\"body\":[{\"prefix\":\"a\"}]}"}]},
-                "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE},
+                "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE},
             }),
             enrichment_parameters: json!({}),
             target_parameters: json!({}),
@@ -412,7 +414,7 @@ async fn an_update_that_names_no_batch_size_leaves_the_one_in_force_standing() {
             sent: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 2}}),
             reported: json!({
                 "SqsQueueParameters": {
-                    "BatchSize": DEFAULT_SQS_BATCH_SIZE,
+                    "BatchSize": DEFAULT_BATCH_SIZE,
                     "MaximumBatchingWindowInSeconds": 2,
                 },
             }),
@@ -543,7 +545,7 @@ async fn the_reported_batch_size_is_the_supplied_one_or_that_kind_of_sources_def
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: Value::Null,
-            reported: json!({"BatchSize": DEFAULT_SQS_BATCH_SIZE}),
+            reported: json!({"BatchSize": DEFAULT_BATCH_SIZE}),
         },
         InForce {
             // The cited class: a supplied size is never replaced by the default, however
@@ -583,7 +585,7 @@ async fn the_reported_batch_size_is_the_supplied_one_or_that_kind_of_sources_def
                 },
             }),
             reported: json!({
-                "BatchSize": DEFAULT_SQS_BATCH_SIZE,
+                "BatchSize": DEFAULT_BATCH_SIZE,
                 "MaximumBatchingWindowInSeconds": 7,
             }),
         },
@@ -712,7 +714,7 @@ struct Named {
 }
 
 /// RULE: the `BatchSize` a read reports is the one the pipe's configuration NAMES, reported
-/// exactly as written, and the value the service has in force for that source KIND only where
+/// exactly as written, and the value the service has in force for that PIPE only where
 /// no write named one at all — no other number is ever substituted for a member the model
 /// gives no `@default`.
 ///
@@ -720,7 +722,7 @@ struct Named {
 /// no size takes (no `SourceParameters` at all, the source's own object empty, that object
 /// carrying only its sibling member, a `SourceParameters` carrying only `FilterCriteria`), the
 /// SIZE a configuration does name (both published bounds of `LimitMax10000`, the number in
-/// force for that kind of source, one past it and one well above it), and
+/// force, one past it and one well above it), and
 /// the KIND of source (a queue, both kinds of stream).
 #[tokio::test]
 async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
@@ -730,14 +732,14 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: Value::Null,
-            reported: DEFAULT_SQS_BATCH_SIZE,
+            reported: DEFAULT_BATCH_SIZE,
         },
         Named {
             case: "queue-object-carrying-no-member-at-all",
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: json!({"SourceParameters": {"SqsQueueParameters": {}}}),
-            reported: DEFAULT_SQS_BATCH_SIZE,
+            reported: DEFAULT_BATCH_SIZE,
         },
         Named {
             case: "queue-object-carrying-only-its-sibling",
@@ -748,7 +750,7 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
                     "SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 300},
                 },
             }),
-            reported: DEFAULT_SQS_BATCH_SIZE,
+            reported: DEFAULT_BATCH_SIZE,
         },
         Named {
             case: "queue-source-parameters-carrying-only-filter-criteria",
@@ -759,7 +761,7 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
                     "FilterCriteria": {"Filters": [{"Pattern": "{\"body\":[\"keep\"]}"}]},
                 },
             }),
-            reported: DEFAULT_SQS_BATCH_SIZE,
+            reported: DEFAULT_BATCH_SIZE,
         },
         Named {
             case: "queue-named-at-the-published-minimum",
@@ -776,16 +778,28 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
             member: "SqsQueueParameters",
             configured: json!({
                 "SourceParameters": {
-                    "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE + 1},
+                    "SqsQueueParameters": {"BatchSize": DEFAULT_BATCH_SIZE + 1},
                 },
             }),
-            reported: DEFAULT_SQS_BATCH_SIZE + 1,
+            reported: DEFAULT_BATCH_SIZE + 1,
         },
         Named {
-            // Well ABOVE the number in force for a queue — the number a source read per shard
-            // has in force: a configuration that asks for a bigger batch than the queue's own
-            // is reported as it asked, never lowered to that number.
+            // Well ABOVE the number in force for a pipe handed a batch — the number a source
+            // read per shard may be configured for without a batching window: a configuration
+            // that asks for a bigger batch than the one in force is reported as it asked,
+            // never lowered to that number.
             case: "queue-named-well-above-the-value-in-force",
+            source: SOURCE_SQS,
+            member: "SqsQueueParameters",
+            configured: json!({
+                "SourceParameters": {
+                    "SqsQueueParameters": {"BatchSize": DEFAULT_STREAM_BATCH_SIZE},
+                },
+            }),
+            reported: DEFAULT_STREAM_BATCH_SIZE,
+        },
+        Named {
+            case: "queue-named-the-value-in-force-itself",
             source: SOURCE_SQS,
             member: "SqsQueueParameters",
             configured: json!({
@@ -794,17 +808,6 @@ async fn a_named_batch_size_is_never_replaced_by_the_one_in_force() {
                 },
             }),
             reported: DEFAULT_BATCH_SIZE,
-        },
-        Named {
-            case: "queue-named-the-value-in-force-itself",
-            source: SOURCE_SQS,
-            member: "SqsQueueParameters",
-            configured: json!({
-                "SourceParameters": {
-                    "SqsQueueParameters": {"BatchSize": DEFAULT_SQS_BATCH_SIZE},
-                },
-            }),
-            reported: DEFAULT_SQS_BATCH_SIZE,
         },
         Named {
             case: "queue-named-at-the-published-maximum",
@@ -917,10 +920,10 @@ struct OneNumber {
 }
 
 /// RULE: the `BatchSize` in force — the one a read reports where no write of the pipe named a
-/// size — belongs to the KIND of source the pipe reads, is inside the member's
-/// published `@range`, and stays in force after a write that rewrites the parameters object
-/// without naming a size. It is ONE number per kind, not one per operation or per read path:
-/// both kinds of stream, which are read shard by shard, report the same number.
+/// size — is the same number for every kind of source the pipe may poll, is inside the
+/// member's published `@range`, and stays in force after a write that rewrites the parameters
+/// object without naming a size. It is ONE number per pipe, not one per operation or per read
+/// path.
 ///
 /// The rows differ along what the rule generalises over: the KIND of source (a queue and both
 /// kinds of stream), the FORM a write that names no size takes (no `SourceParameters` at all,
@@ -935,7 +938,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             member: "SqsQueueParameters",
             configured: Value::Null,
             rewritten: json!({"SqsQueueParameters": {}}),
-            expected: DEFAULT_SQS_BATCH_SIZE,
+            expected: DEFAULT_BATCH_SIZE,
         },
         OneNumber {
             case: "queue-object-carrying-only-its-sibling",
@@ -943,7 +946,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             member: "SqsQueueParameters",
             configured: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 2}}),
             rewritten: json!({"SqsQueueParameters": {"MaximumBatchingWindowInSeconds": 4}}),
-            expected: DEFAULT_SQS_BATCH_SIZE,
+            expected: DEFAULT_BATCH_SIZE,
         },
         OneNumber {
             case: "dynamodb-stream-naming-no-size",
@@ -967,9 +970,9 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
         },
     ];
 
-    // Every number a read reported for a stream configuration that named none: the rule holds
-    // only if this comes to exactly ONE number, whichever kind of stream was read.
-    let mut per_shard: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    // Every number a read reported for a configuration that named none: the rule holds only
+    // if this comes to exactly ONE number, whichever kind of source was read.
+    let mut in_force: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
     for (index, row) in rows.into_iter().enumerate() {
         let router = router();
         let name = format!("one-number{index}");
@@ -1006,7 +1009,7 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             row.case
         );
         if row.source != SOURCE_SQS {
-            per_shard.insert(number);
+            in_force.insert(number);
         }
 
         let updated = update(
@@ -1032,16 +1035,221 @@ async fn the_batch_size_in_force_is_one_number_for_every_polled_source_type() {
             described.member("SourceParameters")
         );
         if row.source != SOURCE_SQS {
-            per_shard.insert(after.unwrap_or_default());
+            in_force.insert(after.unwrap_or_default());
         }
     }
 
     assert_eq!(
-        per_shard.len(),
+        in_force.len(),
         1,
         "the BatchSize in force must be ONE number for every source read shard by shard, the \
-         reads reported {per_shard:?}"
+         reads reported {in_force:?}"
     );
+}
+
+/// One row of the target table: a `Target` of one kind of pipe target, the `TargetParameters`
+/// a target of that kind cannot be created without, and the `BatchSize` a read reports for a
+/// pipe whose source parameters name none.
+struct ByTarget {
+    case: &'static str,
+    target: &'static str,
+    /// The `TargetParameters` the create carries, `Value::Null` for a target that needs none.
+    parameters: Value,
+    /// The number of records that kind of target is handed per delivery, which is the batch
+    /// the pipe has in force where its configuration names no size.
+    in_force: i64,
+}
+
+/// A record of one record per delivery: what a target built from a SINGLE event leaves in
+/// force.
+const ONE_RECORD: i64 = 1;
+
+/// The `BatchSize` the rows below NAME: a size between the two numbers a target can leave in
+/// force, and inside the per-call entry limit of every target that has one (ten entries for a
+/// queue, a topic and an event bus), so no row is refused for the size itself.
+const NAMED_SIZE: i64 = 5;
+
+/// Every kind of pipe target, named by an ARN of the vendor it is addressed by, with the
+/// parameters its kind cannot be created without. Source: the members of
+/// `PipeTargetParameters` in `smithy-model/com-amazonaws-pipes-pipes.json`, each with the kind
+/// of resource it configures and the `@required` members of its own shape.
+///
+/// Each target whose delivery is one call of that service's API built from ONE event — an
+/// Amazon ECS task, an AWS Batch job, a SageMaker pipeline execution, a Timestream write, a
+/// Redshift Data statement — takes a single record per delivery; every other target is handed
+/// the batch itself, so the pipe's own default stands.
+fn by_target() -> Vec<ByTarget> {
+    vec![
+        ByTarget {
+            case: "lambda-function",
+            target: TARGET_LAMBDA,
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "step-functions-state-machine",
+            target: "arn:aws:states:us-west-2:000000000000:stateMachine:orders",
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "sqs-queue",
+            target: "arn:aws:sqs:us-west-2:000000000000:results",
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "event-bus",
+            target: "arn:aws:events:us-west-2:000000000000:event-bus/orders",
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "sns-topic",
+            target: "arn:aws:sns:us-west-2:000000000000:results",
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "log-group",
+            target: "arn:aws:logs:us-west-2:000000000000:log-group:orders",
+            parameters: Value::Null,
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "kinesis-stream",
+            target: "arn:aws:kinesis:us-west-2:000000000000:stream/results",
+            parameters: json!({"KinesisStreamParameters": {"PartitionKey": "orders"}}),
+            in_force: DEFAULT_BATCH_SIZE,
+        },
+        ByTarget {
+            case: "ecs-task",
+            target: "arn:aws:ecs:us-west-2:000000000000:cluster/orders",
+            parameters: json!({"EcsTaskParameters": {
+                "TaskDefinitionArn": "arn:aws:ecs:us-west-2:000000000000:task-definition/orders:1",
+                "TaskCount": 1,
+            }}),
+            in_force: ONE_RECORD,
+        },
+        ByTarget {
+            case: "batch-job",
+            target: "arn:aws:batch:us-west-2:000000000000:job-queue/orders",
+            parameters: json!({"BatchJobParameters": {
+                "JobDefinition": "orders:1",
+                "JobName": "orders",
+            }}),
+            in_force: ONE_RECORD,
+        },
+        ByTarget {
+            case: "sagemaker-pipeline",
+            target: "arn:aws:sagemaker:us-west-2:000000000000:pipeline/orders",
+            parameters: Value::Null,
+            in_force: ONE_RECORD,
+        },
+        ByTarget {
+            case: "timestream-table",
+            target: "arn:aws:timestream:us-west-2:000000000000:database/orders/table/events",
+            parameters: json!({"TimestreamParameters": {
+                "TimeValue": "$.time",
+                "VersionValue": "1",
+                "DimensionMappings": [{
+                    "DimensionName": "order",
+                    "DimensionValue": "$.order",
+                    "DimensionValueType": "VARCHAR",
+                }],
+            }}),
+            in_force: ONE_RECORD,
+        },
+        ByTarget {
+            case: "redshift-cluster",
+            target: "arn:aws:redshift:us-west-2:000000000000:cluster:orders",
+            parameters: json!({"RedshiftDataParameters": {
+                "Database": "orders",
+                "Sqls": ["select 1"],
+            }}),
+            in_force: ONE_RECORD,
+        },
+        ByTarget {
+            case: "redshift-serverless-workgroup",
+            target: "arn:aws:redshift-serverless:us-west-2:000000000000:workgroup/orders",
+            parameters: json!({"RedshiftDataParameters": {
+                "Database": "orders",
+                "Sqls": ["select 1"],
+            }}),
+            in_force: ONE_RECORD,
+        },
+    ]
+}
+
+/// RULE: the `BatchSize` a read reports where the configuration names none is the batch the
+/// pipe has IN FORCE — the service's own default bounded by the records the pipe's TARGET
+/// takes in one delivery — so a pipe to a target built from a single event reports one record
+/// per batch and a pipe to a target handed the batch reports the default; a `BatchSize` the
+/// configuration DOES name is reported verbatim whichever kind of target the pipe delivers to.
+///
+/// The rows span every kind of target `PipeTargetParameters` configures (`by_target`),
+/// including kinds no recording of this service covers, each read back both with no size
+/// configured and with one named — the one past the default, which no target lowers.
+#[tokio::test]
+async fn a_pipe_reports_the_batch_size_its_target_leaves_in_force() {
+    for (index, row) in by_target().into_iter().enumerate() {
+        let router = router();
+
+        // No `BatchSize` anywhere in the request: the read reports the number in force.
+        let name = format!("inforce{index}");
+        let mut body = minimal_body(SOURCE_SQS, row.target);
+        body["RoleArn"] = json!(ROLE);
+        body["DesiredState"] = json!("STOPPED");
+        if !row.parameters.is_null() {
+            body["TargetParameters"] = row.parameters.clone();
+        }
+        let created = create(&router, &name, body).await;
+        assert_eq!(
+            created.status, 200,
+            "case {:?}: CreatePipe must succeed, got {created:?}",
+            row.case
+        );
+        let described = describe(&router, &name).await;
+        let reported =
+            described.member("SourceParameters")["SqsQueueParameters"]["BatchSize"].as_i64();
+        assert_eq!(
+            reported,
+            Some(row.in_force),
+            "case {:?}: a read of a pipe whose configuration names no BatchSize must report \
+             the number its target leaves in force ({}), got {:?}",
+            row.case,
+            row.in_force,
+            described.member("SourceParameters")
+        );
+
+        // The same pipe with a size NAMED: the target decides nothing about it.
+        let named = NAMED_SIZE;
+        let name = format!("named{index}");
+        let mut body = minimal_body(SOURCE_SQS, row.target);
+        body["RoleArn"] = json!(ROLE);
+        body["DesiredState"] = json!("STOPPED");
+        body["SourceParameters"] = json!({"SqsQueueParameters": {"BatchSize": named}});
+        if !row.parameters.is_null() {
+            body["TargetParameters"] = row.parameters.clone();
+        }
+        let created = create(&router, &name, body).await;
+        assert_eq!(
+            created.status, 200,
+            "case {:?}: CreatePipe naming a BatchSize must succeed, got {created:?}",
+            row.case
+        );
+        let described = describe(&router, &name).await;
+        let reported =
+            described.member("SourceParameters")["SqsQueueParameters"]["BatchSize"].as_i64();
+        assert_eq!(
+            reported,
+            Some(named),
+            "case {:?}: a read reports the BatchSize the configuration names ({named}), got \
+             {:?}",
+            row.case,
+            described.member("SourceParameters")
+        );
+    }
 }
 
 /// RULE: `DeletePipe` answers with the run state the pipe is wound down to — `STOPPED` —
