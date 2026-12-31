@@ -488,8 +488,7 @@ mod tests {
                 "data-storage",
                 Some(
                     "Value for parameter 'InstanceFcaPolicyDocument' is not valid. Reason: \
-                     dimensions data-storage is not valid for network resource type ec2. Valid \
-                     values are data-transfer",
+                     Invalid dimension for EC2: 'data-storage'. Allowed: [data-transfer]",
                 ),
             ),
             (
