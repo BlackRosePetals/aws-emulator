@@ -40,9 +40,12 @@
 //! the job's own REQUEST a replay is judged against
 //! ([`crate::state::batch_evaluation_request_fingerprint`]): the same token beside the same
 //! payload is that replay, and the same token beside any other payload is a second request,
-//! which is refused rather than answered with a job it did not ask for. Two starts that carry no
-//! token, or different ones, are two jobs even when they name the same `batchEvaluationName`:
-//! each gets its own `batchEvaluationId`.
+//! which is refused rather than answered with a job it did not ask for. The job's NAME is the
+//! account's own, and it is checked separately from the token: a start under a
+//! `batchEvaluationName` this account already holds a job under asks for a second resource of
+//! one name and is refused `ConflictException`
+//! ([`crate::state::batch_evaluation_name_taken_message`]), so exactly one job stays listed
+//! under a name until a delete frees it.
 //!
 //! ## Shape of an operation
 //!
@@ -236,6 +239,22 @@ fn spent_token(client_token: &str) -> StartBatchEvaluationErrorModeled {
     StartBatchEvaluationErrorModeled::ConflictException(ConflictException {
         message: Some(crate::state::batch_evaluation_client_token_mismatch_message(
             client_token,
+        )),
+    })
+}
+
+/// Refuse a start whose `batchEvaluationName` this account already holds a job under.
+///
+/// A batch evaluation job is a NAMED resource of the account, so a second job under one name is
+/// the resource that already exists `ConflictException` (409) is modelled for on this operation,
+/// not malformed input — the name is well formed, it is simply taken
+/// ([`crate::state::batch_evaluation_name_taken_message`]). It is a DIFFERENT refusal from the
+/// spent-token one above: a replayed token answers with the job that token started, while a
+/// fresh token under a taken name asks for a second job and gets this.
+fn name_taken(batch_evaluation_name: &str) -> StartBatchEvaluationErrorModeled {
+    StartBatchEvaluationErrorModeled::ConflictException(ConflictException {
+        message: Some(crate::state::batch_evaluation_name_taken_message(
+            batch_evaluation_name,
         )),
     })
 }
@@ -603,6 +622,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             if let Some(answered) = replayed {
                 return answered.map_err(Into::into);
             }
+        }
+
+        // The NAME is the account's own: a job is addressed by it in every listing and every
+        // piece of name-keyed bookkeeping a client keeps, so a second job under a name this
+        // account already holds one under is refused rather than started. This is decided after
+        // the token replay above and separately from it: a client that replays its token is
+        // answered with the job it already started, and only a request asking for a SECOND job
+        // under a taken name is refused.
+        if state
+            .lock()
+            .holds_batch_evaluation_named(&input.batch_evaluation_name)
+        {
+            return Err(name_taken(&input.batch_evaluation_name).into());
         }
 
         // What a start that asks for a dataset run has to carry beside it.
