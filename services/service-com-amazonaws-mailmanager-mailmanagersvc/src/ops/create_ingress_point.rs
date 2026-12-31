@@ -10,7 +10,9 @@
 //! `PROVISIONING` until that status falls due and `ACTIVE` after, and `FAILED` where no socket
 //! could be opened for it at all; `GetIngressPoint` reads it all back. `ClientToken`
 //! (`@idempotencyToken`) makes a retry return the id the first call minted; the same token
-//! presented with a different request is refused with the modelled `ConflictException`.
+//! presented with a different request is refused with the modelled `ConflictException`. An
+//! endpoint that authenticates its senders on a public network answers them under TLS, so a
+//! create that would give one an optional TLS policy is refused instead of served.
 //!
 //! ## Shape of an operation
 //!
@@ -462,8 +464,35 @@ fn accepted(
         .into());
     }
 
-    // "The FIPS value is only valid in US and Canada regions"
-    // (`CreateIngressPointRequest$TlsPolicy`): a FIPS endpoint asked for in any other region is
+    // An endpoint that authenticates its senders and is reachable from the internet answers
+    // them under TLS only: the combination of an `AUTH` endpoint on a public network with an
+    // optional TLS policy is refused rather than created, because under it a sender would
+    // present the endpoint's credential in the clear
+    // (`crate::state::refuses_public_auth_tls_policy`). Both values are read as the endpoint
+    // would carry them, so a create that states no TLS policy is judged on the one its
+    // endpoint would answer under.
+    let network_of_this_endpoint = input
+        .network_configuration
+        .clone()
+        .unwrap_or_else(crate::state::default_network_configuration);
+    if crate::state::refuses_public_auth_tls_policy(
+        &input.r#type,
+        &network_of_this_endpoint,
+        input
+            .tls_policy
+            .as_deref()
+            .unwrap_or(crate::state::DEFAULT_TLS_POLICY),
+    ) {
+        return Err(CreateIngressPointErrorModeled::ValidationException(
+            ValidationException {
+                message: Some(crate::state::PUBLIC_AUTH_INGRESS_POINT_TLS_POLICY.to_string()),
+                reason: None,
+            },
+        )
+        .into());
+    }
+
+    // "The FIPS value is only valid in US and Canada regions"    // (`CreateIngressPointRequest$TlsPolicy`): a FIPS endpoint asked for in any other region is
     // refused rather than created under a policy that region cannot serve. The region is the one
     // the request was signed for, and the US and Canada regions are exactly those whose code
     // names the `us` or `ca` geography, across every partition (`us-east-1`, `us-gov-west-1`,
