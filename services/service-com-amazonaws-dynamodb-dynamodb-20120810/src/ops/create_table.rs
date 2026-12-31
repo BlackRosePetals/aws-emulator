@@ -431,6 +431,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 "CreateTable with {member}"
             )));
         }
+        // Whether the table replicates its SETTINGS, and which of them: a created table is a
+        // regional table of its own — a replication group is established by `UpdateTable` — so
+        // it takes the two plain modes and is refused the one that lets a replica override
+        // settings it has no replica to override
+        // ([`crate::state::resolved_settings_replication_mode`]).
+        let settings_replication_mode = crate::state::resolved_settings_replication_mode(
+            input.global_table_settings_replication_mode.as_deref(),
+            None,
+            false,
+        )
+        .map_err(lift)?;
         // The warm throughput the table starts life with: the request's values where it
         // named them, otherwise the pair the table's own capacity keeps warm, in force
         // from creation. A table created in the ON-DEMAND capacity mode is held to the
@@ -440,6 +451,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         crate::state::check_warm_throughput_over_on_demand_initial(
             input.warm_throughput.as_ref(),
             provisioned_throughput.as_ref(),
+            crate::state::WARM_THROUGHPUT_TABLE,
         )
         .map_err(lift)?;
         let warm_throughput = crate::state::resolved_warm_throughput(
@@ -586,6 +598,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             encryption,
             on_demand_throughput: crate::state::OnDemandCeilings::default()
                 .apply(input.on_demand_throughput.as_ref()),
+            settings_replication_mode,
         });
         let description = table.describe(now);
         let encryption = table.encryption.clone();
@@ -856,9 +869,6 @@ fn declared_index_lists(input: &CreateTableInput) -> [(&'static str, Option<usiz
 fn unsupported_member(input: &CreateTableInput) -> Option<&'static str> {
     if input.global_table_source_arn.is_some() {
         return Some("GlobalTableSourceArn");
-    }
-    if input.global_table_settings_replication_mode.is_some() {
-        return Some("GlobalTableSettingsReplicationMode");
     }
     None
 }
@@ -1529,6 +1539,17 @@ pub(crate) fn validated_indexes(
         // (`GlobalSecondaryIndex$WarmThroughput`): the member is read by the same rule
         // the table's own is, so an index the request names no warm throughput for keeps
         // warm the capacity it is provisioned for.
+        // The same floor as the table's own pair, for the index's: an index of an ON-DEMAND
+        // table may not be asked to keep less warm than such a resource serves from the
+        // moment it exists, and the sentence names the index it was asked for
+        // ([`crate::state::check_warm_throughput_over_on_demand_initial`]). `throughput` is
+        // the capacity the index carries, which the capacity-mode check above resolved to
+        // `None` for exactly the on-demand mode.
+        crate::state::check_warm_throughput_over_on_demand_initial(
+            index.warm_throughput.as_ref(),
+            throughput.as_ref(),
+            &crate::state::warm_throughput_index(&index.index_name),
+        )?;
         let warm_throughput = crate::state::resolved_warm_throughput(
             index.warm_throughput.as_ref(),
             &crate::state::WarmThroughputSettings::tracking(throughput.as_ref(), now),

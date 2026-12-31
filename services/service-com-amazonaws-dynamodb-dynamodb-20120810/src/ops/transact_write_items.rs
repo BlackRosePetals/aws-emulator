@@ -692,17 +692,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .map_err(lift)?
                 .write_admits(draw, now)
             {
-                return Err(
-                    TransactWriteItemsErrorModeled::ProvisionedThroughputExceededException(
-                        crate::state::throughput_exceeded(
-                            &crate::state::write_throttled_resource(
-                                &region, table_name, &throttle,
-                            ),
-                            &throttle,
-                        ),
-                    )
-                    .into(),
-                );
+                return Err(crate::state::throughput_exceeded(
+                    &crate::state::write_throttled_resource(&region, table_name, &throttle),
+                    &throttle,
+                )
+                .into_error(
+                    TransactWriteItemsErrorModeled::ProvisionedThroughputExceededException,
+                    TransactWriteItemsErrorModeled::ThrottlingException,
+                )
+                .into());
             }
         }
         // And beneath each table's own ceiling, the partition behind each partition key
@@ -726,19 +724,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .map_err(lift)?
                 .key_write_admits(&partition, draw, now)
             {
-                return Err(
-                    TransactWriteItemsErrorModeled::ProvisionedThroughputExceededException(
-                        crate::state::throughput_exceeded(
-                            &crate::state::write_throttled_resource(
-                                &region,
-                                &table_name,
-                                &throttle,
-                            ),
-                            &throttle,
-                        ),
-                    )
-                    .into(),
-                );
+                return Err(crate::state::throughput_exceeded(
+                    &crate::state::write_throttled_resource(&region, &table_name, &throttle),
+                    &throttle,
+                )
+                .into_error(
+                    TransactWriteItemsErrorModeled::ProvisionedThroughputExceededException,
+                    TransactWriteItemsErrorModeled::ThrottlingException,
+                )
+                .into());
             }
         }
 

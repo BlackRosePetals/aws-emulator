@@ -3246,6 +3246,14 @@ impl Table {
             // one, so a table nobody configured carries neither member
             // ([`Table::described_witnesses`]).
             multi_region_consistency: self.multi_region_consistency.clone(),
+            // Whether this table replicates its SETTINGS across its replication group, and
+            // which of them: the mode a create or an update set on it, reported for a table
+            // that HAS a settings replication and for no other
+            // ([`crate::state::reported_settings_replication_mode`]).
+            global_table_settings_replication_mode:
+                crate::state::reported_settings_replication_mode(
+                    self.settings_replication_mode.as_deref(),
+                ),
             global_table_witnesses: self.described_witnesses(now),
             // "The description of the server-side encryption status on the specified
             // table": reported only for a table encrypted with a KMS key, which is what

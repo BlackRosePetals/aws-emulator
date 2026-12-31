@@ -760,15 +760,15 @@ fn read_transaction<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
             .map_err(lift)?
             .read_admits(now)
         {
-            return Err(
-                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException(
-                    crate::state::read_throughput_exceeded(
-                        &crate::state::table_arn(region, name),
-                        throttle,
-                    ),
-                )
-                .into(),
-            );
+            return Err(crate::state::read_throughput_exceeded(
+                &crate::state::table_arn(region, name),
+                throttle,
+            )
+            .into_error(
+                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException,
+                ExecuteTransactionErrorModeled::ThrottlingException,
+            )
+            .into());
         }
     }
     for (name, units) in &per_table {
@@ -1317,15 +1317,15 @@ fn write_transaction<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
             .map_err(lift)?
             .write_admits(draw, now)
         {
-            return Err(
-                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException(
-                    crate::state::throughput_exceeded(
-                        &crate::state::write_throttled_resource(region, table_name, &throttle),
-                        &throttle,
-                    ),
-                )
-                .into(),
-            );
+            return Err(crate::state::throughput_exceeded(
+                &crate::state::write_throttled_resource(region, table_name, &throttle),
+                &throttle,
+            )
+            .into_error(
+                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException,
+                ExecuteTransactionErrorModeled::ThrottlingException,
+            )
+            .into());
         }
     }
     // And beneath each table's own ceiling, the partition behind each partition key value
@@ -1346,15 +1346,15 @@ fn write_transaction<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
             .map_err(lift)?
             .key_write_admits(&partition, draw, now)
         {
-            return Err(
-                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException(
-                    crate::state::throughput_exceeded(
-                        &crate::state::write_throttled_resource(region, &table_name, &throttle),
-                        &throttle,
-                    ),
-                )
-                .into(),
-            );
+            return Err(crate::state::throughput_exceeded(
+                &crate::state::write_throttled_resource(region, &table_name, &throttle),
+                &throttle,
+            )
+            .into_error(
+                ExecuteTransactionErrorModeled::ProvisionedThroughputExceededException,
+                ExecuteTransactionErrorModeled::ThrottlingException,
+            )
+            .into());
         }
     }
 

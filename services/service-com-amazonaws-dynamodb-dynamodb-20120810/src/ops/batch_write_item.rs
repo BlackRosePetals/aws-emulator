@@ -644,15 +644,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // answers 200 and hands the rest back for the caller's retry loop to drain.
         if processed == 0 {
             if let Some((name, throttle)) = throttled {
-                return Err(
-                    BatchWriteItemErrorModeled::ProvisionedThroughputExceededException(
-                        crate::state::throughput_exceeded(
-                            &crate::state::write_throttled_resource(&region, &name, &throttle),
-                            &throttle,
-                        ),
-                    )
-                    .into(),
-                );
+                return Err(crate::state::throughput_exceeded(
+                    &crate::state::write_throttled_resource(&region, &name, &throttle),
+                    &throttle,
+                )
+                .into_error(
+                    BatchWriteItemErrorModeled::ProvisionedThroughputExceededException,
+                    BatchWriteItemErrorModeled::ThrottlingException,
+                )
+                .into());
             }
         }
 

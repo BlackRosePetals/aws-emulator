@@ -458,7 +458,13 @@ fn select_items(
     let resume = input
         .next_token
         .as_deref()
-        .map(|token| crate::state::decode_cursor(&input.statement, token))
+        .map(|token| {
+            crate::state::decode_cursor(
+                &input.statement,
+                input.parameters.as_deref().unwrap_or_default(),
+                token,
+            )
+        })
         .transpose()
         .map_err(lift)?;
     let table = store.active_table(region, name, now).map_err(lift)?;
@@ -946,7 +952,11 @@ fn select_items(
         stopped_on,
     ) {
         (true, Some((key, map))) => (
-            Some(crate::state::encode_cursor(&input.statement, &key)),
+            Some(crate::state::encode_cursor(
+                &input.statement,
+                input.parameters.as_deref().unwrap_or_default(),
+                &key,
+            )),
             Some(map),
         ),
         _ => (None, None),
@@ -1004,20 +1014,20 @@ fn select_items(
         .map_err(lift)?
         .admit_read_from(billed_index.as_deref(), units + fetched_units, now)
     {
-        return Err(
-            ExecuteStatementErrorModeled::ProvisionedThroughputExceededException(
-                crate::state::read_throughput_exceeded(
-                    &crate::state::read_throttled_resource(
-                        region,
-                        name,
-                        billed_index.as_deref(),
-                        throttle,
-                    ),
-                    throttle,
-                ),
-            )
-            .into(),
-        );
+        return Err(crate::state::read_throughput_exceeded(
+            &crate::state::read_throttled_resource(
+                region,
+                name,
+                billed_index.as_deref(),
+                throttle,
+            ),
+            throttle,
+        )
+        .into_error(
+            ExecuteStatementErrorModeled::ProvisionedThroughputExceededException,
+            ExecuteStatementErrorModeled::ThrottlingException,
+        )
+        .into());
     }
     // The items this read HANDS BACK are the table's `ReturnedItemCount` for the operation
     // that returned them ([`crate::state::request_outcome_metrics`]): the items this
@@ -1421,11 +1431,13 @@ fn admit_write(
         .map_err(lift)?
         .admit_item_write_counted_elsewhere(&key.partition, capacity, now)
         .map_err(|throttle| {
-            ExecuteStatementErrorModeled::ProvisionedThroughputExceededException(
-                crate::state::throughput_exceeded(
-                    &crate::state::write_throttled_resource(region, name, &throttle),
-                    &throttle,
-                ),
+            crate::state::throughput_exceeded(
+                &crate::state::write_throttled_resource(region, name, &throttle),
+                &throttle,
+            )
+            .into_error(
+                ExecuteStatementErrorModeled::ProvisionedThroughputExceededException,
+                ExecuteStatementErrorModeled::ThrottlingException,
             )
             .into()
         })
