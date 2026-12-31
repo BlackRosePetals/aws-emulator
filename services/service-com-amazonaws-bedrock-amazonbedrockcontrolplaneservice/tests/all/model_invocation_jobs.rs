@@ -630,13 +630,29 @@ async fn a_submitted_job_round_trips_through_both_identifier_spellings() {
                 ("jobName", "jobName"),
                 ("roleArn", "roleArn"),
                 ("modelId", "modelId"),
-                ("inputDataConfig", "inputDataConfig"),
-                ("outputDataConfig", "outputDataConfig"),
             ] {
                 assert_eq!(
                     member(case, body, member_name),
                     member(case, &row.body, request_member),
                     "case {case}: the read must report {member_name} as the create carried it"
+                );
+            }
+            // The two S3 configurations are reported as the job RECORDS them: what the create
+            // carried, with `s3BucketOwner` resolved to the account that owns the bucket the URI
+            // names where the request stated none — "the ID of the Amazon Web Services account
+            // that owns the S3 bucket containing the input/output data"
+            // (`smithy_query(query="shape",shape="ModelInvocationJobS3InputDataConfig")`), which
+            // the suite `model_invocation_job_bucket_owner` holds the whole rule for.
+            for (member_name, nested) in [
+                ("inputDataConfig", "s3InputDataConfig"),
+                ("outputDataConfig", "s3OutputDataConfig"),
+            ] {
+                let mut expected = member(case, &row.body, member_name);
+                expected[nested]["s3BucketOwner"] = json!(ACCOUNT);
+                assert_eq!(
+                    member(case, body, member_name),
+                    expected,
+                    "case {case}: the read must report {member_name} as the job recorded it"
                 );
             }
             assert_eq!(
