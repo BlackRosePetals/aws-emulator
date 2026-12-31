@@ -198,11 +198,13 @@ pub(crate) fn error_message(response: &Value) -> String {
         .to_string()
 }
 
-/// The wording an ARN that resolves to no CONNECTION reads, as a LITERAL: the point of
-/// asserting it is to pin what a client reads, so it must not be read back out of the
-/// constant the handlers answer. It has no variable part — nothing of the request reaches
-/// it.
-pub(crate) const CONNECTION_NOT_FOUND_MESSAGE: &str = "No connection exists with the ARN";
+/// The wording an ARN that resolves to no CONNECTION reads, as a LITERAL TEMPLATE: the point
+/// of asserting it is to pin what a client reads, so the two fixed halves are written out
+/// here rather than read back out of the formatter the handlers answer from. Its one variable
+/// part is the `ConnectionArn` the request supplied.
+pub(crate) fn connection_not_found_message(connection_arn: &str) -> String {
+    format!("Connection with ARN {connection_arn} was not found")
+}
 
 /// The wording an ARN that resolves to no resource reads, worded for the KIND the ARN
 /// names: a tag operation's `ResourceArn` may address a host or a repository link as well
@@ -217,7 +219,7 @@ fn absent_resource_message(resource_arn: &str) -> String {
         Some("repository-link") => {
             format!("No repository link exists with the ARN: {resource_arn}")
         }
-        _ => CONNECTION_NOT_FOUND_MESSAGE.to_string(),
+        _ => connection_not_found_message(resource_arn),
     }
 }
 
@@ -812,7 +814,7 @@ async fn delete_removes_the_connection_and_its_tags() {
         );
         assert_eq!(
             error_message(&response),
-            CONNECTION_NOT_FOUND_MESSAGE,
+            connection_not_found_message(&doomed),
             "case {operation:?}: wrong message in {response:?}"
         );
     }
@@ -859,12 +861,12 @@ async fn an_arn_naming_no_connection_is_refused_as_not_found() {
             (
                 "GetConnection",
                 json!({ "ConnectionArn": arn }),
-                CONNECTION_NOT_FOUND_MESSAGE.to_string(),
+                connection_not_found_message(arn),
             ),
             (
                 "DeleteConnection",
                 json!({ "ConnectionArn": arn }),
-                CONNECTION_NOT_FOUND_MESSAGE.to_string(),
+                connection_not_found_message(arn),
             ),
             (
                 "ListTagsForResource",

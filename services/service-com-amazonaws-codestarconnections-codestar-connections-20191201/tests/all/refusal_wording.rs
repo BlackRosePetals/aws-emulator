@@ -29,7 +29,7 @@
 use serde_json::{json, Value};
 
 use super::connection_lifecycle::{
-    error_code, error_message, Emulator, ACCOUNT_ID, CONNECTION_NOT_FOUND_MESSAGE, PROVIDER_TYPES,
+    error_code, error_message, connection_not_found_message, Emulator, ACCOUNT_ID, PROVIDER_TYPES,
     REGION,
 };
 
@@ -699,12 +699,12 @@ async fn a_refused_connection_arn_advertises_the_services_own_expression() {
 }
 
 /// RULE: a connection ARN that names no connection this account holds is refused as the
-/// modelled absence with ONE CONSTANT sentence, in every operation that resolves a
-/// connection by ARN and whatever the ARN looks like — the sentence states that no
-/// connection matches the ARN the caller already holds and interpolates nothing of the
-/// request, so a client that branches on the text reads the same bytes for every absence.
+/// modelled absence with ONE TEMPLATE sentence, in every operation that resolves a connection
+/// by ARN and whatever the ARN looks like — the two fixed halves `Connection with ARN ` and
+/// ` was not found` around the `ConnectionArn` the request supplied, copied verbatim, so a
+/// client reads back the value it asked about and nothing else of the request.
 #[tokio::test]
-async fn an_absent_connection_is_refused_with_one_constant_sentence() {
+async fn an_absent_connection_is_refused_with_one_template_sentence() {
     let emulator = Emulator::new();
     // One connection that really exists, so the refusals below come from the lookup and not
     // from an empty store, and one its delete has freed.
@@ -773,16 +773,16 @@ async fn an_absent_connection_is_refused_with_one_constant_sentence() {
                 "case {case:?}: expected the modelled absence, got {status} {response:?}"
             );
             let message = error_message(&response);
-            // One sentence for every row and every operation, and nothing of the row in it:
-            // the ARN the request supplied does not appear, nor does the account, the region
-            // or the connection id it carries.
+            // One template for every row and every operation, carrying the ARN the request
+            // supplied and nothing else of it.
             assert_eq!(
-                message, CONNECTION_NOT_FOUND_MESSAGE,
+                message,
+                connection_not_found_message(connection_arn),
                 "case {case:?}: wrong refusal message in {response:?}"
             );
             assert!(
-                !message.contains(connection_arn.as_str()),
-                "case {case:?}: the refusal must interpolate nothing of the request, got \
+                message.contains(connection_arn.as_str()),
+                "case {case:?}: the refusal must name the ARN the request supplied, got \
                  {message:?}"
             );
         }
@@ -790,10 +790,9 @@ async fn an_absent_connection_is_refused_with_one_constant_sentence() {
 }
 
 /// RULE (the same one, on the DELETE path): once a connection is gone, every operation
-/// that resolves it answers that one constant sentence, whatever the connection was — its
-/// provider, its name and its minted ARN contribute nothing to the text, so a repeat
-/// delete, a read and a tag of a deleted connection are indistinguishable from an ARN that
-/// never named anything.
+/// that resolves it answers that one template sentence, whatever the connection was — its
+/// provider and its name contribute nothing to the text, so a repeat delete, a read and a tag
+/// of a deleted connection are indistinguishable from an ARN that never named anything.
 #[tokio::test]
 async fn a_deleted_connection_reads_the_same_sentence_whatever_it_was() {
     let emulator = Emulator::new();
@@ -859,12 +858,13 @@ async fn a_deleted_connection_reads_the_same_sentence_whatever_it_was() {
             );
             let message = error_message(&response);
             assert_eq!(
-                message, CONNECTION_NOT_FOUND_MESSAGE,
+                message,
+                connection_not_found_message(arn),
                 "case {case:?}: wrong refusal message in {response:?}"
             );
-            // Not one field of the ARN reaches the sentence: not the ARN, not the account,
-            // not the region, not the connection id.
-            for part in [arn.as_str(), ACCOUNT_ID, REGION] {
+            // Only the ARN the request supplied reaches the sentence — nothing of what the
+            // connection WAS: not its provider, not its name.
+            for part in ["GitHub", "Bitbucket"] {
                 assert!(
                     !message.contains(part),
                     "case {case:?}: the refusal must not carry {part:?}, got {message:?}"

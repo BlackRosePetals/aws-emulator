@@ -160,10 +160,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // the STATUS is overridden, to the one the live service answers an absent
             // resource with — see `state::RESOURCE_NOT_FOUND_STATUS`, which the host and
             // repository-link readers of this crate answer at too. The sentence names
-            // nothing of the request: see `state::CONNECTION_NOT_FOUND_MESSAGE`.
+            // nothing of the request but the ARN it supplied: see
+            // `state::connection_not_found_message`.
             return Err(crate::scaffolded::Scaffolded::modeled_with_status(
                 GetConnectionErrorModeled::ResourceNotFoundException(ResourceNotFoundException {
-                    message: Some(crate::state::CONNECTION_NOT_FOUND_MESSAGE.to_string()),
+                    message: Some(crate::state::connection_not_found_message(
+                        &input.connection_arn,
+                    )),
                 }),
                 crate::state::RESOURCE_NOT_FOUND_STATUS,
             ));

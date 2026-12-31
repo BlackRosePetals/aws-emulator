@@ -959,17 +959,20 @@ pub const CREATE_CONNECTION_PROVIDER_REQUIRED_MESSAGE: &str =
 /// whether the ARN was never minted, names another account, region or partition, or named
 /// a connection a delete has since freed.
 ///
-/// A CONSTANT sentence with NO variable part: the recorded answer states that no
-/// connection matches the ARN the caller already holds and interpolates NOTHING from the
-/// request — not the ARN, not the account, not the connection id. The same sentence this
-/// API answers under the name it was renamed to
-/// (`crate`'s sibling `codeconnections` endpoint), which is what a client that branches on
-/// the text reads from either endpoint. The HOST and repository-link wordings beside it do
-/// name their ARN; that is their own recorded wording, not this one's.
+/// A TEMPLATE: the two fixed halves `Connection with ARN ` and ` was not found` around the
+/// `ConnectionArn` the request supplied, written verbatim as it arrived (corpus
+/// `simparity-wire-aws-v1`, the `DeleteConnection` and `GetConnection` expectations of
+/// `codestar-connections-delete-connection-arn-account-field-pattern` and
+/// `codestar-connections-delete-connection-arn-length`). Whatever an ARN's account field,
+/// region or resource id happens to be is the caller's value, not part of the sentence. The
+/// HOST and repository-link wordings beside it name their ARN in their own words; that is
+/// their own recorded wording, not this one's.
 ///
-/// One constant, so `GetConnection`, `DeleteConnection` and a tag operation addressing a
+/// One function, so `GetConnection`, `DeleteConnection` and a tag operation addressing a
 /// connection word the refusal the same way.
-pub const CONNECTION_NOT_FOUND_MESSAGE: &str = "No connection exists with the ARN";
+pub fn connection_not_found_message(connection_arn: &str) -> String {
+    format!("Connection with ARN {connection_arn} was not found")
+}
 
 /// How this service refuses a pagination cursor it cannot interpret.
 ///
@@ -986,7 +989,7 @@ pub const INVALID_PAGINATION_TOKEN_MESSAGE: &str =
 /// How the repository-link surface reports a `ConnectionArn` the request asks it to
 /// ASSOCIATE a link with that resolves to no connection this account holds.
 ///
-/// A different refusal from the connection readers' own ([`CONNECTION_NOT_FOUND_MESSAGE`]):
+/// A different refusal from the connection readers' own ([`connection_not_found_message`]):
 /// here the dangling reference is a value of the request being validated, so it is
 /// refused as invalid input, with this FIXED template — `Connection `, the ARN the
 /// request supplied, then ` does not exist`. It carries neither the
@@ -1019,12 +1022,12 @@ pub fn no_such_repository_link_message(repository_link_arn: &str) -> String {
 /// every absence as a connection's: an absent host reads as the host readers word it, an
 /// absent repository link as a link, and anything else — a connection ARN, or an ARN of
 /// another vendor's resource — as the connection sentence
-/// ([`CONNECTION_NOT_FOUND_MESSAGE`]).
+/// ([`connection_not_found_message`]).
 pub fn absent_resource_message(resource_arn: &str) -> String {
     match ::service_common::arn::resource_type(resource_arn) {
         Some("host") => host_not_found_message(resource_arn),
         Some("repository-link") => no_such_repository_link_message(resource_arn),
-        _ => CONNECTION_NOT_FOUND_MESSAGE.to_string(),
+        _ => connection_not_found_message(resource_arn),
     }
 }
 

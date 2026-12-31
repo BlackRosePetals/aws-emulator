@@ -149,11 +149,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // absence, answered at the status the live service answers an absent resource
             // with (`state::RESOURCE_NOT_FOUND_STATUS`) — the same answer a repeated
             // delete gets, so idempotent teardown reads one code, one status and one
-            // sentence (`state::CONNECTION_NOT_FOUND_MESSAGE`), whatever the ARN was.
+            // sentence (`state::connection_not_found_message`), naming the ARN the request
+            // supplied.
             return Err(crate::scaffolded::Scaffolded::modeled_with_status(
                 DeleteConnectionErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
-                        message: Some(crate::state::CONNECTION_NOT_FOUND_MESSAGE.to_string()),
+                        message: Some(crate::state::connection_not_found_message(
+                            &input.connection_arn,
+                        )),
                     },
                 ),
                 crate::state::RESOURCE_NOT_FOUND_STATUS,
