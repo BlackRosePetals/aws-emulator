@@ -25,6 +25,8 @@ use std::time::SystemTime;
 
 use smithy_server_runtime::{EmbeddedEmulator, OperationContext};
 
+use ::service_com_amazonaws_connectparticipant_amazonconnectparticipantservicelambda as participant;
+
 use super::contact_flow_program::{
     resolved_members, FlowAction, FlowNamespaces, FlowProgram, GENERIC_ERROR_TYPE,
     MAX_FLOW_ACTIONS,
@@ -42,6 +44,21 @@ const UPDATE_CONTACT_ATTRIBUTES: &str = "UpdateContactAttributes";
 /// The action types that END a contact's run through the flow: the participant leaves the
 /// flow there, so no later action of the document executes.
 const ENDING_ACTIONS: [&str; 2] = ["DisconnectParticipant", "EndFlowExecution"];
+
+/// The action type that SHOWS a view to the customer of a chat: the Show view block of the
+/// Amazon Connect Flow language, which is what mints the view token a chat's `DescribeView`
+/// resolves (`DescribeViewRequest$ViewToken`: "an encrypted token originating from the
+/// interactive message of a ShowView block operation").
+const SHOW_VIEW: &str = "ShowView";
+
+/// The parameter of that block naming WHICH view it shows.
+const VIEW_RESOURCE_PARAMETER: &str = "ViewResource";
+
+/// The members that parameter can carry the view's identifier in. Either names the view — the
+/// identifier and the ARN are both read by the one reader of a view's identifier
+/// ([`super::view_label_target`]) — so a block carrying it under any of them shows the view it
+/// names; a parameter that is a plain string names it directly.
+const VIEW_IDENTIFIER_MEMBERS: [&str; 2] = ["Id", "Arn"];
 
 /// The Customer Profiles action types a flow carries, each one a call into the domain the
 /// instance is integrated with.
@@ -180,6 +197,15 @@ async fn run_contact_flow<Eng: Send + Sync + 'static>(
             }
         } else if ENDING_ACTIONS.contains(&action.kind.as_str()) {
             return;
+        } else if action.kind == SHOW_VIEW {
+            if show_view(engine, &state, instance_id, contact_id, action, &namespaces) {
+                // The block has handed the contact to the PARTICIPANT: it shows the view and
+                // then waits for the customer to submit it, and nothing in this emulator
+                // answers for a customer, so the run stops in the block it is waiting in
+                // rather than taking a branch nobody has chosen.
+                return;
+            }
+            action.error_branch(GENERIC_ERROR_TYPE).map(ToString::to_string)
         } else if is_profiles_block(&action.kind) {
             match run_profiles_block(callback, region, &started.instance_arn, action, &namespaces)
                 .await
@@ -230,6 +256,85 @@ fn is_profiles_block(kind: &str) -> bool {
             | GET_CUSTOMER_PROFILE
             | GET_CUSTOMER_PROFILE_OBJECT
     )
+}
+
+/// Show the view a Show view block names to the customer of the chat `contact_id`, answering
+/// whether it was shown.
+///
+/// A view is shown by MINTING a view token for this chat and delivering the interactive message
+/// that carries it (`participant::state::show_view`), which is the only way a chat comes to
+/// hold one: the Connect Participant Service's API carries no call that shows a view, exactly
+/// as it carries none that starts a chat.
+///
+/// `false` — the block's error branch — for a block naming no view, a view this instance does
+/// not hold, a view with no content under the qualifier the block names (a view nothing has
+/// published), and a contact that is no chat of that service at all: in each case nothing is
+/// shown and nothing is written.
+///
+/// This store is read and released BEFORE the participant service's is taken, so the two are
+/// never held at once.
+fn show_view<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    state: &::engine::ServiceState<super::ComAmazonawsConnectAmazonconnectserviceState>,
+    instance_id: &str,
+    contact_id: &str,
+    action: &FlowAction,
+    namespaces: &FlowNamespaces,
+) -> bool {
+    let Some(label) = addressed_view(action, namespaces) else {
+        return false;
+    };
+    let shown = {
+        let store = state.lock();
+        let Some(instance) = store.instances.get(instance_id) else {
+            return false;
+        };
+        let Some((view, qualifier)) = instance.view_addressed(&label) else {
+            return false;
+        };
+        let Some((content, version)) = view.content_for(qualifier) else {
+            return false;
+        };
+        // What the chat is shown is the STORED view: every member of it is the record's, so a
+        // participant reading the token back is reported the view this instance holds.
+        participant::state::ShownView {
+            contact_id: contact_id.to_string(),
+            id: view.id.clone(),
+            arn: view.arn.clone(),
+            name: view.name.clone(),
+            version,
+            input_schema: content.input_schema.clone(),
+            template: content.template.clone(),
+            actions: content.actions.clone(),
+        }
+    };
+    let Some(sessions) = super::chat_session_state(engine) else {
+        return false;
+    };
+    let shown = sessions
+        .lock()
+        .show_view(contact_id, shown, SystemTime::now());
+    shown.is_some()
+}
+
+/// The view a Show view block shows, as its own parameter names it: the identifier under either
+/// member it can travel in, or the parameter itself where the block names the view directly.
+/// `None` for a block naming none, which is a block with no view to show.
+///
+/// A reference is resolved against the flow's namespaces exactly as every other parameter of a
+/// block is, so a flow can show the view its contact's attributes name.
+fn addressed_view(action: &FlowAction, namespaces: &FlowNamespaces) -> Option<String> {
+    let parameter = action.parameter(VIEW_RESOURCE_PARAMETER)?;
+    let named = |value: Option<&::serde_json::Value>| {
+        let text = super::contact_flow_program::value_text(value?)?;
+        let resolved = namespaces.resolved(&text);
+        (!resolved.is_empty()).then_some(resolved)
+    };
+    named(Some(parameter)).or_else(|| {
+        VIEW_IDENTIFIER_MEMBERS
+            .into_iter()
+            .find_map(|member| named(parameter.get(member)))
+    })
 }
 
 /// The namespace a flow reads the profile OBJECT a block read through.

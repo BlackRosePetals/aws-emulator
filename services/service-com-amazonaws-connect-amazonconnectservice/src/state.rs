@@ -261,6 +261,16 @@ pub use contact_flow_execution::start_contact_flow_run;
 mod contact_flow_metadata;
 pub use contact_flow_metadata::{ContactFlowMetadata, ContactFlowMetadataRefusal};
 
+/// The VIEWS of an instance — the record a create writes, the content each qualifier resolves
+/// to and the projection a reader reports: one concern of its own, so its own file,
+/// re-exported so a handler reaches it through `crate::state` like everything else here.
+mod views;
+pub use views::{
+    view_arn, view_label_target, ViewContentRecord, ViewContentView, ViewRecord,
+    VIEWS_PER_INSTANCE_QUOTA, VIEW_LATEST_QUALIFIER, VIEW_SAVED_QUALIFIER, VIEW_STATUS_PUBLISHED,
+    VIEW_STATUS_SAVED, VIEW_TYPE_CUSTOMER_MANAGED,
+};
+
 /// The form a phone-number member must have, and why this service checks it rather
 /// than the request boundary: one concern of its own, so its own file, re-exported so
 /// a handler reaches it through `crate::state` like everything else here.
@@ -1544,6 +1554,10 @@ pub struct InstanceRecord {
     /// This instance's flows, keyed by flow id. Bounded by
     /// [`CONTACT_FLOWS_PER_INSTANCE_QUOTA`].
     pub contact_flows: BTreeMap<String, ContactFlowRecord>,
+    /// This instance's views, keyed by view id — the record `CreateView` writes, which a Show
+    /// view flow block then shows to a chat's customer ([`ViewRecord`]). Bounded by
+    /// [`VIEWS_PER_INSTANCE_QUOTA`].
+    pub views: BTreeMap<String, ViewRecord>,
     /// This instance's hours of operation, keyed by hours-of-operation id. The queues
     /// of the instance name one of these through their `HoursOfOperationId`, which is
     /// why the default queue's hours live here rather than beside it. Bounded by
@@ -1695,6 +1709,7 @@ impl InstanceRecord {
             tags: BTreeMap::new(),
             queues: BTreeMap::new(),
             contact_flows: BTreeMap::new(),
+            views: BTreeMap::new(),
             hours_of_operations: BTreeMap::new(),
             chat_contacts: BTreeMap::new(),
             task_contacts: BTreeMap::new(),
