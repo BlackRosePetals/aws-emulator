@@ -354,6 +354,19 @@ pub async fn settle_due_builds<Eng: Send + Sync + 'static>(
     for performed in performing {
         let _ = performed.await;
     }
+    // The AUTOMATIC RETRIES this store owes: a build that has settled on `FAILED` under a
+    // project's auto-retry limit is retried by CodeBuild itself, so the retry is owed from
+    // the instant that build failed — materialised here, with the runs that could have
+    // failed one already recorded, so the retry is minted in the same pass the failure was
+    // ([`super::auto_retry`]). The build it mints is owed its own run, which the next pass
+    // over this store performs.
+    let retried = state.lock().start_due_auto_retries(region, now_millis());
+    if !retried.is_empty() {
+        ::tracing::debug!(
+            retries = retried.len(),
+            "this account's failed builds were retried under their projects' auto-retry limits"
+        );
+    }
     // The interface of every build the runs above FINISHED is torn down here, before this call
     // answers: a build that has finished runs nothing in its VPC any more, so a client that
     // polled the build until it was done and then takes its subnet and security groups down
