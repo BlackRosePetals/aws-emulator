@@ -1772,6 +1772,12 @@ pub use tag_namespace::*;
 pub mod hub_content;
 pub use hub_content::*;
 
+/// The hub SECURITY slice: the customer managed key a hub's content is encrypted under, as
+/// the key's own service resolves the reference a request declared it with. Re-exported
+/// below, so a handler names them as `crate::state::…` like every other slice.
+pub mod hub_security;
+pub use hub_security::*;
+
 /// The hub content ARTIFACT slice: the files one stored content version holds, where each of
 /// them lives, and the pre-signed address a caller downloads it from. Re-exported below, so a
 /// handler names them as `crate::state::…` like every other slice.
@@ -2022,6 +2028,11 @@ pub struct Hub {
     pub display_name: Option<String>,
     pub search_keywords: Option<Vec<String>>,
     pub s3_storage_config: Option<crate::ops::types::HubS3StorageConfig>,
+    /// The hub's `SecurityConfig`, as the call that recorded it resolved the key reference
+    /// the request declared ([`hub_security::recorded_hub_security_config`]): the KEY ARN a
+    /// read of the hub reports, and `None` for a hub whose create named no customer managed
+    /// key.
+    pub security_config: Option<crate::ops::types::HubSecurityConfig>,
     pub status: String,
     pub failure_reason: Option<String>,
     pub tags: Vec<Tag>,
