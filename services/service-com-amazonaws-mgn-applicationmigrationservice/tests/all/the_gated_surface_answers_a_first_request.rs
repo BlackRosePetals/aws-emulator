@@ -452,9 +452,9 @@ async fn an_account_this_service_holds_no_initialization_of_is_refused() {
     // (the case, the account the request names, whether this service holds no record of the
     // signing account's onboarding)
     for (case, account, withdrawn) in [
-        ("the served account holding no onboarding record", None, true),
+        ("the served account with its record taken back out", None, true),
         (
-            "the served account named explicitly, holding no onboarding record",
+            "the served account named explicitly, with its record taken back out",
             Some(EMULATOR_ACCOUNT),
             true,
         ),
@@ -469,10 +469,14 @@ async fn an_account_this_service_holds_no_initialization_of_is_refused() {
                 continue;
             }
             let mgn = Mgn::new();
-            if !withdrawn {
+            if withdrawn {
+                // The served account comes up initialized, so the position these rows are
+                // about is reached by taking that record back out.
+                mgn.withdraw_initialization();
+            } else {
                 // The linked-account rows act on an account the caller cannot onboard, so the
-                // caller's own onboarding is recorded first: what refuses them is the account
-                // they name and nothing else.
+                // caller's own initialization is left in place: what refuses them is the
+                // account they name and nothing else.
                 mgn.initialize().await;
             }
             let (status, error_type, refused) = mgn

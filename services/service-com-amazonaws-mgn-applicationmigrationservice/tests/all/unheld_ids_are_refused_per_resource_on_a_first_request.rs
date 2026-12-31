@@ -286,7 +286,7 @@ async fn an_unheld_id_is_the_modeled_not_found_on_a_first_request() {
 
 /// RULE: the account precondition is what an account this service holds NO initialization of is
 /// answered with, ahead of the id lookup — so the same requests answer the modelled account
-/// exception and its fixed sentence while no onboarding of the account is recorded, and the
+/// exception and its fixed sentence once the account's record is taken back out, and the
 /// not-found verdict above is not the precondition being absent.
 #[tokio::test]
 async fn the_same_requests_are_the_account_refusal_once_no_record_is_held() {
@@ -298,6 +298,9 @@ async fn the_same_requests_are_the_account_refusal_once_no_record_is_held() {
     } in addressed_rows()
     {
         let mgn = Mgn::new();
+        // The served account comes up initialized, so the position this rule is about is
+        // reached by taking that record back out.
+        mgn.withdraw_initialization();
         let (status, error_type, answer) = mgn.call_reporting_error_type(operation, &body).await;
         assert_eq!(
             (status, error_code(&answer)),

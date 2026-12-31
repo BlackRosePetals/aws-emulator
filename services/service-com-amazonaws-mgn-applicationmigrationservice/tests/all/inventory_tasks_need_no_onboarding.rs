@@ -3,21 +3,22 @@
 //! The BULK migration-planning surface and the onboarding call it needs, end to end over
 //! HTTP.
 //!
-//! THE RULE UNDER TEST: an account a concluded `InitializeService` recorded is one this service
-//! is initialized in,
+//! THE RULE UNDER TEST: the account this emulator serves is one this service is initialized in
+//! from the moment the store comes up, and an account a concluded `InitializeService` recorded is
+//! one as well,
 //! so every operation of the bulk surface whose model declares `UninitializedAccountException`
 //! answers a request acting on it by the operation's
 //! OWN contract — `CreateWave` mints its wave, `StartImport` starts the import of the object it
 //! was pointed at, `StartExport` starts the export of the account's records, and the listings
 //! answer their items list — while an
-//! account this store holds no initialization of is refused, before that call and once the
-//! record is taken back out alike.
+//! account this store holds no initialization of is refused, which is where the served account's
+//! record taken back out leaves it.
 //!
 //! The rows differ along what the rule generalises over: WHICH gated entry point of the bulk
 //! surface is called (a create, the two task starters, three listings), the FORM of the request
 //! (members present or absent, a `clientToken`, tags, the destination key), WHICH answer the
 //! operation owes it (a 201, the modelled 202 with a task, a 200 items list), HOW MANY records
-//! the sheet an import places and WHETHER the account's onboarding is recorded.
+//! the sheet an import places and WHETHER the account's initialization is recorded.
 //!
 //! What this suite adds to its siblings is the BULK surface read as one table:
 //! `import_runs_without_onboarding.rs`
@@ -139,15 +140,16 @@ fn bulk_calls() -> Vec<BulkCall> {
     ]
 }
 
-/// RULE: every gated entry point of the bulk surface answers the account whose onboarding this
-/// service holds a record of by the operation's own contract — the record being what decides it
-/// — and answers the account refusal while it holds none: before the onboarding call and once
-/// the record is taken back out alike.
+/// RULE: every gated entry point of the bulk surface answers the account whose initialization
+/// this service holds a record of by the operation's own contract — the record being what decides
+/// it — and answers the account refusal while it holds none: the served account comes up holding
+/// one, the client's own call records it again, and taking it back out is what refuses the same
+/// calls.
 #[tokio::test]
 async fn the_bulk_surface_serves_the_account_this_emulator_serves() {
     // (how the store stands, whether it holds the account's initialization)
     for (precondition, onboarded) in [
-        ("a store nothing has been called on", false),
+        ("a store nothing has been called on", true),
         ("the client's own onboarding call made", true),
         ("the account's record taken back out", false),
     ] {
