@@ -3,21 +3,20 @@
 //! The managed platform catalog as a client that only reads the API sees it,
 //! driven end to end over the service's awsQuery HTTP surface.
 //!
-//! RULE under test: `ListPlatformVersions` names EVERY release a published
-//! platform branch still offers — the branch's recommended version and the
-//! releases it superseded, all of them `PlatformStatus` `Ready` — and marks only
-//! the newest of them `PlatformLifecycleState` `Recommended`, the rest carrying
-//! no value at all, which `PlatformSummary$PlatformLifecycleState` documents as
-//! "Possible values: `recommended` | empty … If an empty value is returned, the
-//! platform version is supported but isn't the recommended one for its branch".
+//! RULE under test: `ListPlatformVersions` names the version Elastic Beanstalk
+//! RECOMMENDS for each published platform branch — one `Ready` summary per
+//! branch, every one of them carrying `PlatformLifecycleState` `Recommended`,
+//! which `PlatformSummary$PlatformLifecycleState` documents as "Possible values:
+//! `recommended` | empty" — while a release that version superseded stays a
+//! platform version the service serves in full under its own ARN, carrying no
+//! value at all, "supported but isn't the recommended one for its branch".
 //!
-//! Why it matters beyond the listing: the only way a client learns that an older
-//! release of a branch is still launchable is by reading it there, and an
-//! environment running such a release is exactly the state a managed PLATFORM
-//! UPDATE starts from. So the second test follows the path a client takes — read
-//! the supported branches, read the versions of one, launch on the version the
-//! listing reports as not recommended, and read the managed action back — without
-//! constructing a single platform ARN of its own.
+//! Why it matters beyond the listing: a client picking a platform takes the
+//! version the catalog recommends for its branch, and an environment running an
+//! older release of that branch is exactly the state a managed PLATFORM UPDATE
+//! starts from. So the second test follows the path a client takes — read the
+//! supported branches, read the version each one recommends, launch on the older
+//! release the service still serves, and read the managed action back.
 //!
 //! Every row is discovered over the wire rather than written out here: the
 //! branches come from `ListPlatformBranches` and the versions from
@@ -31,7 +30,7 @@
 
 use service_com_amazonaws_elasticbeanstalk_awselasticbeanstalkservice as eb;
 
-use crate::lifecycle::{wait_for_status, Answer, Emulator, PAST_DUE};
+use crate::lifecycle::{wait_for_status, Answer, Emulator, PAST_DUE, TEST_REGION};
 use crate::platform_branches::{branches, filter_params, list};
 
 /// `PlatformStatus` of a platform version an environment can be launched on,
@@ -156,11 +155,11 @@ async fn versions_of(emulator: &Emulator, branch_name: &str) -> Vec<Listed> {
     summaries(&answer)
 }
 
-/// RULE: every branch Elastic Beanstalk currently supports offers more than one
-/// `Ready` platform version — the recommended release and at least one release it
-/// superseded — and exactly one of them is the recommended one.
+/// RULE: every branch Elastic Beanstalk currently supports is listed at the one
+/// `Ready` platform version it RECOMMENDS — a branch has a single recommended
+/// platform version — and every summary a listing serves carries that state.
 #[tokio::test]
-async fn every_supported_branch_offers_more_than_one_ready_version() {
+async fn every_supported_branch_is_listed_at_the_ready_version_it_recommends() {
     let emulator = Emulator::new();
 
     let mut branches_with_versions = 0usize;
@@ -178,34 +177,21 @@ async fn every_supported_branch_offers_more_than_one_ready_version() {
             .iter()
             .filter(|version| version.status == READY)
             .collect();
-        assert!(
-            ready.len() > 1,
-            "case {case:?}: a supported branch offers its recommended release alongside the \
-             release it superseded, so the listing must name more than one {READY} version, got \
-             {versions:?}"
+        assert_eq!(
+            ready.len(),
+            1,
+            "case {case:?}: a listing names the one version a branch recommends, so it must name \
+             a single {READY} version, got {versions:?}"
         );
 
-        let recommended: Vec<&Listed> = ready
-            .iter()
-            .copied()
-            .filter(|version| version.lifecycle_state == RECOMMENDED)
-            .collect();
-        assert_eq!(
-            recommended.len(),
-            1,
-            "case {case:?}: a branch has a single recommended platform version, got {versions:?}"
-        );
-        // Every other release it offers is "supported but isn't the recommended
-        // one for its branch", which the summary reports as no value at all.
+        // Every row a listing serves is its branch's recommended version, which
+        // is what a client picking a platform selects on.
         for version in &ready {
-            if version.version == recommended[0].version {
-                continue;
-            }
             assert_eq!(
-                version.lifecycle_state, "",
-                "case {case:?}: the version {} is supported but not recommended, so it carries no \
-                 PlatformLifecycleState, got {:?}",
-                version.version, version.lifecycle_state
+                version.lifecycle_state, RECOMMENDED,
+                "case {case:?}: the version a listing names for a branch is the one it \
+                 recommends, got {:?}",
+                version.lifecycle_state
             );
         }
     }
@@ -216,29 +202,70 @@ async fn every_supported_branch_offers_more_than_one_ready_version() {
     );
 }
 
-/// RULE: an older `Ready` version a client found IN THE LISTING is launchable,
-/// and an environment launched on it with managed platform updates enabled has a
+/// The release the recommended version of `branch_name` superseded, as the
+/// service serves it: the ARN comes from the service's own catalog and
+/// `DescribePlatformVersion` must answer for it — `Ready`, and carrying no
+/// life-cycle state, since a listing recommends another version — before a launch
+/// below uses it. `None` for a branch whose current release is its first.
+async fn older_release(emulator: &Emulator, branch_name: &str) -> Option<Listed> {
+    let superseded = eb::state::SOLUTION_STACKS
+        .iter()
+        .find(|stack| stack.branch_name == branch_name)?
+        .superseded_version()?;
+    let arn = eb::state::platform_arn_of(TEST_REGION, branch_name, &superseded);
+    let described = emulator
+        .call("DescribePlatformVersion", &[("PlatformArn", arn.as_str())])
+        .await;
+    assert_eq!(
+        described.status, 200,
+        "case {branch_name:?}: the release the recommended version superseded must be served, got \
+         {} and body {}",
+        described.status, described.body
+    );
+    assert_eq!(
+        described.value("PlatformDescription/PlatformStatus"),
+        Some(READY),
+        "case {branch_name:?}: an older release stays launchable, so it is {READY}, got body {}",
+        described.body
+    );
+    assert_eq!(
+        described.value("PlatformDescription/PlatformLifecycleState"),
+        None,
+        "case {branch_name:?}: a branch has a single recommended platform version, so an older \
+         release carries no PlatformLifecycleState, got body {}",
+        described.body
+    );
+    Some(Listed {
+        arn,
+        version: superseded,
+        status: READY.to_string(),
+        lifecycle_state: String::new(),
+    })
+}
+
+/// RULE: an older `Ready` version of a supported branch is launchable, and an
+/// environment launched on it with managed platform updates enabled has a
 /// `PlatformUpdate` managed action scheduled for it, which applying carries to the
-/// release the same listing recommends — the managed-update surface a client
-/// reaches by reading the catalog and nothing else.
+/// release the listing recommends — the managed-update surface a client reaches by
+/// reading the catalog and nothing else.
 #[tokio::test]
-async fn an_environment_launched_on_a_listed_older_version_has_a_platform_update_scheduled() {
+async fn an_environment_launched_on_an_older_served_version_has_a_platform_update_scheduled() {
     let emulator = Emulator::new();
 
-    // The rows: the first supported branches whose listing names an older `Ready`
-    // version beside the recommended one, discovered over the wire. Only the ARNs
-    // the SERVICE reported are used below — nothing here builds one.
+    // The rows: the first supported branches that hold a release their
+    // recommended version superseded. The recommended version comes from the
+    // listing and the older one is read back over the wire with
+    // `DescribePlatformVersion` before it is used, so both ARNs below are ones
+    // the SERVICE answered for.
     let mut rows: Vec<(String, Listed, Listed)> = Vec::new();
     for branch_name in supported_branches(&emulator).await {
         let versions = versions_of(&emulator, &branch_name).await;
         let recommended = versions
             .iter()
             .find(|version| version.lifecycle_state == RECOMMENDED && version.status == READY);
-        let older = versions
-            .iter()
-            .find(|version| version.lifecycle_state.is_empty() && version.status == READY);
+        let older = older_release(&emulator, &branch_name).await;
         if let (Some(recommended), Some(older)) = (recommended, older) {
-            rows.push((branch_name.clone(), older.clone(), recommended.clone()));
+            rows.push((branch_name.clone(), older, recommended.clone()));
         }
         if rows.len() == LAUNCHED_BRANCHES {
             break;
@@ -247,7 +274,7 @@ async fn an_environment_launched_on_a_listed_older_version_has_a_platform_update
     assert_eq!(
         rows.len(),
         LAUNCHED_BRANCHES,
-        "case \"catalog spread\": expected {LAUNCHED_BRANCHES} supported branches offering an \
+        "case \"catalog spread\": expected {LAUNCHED_BRANCHES} supported branches serving an \
          older {READY} version beside the recommended one, got {rows:?}"
     );
 
@@ -292,8 +319,8 @@ async fn an_environment_launched_on_a_listed_older_version_has_a_platform_update
             .await;
         assert_eq!(
             launched.status, 200,
-            "case {case:?}: an environment must launch on the older {READY} version the listing \
-             named, got {} and body {}",
+            "case {case:?}: an environment must launch on the older {READY} version the service \
+             serves, got {} and body {}",
             launched.status, launched.body
         );
         assert_eq!(

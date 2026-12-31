@@ -14,10 +14,10 @@
 //!   it was just told must not be refused its own value. A value in NEITHER
 //!   spelling is still refused.
 //! * A platform branch has a single recommended platform version, and a listing
-//!   names it alongside every release it superseded: all of them `Ready` and
-//!   launchable, only the newest carrying `PlatformLifecycleState`. The older
-//!   ones are what make a minor platform update available to an environment
-//!   running them.
+//!   names exactly that one, carrying `PlatformLifecycleState` `Recommended`;
+//!   the release it superseded stays `Ready` and launchable under its own ARN,
+//!   carrying no life-cycle state. Those older releases are what make a minor
+//!   platform update available to an environment running them.
 //!
 //! The rows are the service's own catalog (`ListPlatformBranches`,
 //! `ListPlatformVersions`), read over the wire rather than written out here, so
@@ -300,11 +300,12 @@ async fn a_tier_type_filter_selects_the_branches_supporting_the_tier() {
 }
 
 /// Every branch a listing names a platform version for names its `Ready`,
-/// `Recommended` release AND every release that version superseded — each of
-/// them `Ready` and carrying no life-cycle state. Those older releases are what
-/// make a platform update available to an environment running one.
+/// `Recommended` release, and the release that version superseded is served in
+/// full under its own ARN — `Ready` and carrying no life-cycle state. Those older
+/// releases are what make a platform update available to an environment running
+/// one.
 #[tokio::test]
-async fn every_published_branch_offers_a_superseded_ready_version() {
+async fn every_published_branch_serves_a_superseded_ready_version() {
     let emulator = Emulator::new();
     let catalog = full_catalog(&emulator).await;
 
@@ -362,16 +363,17 @@ async fn every_published_branch_offers_a_superseded_ready_version() {
             }
         }
 
-        // The release that version superseded is listed beside it, and served in
-        // full under its own ARN.
+        // The release that version superseded is not what the listing
+        // recommends, and is still served in full under its own ARN.
         let Some(superseded) = superseded_release(case) else {
             continue;
         };
         superseded_releases += 1;
         let arn = eb::state::platform_arn_of(TEST_REGION, case, &superseded);
         assert!(
-            versions.iter().any(|version| version.arn == arn),
-            "case {case:?}: the superseded release {superseded} must be listed, got {:?}",
+            versions.iter().all(|version| version.arn != arn),
+            "case {case:?}: a listing names the release a branch recommends, so the superseded \
+             {superseded} must not be among them, got {:?}",
             published(&versions)
         );
         let described = emulator
@@ -409,8 +411,8 @@ async fn every_published_branch_offers_a_superseded_ready_version() {
 }
 
 /// The release the current version of the branch `branch_name` superseded, read
-/// from the service's own catalog — the version a listing names beside the
-/// recommended one.
+/// from the service's own catalog — the version an environment can still be
+/// launched on, beside the recommended one a listing names.
 fn superseded_release(branch_name: &str) -> Option<String> {
     eb::state::SOLUTION_STACKS
         .iter()
@@ -489,7 +491,7 @@ async fn an_environment_launches_on_the_superseded_release() {
 
     for (index, (branch_name, version)) in rows.iter().enumerate() {
         let case = branch_name.as_str();
-        // The superseded release, by the ARN the listing names it under.
+        // The superseded release, by the ARN the catalog names it under.
         let arn = &eb::state::platform_arn_of(TEST_REGION, branch_name, version);
 
         let described = emulator

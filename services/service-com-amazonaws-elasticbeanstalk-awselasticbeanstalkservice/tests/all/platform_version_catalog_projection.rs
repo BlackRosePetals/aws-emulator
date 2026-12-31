@@ -173,17 +173,23 @@ async fn summary_of(
 }
 
 /// Every version a LISTING names, as `(the branch's catalog row, that version)`:
-/// every release the branch still offers, since a listing names them all and marks
-/// the newest of them recommended
-/// (`PlatformDescription$PlatformLifecycleState`).
+/// the one release each branch RECOMMENDS, since "each platform branch has a
+/// single recommended platform version, typically the most recent one"
+/// (`PlatformDescription$PlatformLifecycleState`) and a listing names that one.
+/// The release it superseded is still published — describable and launchable by
+/// its own ARN ([`published_catalog`]) — but no listing recommends it.
 fn listed_catalog() -> Vec<(&'static eb::state::SolutionStack, String)> {
-    published_catalog()
+    eb::state::SOLUTION_STACKS
+        .iter()
+        .map(|stack| (stack, stack.platform_version.to_string()))
+        .collect()
 }
 
 /// Every version the catalog PUBLISHES, as `(the branch's catalog row, that version)`:
 /// each branch's current release and the one it superseded
 /// (`SolutionStack::published_versions`), flattened so every published version is one row
-/// of the tables below. Both are addressed by ARN and both are named by a listing.
+/// of the tables below. Both are addressed by ARN and described in full; only the
+/// current one is named by a listing ([`listed_catalog`]).
 fn published_catalog() -> Vec<(&'static eb::state::SolutionStack, String)> {
     eb::state::SOLUTION_STACKS
         .iter()
@@ -658,8 +664,8 @@ async fn a_filter_term_on_a_projected_member_selects_by_the_catalog() {
             holds: |_stack, _tiers, _version| false,
         },
         // The version life-cycle state, in the spelling the response carries and
-        // in the lower-case one `PlatformFilter$Values` documents: of the versions
-        // a listing names for a branch, the recommended one is its newest.
+        // in the lower-case one `PlatformFilter$Values` documents: the version a
+        // listing names for a branch is the one that branch recommends.
         FilterCase {
             case: "PlatformLifecycleState = Recommended",
             attribute: "PlatformLifecycleState",
@@ -701,18 +707,14 @@ async fn a_filter_term_on_a_projected_member_selects_by_the_catalog() {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let mut expected: Vec<String> = eb::state::SOLUTION_STACKS
-            .iter()
-            .flat_map(|stack| {
+        let mut expected: Vec<String> = listed_catalog()
+            .into_iter()
+            .filter(|(stack, version)| {
                 let (_, tiers) = branch_of(&emulator, stack.branch_name);
-                stack
-                    .published_versions()
-                    .into_iter()
-                    .filter(move |version| holds(stack, &tiers, version))
-                    .map(|version| {
-                        eb::state::platform_arn_of(TEST_REGION, stack.branch_name, &version)
-                    })
-                    .collect::<Vec<String>>()
+                holds(stack, &tiers, version)
+            })
+            .map(|(stack, version)| {
+                eb::state::platform_arn_of(TEST_REGION, stack.branch_name, &version)
             })
             .collect();
         expected.sort();
