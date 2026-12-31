@@ -336,14 +336,17 @@ async fn every_value_a_dimensions_set_holds_is_admitted() {
     }
 }
 
-/// A member that is NOT a catalog dimension keeps the clause this service states for
-/// every other list: at the offending ELEMENT, rooted at the request object.
+/// A member that is NOT a catalog dimension is stated at the same root and quotes the
+/// same whole list, but requires its ELEMENT SHAPE's declared set rather than the
+/// catalog's value set.
 ///
-/// The boundary of the rule, so the collapse cannot quietly spread to every list
-/// member: `usageTypes` sits on the same operation as `products` and carries the same
-/// kind of element constraints, and its refusal is reported per entry.
+/// The boundary of the rule, so the catalog's accepted-value sentence cannot quietly
+/// spread to every list member: `usageTypes` sits on the same operation as `products`
+/// and carries the same kind of element constraints, and its refusal advertises its
+/// own constraints instead of a value set. The whole sentence for every such member is
+/// asserted in [`crate::catalog_element_constraint_sets`].
 #[tokio::test]
-async fn a_member_that_is_not_a_dimension_keeps_its_per_entry_clause() {
+async fn a_member_that_is_not_a_dimension_requires_its_element_set() {
     let emulator = Emulator::new();
     let answer = emulator
         .call(
@@ -361,14 +364,19 @@ async fn a_member_that_is_not_a_dimension_keeps_its_per_entry_clause() {
     );
     let message = text(&answer.body, "message");
     assert!(
-        message.contains("'originalRequest.usageTypes.2.member'"),
+        message.contains("'baseRequest.usageTypes'"),
         "usageTypes with a value its expression excludes: expected the clause at the \
-         offending entry, got {message:?}"
+         member, got {message:?}"
     );
     assert!(
-        !message.contains("baseRequest"),
-        "usageTypes with a value its expression excludes: only a catalog dimension is \
-         stated at the other root, got {message:?}"
+        message.contains("Member must satisfy constraint: ["),
+        "usageTypes with a value its expression excludes: expected its element shape's \
+         own set rather than a catalog value set, got {message:?}"
+    );
+    assert!(
+        !message.contains("enum value set"),
+        "usageTypes with a value its expression excludes: only a catalog dimension \
+         advertises an accepted value set, got {message:?}"
     );
 }
 
