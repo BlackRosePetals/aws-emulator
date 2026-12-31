@@ -377,17 +377,25 @@ pub fn map_entry_table_buckets(entries: usize) -> usize {
 }
 
 /// Which bucket of a table of `buckets` buckets the entry keyed `key` sits in: the key's
-/// string hash ([`crate::validation_message::string_hash`]) with its high half folded into
-/// its low half, reduced to the table's width.
-///
-/// The fold is what makes a table narrower than the hash separate keys that differ only
-/// above its width. `buckets` is a power of two ([`map_entry_table_buckets`]), so the
-/// reduction is the low bits of the folded hash.
+/// string hash ([`crate::validation_message::string_hash`]) reduced to the table's width
+/// ([`bucket_of_hash`]).
 #[must_use]
 pub fn map_entry_bucket(key: &str, buckets: usize) -> usize {
-    let hash = crate::validation_message::string_hash(key);
+    bucket_of_hash(crate::validation_message::string_hash(key), buckets)
+}
+
+/// Which bucket of a table of `buckets` buckets a key whose hash is `hash` sits in: the
+/// hash with its high half folded into its low half, reduced to the table's width.
+///
+/// The ONE reduction behind every such table here, so a caller that hashes a key of
+/// ANOTHER type than a string ([`map_entry_bucket`]'s) reaches the same table rather than
+/// a copy of it. The fold is what makes a table narrower than the hash separate keys that
+/// differ only above its width. `buckets` is a power of two
+/// ([`map_entry_table_buckets`]), so the reduction is the low bits of the folded hash.
+#[must_use]
+pub fn bucket_of_hash(hash: u32, buckets: usize) -> usize {
     let folded = hash ^ (hash >> 16);
-    (folded as usize) & (buckets - 1)
+    (folded as usize) & buckets.saturating_sub(1)
 }
 
 /// How a service renders a `@pattern` expression inside a requirement sentence it states:

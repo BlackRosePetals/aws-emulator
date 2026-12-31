@@ -502,6 +502,10 @@ fn format_text(value: &Value) -> String {
             rendered.push('}');
             rendered
         }
+        // A number and an array are written as the service WRITES them ([`json_text`]),
+        // which is the encoder every document it reports is written by; a flag and a null
+        // have one text either way.
+        Value::Number(_) | Value::Array(_) => json_text(value),
         other => other.to_string(),
     }
 }
@@ -555,7 +559,7 @@ fn in_base64_alphabet(character: char) -> bool {
 /// rather than a comparison of how each document happened to be written. The walk is
 /// the document's own, and a document reaching it was parsed by the maintained JSON
 /// reader, so its nesting is bounded by that reader's own recursion limit.
-fn with_members_in_name_order(value: &Value) -> Value {
+pub(super) fn with_members_in_name_order(value: &Value) -> Value {
     match value {
         Value::Object(members) => {
             let mut names: Vec<&String> = members.keys().collect();
@@ -670,7 +674,13 @@ pub(super) fn apply_intrinsic(
             remember_number_literals(&text);
             Ok(parsed)
         }
-        "States.JsonToString" => Ok(Value::String(argument(0)?.to_string())),
+        // "States.JsonToString(value) ... takes a JSON object or array and returns its
+        // string representation": the text the service WRITES that value as
+        // ([`json_text`]), which is the same encoder every document this service reports
+        // is written by — so a figure outside the plain decimal band is written in the
+        // form the service writes a number in, and a wide integer this walk parsed out of
+        // text keeps the digits it was written with.
+        "States.JsonToString" => Ok(Value::String(json_text(argument(0)?))),
         "States.Array" => Ok(Value::Array(arguments.to_vec())),
         "States.ArrayPartition" => {
             let items = array(0)?;
@@ -733,19 +743,11 @@ pub(super) fn apply_intrinsic(
         }
         "States.ArrayLength" => Ok(json!(array(0)?.len())),
         "States.ArrayUnique" => {
-            // Compared by the canonical TEXT of each element — its members in name
-            // order, so two objects that differ only in the order they were written in
-            // are ONE element ([`with_members_in_name_order`]) — through a set, so the
-            // pass is O(n log n) rather than the O(n^2) a linear scan per item would
-            // cost on an array the execution input sized.
-            let mut seen = BTreeSet::new();
-            let mut unique: Vec<Value> = Vec::new();
-            for item in array(0)? {
-                if seen.insert(with_members_in_name_order(&item).to_string()) {
-                    unique.push(item);
-                }
-            }
-            Ok(Value::Array(unique))
+            // The elements come out of a SET, which carries no order of its own: the
+            // answer is in the order the table behind that set is walked
+            // ([`distinct_in_set_order`]), and two elements that are the same document
+            // whatever order the members of each were written in are ONE element.
+            Ok(Value::Array(distinct_in_set_order(array(0)?)))
         }
         "States.JsonMerge" => {
             let mut merged = argument(0)?

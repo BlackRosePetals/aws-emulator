@@ -201,6 +201,13 @@ mod intrinsics;
 mod jsonpath;
 mod map_items;
 mod member_order;
+// The FORM a JSON number is written in wherever this service writes one: one concern in
+// a file of its own, whose names stay reachable unqualified from here and from the walk.
+mod number_form;
+// The order a SET of JSON values is enumerated in, which is the order the one function
+// that answers out of a set answers its elements in: one concern in a file of its own,
+// whose names stay reachable unqualified from here.
+mod set_order;
 // Which members each state type may carry, in each query language: one concern in a file
 // of its own, whose names stay reachable unqualified from here and from the walk. They
 // are this module's own, so the import is not a re-export.
@@ -272,6 +279,8 @@ use intrinsics::*;
 // in them are reported in: one concern in a file of its own, reachable unqualified from
 // here and from the walk that reports them ([`diagnose`]).
 use member_order::*;
+use number_form::*;
+use set_order::*;
 use work_events::*;
 
 /// The ASL predefined error name for a failure the interpreter itself raises

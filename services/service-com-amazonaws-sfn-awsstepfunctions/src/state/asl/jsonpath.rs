@@ -34,7 +34,16 @@ pub(super) fn render_template(
     }
     match node {
         Value::Object(members) => {
-            let mut rendered = Map::with_capacity(members.len());
+            // A member whose value the template RESOLVES is placed after the members it
+            // writes as literals: the service builds the document by writing the
+            // template's own members and then putting each resolved one, which moves it
+            // behind them. Both groups keep the order the template writes them in, and
+            // every member is evaluated in that same order, so a failure is reported for
+            // the first member the template wrote that could not be resolved. A resolved
+            // member whose name a LITERAL member of the same object also writes keeps
+            // that literal's place, because it is the same member being written twice.
+            let mut written = Map::with_capacity(members.len());
+            let mut resolved = Vec::new();
             for (key, value) in members {
                 budget.spend(key.len() + 3)?;
                 match key.strip_suffix(".$") {
@@ -50,17 +59,20 @@ pub(super) fn render_template(
                         })?;
                         let built = template_expression(key, text, input, context)?;
                         budget.spend(measure_payload(&built, UNNAMED_PRODUCER)?)?;
-                        rendered.insert(stripped.to_string(), built);
+                        resolved.push((stripped.to_string(), built));
                     }
                     None => {
-                        rendered.insert(
+                        written.insert(
                             key.clone(),
                             render_template(value, input, context, depth + 1, budget)?,
                         );
                     }
                 }
             }
-            Ok(Value::Object(rendered))
+            for (name, built) in resolved {
+                written.insert(name, built);
+            }
+            Ok(Value::Object(written))
         }
         Value::Array(items) => {
             let mut rendered = Vec::with_capacity(items.len());
@@ -1295,7 +1307,7 @@ pub(super) fn compare(
         let (Some(left), Some(right)) = (value.as_str(), operand.as_str()) else {
             return Ok(false);
         };
-        return Ok(comparison.holds_for(left.cmp(right)));
+        return Ok(comparison.holds_for(utf16_order(left, right)));
     }
     if let Some(comparison) = family.strip_prefix("Numeric") {
         let comparison = Comparison::named(comparison).ok_or_else(undefined)?;
@@ -1357,6 +1369,24 @@ fn unreadable_operand(family: &str, operand: &Value, path: &str) -> Option<Strin
         return Some(invalid_comparator_value_at_path(path));
     }
     None
+}
+
+/// How this service ORDERS two strings: by UTF-16 CODE UNIT, which is the collation the
+/// `String*` comparators of a `Choice` rule decide on.
+///
+/// A string is ordered by the units of its UTF-16 encoding rather than by the scalar
+/// values of its characters, and the two orders DISAGREE: a character outside the basic
+/// multilingual plane is encoded as a surrogate pair, whose leading unit sits in the
+/// surrogate block (`U+D800`..`U+DFFF`) and therefore below every scalar above it, so
+/// such a character sorts BELOW a character of a higher scalar value that the encoding
+/// writes as one unit. Ordering by scalar value would invert the comparison for every
+/// supplementary-plane operand, and a `Choice` would take a branch the definition does
+/// not dictate.
+///
+/// The encoding is read off the maintained one ([`str::encode_utf16`]) and compared unit
+/// by unit, so nothing here decodes or re-encodes text of its own.
+pub(super) fn utf16_order(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
 }
 
 /// One of the five comparisons ASL's `String*`, `Numeric*` and `Timestamp*` comparator

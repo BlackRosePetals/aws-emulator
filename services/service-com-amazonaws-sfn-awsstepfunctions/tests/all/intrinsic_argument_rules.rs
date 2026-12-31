@@ -568,6 +568,11 @@ async fn states_array_range_truncates_its_arguments_to_integers() {
 /// same value whatever order its members are written in, so two such objects are one
 /// element, and the first of them is the one the result keeps.
 ///
+/// The elements come out of a SET, so the ORDER the result carries them in is the order
+/// that set is walked — ascending bucket of each element's own hash, a bucket's elements
+/// in the order they were taken in — rather than the order the array wrote them; the
+/// `reported_json_form` suite drives that order over a table of its own.
+///
 /// The rows vary along where the equal values sit (at the top level, nested inside an
 /// object, inside an array), along the element types (objects, arrays, strings, numbers,
 /// flags, null), along the element count (none, one, many) and along the script the
@@ -579,7 +584,7 @@ async fn states_array_unique_compares_its_elements_structurally() {
         (
             "objects differing only in the order of their members",
             json!([{ "a": 1, "b": [2] }, { "b": [2], "a": 1 }, [1, 2], [2, 1], [1, 2]]),
-            json!([{ "a": 1, "b": [2] }, [1, 2], [2, 1]]),
+            json!([[2, 1], [1, 2], { "a": 1, "b": [2] }]),
         ),
         (
             "the member order of a NESTED object",
@@ -596,7 +601,7 @@ async fn states_array_unique_compares_its_elements_structurally() {
         (
             "elements of mixed types",
             json!(["1", 1, true, null, "1", 1, true, null]),
-            json!(["1", 1, true, null]),
+            json!([null, "1", 1, true]),
         ),
         (
             "strings outside the Latin script",
