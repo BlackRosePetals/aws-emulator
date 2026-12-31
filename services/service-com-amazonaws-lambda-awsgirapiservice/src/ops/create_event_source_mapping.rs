@@ -936,16 +936,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // tenant-isolated function is a target no delivery of this mapping could ever
             // reach — the create is refused here, before anything is persisted, rather than
             // standing up a trigger that can never fire
-            // (`crate::state::event_source_mapping_tenancy_refusal`). The configuration read is
-            // the one the mapping's own reference RESOLVED to, and the refusal names that
-            // function and the isolation mode in force on it.
-            if let Some(message) = crate::state::event_source_mapping_tenancy_refusal(
+            // (`crate::state::tenant_isolated_feature_refusal`, the one wording every feature
+            // such a function cannot have carries). The configuration read is the one the
+            // mapping's own reference RESOLVED to.
+            if let Some(message) = crate::state::tenant_isolated_feature_refusal(
                 function
                     .config_of(&version)
                     .unwrap_or(&function.config)
                     .tenancy_config
                     .as_ref(),
-                &function.config.name,
+                crate::state::EVENT_SOURCE_FEATURE,
             ) {
                 return Err(invalid_parameter(message));
             }

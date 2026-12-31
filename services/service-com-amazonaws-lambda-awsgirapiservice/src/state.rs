@@ -247,12 +247,17 @@ pub use capacity_provider_configuration::{
 
 /// What a function PLACED on a capacity provider's managed instances reports about that
 /// placement — its always-in-force members, its configuration digest and the SnapStart setting
-/// it does not carry — lives in [`managed_instances`], re-exported here for the same reason.
+/// it does not carry — and what such a function may be configured with at all, lives in
+/// [`managed_instances`], re-exported here for the same reason.
 pub mod managed_instances;
 pub use managed_instances::{
-    config_sha256, reported_capacity_provider_config, reports_snap_start,
-    runs_on_managed_instances, DEFAULT_EXECUTION_ENVIRONMENT_MEMORY_GIB_PER_VCPU,
-    DEFAULT_PER_EXECUTION_ENVIRONMENT_MAX_CONCURRENCY,
+    config_sha256, managed_instances_memory_floor_message,
+    managed_instances_memory_floor_refusal, managed_instances_runtime_refusal,
+    reported_capacity_provider_config, reports_snap_start, runs_on_managed_instances,
+    runtime_supports_managed_instances, unsupported_feature_runtime_message,
+    DEFAULT_EXECUTION_ENVIRONMENT_MEMORY_GIB_PER_VCPU,
+    DEFAULT_PER_EXECUTION_ENVIRONMENT_MAX_CONCURRENCY, MANAGED_INSTANCES_FEATURE,
+    MIN_MANAGED_INSTANCES_MEMORY_SIZE_MB,
 };
 
 /// What an event source mapping does with NO client action at all — the pollers that read
@@ -958,7 +963,10 @@ pub const MAX_MEMORY_SIZE_MB: i32 = 10_240;
 /// clause quotes the rejected value and names the member path and the bound that APPLIES to
 /// the configuration asked for ([`max_timeout_seconds`], read off
 /// `capacity_provider_config`), while the
-/// `MemorySize` and `EphemeralStorage.Size` sentences name the member. None carries the
+/// `MemorySize` and `EphemeralStorage.Size` sentences name the member. `MemorySize` is judged
+/// against a FLOOR as well — the one a function placed on a capacity provider's managed
+/// instances is held to ([`managed_instances_memory_floor_refusal`]), read off the same
+/// `capacity_provider_config` — so both bounds of that member are decided here. None carries the
 /// `N validation error(s) detected: ` envelope the boundary walk builds when it aggregates
 /// the violations of one request, because none of these is a bound the model declares for
 /// that walk to collect (see [`pattern_violation_message`] for the refusals that are) — but
@@ -986,6 +994,15 @@ pub fn configuration_quota_refusal(
             "'MemorySize' value failed to satisfy constraint: Member must have value less \
              than or equal to {MAX_MEMORY_SIZE_MB}"
         ));
+    }
+    // The same member carries a FLOOR for a function placed on a capacity provider's managed
+    // instances, far above the one its own range states, and it is judged on the configuration
+    // asked for rather than on the provider that configuration references
+    // ([`managed_instances_memory_floor_refusal`]).
+    if let Some(message) =
+        managed_instances_memory_floor_refusal(capacity_provider_config, memory_size)
+    {
+        return Some(message);
     }
     if ephemeral_storage.is_some_and(|storage| storage.size > MAX_EPHEMERAL_STORAGE_MB) {
         return Some(format!(
@@ -4875,9 +4892,8 @@ pub use package_signature::{verified_package_signature, DeploymentSignature, Sig
 /// which features it rules out for the function; see the module's own header.
 mod tenant_isolation;
 pub use tenant_isolation::{
-    event_source_mapping_tenancy_message, event_source_mapping_tenancy_refusal,
     tenancy_invocation_refusal, tenant_isolated, tenant_isolated_feature_message,
-    tenant_isolated_feature_refusal, ABSENT_TENANT_ID_MESSAGE, EVENT_SOURCE_MAPPING_FEATURE,
+    tenant_isolated_feature_refusal, ABSENT_TENANT_ID_MESSAGE, EVENT_SOURCE_FEATURE,
     FUNCTION_URL_FEATURE, PROVISIONED_CONCURRENCY_FEATURE, SNAP_START_FEATURE,
     UNEXPECTED_TENANT_ID_MESSAGE,
 };

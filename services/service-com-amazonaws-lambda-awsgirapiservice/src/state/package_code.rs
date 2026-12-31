@@ -177,6 +177,21 @@ impl PackageCall {
 /// source for the code.
 pub const NO_CODE_SOURCE_MESSAGE: &str = "Please provide a source for function code.";
 
+/// The refusal a request that names SOME of the Amazon S3 location's members and not the two
+/// that identify an object gets.
+///
+/// "Enter the Amazon S3 bucket and key of the code .zip file location" (`FunctionCode`): a
+/// package named in Amazon S3 is identified by the bucket AND the key, and the rest of the
+/// members — the object version and how the package is stored — only qualify that object. So a
+/// request carrying any S3 member while leaving either of the two out HAS named a source, just
+/// not a whole one, and is told which two the location needs rather than that it named no source
+/// at all ([`NO_CODE_SOURCE_MESSAGE`], which is the refusal of a request that named nothing).
+///
+/// Wholly fixed text: the caller sent the members, so naming them back adds nothing, and the two
+/// it has to send are the same two whichever of them it left out.
+pub const INCOMPLETE_S3_SOURCE_MESSAGE: &str =
+    "S3 Bucket and Key are required for uploading with S3 parameters.";
+
 /// The refusal a request that names the inline bytes AND another package member gets.
 ///
 /// "You can specify either an Amazon S3 location, or upload a layer archive directly"
@@ -247,6 +262,40 @@ fn missing_package_member(call: PackageCall, member: &str, package_type: &str) -
     )
 }
 
+/// The refusal a request that left out a member its function's packaging REQUIRES gets, where that
+/// member is one of the MANAGED ones a .zip function carries rather than part of the package
+/// location itself: "you must also specify the handler and runtime properties" for such a package
+/// (`CreateFunction`), so the request is short of a required value.
+///
+/// `member` is the member as this service's validation messages spell one — the member name with
+/// its first letter lowered, the way every other clause of that family quotes a path ("Value '128'
+/// at 'memorySize' …") — and it is the only variable part: the request supplied no value for the
+/// member, so there is none to quote back.
+///
+/// Recorded behaviour: corpus `simparity-wire-aws-v1`, fixture
+/// `lambda-create-function-missing-members-and-absent-network-refusals`, step `task#2`, where a
+/// `CreateFunction` with a .zip package and no `Runtime` is answered `400` with `message` exactly
+/// this.
+#[must_use]
+pub fn required_member_message(member: &str) -> String {
+    format!("Value '{member}' is required, none supplied")
+}
+
+/// The refusal a .zip create that named a runtime and NO handler gets: that both of the managed
+/// members such a package needs are mandatory for it.
+///
+/// Fixed text, naming neither the member left out nor anything else of the request: a request that
+/// states one of the pair and not the other is told the pair is mandatory, while one that states
+/// no `Runtime` at all is short of a required value and told so
+/// ([`required_member_message`]) — two different sentences for the two different requests, which
+/// is what the recording shows.
+///
+/// Recorded behaviour: the same fixture as [`required_member_message`], step `task#4`, where a
+/// `CreateFunction` with a .zip package, a `Runtime` and no `Handler` is answered `400` with
+/// `message` exactly this.
+pub const RUNTIME_AND_HANDLER_MANDATORY_MESSAGE: &str =
+    "Runtime and Handler are mandatory parameters for functions created with deployment packages.";
+
 /// The refusal a CREATE that states `PackageType` `Image` and names no `ImageUri` gets:
 /// AWS's fixed sentence for the member such a request is REQUIRED to carry.
 ///
@@ -306,10 +355,20 @@ pub fn resolve_package_code(
         });
     }
 
-    if members.image_uri.is_some() {
+    // WHERE the package type came from decides what a request naming an `ImageUri` under the
+    // .zip packaging is told, exactly as it does for the mirror-image case above. On an UPDATE the
+    // package type is the stored FUNCTION's — the request names none — so the `ImageUri` is a
+    // member that function's packaging has no use for, and the request is told to drop it. On a
+    // CREATE the caller states the packaging in the same request, so an `ImageUri` beside no .zip
+    // source of any kind means the request named NO source for the packaging it asked for, and it
+    // is told to provide one (recorded behaviour: corpus `simparity-wire-aws-v1`, fixture
+    // `lambda-create-function-missing-members-and-absent-network-refusals`, step `task#6`, where
+    // such a create is answered [`NO_CODE_SOURCE_MESSAGE`]) — which is why the member is judged
+    // after the source for that call and before it for this one.
+    if members.image_uri.is_some() && call == PackageCall::Updating {
         return Err(unexpected_package_member(call, "ImageUri", package_type));
     }
-    match (members.zip_file, members.s3_bucket, members.s3_key) {
+    let resolved = match (members.zip_file, members.s3_bucket, members.s3_key) {
         (Some(zip_file), None, None) if !members.names_s3_object() => {
             // `AccountLimit$CodeSizeZipped` — "The maximum size of a deployment package when
             // it's uploaded directly to Lambda" — is the ceiling on these bytes, and a
@@ -347,10 +406,17 @@ pub fn resolve_package_code(
         // carrying members of both names no single one
         // ([`ZIP_FILE_WITH_OTHER_MEMBERS_MESSAGE`]).
         (Some(_), _, _) => Err(ZIP_FILE_WITH_OTHER_MEMBERS_MESSAGE.to_string()),
-        // Neither form was named at all, so the request names no package
-        // ([`NO_CODE_SOURCE_MESSAGE`]).
+        // An Amazon S3 location missing either of the two members that IDENTIFY the object did
+        // name a source, so it is told which two it needs
+        // ([`INCOMPLETE_S3_SOURCE_MESSAGE`]); a request that named no member of any form names
+        // no package at all ([`NO_CODE_SOURCE_MESSAGE`]).
+        _ if members.names_s3_object() => Err(INCOMPLETE_S3_SOURCE_MESSAGE.to_string()),
         _ => Err(NO_CODE_SOURCE_MESSAGE.to_string()),
+    }?;
+    if members.image_uri.is_some() {
+        return Err(unexpected_package_member(call, "ImageUri", package_type));
     }
+    Ok(resolved)
 }
 
 #[cfg(test)]

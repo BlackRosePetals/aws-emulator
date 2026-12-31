@@ -575,6 +575,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(crate::scaffolded::Scaffolded::validation(message));
         }
 
+        // A placement runs the function's execution environments on the capacity provider's own
+        // compute, which only some runtimes are built for, so a request that places a runtime
+        // without that feature on one is refused for the runtime — judged on the configuration
+        // the request describes, before the provider it references is resolved, exactly as the
+        // memory floor above is (see [`crate::state::managed_instances_runtime_refusal`]).
+        if let Some(message) = crate::state::managed_instances_runtime_refusal(
+            input.capacity_provider_config.as_ref(),
+            input.runtime.as_deref(),
+        ) {
+            return Err(invalid_parameter(message));
+        }
+
         // "To create a function, you need a deployment package and an execution role."
         // That role is an ARN Lambda READS, and its reader constructs an ARN only inside its
         // own ceiling — far narrower than the modelled bound the request walk already held
@@ -1420,14 +1432,20 @@ fn package_code(
             ));
         }
     } else {
+        // "You must also specify the handler and runtime properties" for a .zip package: a
+        // request that supplies NO runtime at all is short of a required value and told so,
+        // while one that supplies a runtime without a handler is told the pair is mandatory for
+        // such a package — the two sentences AWS words for the two requests (see
+        // [`crate::state::required_member_message`] and
+        // [`crate::state::RUNTIME_AND_HANDLER_MANDATORY_MESSAGE`]).
         if input.runtime.is_none() {
-            return Err(invalid_parameter(
-                "Runtime is required if the deployment package is a .zip file archive".to_string(),
-            ));
+            return Err(invalid_parameter(crate::state::required_member_message(
+                "runtime",
+            )));
         }
         if input.handler.is_none() {
             return Err(invalid_parameter(
-                "Handler is required if the deployment package is a .zip file archive".to_string(),
+                crate::state::RUNTIME_AND_HANDLER_MANDATORY_MESSAGE.to_string(),
             ));
         }
         // "Configuration values that override the container image Dockerfile settings":

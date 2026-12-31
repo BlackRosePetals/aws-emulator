@@ -395,15 +395,33 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // the one the function already runs on where it states none — read here without
         // changing anything, so a function already on a capacity provider's managed instances
         // is judged by the ceiling it runs under even when this request restates no placement
-        // of its own.
-        let placement = match input.capacity_provider_config.clone() {
-            stated @ Some(_) => stated,
-            None => {
-                let store = state.lock();
-                store
-                    .function(&crate::state::request_region(ctx), &reference.name)
-                    .and_then(|record| record.config.capacity_provider_config.clone())
-            }
+        // of its own. The RUNTIME that configuration would leave is read in the same breath and
+        // under the same guard, so the two cannot be read off different versions of the record,
+        // and it is judged just below.
+        let (placement, runtime) = {
+            // The record is read only where the request leaves one of the two to it.
+            let (stored_placement, stored_runtime) =
+                if input.capacity_provider_config.is_none() || input.runtime.is_none() {
+                    let store = state.lock();
+                    store
+                        .function(&crate::state::request_region(ctx), &reference.name)
+                        .map(|record| {
+                            (
+                                record.config.capacity_provider_config.clone(),
+                                record.config.runtime.clone(),
+                            )
+                        })
+                        .unwrap_or_default()
+                } else {
+                    (None, None)
+                };
+            (
+                input
+                    .capacity_provider_config
+                    .clone()
+                    .or(stored_placement),
+                input.runtime.clone().or(stored_runtime),
+            )
         };
         if let Some(message) = crate::state::configuration_quota_refusal(
             input.timeout,
@@ -412,6 +430,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             input.ephemeral_storage.as_ref(),
         ) {
             return Err(crate::scaffolded::Scaffolded::validation(message));
+        }
+
+        // A placement runs the function's execution environments on the capacity provider's own
+        // compute, which only some runtimes are built for, so the configuration this update
+        // WOULD LEAVE is held to that rule as well: the runtime read above against the placement
+        // read with it — judged on the REQUEST, before the provider it references is resolved,
+        // exactly as the memory floor is (see
+        // [`crate::state::managed_instances_runtime_refusal`]).
+        if let Some(message) = crate::state::managed_instances_runtime_refusal(
+            placement.as_ref(),
+            runtime.as_deref(),
+        ) {
+            return Err(invalid_parameter(message));
         }
 
         // The level filters a `LoggingConfig` names are a feature of the structured log

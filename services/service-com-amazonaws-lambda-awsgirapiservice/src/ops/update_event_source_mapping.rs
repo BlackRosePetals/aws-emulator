@@ -781,15 +781,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // A re-target is held to the same rule a create is: a mapping's poller names
                 // no tenant when it invokes its target, so a tenant-isolated function is a
                 // target no delivery could reach and the mapping is left exactly where it
-                // stands (`crate::state::event_source_mapping_tenancy_refusal`, whose sentence
-                // names that function and the isolation mode in force on it).
-                if let Some(message) = crate::state::event_source_mapping_tenancy_refusal(
+                // stands (`crate::state::tenant_isolated_feature_refusal`, the one wording
+                // every feature such a function cannot have carries).
+                if let Some(message) = crate::state::tenant_isolated_feature_refusal(
                     function
                         .config_of(&version)
                         .unwrap_or(&function.config)
                         .tenancy_config
                         .as_ref(),
-                    &function.config.name,
+                    crate::state::EVENT_SOURCE_FEATURE,
                 ) {
                     return Err(invalid_parameter(message));
                 }

@@ -9,7 +9,8 @@
 //! function" with the records it read, naming no tenant at all. Such a function is therefore a
 //! target no delivery could reach: `CreateEventSourceMapping` naming it, and
 //! `UpdateEventSourceMapping` retargeting an existing mapping onto it, are both refused with
-//! the modelled `InvalidParameterValueException` (HTTP 400), and no mapping is created or
+//! the modelled `InvalidParameterValueException` (HTTP 400) carrying the one sentence AWS words
+//! a feature such a function cannot have with, and no mapping is created or
 //! moved. A function configured for no tenancy is the target of both, exactly as before.
 //!
 //! The rows differ along what the rule generalises over: WHICH event source the mapping reads
@@ -38,6 +39,12 @@ const INVALID_PARAMETER: &str = "InvalidParameterValueException";
 /// The `TenantIsolationMode` the model declares (`smithy_query(query="shape",
 /// shape="TenantIsolationMode")`), which dedicates each execution environment to one tenant.
 const PER_TENANT: &str = "PER_TENANT";
+
+/// The sentence both refusals carry: fixed text with no part taken from the request or from the
+/// function, because what rules the mapping out is the tenancy configuration being in force at
+/// all rather than any value either of them carries.
+const TENANCY_REFUSAL: &str =
+    "Event source is not supported for functions enabled with tenancy configuration.";
 
 /// The tenant-isolated function every row addresses, and the function configured for no
 /// tenancy that stands beside it as the control.
@@ -245,13 +252,10 @@ async fn an_event_source_mapping_is_not_created_onto_a_tenant_isolated_function(
             refused.status,
             String::from_utf8_lossy(&refused.body)
         );
-        assert!(
-            message(&refused).is_some_and(|stated| {
-                // The refusal names the FUNCTION the mapping would invoke and the isolation
-                // mode in force on it, both read from that function's stored configuration.
-                stated.contains(ISOLATED) && stated.contains(PER_TENANT)
-            }),
-            "case {:?}: the refusal must name the function and its tenancy mode, got {}",
+        assert_eq!(
+            message(&refused).as_deref(),
+            Some(TENANCY_REFUSAL),
+            "case {:?}: expected the refusal {TENANCY_REFUSAL:?}, got {}",
             source.case,
             String::from_utf8_lossy(&refused.body)
         );
@@ -337,10 +341,10 @@ async fn an_event_source_mapping_is_not_retargeted_onto_a_tenant_isolated_functi
             refused.status,
             String::from_utf8_lossy(&refused.body)
         );
-        assert!(
-            message(&refused)
-                .is_some_and(|stated| stated.contains(ISOLATED) && stated.contains(PER_TENANT)),
-            "case {:?}: the refusal must name the function and its tenancy mode, got {}",
+        assert_eq!(
+            message(&refused).as_deref(),
+            Some(TENANCY_REFUSAL),
+            "case {:?}: expected the refusal {TENANCY_REFUSAL:?}, got {}",
             source.case,
             String::from_utf8_lossy(&refused.body)
         );

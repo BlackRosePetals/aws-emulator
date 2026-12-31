@@ -1012,7 +1012,7 @@ async fn a_version_listing_refuses_a_marker_it_did_not_mint() {
     let function = create_named(
         &router,
         "marker-fn",
-        "python3.12",
+        "python3.13",
         ROLE,
         &json!({
             "CapacityProviderConfig": {
