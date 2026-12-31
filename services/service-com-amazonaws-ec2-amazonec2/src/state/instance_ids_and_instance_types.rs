@@ -16,6 +16,11 @@ use super::*;
 mod instance_type_catalog;
 pub use instance_type_catalog::*;
 
+/// WHICH instance types each zone of a Region offers, where that cannot be derived from the
+/// type's name: the published per-zone offering sets, read by
+/// [`location_offers_instance_type`] alone.
+mod published_zone_offerings;
+
 impl ComAmazonawsEc2Amazonec2State {
     /// The tags of the resource `resource_id` names, whatever kind of resource that is, or
     /// `None` when this store holds no resource under that id.
@@ -2217,8 +2222,11 @@ pub fn region_offers_instance_type(region: &str, instance_type: &str) -> bool {
 /// none of its locations, whichever kind the request named.
 ///
 /// WHICH zone of an offered Region lacks which type follows from WHICH hardware AWS has
-/// installed in that zone, which is not the same in every zone of a Region. Two published
-/// boundaries follow from it:
+/// installed in that zone, which is not the same in every zone of a Region. Most of that is
+/// published per zone and nothing about a type's NAME yields it, so it is carried as the
+/// offering sets [`published_zone_offerings`] holds: a zone offers a type its set withholds in
+/// no form, whichever generation the type is. Two further boundaries follow from the type's
+/// name:
 ///
 /// * a family AWS has retired — the ones its "Previous generation instances" page lists, which
 ///   [`InstanceTypeName::current_generation`] reads — was never installed in a zone AWS added
@@ -2245,6 +2253,14 @@ pub fn location_offers_instance_type(
     instance_type: &str,
 ) -> bool {
     if !region_offers_instance_type(region, instance_type) {
+        return false;
+    }
+    if !published_zone_offerings::published_zone_offerings_admit(
+        region,
+        location,
+        location_type,
+        instance_type,
+    ) {
         return false;
     }
     let name = InstanceTypeName::parse(instance_type);
