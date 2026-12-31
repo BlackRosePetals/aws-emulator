@@ -44,6 +44,15 @@ pub fn replacement_deletes_first(resource_type: &str) -> bool {
         // putting the one that replaces it on, so no datapoint is ever counted by two filters
         // of one logical resource.
         || resource_type == crate::state::provisioning::logs_resources::LOGS_METRIC_FILTER
+        // An Agent Registry REGISTRY is the case where the NAME is what the service cannot hold
+        // twice: a registry's name identifies it within the account, so a second registry cannot
+        // take a name a live registry already holds — and a declaration that STATES the name
+        // keeps it across the replacement, there being no generated name for the replacement to
+        // be given instead ([`crate::state::replacing_update::rename_replacements`]). So the
+        // replacement would have to be created under a name the registry it replaces still
+        // holds, which that service refuses: the registry is taken down first, and the create
+        // that follows is one it admits.
+        || resource_type == crate::state::provisioner::agent_registry_resources::AGENT_REGISTRY_REGISTRY
 }
 
 /// The properties of this type a resource cannot take a NEW VALUE for while it goes on
