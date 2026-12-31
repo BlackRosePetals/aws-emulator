@@ -816,6 +816,11 @@ pub fn published_pool_jwks_uri<Eng: Send + Sync + 'static>(
 /// party that fetched the document over the wire reads, and a reader cannot announce an
 /// endpoint the pool does not serve.
 ///
+/// There is ONE such document per pool, so this is also what a service that stores this pool
+/// as the identity provider of one of its own resources and REPORTS the provider's endpoints
+/// back records: the value it reports and the value a client reads from the pool's own
+/// document are one string, and both name the one authorization server that answers.
+///
 /// Only the PUBLISHED document crosses this seam, exactly as the well-known route serves it:
 /// no key material and nothing of the pool's configuration.
 ///
@@ -829,33 +834,6 @@ pub fn published_pool_openid_configuration<Eng: Send + Sync + 'static>(
     let pools = pools.lock();
     let pool = pools.pool_publishing_issuer(issuer)?;
     Some(pool.openid_configuration(&pool.served_document_base()))
-}
-
-/// What the user pool publishing `issuer` announces about itself AS A PROVIDER, read out of
-/// that pool's own record in `engine` ([`UserPool::published_openid_configuration`]) — `None`
-/// when this emulator holds no pool publishing that issuer.
-///
-/// The one answer to "which endpoints does the provider this issuer names PUBLISH" for a
-/// service OTHER than this one that stores this pool as the identity provider of one of its own
-/// resources and REPORTS those endpoints back to its caller: such a value IDENTIFIES the
-/// provider, so it carries the authority that provider's hosted authorization server is
-/// published at ([`UserPool::published_hosted_ui_base`]) rather than the address this emulator
-/// is reached on. [`published_pool_openid_configuration`] is the sibling reading for the
-/// document a relying party FETCHES and then drives, whose every locator leads back here.
-///
-/// Only the document crosses this seam, as it does there: no key material and nothing of the
-/// pool's configuration.
-///
-/// LOCK ORDER: this takes THIS service's state lock and nothing else, as
-/// [`published_pool_issuer`] does.
-pub fn provider_published_openid_configuration<Eng: Send + Sync + 'static>(
-    engine: &Eng,
-    issuer: &str,
-) -> Option<serde_json::Value> {
-    let pools = service_state(engine)?;
-    let pools = pools.lock();
-    let pool = pools.pool_publishing_issuer(issuer)?;
-    Some(pool.published_openid_configuration(&pool.served_document_base()))
 }
 
 /// Whether THIS emulator holds the user pool reached under the hosted-UI domain `domain`, so
@@ -2723,10 +2701,11 @@ impl UserPool {
     /// Region results in a domain of myprefix.auth.us-east-1.amazoncognito.com"
     /// (`CreateUserPoolDomain.Domain` in this service's model).
     ///
-    /// It is the name the pool PUBLISHES rather than an address of this process, so it is
-    /// what a reader naming the provider this pool is reports
-    /// ([`UserPool::published_hosted_ui_base`]); a request made under it is served as this
-    /// pool's all the same (`crate::service::oauth2`, `crate::service::hosted_ui`, which
+    /// It is the name the pool PUBLISHES rather than an address of this process, so the
+    /// labels this emulator serves that server under are read off it
+    /// ([`UserPool::hosted_ui_domain_labels`]); a request made under the published name is
+    /// served as this pool's all the same (`crate::service::oauth2`,
+    /// `crate::service::hosted_ui`, which
     /// resolve a pool by the domain its `Host` carries).
     pub fn hosted_ui_domain_name(&self) -> Option<String> {
         if let Some(custom) = &self.custom_domain {
