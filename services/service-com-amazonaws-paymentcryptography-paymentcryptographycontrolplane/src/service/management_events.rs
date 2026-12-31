@@ -516,6 +516,10 @@ pub(crate) fn audited_table<Eng: Send + Sync + 'static>(
 }
 
 #[cfg(test)]
+#[path = "management_events/tests.rs"]
+mod model_held_statements;
+
+#[cfg(test)]
 mod tests {
     //! The two halves of this module's rule, over this service's own wire.
 

@@ -94,6 +94,8 @@
 //! own input and outcome whatever the front door does to the rendered answer.
 
 pub mod authorization;
+/// Every call this service serves, recorded as a management event of
+/// `payment-cryptography.amazonaws.com` — and the ONE id each response names its request by.
 pub mod management_events;
 mod message_member;
 mod modes_of_use_type_discriminator;
@@ -315,10 +317,12 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         req: &aws_smithy_runtime_api::http::Request,
     ) -> Option<&dyn ErasedOperation> {
         // NOT a re-route: the key is the one the generated table's own protocol resolves,
-        // and the operation it names is the one served — wrapped in `StatedPerOperation` so
-        // a refused request is worded and carried the way this service answers it. A key the
-        // model does not name resolves to `None` here exactly as it does in the generated
-        // table, so the router's routing-error path is unchanged.
+        // and the operation it names is the one served — served AUDITED, so the call is
+        // recorded as a management event ([`management_events`]), and inside that wrapped in
+        // `StatedPerOperation` so a refused request is worded and carried the way this
+        // service answers it. A key the model does not name resolves to `None` here exactly
+        // as it does in the generated table, so the router's routing-error path is
+        // unchanged.
         let key = self.entry.protocol().routing_key(req).ok()?;
         self.stated.get(key)
     }
@@ -387,7 +391,7 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
 #[cfg(test)]
 mod tests {
     //! The one thing about the wiring above that a wire test cannot see: that the
-    //! hand-maintained `wrap_operations!` list is the WHOLE surface.
+    //! hand-maintained list in [`management_events::audited_table`] is the WHOLE surface.
 
     use super::*;
 
@@ -399,16 +403,16 @@ mod tests {
     );
 
     /// RULE applied to the whole surface: every operation the model declares is served
-    /// behind [`StatedPerOperation`], under the same key the generated routing table is
-    /// keyed by.
+    /// audited and behind [`StatedPerOperation`], under the same key the generated routing
+    /// table is keyed by.
     ///
     /// The names come from the MODEL rather than from a second hand list, so an operation
-    /// added to the model and not to `wrap_operations!` fails here instead of silently
-    /// answering a refusal in the framework's wording — and a key spelled differently from
-    /// the generated table's fails here instead of silently never being reached by
-    /// `override_operation`.
+    /// added to the model and not to [`management_events::audited_table`] fails here instead
+    /// of silently serving its calls unrecorded and answering a refusal in the framework's
+    /// wording — and a key spelled differently from the generated table's fails here instead
+    /// of silently never being reached by `override_operation`.
     #[test]
-    fn every_modelled_operation_is_served_with_this_services_refusal_wording() {
+    fn every_modelled_operation_is_served_audited_with_this_services_refusal_wording() {
         let model = std::fs::read_to_string(MODEL_PATH)
             .expect("the model that generated this crate ships beside it");
         let model: serde_json::Value =
@@ -437,9 +441,10 @@ mod tests {
             );
             assert!(
                 service.stated.get(operation).is_some(),
-                "case {operation}: every modelled operation is served behind \
-                 StatedPerOperation; this one is missing from wrap_operations!, so it \
-                 answers a refusal in the framework's wording instead of this service's"
+                "case {operation}: every modelled operation is served audited and behind \
+                 StatedPerOperation; this one is missing from audited_table, so its calls \
+                 are served unrecorded and it answers a refusal in the framework's wording \
+                 instead of this service's"
             );
         }
     }
