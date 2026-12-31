@@ -246,6 +246,34 @@ impl ConnectorDestination {
     }
 }
 
+/// The Secrets Manager ARN a connector destination's credentials are kept under, as the
+/// REQUEST supplies it — the first non-blank `arn` of the destination's own
+/// `SecretsManager` or of any authorization material its `AuthConfig` carries, and `None`
+/// when the request names none anywhere.
+///
+/// A destination's credentials live in Secrets Manager, and the model gives a request two
+/// places to name the secret they live in: the top-level `SecretsManager`, and the
+/// `SecretsManager` every General Authorization material carries (`@required` on
+/// `AuthMaterial`, `smithy_query(query="shape",shape="AuthConfig,AuthMaterial")`). Both say
+/// the same thing, so a caller that supplies either has named the secret and a caller that
+/// supplies neither has named none.
+pub fn supplied_secrets_manager_arn<'a>(
+    secrets_manager: Option<&'a SecretsManager>,
+    auth_config: &'a AuthConfig,
+) -> Option<&'a str> {
+    secrets_manager
+        .into_iter()
+        .chain(
+            auth_config
+                .general_authorization
+                .iter()
+                .flatten()
+                .map(|material| &material.secrets_manager),
+        )
+        .map(|secrets_manager| secrets_manager.arn.trim())
+        .find(|arn| !arn.is_empty())
+}
+
 /// The most `AuthMaterial`s one `AuthConfig` holds for General Authorization, as the model
 /// declares it (`smithy_query(query="shape",shape="AuthConfig")` ->
 /// `GeneralAuthorization` length max 3, the bound `AuthMaterials` itself carries).
