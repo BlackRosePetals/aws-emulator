@@ -2602,9 +2602,11 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
     /// `LoginProfile$UserName` reports the name as the ACCOUNT holds it, not the
     /// case a request happened to spell, because IAM names "are not distinguished
     /// by case"; the name is therefore read from the user rather than copied into
-    /// the login profile record. One definition, shared by the create that returns
-    /// the new profile and the read that reports it, so both answer with the same
-    /// values from the same state.
+    /// the login profile record. One definition, shared by every read of a profile,
+    /// so each answers with the same values from the same state. The CREATE answers
+    /// with the sign-in session duration the request itself set
+    /// ([`super::reported_entities::created_login_profile_report`]), exactly as the
+    /// create of a role restates what its request set.
     pub fn login_profile_report(&self, user_key: &str) -> Option<LoginProfile> {
         let user = self.users.get(user_key)?;
         let held = self.login_profiles.get(user_key)?;
@@ -2613,11 +2615,16 @@ impl ComAmazonawsIamAwsidentitymanagementv20100508State {
             create_date: held.create_date,
             password_reset_required: held.password_reset_required,
             // "The maximum duration (in seconds) of an Amazon Web Services Sign-In session
-            // that uses this login profile" — "if no value is configured, the existing
-            // sign-in session behavior applies"
-            // (`LoginProfile$MaxSigninSessionDuration`), so the member is reported only
-            // once a call has configured one and is absent until then.
-            max_signin_session_duration: held.max_signin_session_duration,
+            // that uses this login profile" — the duration that APPLIES to the profile, so
+            // every read of one carries it: the value a call configured, and — for a profile
+            // no call has configured one on, where "the existing sign-in session behavior
+            // applies" (`LoginProfile$MaxSigninSessionDuration`) — the console session that
+            // behaviour is, through the one reading of that member for this record
+            // ([`super::reported_login_profile_signin_session_duration`]), the same rule a
+            // role's own read follows over the default that applies to a role.
+            max_signin_session_duration: super::reported_login_profile_signin_session_duration(
+                held.max_signin_session_duration,
+            ),
         })
     }
 
