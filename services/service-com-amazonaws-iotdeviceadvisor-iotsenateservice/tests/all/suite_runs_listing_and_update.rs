@@ -44,7 +44,7 @@ fn seed_finished_run(
     let state = iotdeviceadvisor::state::service_state(&*emulator.engine)
         .expect("the service's store is reachable from the shared engine");
     let mut store = state.lock();
-    let id = iotdeviceadvisor::state::new_uuid();
+    let id = iotdeviceadvisor::state::new_resource_id();
     let created_at = SystemTime::now() - age;
     store.runs.insert(
         id.clone(),

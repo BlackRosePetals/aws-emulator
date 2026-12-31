@@ -360,12 +360,12 @@ struct Row<'a> {
 fn the_shared_paging_decision_maps_every_input_class() {
     // The positions the listing this decision is made for holds: the ids of its entries,
     // which are exactly the values it hands a `nextToken` out for.
-    let held: Vec<String> = (0..3).map(|_| iotdeviceadvisor::state::new_uuid()).collect();
+    let held: Vec<String> = (0..3).map(|_| iotdeviceadvisor::state::new_resource_id()).collect();
     let positions: Vec<&str> = held.iter().map(String::as_str).collect();
     let issued = held[1].clone();
     // A value with the very shape of an id this service mints, naming no entry the listing
     // holds — a forged, stale or cross-listing token.
-    let unissued = iotdeviceadvisor::state::new_uuid();
+    let unissued = iotdeviceadvisor::state::new_resource_id();
     let max = usize::try_from(iotdeviceadvisor::state::MAX_RESULTS_MAX).expect("a positive bound");
 
     let rows: [Row; 10] = [

@@ -162,7 +162,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         let region = crate::state::request_region(ctx.parts());
-        let now = ::std::time::SystemTime::now();
+        // The clock this service stamps a record with: resolved to the millisecond, as the
+        // timestamps it reports are (`crate::state::now`).
+        let now = crate::state::now();
         // The definition the request NAMED, resolved before the lookup so every path out
         // of this handler — the refusals included — leaves one audit record naming it,
         // without holding a borrow of the store.

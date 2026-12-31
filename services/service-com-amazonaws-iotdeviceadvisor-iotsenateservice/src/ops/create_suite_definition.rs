@@ -240,7 +240,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
-        let now = ::std::time::SystemTime::now();
+        // The clock this service stamps a record with: resolved to the millisecond, as the
+        // timestamps it reports are (`crate::state::now`).
+        let now = crate::state::now();
         // What the store keeps is the RESOLVED configuration: the optional members a caller
         // left out are stored with the values the suite will run with, so every later read
         // answers them. See `crate::state::resolved_configuration`.
@@ -296,7 +298,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
-        let id = crate::state::new_uuid();
+        let id = crate::state::new_resource_id();
         let arn = crate::state::arn(&region, &format!("suitedefinition/{id}"));
         let first_version = crate::state::version_label(1);
 
