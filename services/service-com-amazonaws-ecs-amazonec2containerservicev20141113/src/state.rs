@@ -144,7 +144,8 @@ use crate::ops::types::{
     ECSExpressGatewayService, EphemeralStorage, ExpressGatewayContainer,
     ExpressGatewayScalingTarget, ExpressGatewayServiceConfiguration,
     ExpressGatewayServiceNetworkConfiguration, ExpressGatewayServiceStatus,
-    Failure, GatewayConnector, HealthCheck, HostVolumeProperties, KeyValuePair, LoadBalancer,
+    Failure, GatewayConnector, HealthCheck, HostVolumeProperties, IngressPathSummary,
+    KeyValuePair, LoadBalancer,
     ManagedAgent,
     ManagedInstancesProvider,
     ManagedScaling,
@@ -342,6 +343,16 @@ pub use service_records::*;
 /// manages has to say for itself.
 mod express_task_definitions;
 pub use express_task_definitions::*;
+
+/// The ECS SERVICE an Express service is served by — the one Amazon ECS creates and manages for
+/// the client — and the entry point that service publishes.
+mod express_backing_services;
+pub use express_backing_services::*;
+
+/// The APPLICATION AUTO SCALING an Express service is scaled by: the scalable target Amazon ECS
+/// registers for it and the target-tracking policy it puts on that target.
+mod express_scaling;
+pub use express_scaling::*;
 
 /// What a REQUEST is refused for, and the wording of each refusal: the cross-field rules
 /// no model can express, the resource-not-found sentences, and the derived counters a
@@ -3314,6 +3325,11 @@ pub const DRAINING_INSTANCE_STOP_REASON: &str =
 /// member's doc: "Identifies whether an ECS Service is an Express Service managed by
 /// ECS, or managed by the customer. The valid values are ECS and CUSTOMER."
 pub const RESOURCE_MANAGEMENT_CUSTOMER: &str = "CUSTOMER";
+
+/// `resourceManagementType` of the service an EXPRESS service is served by, from that same
+/// member's doc: an "Express Service managed by ECS" rather than by the customer, which is
+/// what `CreateExpressGatewayService` creates for the Express service it stands up.
+pub const RESOURCE_MANAGEMENT_ECS: &str = "ECS";
 
 /// How many services this emulator holds, across every cluster. EMULATOR-CHOSEN, for
 /// the same reason as [`MAX_CLUSTERS`].

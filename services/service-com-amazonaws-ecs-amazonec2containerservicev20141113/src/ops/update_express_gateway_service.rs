@@ -231,6 +231,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             );
         }
 
+        // The same ceiling the create holds a scaling target to: the tasks its counts ask the
+        // scheduler to place are held in this process, so a target past what this emulator runs
+        // is refused before the update changes anything
+        // ([`crate::state::express_scaling_target_ceiling_violation`]).
+        if let Some(message) =
+            crate::state::express_scaling_target_ceiling_violation(input.scaling_target.as_ref())
+        {
+            return Err(UpdateExpressGatewayServiceErrorModeled::ClientException(
+                ClientException {
+                    message: Some(message),
+                },
+            )
+            .into());
+        }
+
         // "The health check path must start with a forward slash and can include query
         // parameters."
         if let Some(path) = input
@@ -355,16 +370,35 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "each service can have multiple active configurations, enabling blue-green
         // deployments and gradual rollouts": the revision being rolled out is active
         // beside the one it replaces, until the rollout falls due.
-        stored.configurations.insert(0, configuration);
+        stored.configurations.insert(0, configuration.clone());
         stored.configurations.truncate(
             crate::state::ExpressGatewayServiceRecord::MAX_ACTIVE_CONFIGURATIONS,
         );
-        stored.current_deployment = current_deployment;
+        stored.current_deployment = current_deployment.clone();
         stored.updated_at = updated_at;
         stored.rollout_due_at = Some(now + crate::state::TRANSITION_SPAN);
+        let view = stored.updated_view();
+
+        // The rollout itself happens on the ECS SERVICE this Express service is served by: the
+        // revision this update rolls out is a new deployment of that service, under the
+        // `CANARY` strategy an Express service deploys with
+        // ([`crate::state::ComAmazonawsEcsAmazonec2containerservicev20141113State::roll_express_backing_service`]).
+        guard.roll_express_backing_service(
+            &region,
+            &key,
+            &configuration,
+            &current_deployment,
+            updated_at,
+            now,
+        );
+        drop(guard);
+        // The steps the tasks this rollout placed need taken before their containers start,
+        // settled exactly as they are for a service a client updated.
+        crate::state::settle_task_launches(&*self.engine);
+        crate::state::publish_task_state_changes(ctx, &self.engine, &region);
 
         Ok(UpdateExpressGatewayServiceOutput {
-            service: Some(stored.updated_view()),
+            service: Some(view),
         })
     }
 }

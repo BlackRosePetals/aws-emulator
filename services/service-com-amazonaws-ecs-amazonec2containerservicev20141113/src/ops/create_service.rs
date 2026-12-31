@@ -1588,6 +1588,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // IS the existing service's value, so an update that names none keeps it
             // ([`crate::state::az_rebalancing_after_update`]).
             availability_zone_rebalancing,
+            // "Identifies whether an ECS Service is an Express Service managed by ECS, or
+            // managed by the customer": a service this operation created is the customer's.
+            resource_management_type: crate::state::RESOURCE_MANAGEMENT_CUSTOMER.to_string(),
             tags: input.tags.clone().unwrap_or_default(),
             // "The principal that created the service": the authenticated caller, the
             // identity every request to this emulator signs as.

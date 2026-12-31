@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::ecs_wire::{
-    count, create_cluster, list, ok, refusal, service, string, ACCOUNT,
+    count, create_cluster, list, ok, poll_until, refusal, service, string, ACCOUNT,
     SIGNED_REGION,
 };
 
@@ -913,7 +913,7 @@ async fn an_update_rolls_out_a_new_revision_and_keeps_what_it_does_not_name() {
 }
 
 #[tokio::test]
-async fn deleting_an_express_service_drains_it_and_the_clock_removes_it() {
+async fn deleting_an_express_service_drains_it_and_the_clock_settles_it_inactive() {
     let case = "delete-then-describe";
     let router = service();
     create_cluster(&router, "express-delete", case).await;
@@ -978,20 +978,27 @@ async fn deleting_an_express_service_drains_it_and_the_clock_removes_it() {
          {code:?}: {message:?}"
     );
 
-    // "After all tasks stop, the service and infrastructure are permanently removed."
-    tokio::time::sleep(ONE_SPAN).await;
-    let (code, message) = refusal(
-        &router,
-        "DescribeExpressGatewayService",
-        json!({ "serviceArn": arn.clone() }),
+    // "After all tasks stop, the service and infrastructure are permanently removed." The
+    // record is KEPT at the terminal `INACTIVE`, exactly as the record of a service deleted
+    // through `DeleteService` is, so the caller waiting for the delete to finish reads it.
+    // Where the drain ends is the CLOCK's, so this waits for the status rather than for a span.
+    let drained = poll_until(
         "after-the-drain",
+        "the drained service to reach INACTIVE",
+        || describe_express(&router, &arn, false, "after-the-drain"),
+        |service| service["status"]["statusCode"] == json!("INACTIVE"),
     )
     .await;
     assert_eq!(
-        (code.as_str(), message.as_str()),
-        ("ResourceNotFoundException", SERVICE_NOT_FOUND),
-        "case \"after-the-drain\": expected the removed service to be reported gone, got \
-         {code:?}: {message:?}"
+        status_code(&drained, case),
+        "INACTIVE",
+        "case \"after-the-drain\": expected the drained service to reach INACTIVE, got {drained}"
+    );
+    assert_eq!(
+        drained["activeConfigurations"],
+        json!([]),
+        "case \"after-the-drain\": expected a drained service to hold no active configuration, \
+         got {drained}"
     );
 
     // And the name it held is free again.

@@ -126,6 +126,11 @@ pub struct ServiceRecord {
     /// carries IS the existing service's value, whether a request named it or the create's own
     /// default resolved it.
     pub availability_zone_rebalancing: String,
+    /// Who manages this service (`Service$resourceManagementType`): the CUSTOMER for a
+    /// service a client created through `CreateService`, and Amazon ECS for the one an
+    /// Express service is served by ([`RESOURCE_MANAGEMENT_ECS`]), which ECS creates and
+    /// manages on the client's behalf.
+    pub resource_management_type: String,
     pub tags: Vec<Tag>,
     /// `Service$createdBy`: "The principal that created the service" — the authenticated
     /// caller of the request that created it, resolved by [`caller_identity_arn`].
@@ -429,14 +434,20 @@ impl ServiceRecord {
         self.status == SERVICE_ACTIVE
     }
 
-    /// Who manages this service (`Service$resourceManagementType`). Every service this
-    /// slice holds came from `CreateService`, so it is the customer's
-    /// ([`RESOURCE_MANAGEMENT_CUSTOMER`]); an ECS-managed Express service comes from
-    /// `CreateExpressGatewayService`, which is not part of this slice. Read by both the
+    /// Who manages this service (`Service$resourceManagementType`): the value the call that
+    /// created it stored — `CreateService` the customer's ([`RESOURCE_MANAGEMENT_CUSTOMER`]),
+    /// and `CreateExpressGatewayService` Amazon ECS's ([`RESOURCE_MANAGEMENT_ECS`]), since an
+    /// Express service is one ECS creates and manages for the client. Read by both the
     /// projection and the `ListServices` `resourceManagementType` filter, so the value
     /// reported and the value filtered on cannot drift.
-    pub fn resource_management_type(&self) -> &'static str {
-        RESOURCE_MANAGEMENT_CUSTOMER
+    pub fn resource_management_type(&self) -> &str {
+        &self.resource_management_type
+    }
+
+    /// Whether AMAZON ECS manages this service rather than the customer: the service an
+    /// Express service is served by, which the Express operations own end to end.
+    pub fn is_ecs_managed(&self) -> bool {
+        self.resource_management_type == RESOURCE_MANAGEMENT_ECS
     }
 
     /// Whether this service's tasks run on Fargate — the launch type the request named, or
@@ -1438,6 +1449,17 @@ pub const EXPRESS_GATEWAY_ACTIVE: &str = "ACTIVE";
 /// tasks stop, the service and infrastructure are permanently removed."
 pub const EXPRESS_GATEWAY_DRAINING: &str = "DRAINING";
 
+/// `ExpressGatewayServiceStatusCode` of an Express service whose drain has run its course —
+/// the terminal status of the `DeleteExpressGatewayService` doc's "After all tasks stop, the
+/// service and infrastructure are permanently removed".
+///
+/// The RECORD is kept, exactly as the record of a service deleted through `DeleteService` is
+/// ("Services in the DRAINING or INACTIVE status can still be viewed with the DescribeServices
+/// API operation"), so a client that waits for the delete to finish reads the terminal status
+/// rather than an identifier that resolves to nothing. The name it held is free again from that
+/// instant.
+pub const EXPRESS_GATEWAY_INACTIVE: &str = "INACTIVE";
+
 /// The CPU units an Express service's task takes when the request names none —
 /// `CreateExpressGatewayService$cpu`: "The default value for an Express service is 256
 /// (.25 vCPU)."
@@ -1675,9 +1697,11 @@ impl ExpressGatewayConfigurationRequest {
                 current.and_then(|held| held.primary_container.as_ref()),
             ),
             scaling_target: Some(scaling_target),
-            // `ingressPaths` is "the entry point into this service revision": nothing here
-            // provisions the Application Load Balancer that would answer at one, so the
-            // revision reports no entry point rather than an endpoint no client can reach.
+            // `ingressPaths` is "the entry point into this service revision", which is the
+            // address the SERVICE's own managed load balancer answers at: it is held on the
+            // service record and projected onto every configuration it reports
+            // ([`ExpressGatewayServiceRecord::ingress_paths`]), so a configuration carries
+            // none of its own.
             ingress_paths: None,
             created_at: Some(created_at),
         }
@@ -1766,6 +1790,15 @@ pub struct ExpressGatewayServiceRecord {
     /// deployment holds the one it is replacing beside the one it rolls out until the
     /// rollout is due.
     pub configurations: Vec<ExpressGatewayServiceConfiguration>,
+    /// The ENTRY POINTS this service is published at, as its managed load balancer was
+    /// provisioned with them — the access type each is reachable at and the endpoint itself
+    /// ([`express_service_endpoint`]).
+    ///
+    /// Held on the SERVICE and reported on every one of its configurations
+    /// (`ExpressGatewayServiceConfiguration$ingressPaths`, "the entry point into this service
+    /// revision"): the load balancer is the service's, so every revision of it is reached at
+    /// the same address and two reads of two configurations cannot publish two.
+    pub ingress_paths: Vec<IngressPathSummary>,
     pub current_deployment: String,
     pub tags: Vec<Tag>,
     pub created_at: DateTime,
@@ -1788,6 +1821,23 @@ impl ExpressGatewayServiceRecord {
     /// The configuration this service is rolling out — the newest one.
     pub fn target_configuration(&self) -> Option<&ExpressGatewayServiceConfiguration> {
         self.configurations.first()
+    }
+
+    /// The ACTIVE configurations this service reports, each carrying the entry points the
+    /// service is published at.
+    ///
+    /// `ExpressGatewayServiceConfiguration$ingressPaths` is "the entry point into this service
+    /// revision", and the revisions of one Express service are all reached through the one load
+    /// balancer it was stood up with ([`Self::ingress_paths`]) — so the list is projected onto
+    /// each configuration here rather than copied onto each of them as it is stored.
+    fn active_configurations(&self) -> Vec<ExpressGatewayServiceConfiguration> {
+        self.configurations
+            .iter()
+            .map(|configuration| ExpressGatewayServiceConfiguration {
+                ingress_paths: Some(self.ingress_paths.clone()),
+                ..configuration.clone()
+            })
+            .collect()
     }
 
     /// Whether this service is still in a status a call may change it from.
@@ -1818,7 +1868,7 @@ impl ExpressGatewayServiceRecord {
             infrastructure_role_arn: Some(self.infrastructure_role_arn.clone()),
             status: Some(self.status()),
             current_deployment: Some(self.current_deployment.clone()),
-            active_configurations: Some(self.configurations.clone()),
+            active_configurations: Some(self.active_configurations()),
             tags: include_tags.then(|| self.tags.clone()),
             created_at: Some(self.created_at),
             updated_at: Some(self.updated_at),
@@ -1833,7 +1883,7 @@ impl ExpressGatewayServiceRecord {
             cluster: Some(self.cluster_arn.clone()),
             service_name: Some(self.name.clone()),
             status: Some(self.status()),
-            target_configuration: self.target_configuration().cloned(),
+            target_configuration: self.active_configurations().into_iter().next(),
             created_at: Some(self.created_at),
             updated_at: Some(self.updated_at),
         }
