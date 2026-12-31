@@ -10,8 +10,74 @@ Issue-Key: cloudformation__ec2.deploy-ec2-customer-gateway-invalid-bgp-asn-rejec
 Issue-Key: cloudformation__ec2.cfn-ec2-volume-size-type-mismatch-rejected|run#26|AssertionError|assert found == [("V", _VALIDATION_REASON, _VALIDATION_PATH)], (
 Issue-Key: cloudformation__ec2.deploy-ec2-prefix-list-max-entries-below-minimum-rejected|run#17|AssertionError|assert got == _REJECTED, f"handler reason {got!r}, expected {_REJECTED!r}"
 Issue-Commit: 8565bd0ec89e2366fe173af47a88d7e42266b5ba
+Issue-Resolution: PARTIAL — causes 3, 4 and 5 are fixed (their three replay keys report `fixed`, and the DHCP-options key of cause 3 reports `moved`); cause 1, the resource-type registry, and cause 2, the unevaluated stack output, stay still_failing (see "Resolution" below)
 
 # cloudformation__ec2: 5 net-new causes — CreateStack refuses 41 documented AWS::EC2::* resource types, stack Outputs omit OutputValue, failed-resource reasons use the legacy SDK envelope, and resource-schema validation never runs
+
+## Resolution — three causes fixed, two still open
+
+* **Cause 3 (the relayed refusal's envelope and class) — fixed for the customer gateway,
+  moved for the DHCP options set.** Which SDK diagnostic shape a refusal is worded in, and
+  which `HandlerErrorCode` class it is filed under, belong to the resource TYPE's provider
+  rather than to the service it called. The providers of `AWS::EC2::CustomerGateway`, of
+  `AWS::EC2::DHCPOptions` and of `AWS::EC2::InstanceConnectEndpoint` word the attempt-counting
+  shape — `(Service: Ec2, Status Code: <status>, Request ID: <id>) (SDK Attempt Count: <n>)`,
+  comma-separated, with no error code and no proxy — so each of the calls only those providers
+  make is a row of `state/provisioning/sdk_diagnostics.rs`'s own per-provider table
+  (`SDK_PROVIDER_SHAPES`), beside the Client VPN, flow-log, security-group, subnet and
+  enclave-association rows already there. The customer gateway's provider maps none of Amazon
+  EC2's `InvalidParameterValue` refusals, so `Owner::handler_error_class` files one under the
+  plugin's class for a service that failed (`GeneralServiceException`). The launch template's
+  and the VPC's providers are untouched and still word the semicolon-separated shape, which is
+  what makes this per provider. The DHCP-options key reports `moved` rather than `fixed`: the
+  reason this emulator now serves is
+  `Resource handler returned message: "Value (<the declared value>) for parameter ntp-servers is
+  invalid. Expected an IP address (Service: Ec2, Status Code: 400, Request ID: <this call's
+  uuid>) (SDK Attempt Count: 1)" (RequestToken: <this request's token>, HandlerErrorCode:
+  InvalidRequest)`, whose fixed text — the owning service's own sentence from
+  `service-com-amazonaws-ec2-amazonec2/src/ops/create_dhcp_options.rs`, the envelope and the
+  class — is the recorded wording, and whose variable parts are taken from the request and from
+  this call. The three parts of it that are per-run values are the call's request id, the
+  resource request's token and the attempt count the recorded SDK reported; the replay's
+  remaining difference is in one of those, since nothing in the fixed text or in the parts taken
+  from the request is known to differ. No wording is left to correct from here.
+* **Cause 4 (no VALIDATION_ERROR event for a property-type mismatch) — fixed.** A declared
+  property whose JSON type its resource type's schema does not state fails the pre-deployment
+  property validation, which records one validation result naming the property, the type
+  keyword the schema states and the type the template wrote, at that property's own path.
+  `AWS::EC2::Volume`'s six scalar properties are now rows of
+  `state/property_validation/typed_properties.rs`, and the stated-type token is the schema's own
+  keyword — `integer` renders `Integer` where `number` renders `Number`, which is the second
+  token `PropertyType` can now carry.
+* **Cause 5 (an out-of-range entry ceiling relayed as an EC2 rejection) — fixed.** A property
+  whose number is outside a bound its type's schema publishes is refused by the provider's own
+  model validation before the owning service is called:
+  `AWS::EC2::PrefixList$MaxEntries` is a row of
+  `state/provisioning/model_validation.rs`'s `BOUNDED_PROPERTIES` with `minimum` 1 and no
+  `maximum`, so the list's own resource fails with the schema validator's sentence and
+  `CreateManagedPrefixList` is never called.
+* **Cause 1 (CreateStack refuses 38 of the 41 named `AWS::EC2::*` types) — still open.**
+  Admitting a type to `state/resource_types.rs` without a provider would report CREATE_COMPLETE
+  for resources no service was ever asked to create, which that module itself names as the
+  dangerous direction, so the catalogue was left alone. Each of the 38 needs a
+  create/read/update/delete provider wired to its EC2 operations, several of which are
+  themselves 501 scaffold stubs in `service-com-amazonaws-ec2-amazonec2`
+  (`provision_public_ipv4_pool_cidr`, the IPAM prefix-list-resolver reads,
+  `describe_verified_access_groups`, `modify_verified_access_endpoint` among them): a
+  capability build-out across two crates rather than a defect in the membership test.
+  (`AWS::EC2::TransitGatewayVpcAttachment`, `::TransitGatewayRouteTableAssociation` and
+  `::TransitGatewayRouteTablePropagation`, three of the 41, were already admitted and
+  provisioned before this change.)
+* **Cause 2 (a settled stack's Outputs row carries no OutputValue) — still open, not
+  reproduced.** Both scenarios' resource shapes were deployed with one output per attribute
+  each declared type's return-values section publishes (VPC, subnet, internet gateway and its
+  attachment, Elastic IP, NAT gateway, route table, route and association; and VPC, subnet,
+  network interface, volume, instance and both attachment types). Every output resolved except
+  `Fn::GetAtt Subnet.Ipv6CidrBlocks` and `Fn::GetAtt NetworkInterface.VpcId`, which this crate
+  deliberately does not publish, each with its reason stated and its own test
+  (`state/template/write_only_properties.rs`, `state/template/return_values.rs`). Whether one of
+  those two is the output the recorded templates read, or a third thing those templates declare,
+  is not decidable from the report, so a tested decision was not overturned on a guess.
 
 > _Note: this issue was identified against the code base at commit `8565bd0ec89e2366fe173af47a88d7e42266b5ba`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 

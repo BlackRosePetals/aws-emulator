@@ -3396,6 +3396,24 @@ impl Owner {
             Self::ApiGatewayRestApi(kind) => {
                 apigateway_rest_api::handler_error_class(kind, code, classified)
             }
+            // The CUSTOMER GATEWAY's provider maps none of Amazon EC2's own refusals of a
+            // parameter value that service cannot read — a `BgpAsn` that is no
+            // autonomous-system number is one — so the plugin reports it under its class for a
+            // service that failed, whatever the code itself reads like. Recorded behaviour,
+            // read from the reason of the failed resource of a stack declaring such a gateway
+            // (in the behavioral corpus `simparity-behavioral-aws-v1`, check
+            // `cloudformation__ec2.deploy-ec2-customer-gateway-invalid-bgp-asn-rejected`, whose
+            // reason closes `HandlerErrorCode: GeneralServiceException`), and decided — as
+            // everywhere here — by the CODE that service answered rather than by its message,
+            // so every refusal it answers under that code is reported this way whichever
+            // property earned it. Its refusals carrying another code keep the class their own
+            // codes fall in, and the other types of this module are not named here: which class
+            // a refusal is filed under is the TYPE's provider's own.
+            Self::Ec2NetworkPlumbing(ec2_network_plumbing::Kind::CustomerGateway)
+                if code == ec2_network_plumbing::EC2_INVALID_PARAMETER_VALUE =>
+            {
+                super::HANDLER_ERROR_SERVICE_FAILED
+            }
             // A MOUNT TARGET's provider reports the one-mount-target-per-Availability-Zone
             // refusal as a resource that ALREADY EXISTS: a zone that already holds this file
             // system's mount target is the place the declaration asks for one, and that is a

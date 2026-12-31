@@ -799,6 +799,26 @@ pub(super) const BOUNDED_PROPERTIES: &[BoundedProperty] = &[
         minimum: Some(0.0),
         maximum: Some(900.0),
     },
+    // `AWS::EC2::PrefixList$MaxEntries` is "the maximum number of entries for the prefix list",
+    // and the type's schema states its lower bound as the `minimum` keyword: a prefix list holds
+    // at least one entry, so a declaration asking for fewer names no list Amazon EC2 could ever
+    // hold. The member carries no range in that service's own model at all
+    // (`smithy_query(query="operation",operation="CreateManagedPrefixList",
+    // model_path="services/service-com-amazonaws-ec2-amazonec2/smithy-model/\
+    // com-amazonaws-ec2-amazonec2.json")` declares it a required `Integer` with no `@range` and
+    // the operation no modelled errors), so the bound is the TYPE's, which is what makes it this
+    // stage's: the list's own resource fails with the schema validator's sentence naming the
+    // keyword the number broke, before `CreateManagedPrefixList` is called at all, rather than
+    // carrying that service's parameter refusal.
+    //
+    // No `maximum`: the schema states none, the most entries a list may hold being an account
+    // quota rather than a fact of the type.
+    BoundedProperty {
+        resource_type: super::ec2_network_plumbing::EC2_PREFIX_LIST,
+        property: "MaxEntries",
+        minimum: Some(1.0),
+        maximum: None,
+    },
 ];
 
 /// One property whose admitted TEXT its type's schema states: the LENGTH a value is held

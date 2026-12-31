@@ -2805,6 +2805,53 @@ const SDK_PROVIDER_SHAPES: &[(&str, &str, SdkDiagnostic)] = &[
         "DisassociateEnclaveCertificateIamRole",
         SdkDiagnostic::Attempts,
     ),
+    // The CUSTOMER GATEWAY and the DHCP OPTIONS SET of Amazon EC2
+    // ([`super::ec2_network_plumbing`]) are provisioned by providers that word the
+    // ATTEMPT-counting shape as well, where that service's entry above carries the
+    // semicolon-separated one its launch template's provider words. Read from the recorded
+    // `ResourceStatusReason` of an `AWS::EC2::CustomerGateway` whose declared `BgpAsn` is no
+    // autonomous-system number that service reads, and of an `AWS::EC2::DHCPOptions` whose
+    // declared `NtpServers` carries text that is no address (in the behavioral corpus
+    // `simparity-behavioral-aws-v1`, checks
+    // `cloudformation__ec2.deploy-ec2-customer-gateway-invalid-bgp-asn-rejected` and
+    // `cloudformation__ec2.cfn-dhcp-options-invalid-ntp-server-rolls-back`, whose reasons read
+    // `Resource handler returned message: "<the service's sentence> (Service: Ec2, Status Code:
+    // 400, Request ID: …) (SDK Attempt Count: …)" (RequestToken: …, HandlerErrorCode: …)` — with
+    // no error code and no proxy among the fields, and the fields separated by commas). The
+    // DELETE beside each create is the same provider's other call on the resource, which no
+    // other type this emulator provisions makes; the association calls the DHCP options set is
+    // put on a VPC with belong to the `AWS::EC2::VPCDHCPOptionsAssociation` type's own provider
+    // and are NOT rows here, and neither are the tag calls every other provider of that service
+    // makes too.
+    ("ec2", "CreateCustomerGateway", SdkDiagnostic::Attempts),
+    ("ec2", "DeleteCustomerGateway", SdkDiagnostic::Attempts),
+    ("ec2", "CreateDhcpOptions", SdkDiagnostic::Attempts),
+    ("ec2", "DeleteDhcpOptions", SdkDiagnostic::Attempts),
+    // ...and so is the EC2 INSTANCE CONNECT ENDPOINT's provider
+    // ([`crate::state::provisioner::ec2_instance_connect_endpoints`]). Read from the recorded
+    // `ResourceStatusReason` of an `AWS::EC2::InstanceConnectEndpoint` declared in a subnet that
+    // service holds none under (in the same corpus, check `cloudformation__ec2.deploy-ec2-\
+    // instance-connect-endpoint-invalid-subnet-rejected-and-rolled-back`, whose reason reads
+    // `Resource handler returned message: "<the service's sentence> (Service: Ec2, Status Code:
+    // 400, Request ID: …) (SDK Attempt Count: …)" (RequestToken: …, HandlerErrorCode:
+    // NotFound)`). The read its drift detection makes and the delete beside the create are the
+    // same provider's other calls on the endpoint, which no other type this emulator provisions
+    // makes.
+    (
+        "ec2",
+        "CreateInstanceConnectEndpoint",
+        SdkDiagnostic::Attempts,
+    ),
+    (
+        "ec2",
+        "DeleteInstanceConnectEndpoint",
+        SdkDiagnostic::Attempts,
+    ),
+    (
+        "ec2",
+        "DescribeInstanceConnectEndpoints",
+        SdkDiagnostic::Attempts,
+    ),
     // The MOUNT TARGET of an Amazon EFS file system ([`provisioning::efs_resources`]) is
     // provisioned by a provider that words NO diagnostic around a refusal of any class but a
     // refused REQUEST, where that service's entry above carries the attempt-counting shape its
