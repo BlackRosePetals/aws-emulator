@@ -4641,6 +4641,9 @@ pub mod table_bucket_files;
 // The `Referer` the request being served states, which is the one fact about a REQUEST that
 // the decision a bucket policy is taken by may be written over.
 pub mod stated_referer;
+// HOW the request being served presented its credential — header-signed, presigned or a
+// browser form — which a bucket policy restricting the authentication method is written over.
+pub mod request_auth_type;
 // Who named the tag keys one request carries, which is what decides whether a key in the
 // namespace AWS keeps for its own tags may be stored.
 mod tag_key_origin;

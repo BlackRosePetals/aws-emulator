@@ -1047,6 +1047,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
             // which a policy that makes overwrite protection mandatory is written over.
             if_match: input.if_match.as_deref(),
             if_none_match: input.if_none_match.as_deref(),
+            // The TAG SET this copy asks the DESTINATION object to carry, where it states one
+            // of its own: a policy fencing tagged writes off is decided by the tag keys and
+            // values the request states.
+            tagging: input.tagging.as_deref(),
+            ..crate::service::authorization::ObjectWriteContext::default()
         };
         if let Some(message) = crate::service::request_authorization::denial(
             &caller,
@@ -1147,7 +1152,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CopyObject<Eng> {
             ),
             crate::service::request_authorization::get_object_action(source.version_id.as_deref()),
             &crate::state::object_arn(&source.bucket, &source.key),
-            &crate::service::authorization::read_conditions(),
+            // The VERSION the copy reads, which a policy fencing off one version of the source
+            // is written over ([`crate::service::authorization::addressed_version_conditions`]).
+            &crate::service::authorization::addressed_version_conditions(
+                source.version_id.as_deref(),
+            ),
         ) {
             return Err(crate::scaffolded::Scaffolded::unmodeled(
                 ACCESS_DENIED_CODE,
