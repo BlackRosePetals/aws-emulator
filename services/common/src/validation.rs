@@ -1632,6 +1632,19 @@ pub(crate) enum Echoes {
     /// states ([`refusing_violations_with_mapped_echoes_quoting_up_to`]) instead of
     /// [`MAX_RESTORED_ECHO`].
     MappedRenderingsQuotingUpTo(usize),
+    /// [`Self::MappedRenderingsQuotingUpTo`], with a STRUCTURE rendered over every member its
+    /// shape DECLARES — in declaration order, one the request left unset as [`UNSET_MEMBER`] —
+    /// rather than over the members the request set, reading the members of a structure reached
+    /// as a struct MEMBER or a map VALUE off the shape schemas it carries
+    /// ([`StructureForm::MembersDeclaredBy`]).
+    ///
+    /// For a service whose clause quotes a COLLECTION of structures: the two renderings are
+    /// printed by different AWS layers ([`StructureForm`] states which), and a service that
+    /// quotes a collection whichever kind it is needs the collection's ELEMENTS printed the way
+    /// the layer its recordings show prints them. Everything else is
+    /// [`Self::MappedRenderingsQuotingUpTo`]'s: the same collecting walk, the same violations,
+    /// the same lists on the same condition, the same position count and the same leaf ceiling.
+    DeclaredMappedRenderingsQuotingUpTo(usize, DeclaringShapes),
     /// As [`Self::MappedRenderings`], with the renderings the service states for a STRUCTURE
     /// and for an INSTANT ([`refusing_violations_with_mapped_echoes_printing`]).
     MappedRenderingsPrinting(PrintedStructures, InstantRendering),
