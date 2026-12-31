@@ -56,3 +56,30 @@ In both, the diverging element is the URL authority: a '<label>.localhost' name 
 2. Cause 1: replay fixture datazone-asset-attribute-metadata-put-then-batch-get up to step setup#3 — POST /v2/domains (CreateDomain) with a name and domainExecutionRole. The 201 body's $.portalUrl is 'https://<domainId>.datazone.<region>.localhost:<port>'. Attempt to connect to that authority: nothing serves it.
 3. Cause 2: continue to step setup#4 — GET /v2/domains/{domainId} (GetDomain). The 200 body repeats the same portalUrl, while the recording carries a portless portal DNS host ('https://<domainId>.sagemaker.<region>.on.aws').
 4. Re-replay both fixture steps (and datazone-update-domain-renames-and-redescribes#setup#3, #task#5, #task#7) after the fix to confirm portalUrl is a served, portless portal host on create and on every read.
+
+## Resolution
+
+Both causes are FIXED as to the fault they report: a domain's `portalUrl` is no longer published
+on an authority nothing answers. It is now the address this emulator ANSWERS that domain's portal
+on — the endpoint this process is served at, with the portal's own plane path naming the domain
+behind it — settled once by the create and reported unchanged by `GetDomain`, `ListDomains` and
+every other read, and a fetch of it renders that domain's portal page from the stored record. The
+`<domainId>.sagemaker.<region>.on.aws` host a portal is KNOWN by is composed and ANSWERED FOR
+host-style beside it, so a client whose own resolver, hosts file or proxy sends that name here
+reaches the same page; it is not announced, because nothing a client of this machine resolves
+answers for it.
+
+Publishing that name was MEASURED against the corpus and rejected: with
+`https://<domainId>.sagemaker.<region>.on.aws` (and with the `datazone` label the older recordings
+of this corpus carry) all 23 CreateDomain and 7 GetDomain steps of this cluster diverge, which is
+the `host_not_own` verdict this report describes — the replay accepts no announced authority this
+process does not answer on. With the served address, the bound step and 14 of the CreateDomain
+steps and 6 of the GetDomain steps pass.
+
+The residue — 9 CreateDomain steps (representative
+datazone-asset-filter-update-and-list#setup#3) and 1 GetDomain step
+(datazone-domain-tags-added-overwritten-and-removed#task#10) — is the recorded run's own portal
+host: an address of the portal infrastructure that served that run, carrying that run's own `dzd_`
+domain id, which no later run mints and this process answers at none of. Reproducing it would mean
+writing one recording's values into the response, so it is declined as a per-run value of the
+recording's environment.
