@@ -4546,6 +4546,11 @@ pub fn non_empty<T: Clone>(values: &[T]) -> Option<Vec<T>> {
 // user pool, so they live beside the pools rather than inside one.
 // ---------------------------------------------------------------------------
 
+/// The rule the adjustment of one of those limits follows, pinned where the
+/// state transition itself lives ([`ComAmazonawsCognitoidentityproviderAwscognitoidentityproviderserviceState::set_api_category_limit`]).
+#[cfg(test)]
+mod api_category_limit_rule;
+
 /// The one `LimitClass` this service models, which is the class of the
 /// request-rate limits: "For API rate limits, this is `API_CATEGORY`"
 /// (`LimitDefinitionType.LimitClass` in this service's model, whose only
