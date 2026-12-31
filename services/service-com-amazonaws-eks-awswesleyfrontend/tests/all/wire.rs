@@ -19,6 +19,10 @@ pub struct Answer {
     /// The restJson1 error envelope's `__type`, absent on success.
     pub error_type: Option<String>,
     pub body: serde_json::Value,
+    /// The id the response names the request it answered by — what an SDK reports as
+    /// `ResponseMetadata.RequestId`, read off the one header AWS carries it in
+    /// ([`REQUEST_ID_HEADER`]). `None` is a response that named no request at all.
+    pub request_id: Option<String>,
 }
 
 impl Answer {
@@ -115,6 +119,26 @@ pub fn error_code(answer: &Answer) -> String {
         .next()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The response header AWS names the request a response answered in, which is where an SDK
+/// reads `ResponseMetadata.RequestId` from.
+///
+/// Here rather than in a suite so every suite that asserts a response names its request reads
+/// ONE header name.
+pub const REQUEST_ID_HEADER: &str = "x-amzn-requestid";
+
+/// The id `response` names the request it answered by, or `None` for a response that named
+/// none — read off [`REQUEST_ID_HEADER`], the one place this crate's tests read it.
+///
+/// Here rather than in each suite that builds an [`Answer`] itself, for the reason the rest of
+/// this module is here: a second reading is a second place the header name can drift.
+pub fn named_request(response: &http::Response<bytes::Bytes>) -> Option<String> {
+    response
+        .headers()
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// The access key id [`call`] signs with: a key neither STS nor IAM holds a record for,
@@ -625,6 +649,7 @@ pub async fn call_as(
 /// [`call_at_host`] so the two cannot read one differently.
 fn answered(response: http::Response<bytes::Bytes>) -> Answer {
     let status = response.status().as_u16();
+    let request_id = named_request(&response);
     let error_type = response
         .headers()
         .get("x-amzn-errortype")
@@ -645,5 +670,6 @@ fn answered(response: http::Response<bytes::Bytes>) -> Answer {
         status,
         error_type,
         body,
+        request_id,
     }
 }
