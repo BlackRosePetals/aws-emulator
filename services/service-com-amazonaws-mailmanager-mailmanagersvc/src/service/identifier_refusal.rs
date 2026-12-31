@@ -26,6 +26,10 @@
 //! The handlers already state the first of each pair for a value that reaches them; this seam
 //! is the other half, for a value the framework refuses first.
 //!
+//! Every OTHER value outside a modelled constraint keeps the counted report that layer travels
+//! in, worded as [`super::constraint_refusal`] words it — this service names the position and the
+//! requirement, and never the value the request carried.
+//!
 //! Two things are needed to say that, and both are reached through the workspace's own
 //! plumbing rather than inlined here:
 //!
@@ -77,17 +81,24 @@ pub(super) fn restated(refusal: &Refusal) -> Option<Refused> {
     let Refusal::Invalid(violations) = refusal else {
         return None;
     };
-    let operation = ::service_common::restated_refusal::served_operation()?;
-    let message = job_identifier_message(&operation, violations)
-        .or_else(|| addon_resource_id_message(&operation, violations))
-        .or_else(|| role_arn_message(&operation, violations))?;
-    // Recorded for the response the framework is about to render, which is where the envelope
-    // this service answers in can be stated.
-    ::service_common::restated_refusal::note_refusal(&message);
-    Some(Refused {
-        code: VALIDATION_EXCEPTION.to_string(),
-        message,
-    })
+    if let Some(operation) = ::service_common::restated_refusal::served_operation() {
+        if let Some(message) = job_identifier_message(&operation, violations)
+            .or_else(|| addon_resource_id_message(&operation, violations))
+            .or_else(|| role_arn_message(&operation, violations))
+        {
+            // Recorded for the response the framework is about to render, which is where the
+            // envelope this service answers these three classes in can be stated.
+            ::service_common::restated_refusal::note_refusal(&message);
+            return Some(Refused {
+                code: VALIDATION_EXCEPTION.to_string(),
+                message,
+            });
+        }
+    }
+    // Every other value outside a modelled constraint keeps the counted report — and the member
+    // the framework writes it in, so nothing is noted — but states its clauses the way this
+    // service states them ([`super::constraint_refusal`]).
+    super::constraint_refusal::restated(refusal)
 }
 
 /// The sentence a refusal of the member `operation` addresses its JOB by carries, or `None`

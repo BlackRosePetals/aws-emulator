@@ -14,8 +14,8 @@
 //!   (`scaffolded::RESOURCE_NOT_FOUND_STATUS`), whichever resource kind and whichever operation
 //!   asked — the rows are every kind the service holds, read and written;
 //! * an archive filter naming a value outside the value set its enum member declares is refused
-//!   by the request-validation layer, which names the member's path and the set — the rows walk
-//!   both condition lists, both expression kinds and both members of each;
+//!   by the request-validation layer, which names the member's path and the set and echoes no
+//!   value — the rows walk both condition lists, both expression kinds and both members of each;
 //! * a rule action's role must be an IAM role ARN, and a value that is not one is refused in the
 //!   sentence that action words such a refusal with — the rows walk the actions that carry a
 //!   role and the ways a value fails to be one;
@@ -323,22 +323,13 @@ fn one_validation_error(clause: &str) -> String {
     format!("1 validation error detected: {clause}")
 }
 
-/// The clause that layer states for a member at `path` whose value is outside `permitted`,
-/// with no value half — how a value set reached through a union variant is reported.
+/// The clause that layer states for a member at `path` whose value is outside `permitted`: the
+/// position and the requirement, and nothing of the value the request carried — however the walk
+/// reached the member (through a union variant, or itself).
 fn value_set_clause(path: &str, permitted: &[&str]) -> String {
     format!(
         "Value at '{path}' failed to satisfy constraint: Member must satisfy enum value set: \
          [{}]",
-        permitted.join(", ")
-    )
-}
-
-/// The same clause for a member the REQUEST WALK reached itself, which states the value it
-/// read beside the path.
-fn quoted_value_set_clause(path: &str, submitted: &str, permitted: &[&str]) -> String {
-    format!(
-        "Value '{submitted}' at '{path}' failed to satisfy constraint: Member must satisfy enum \
-         value set: [{}]",
         permitted.join(", ")
     )
 }
@@ -422,9 +413,8 @@ async fn an_archive_filter_value_outside_its_enum_set_is_refused() {
                     }
                 }],
             }),
-            quoted_value_set_clause(
+            value_set_clause(
                 "filters.include.1.member.booleanExpression.operator",
-                "IS_MAYBE",
                 &BOOLEAN_OPERATORS,
             ),
         ),
@@ -439,9 +429,8 @@ async fn an_archive_filter_value_outside_its_enum_set_is_refused() {
                     }
                 }],
             }),
-            quoted_value_set_clause(
+            value_set_clause(
                 "filters.include.1.member.stringExpression.operator",
-                "STARTS_WITH",
                 &STRING_OPERATORS,
             ),
         ),
@@ -642,7 +631,9 @@ async fn a_rule_action_role_that_is_no_iam_role_is_refused() {
 
 /// RULE: an ingress endpoint that authenticates its senders and is reachable from the internet
 /// answers them under TLS, so a create that would give one an optional TLS policy is refused and
-/// stores nothing; every other combination of type, network and policy is served.
+/// stores nothing; every other combination of type, network and policy is served — a create that
+/// states NO policy for such an endpoint included, which creates it under the policy that requires
+/// TLS rather than under the one it may not be given.
 #[tokio::test]
 async fn a_public_authenticated_ingress_endpoint_takes_no_optional_tls_policy() {
     let harness = Harness::new();
@@ -678,7 +669,7 @@ async fn a_public_authenticated_ingress_endpoint_takes_no_optional_tls_policy() 
             password.clone(),
             Value::Null,
             Value::Null,
-            false,
+            true,
         ),
         (
             "an AUTH endpoint on a private network, TLS optional",
@@ -781,6 +772,36 @@ async fn a_public_authenticated_ingress_endpoint_takes_no_optional_tls_policy() 
         listed["IngressPoints"].as_array().map(Vec::len),
         Some(served_count),
         "only the served rows may have created an endpoint, got {listed:?}"
+    );
+
+    // And the policy a public authenticated endpoint created without one answers under is the
+    // one that REQUIRES TLS: the endpoint may not be given the optional policy, so it is not
+    // created under it either.
+    let created = harness
+        .served(
+            "an AUTH endpoint stating no TLS policy",
+            "CreateIngressPoint",
+            json!({
+                "IngressPointName": "tls-endpoint-default-policy",
+                "Type": "AUTH",
+                "IngressPointConfiguration": { "SmtpPassword": "Str0ng!Passw0rd-42" },
+                "RuleSetId": rule_set_id,
+                "TrafficPolicyId": traffic_policy_id,
+            }),
+        )
+        .await;
+    let read = harness
+        .served(
+            "an AUTH endpoint stating no TLS policy",
+            "GetIngressPoint",
+            json!({ "IngressPointId": created["IngressPointId"] }),
+        )
+        .await;
+    assert_eq!(
+        read["TlsPolicy"].as_str(),
+        Some("REQUIRED"),
+        "a public authenticated endpoint created without a TLS policy must answer under the one \
+         that requires TLS, got {read:?}"
     );
 }
 
