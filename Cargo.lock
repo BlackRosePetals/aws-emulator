@@ -16337,6 +16337,7 @@ dependencies = [
  "http",
  "quick-xml",
  "serde_json",
+ "service-com-amazonaws-glue-awsglue",
  "service-com-amazonaws-iam-awsidentitymanagementv20100508",
  "service-com-amazonaws-sts-awssecuritytokenservicev20110615",
  "service-common",
