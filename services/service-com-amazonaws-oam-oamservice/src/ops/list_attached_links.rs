@@ -135,25 +135,19 @@ fn encode_page_token(sink_id: &str, link_id: &str) -> String {
     hex::encode(format!("{sink_id}:{link_id}"))
 }
 
-/// The link id a page token names, or the modelled 400 refusal when the token is
-/// not one this operation issued for `sink_id`.
+/// The link id a page token names, or the 400 refusal when the token is not one this
+/// operation issued for `sink_id`.
 ///
 /// The token is a position to resume THIS sink's sorted enumeration at, not a handle
 /// on a live record: a token whose link has since been deleted still resumes
 /// correctly (the enumeration continues from where that id sat). What it may not do
 /// is resume a different sink's enumeration, so the sink the token was issued for
-/// must be the sink being enumerated now.
+/// must be the sink being enumerated now. Every reject path answers the one refusal
+/// this service gives an unusable pagination token
+/// ([`crate::state::invalid_pagination_token`]): HTTP 400 `ValidationException` with a
+/// FIXED, request-independent message, so nothing of the token leaks back out.
 fn decode_page_token(token: &str, sink_id: &str) -> Result<String, ListAttachedLinksError> {
-    let refused = || {
-        ListAttachedLinksErrorModeled::InvalidParameterException(InvalidParameterException {
-            message: Some(
-                "NextToken is not a pagination token this ListAttachedLinks call can resume"
-                    .to_string(),
-            ),
-            ..Default::default()
-        })
-        .into()
-    };
+    let refused = crate::state::invalid_pagination_token::<ListAttachedLinksErrorModeled>;
     // `NextToken` carries no modelled length, so the token is bounded HERE, before
     // anything is decoded from it: the tokens this operation issues are two UUIDs and
     // a separator, so this bound is far above any real one.

@@ -36,6 +36,11 @@ pub(crate) const AKID: &str = "AKIDOAMTEST1";
 /// it.
 pub(crate) const MONITORING_AKID: &str = "AKIDOAMSINKOWNER";
 
+/// The constant message every paginated operation of this service answers an unusable
+/// pagination token with, as `src/state.rs`'s `INVALID_PAGINATION_TOKEN_MESSAGE` states
+/// it: a fixed string that names nothing from the request.
+pub(crate) const INVALID_PAGINATION_TOKEN: &str = "Invalid pagination token";
+
 /// Every value the modelled `ResourceType` enum declares, in the model's own order.
 ///
 /// From `smithy_query(query="shape",shape="ResourceType")` — the same catalog the
@@ -987,7 +992,17 @@ async fn list_attached_links_pages_over_the_stored_links() {
             "a NextToken this operation never issued",
             json!({ "SinkIdentifier": sink_arn.clone(), "NextToken": "not-a-token" }),
             400,
-            "InvalidParameterException",
+            "ValidationException",
+        ),
+        (
+            "a base64-shaped NextToken, with a page size beside it",
+            json!({
+                "SinkIdentifier": sink_arn.clone(),
+                "MaxResults": 1,
+                "NextToken": "c2ltMnJlYWwtdG9rZW4tbmV2ZXItaXNzdWVk",
+            }),
+            400,
+            "ValidationException",
         ),
         (
             "MaxResults one below the modelled minimum",
@@ -1247,8 +1262,13 @@ async fn a_page_token_resumes_only_the_enumeration_it_was_issued_for() {
     );
     assert_eq!(
         error_code(&got),
-        "InvalidParameterException",
+        "ValidationException",
         "another sink's token: got {got:?}"
+    );
+    assert_eq!(
+        field("another sink's token", &got, "message"),
+        INVALID_PAGINATION_TOKEN,
+        "another sink's token: expected the constant token message, got {got:?}"
     );
 }
 

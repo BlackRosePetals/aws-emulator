@@ -22,7 +22,7 @@ use smithy_server_runtime::MultiServiceRouter;
 
 use super::sinks_and_links::{
     call_as, create_sink_ok, emulator, emulator_on, error_code, field, ACCOUNT, AKID,
-    RESOURCE_TYPES,
+    INVALID_PAGINATION_TOKEN, RESOURCE_TYPES,
 };
 
 /// A second access key id, so a case can ask what another source account sees. A link
@@ -35,11 +35,6 @@ const OTHER_AKID: &str = "AKIDOAMTEST2";
 /// carries `range { min: 1, max: 5 }`. It is also the page size the handler applies
 /// when the request omits `MaxResults`.
 const MAX_RESULTS_MAX: i64 = 5;
-
-/// The constant message `ListLinks` answers an unusable pagination token with, as
-/// `src/ops/list_links.rs`'s `INVALID_PAGINATION_TOKEN` states it: a fixed string that
-/// names nothing from the request.
-const INVALID_PAGINATION_TOKEN: &str = "Invalid pagination token";
 
 /// Every `Arn` `ListLinks` reports for `akid` in `region`, read one page at a time
 /// with `max_results`, asserting the page contract as it walks: no page is longer than

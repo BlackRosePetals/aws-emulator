@@ -673,6 +673,29 @@ pub const TAGGED_RESOURCE_NOT_FOUND_MESSAGE: &str = "Resource was not found";
 /// request reaches the message.
 pub const INVALID_TAGGING_ARN_MESSAGE: &str = "Invalid input resource arn: bad syntax";
 
+/// The message every paginated operation of this service refuses a `NextToken` it
+/// cannot resume with.
+///
+/// Entirely fixed text: the refusal is about the token not being one the enumeration
+/// being walked can resume from, so nothing of the submitted token — nor the Region,
+/// the account or the resource the request named — reaches the message.
+pub const INVALID_PAGINATION_TOKEN_MESSAGE: &str = "Invalid pagination token";
+
+/// The refusal a paginated operation answers a `NextToken` it cannot resume with:
+/// HTTP 400, error code `ValidationException`, message
+/// [`INVALID_PAGINATION_TOKEN_MESSAGE`].
+///
+/// `NextToken` is modelled opaque throughout this service — no length, no pattern —
+/// so a token the service did not issue for the enumeration being walked is a request
+/// that is wrong in a way the model cannot express, and no operation's modelled error
+/// list names the pagination-token refusal at all. That is what
+/// [`crate::scaffolded::Scaffolded::validation`] exists for, and it is the code and
+/// status this service answers for every reject path of every page-token decoder, with
+/// or without a page size beside the token.
+pub fn invalid_pagination_token<E>() -> crate::scaffolded::Scaffolded<E> {
+    crate::scaffolded::Scaffolded::validation(INVALID_PAGINATION_TOKEN_MESSAGE)
+}
+
 /// The tag-key namespace Amazon Web Services keeps for its own tags.
 ///
 /// A customer may neither set nor remove a key in it, and the prefix is matched
