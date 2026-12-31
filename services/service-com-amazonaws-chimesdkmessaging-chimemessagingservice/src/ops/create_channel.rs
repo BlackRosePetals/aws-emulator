@@ -16,11 +16,13 @@
 //! ([`crate::state::unserved_app_instance_scope`]) rather than used as the parent of a
 //! channel nothing owns.
 //!
-//! The caller is the channel's first member and its first moderator, and `MemberArns` /
-//! `ModeratorArns` add the members and moderators the channel starts with — the same
-//! records `CreateChannelMembership` / `CreateChannelModerator` create, read back by
+//! The participant sets the channel starts with are the ones the request NAMES: `MemberArns`
+//! is the membership set and `ModeratorArns` the moderator set — the same records
+//! `CreateChannelMembership` / `CreateChannelModerator` create, read back by
 //! `DescribeChannelMembership`, `ListChannelMemberships`, `DescribeChannelModerator` and
-//! `ListChannelModerators`. The members go in through the one membership write this
+//! `ListChannelModerators` — and the CALLER is written only into a set the request leaves
+//! unnamed, so a create that names neither list leaves its caller the channel's first member
+//! and first moderator. The members go in through the one membership write this
 //! service has ([`crate::state::ChannelRecord::add_membership`]) and past the one
 //! registration gate every writer of that set asks
 //! ([`crate::state::unregistered_member_refusal`]), so a `MemberArn` that names no
@@ -36,8 +38,8 @@
 //! ([`crate::state::delete_expired_channels`]). `ElasticChannelConfiguration` is persisted
 //! and reported the same
 //! way, and is what makes a channel ELASTIC: its memberships are placed in its
-//! SUB-CHANNELS as the configuration directs — the creator and every seeded `MemberArns`
-//! included — which is the set `ListSubChannels` counts. A request addressed to ONE
+//! SUB-CHANNELS as the configuration directs — every member the create starts with included
+//! — which is the set `ListSubChannels` counts. A request addressed to ONE
 //! sub-channel (a `SubChannelId` on a message or a membership) is still answered 501.
 //!
 //! ## Shape of an operation
@@ -246,9 +248,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             })
         })?;
 
-        // The `x-amz-chime-bearer` header names the identity that creates the channel —
-        // its first member and moderator — and `MemberArns` / `ModeratorArns` name the
-        // identities seeded beside it, so each has to name an app instance identity: the
+        // The `x-amz-chime-bearer` header names the identity that creates the channel, and
+        // `MemberArns` / `ModeratorArns` name the identities the channel starts with, so each
+        // has to name an app instance identity: the
         // `ChimeArn` pattern says only that a value is an ARN. A bearer this service cannot
         // resolve is an identity problem (401); a seeded ARN of another resource kind is a
         // defect in the request (400).
@@ -421,21 +423,25 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         }
 
-        // The caller that creates a channel is its first member AND its first moderator:
-        // the model's `Mode` documentation describes "administrators, moderators, and
-        // channel members" adding members, and a creator who was neither could not send
-        // the first message to the channel it just created.
+        // `ModeratorArns` names the moderators the channel STARTS with, so a create that
+        // carries it mints exactly those records — the creating bearer is not one of them
+        // unless the list names it. A create that names NO moderators leaves the creator
+        // moderating the channel it made: the model's `Mode` documentation describes
+        // "administrators, moderators, and channel members" acting on a channel, and a
+        // channel created with no moderator at all could never be moderated, updated or
+        // deleted by anyone but an `AppInstanceAdmin`.
         let creator = input.chime_bearer.clone();
-        let mut moderators = vec![crate::state::ChannelModeratorRecord {
-            moderator_arn: input.chime_bearer.clone(),
-            created_by_arn: creator.clone(),
-            created_millis: now,
-        }];
-        // `ModeratorArns` are the moderators the channel starts with, so each becomes the
-        // same record `CreateChannelModerator` would have created, readable through
-        // `DescribeChannelModerator` / `ListChannelModerators`. An ARN named twice, or named
-        // beside the creator, is one moderator: the channel holds a SET of them.
-        for moderator_arn in input.moderator_arns.into_iter().flatten() {
+        let seeded_moderators: Vec<String> = input.moderator_arns.into_iter().flatten().collect();
+        let starting_moderators = if seeded_moderators.is_empty() {
+            vec![creator.clone()]
+        } else {
+            seeded_moderators
+        };
+        // Each starting entry becomes the same record `CreateChannelModerator` would have
+        // created, readable through `DescribeChannelModerator` / `ListChannelModerators`. An
+        // ARN named twice is one moderator: the channel holds a SET of them.
+        let mut moderators: Vec<crate::state::ChannelModeratorRecord> = Vec::new();
+        for moderator_arn in starting_moderators {
             if moderators.iter().any(|m| m.moderator_arn == moderator_arn) {
                 continue;
             }
@@ -480,21 +486,29 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             bans: Vec::new(),
             moderators,
         };
-        // The channel's starting roster — the creator first, then the `MemberArns` it was
-        // asked for in request order — is written through the ONE membership write this
-        // service has ([`crate::state::ChannelRecord::add_membership`]), the same one the
-        // single-member and batch adds reach, so a member seeded at create time is the same
-        // record every reader reports and is decided by the same rules: membership is a SET,
-        // so an ARN named twice or named beside the creator is one member, and an ELASTIC
-        // channel's memberships belong to its SUB-CHANNELS, so each is placed in one exactly
-        // as a member added later is placed. The creator MODERATES the channel, so the
-        // service places no sub-channel for it; a channel with no
-        // `ElasticChannelConfiguration` has no sub-channels at all, so every placement on it
-        // is `None`. The id a placement that creates a sub-channel takes is minted here and
-        // dropped when the member fits in one the channel already has.
-        for member_arn in
-            std::iter::once(creator.clone()).chain(input.member_arns.into_iter().flatten())
-        {
+        // The channel's starting roster — the `MemberArns` the create was asked for, in
+        // request order — is written through the ONE membership write this service has
+        // ([`crate::state::ChannelRecord::add_membership`]), the same one the single-member
+        // and batch adds reach, so a member seeded at create time is the same record every
+        // reader reports and is decided by the same rules: membership is a SET, so an ARN
+        // named twice is one member, and an ELASTIC channel's memberships belong to its
+        // SUB-CHANNELS, so each is placed in one exactly as a member added later is placed
+        // (the service places no sub-channel for a member that MODERATES the channel, and a
+        // channel with no `ElasticChannelConfiguration` has no sub-channels at all, so every
+        // placement on it is `None`). The id a placement that creates a sub-channel takes is
+        // minted here and dropped when the member fits in one the channel already has.
+        //
+        // Like the moderator set above, the roster is the one the request NAMES: only a
+        // create that names no members at all leaves the creator a member of the channel it
+        // made, so a caller still has one participant record in a channel it asked for
+        // nothing else in.
+        let seeded_members: Vec<String> = input.member_arns.into_iter().flatten().collect();
+        let starting_members = if seeded_members.is_empty() {
+            vec![creator.clone()]
+        } else {
+            seeded_members
+        };
+        for member_arn in starting_members {
             let minted_sub_channel_id = store.mint_resource_id(&arn);
             channel
                 .add_membership(

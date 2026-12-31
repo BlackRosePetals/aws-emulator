@@ -3086,8 +3086,8 @@ pub use channel_flow_processing::{
 /// names the position the next page resumes at, stated once — see [`paged_views`].
 mod paged_views;
 pub use paged_views::{
-    not_in_view_message, not_this_view_message, ordered_by_cursor, page_of, page_refusal_error,
-    page_size, view_identity, Page, PageRefusal, MAX_RESULTS_MAX,
+    not_in_view_message, ordered_by_cursor, page_of, page_refusal_error, page_size, view_identity,
+    Page, PageRefusal, MAX_RESULTS_MAX,
 };
 
 /// The ONE refusal a tagging call earns for an ARN of this service that names no resource it
@@ -3383,10 +3383,31 @@ impl NextTokenRefusal {
 /// cursor: a wrapper that does not decode, an envelope schema this service never issues,
 /// or a payload this store did not seal.
 pub fn pagination_token_exception(operation: &str, refusal: &NextTokenRefusal) -> String {
-    format!(
-        "Pagination token exception in operation '{operation}': {}",
-        refusal.reason()
-    )
+    pagination_token_exception_for(operation, &refusal.reason())
+}
+
+/// The reason clause a `NextToken` presented to a view the request no longer asks for
+/// carries: the token was issued under one set of view-selecting members and presented
+/// under another, so the FILTERS of the request, not the token itself, are what changed.
+pub const PAGINATION_FILTERS_CHANGED: &str = "filter parameters changed in the request";
+
+/// The `Message` a `NextToken` issued for ANOTHER view of the same listing is refused with,
+/// beside HTTP 400 `ValidationException`.
+///
+/// The same pagination-token refusal as [`pagination_token_exception`] — a continuation
+/// token this service will not resume is one error class, named by the operation the token
+/// was presented to — with the reason that says WHICH way it does not resume: the request
+/// asks for a different view from the one the token was issued for
+/// ([`PAGINATION_FILTERS_CHANGED`]). Nothing of the request is interpolated beyond the
+/// operation name: not the token, not the filters, not the resource they select.
+pub fn pagination_filters_changed(operation: &str) -> String {
+    pagination_token_exception_for(operation, PAGINATION_FILTERS_CHANGED)
+}
+
+/// The one form every pagination-token refusal of this service takes: the operation the
+/// token was presented to, then the reason it resumes nothing.
+fn pagination_token_exception_for(operation: &str, reason: &str) -> String {
+    format!("Pagination token exception in operation '{operation}': {reason}")
 }
 
 /// The `Message` a request whose `@idempotencyToken` was already used for a DIFFERENT
