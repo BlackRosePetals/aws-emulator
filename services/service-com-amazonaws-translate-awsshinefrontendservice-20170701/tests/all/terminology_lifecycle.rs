@@ -2290,6 +2290,108 @@ async fn a_text_of_everyday_trades_comes_back_with_no_source_word_left() {
     }
 }
 
+/// RULE: a text whose words a reader upstream recovered IMPERFECTLY is still
+/// translated word by word, so the answer is read as the language
+/// `TargetLanguageCode` names — a minority of tokens no lexicon accounts for
+/// stands as it was written and does not move the language the answer is read
+/// as. This is what an OCR -> translate -> detect chain observes: the text a page
+/// reader hands `TranslateText` carries its own mis-readings.
+///
+/// The rows span what the rule generalises over: how many of the line's words
+/// were mis-recognised and where they sit, how long the line is, which language
+/// it is translated into, and whether the source language is declared or
+/// detected.
+#[tokio::test]
+async fn an_imperfectly_read_line_is_still_answered_in_the_target_language() {
+    struct Row {
+        case: &'static str,
+        text: &'static str,
+        source: &'static str,
+        target: &'static str,
+    }
+
+    let rows = [
+        Row {
+            case: "the page line as read, with no mis-recognised word",
+            text: "the parcel arrives on the sixth of august",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "one mis-recognised word in the middle of the line",
+            text: "the paroel arrives on the sixth of august",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "one mis-recognised word at the end of the line",
+            text: "the parcel arrives on the sixth of augusb",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "two mis-recognised words of eight",
+            text: "the paroel arrives on the sixth of augusb",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "a mis-recognised verb, which no lexicon entry accounts for",
+            text: "the parcel arrlves on the sixth of august",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "a mis-recognised ordinal",
+            text: "the parcel arrives on the slxth of august",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "a mis-recognised word with the source language declared",
+            text: "the paroel arrives on the sixth of august",
+            source: "en",
+            target: "es",
+        },
+        Row {
+            case: "a longer line carrying a mis-recognised word",
+            text: "the harbor lights glow at night and the paroel arrives on the sixth of \
+                   august",
+            source: "auto",
+            target: "es",
+        },
+        Row {
+            case: "the same line into Portuguese",
+            text: "the paroel arrives on the sixth of august",
+            source: "auto",
+            target: "pt",
+        },
+        Row {
+            case: "the same line into Italian",
+            text: "the paroel arrives on the sixth of august",
+            source: "auto",
+            target: "it",
+        },
+        Row {
+            case: "the same line into French",
+            text: "the paroel arrives on the sixth of august",
+            source: "auto",
+            target: "fr",
+        },
+    ];
+
+    let router = language_router();
+    for row in &rows {
+        let answer = answered_translation(&router, row.case, row.text, row.source, row.target).await;
+        let read = dominant_language(&router, row.case, &answer).await;
+        assert_eq!(
+            read, row.target,
+            "case {:?}: expected a translation read as {:?}, got {read:?}: {answer:?}",
+            row.case, row.target
+        );
+    }
+}
+
 /// RULE: the rule holds in both directions of a pair, so a text answered in the
 /// target language is read back into English — and what comes back carries the
 /// content words the English text was written with rather than the intermediate.
