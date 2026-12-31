@@ -888,12 +888,6 @@ pub struct ComAmazonawsBedrockagentcoreAmazonbedrockagentcoreState {
     /// started, so a replayed token answers with that job instead of starting a second
     /// one. Bounded by [`MAX_BATCH_EVALUATION_IDEMPOTENCY_RECORDS`].
     pub batch_evaluation_idempotency: BTreeMap<String, String>,
-    /// The RUN each started batch evaluation job is being carried out by
-    /// ([`run_batch_evaluation`]), keyed by its `batchEvaluationId`, so a run can be STOPPED:
-    /// a delete of the job aborts it, and a run that has finished gives its slot up. Bounded
-    /// by [`MAX_BATCH_EVALUATIONS`], the same ceiling as the jobs themselves
-    /// ([`register_batch_evaluation_run`]).
-    pub batch_evaluation_runs: HashMap<String, ::tokio::task::JoinHandle<()>>,
     /// The recommendation jobs `StartRecommendation` started, keyed by the
     /// `recommendationId` this emulator minted for each one. Bounded by
     /// [`MAX_RECOMMENDATIONS`]; see [`recommendations`].

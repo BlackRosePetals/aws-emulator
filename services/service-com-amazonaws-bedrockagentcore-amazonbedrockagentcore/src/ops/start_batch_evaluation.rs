@@ -19,10 +19,15 @@
 //!
 //! The response is 202 Accepted, so the job is `PENDING` and runs through the rest of
 //! its lifecycle on the clock ([`crate::state::BatchEvaluationRecord::status_as_of`]) —
-//! nothing is slept for here. What the job DOES is carried out by the run this call sets
-//! going ([`crate::state::run_batch_evaluation`]): the agent sessions the data source holds
-//! are read out of the log groups it names and one result per session is written where the
-//! resolved output configuration says the results go.
+//! nothing is slept for here. What the job DOES is carried out by the run this call makes
+//! ([`crate::state::run_batch_evaluation`]), inside the call itself: the agent sessions the
+//! data source holds are read out of the log groups it names and one result per session is
+//! written where the resolved output configuration says the results go. The work is done in
+//! the call rather than handed to a task left behind by it, because work this process may
+//! never get back to is work a client was told was accepted and that never happens — and the
+//! job would then report no session until a run could no longer be going at all. The job's
+//! STATUS is still the clock's, so a caller reading the job straight back still sees it
+//! `PENDING` on its way.
 //!
 //! A start may also ask for a DATASET RUN (`datasetExecutionConfig`): the scenarios of a
 //! dataset version are sent to an agent runtime endpoint and the sessions they produce
@@ -740,46 +745,33 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             store.insert_batch_evaluation(record, input.client_token);
         }
 
-        // The job RUNS, and this call does not wait for it: the response is 202 Accepted and a
-        // client polls `GetBatchEvaluation` for where the run got to. So the run is a task of
-        // this process — it reads the agent sessions out of the log groups the data source
-        // names, rates each of them, writes one result per session where the output
-        // configuration says they go, over the in-process callback into this same emulator, and
-        // publishes one datapoint per score into the metrics namespace it resolved to
+        // The job's RUN is carried out HERE, as part of the call that was accepted for it: the
+        // agent sessions are read out of the log groups the data source names, each is rated,
+        // one result per session is written where the output configuration says they go, over
+        // the in-process callback into this same emulator, and one datapoint per score is
+        // published into the metrics namespace the start resolved
         // ([`crate::state::run_batch_evaluation`]).
-        if ::tokio::runtime::Handle::try_current().is_ok() {
-            let run = ::tokio::spawn(crate::state::run_batch_evaluation(
-                ::std::sync::Arc::clone(&self.engine),
-                ctx.callback().clone(),
-                region.clone(),
-                started_id.clone(),
-                ::std::sync::Arc::clone(&self.runs),
-            ));
-            // The task is held by the store, so the run it carries can be stopped: a delete of
-            // this job aborts it.
-            state
-                .lock()
-                .register_batch_evaluation_run(&started_id, run);
-        } else {
-            // There is no async runtime to carry the run out on, which only a host that drives
-            // this operation outside one can arrange. The job is accepted either way, so say
-            // that its results are not coming rather than leaving a client to wait for them —
-            // and the job is told its run is already over, so its lifecycle still settles on the
-            // clock rather than reporting work in progress that nothing is carrying out
-            // ([`crate::state::BatchEvaluationRecord::finished_at`]).
-            ::tracing::warn!(
-                batch_evaluation_id = %started_id,
-                "this batch evaluation was accepted with no runtime to carry its run out on, so \
-                 no session will be evaluated and no result written",
-            );
-            if let Some(held) = state
-                .lock()
-                .batch_evaluations
-                .get_mut(&started_id)
-            {
-                held.record_run_finished(created_at);
-            }
-        }
+        //
+        // IN THE CALL, not in a task left behind by it: work handed to a task this process may
+        // never get back to is work a client is told was accepted and that never happens — the
+        // job would then report no session for as long as a run could still have been going
+        // ([`crate::state::BATCH_EVALUATION_RUN_CEILING`]) and only settle after it, which a
+        // caller polling for a terminal status cannot tell from a job that hung. The sibling
+        // plane of this service reads the same log groups the same way, inside the call that
+        // starts a dataset generation ([`crate::state::generation_results_of`]). The
+        // LIFECYCLE is still the clock's and nothing is slept for here: the response is 202
+        // Accepted with the job `PENDING`, and it reaches `IN_PROGRESS` and then its terminal
+        // status as the spans the clock owes pass
+        // ([`crate::state::BatchEvaluationRecord::status_as_of`]) — so what the run did is
+        // already true of the job by the time any status reports it.
+        crate::state::run_batch_evaluation(
+            ::std::sync::Arc::clone(&self.engine),
+            ctx.callback().clone(),
+            region.clone(),
+            started_id.clone(),
+            ::std::sync::Arc::clone(&self.runs),
+        )
+        .await;
 
         Ok(output)
     }
