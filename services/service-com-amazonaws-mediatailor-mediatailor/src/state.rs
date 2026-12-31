@@ -399,15 +399,33 @@ impl ComAmazonawsMediatailorMediatailorState {
 /// through [`crate::scaffolded::Scaffolded::not_found`], the service's HTTP 404.
 pub const CHANNEL_NOT_FOUND_MESSAGE: &str = "The specified channel doesn't exist.";
 
-/// How this service states that `name` addresses no playback configuration this
-/// account holds.
+/// How the playback-configuration WRITE paths state that `name` addresses no
+/// playback configuration this account holds.
 ///
 /// Unlike the channel sentence this one DOES carry the name the request sent:
-/// fixed text around the `Name` / `PlaybackConfigurationName` the caller
-/// addressed. Every playback-configuration route that addresses a stored
-/// configuration by name answers a miss with it, as the service's HTTP 404.
+/// fixed text around the `PlaybackConfigurationName` the caller addressed. It is
+/// the sentence recorded for the log-configuration write's miss, and it is NOT
+/// the one the READ of a configuration answers
+/// ([`playback_configuration_read_not_found_message`]): MediaTailor words the
+/// same resource's miss differently per operation, so each route answers the
+/// sentence recorded for IT, as the service's HTTP 404.
 pub fn playback_configuration_not_found_message(name: &str) -> String {
     format!("PlaybackConfiguration {name} not found")
+}
+
+/// How the playback-configuration READ states that `name` addresses no playback
+/// configuration this account holds.
+///
+/// Two variable parts: the `Name` the caller addressed, and the account the
+/// configuration was looked for in — the caller's own, which is the account
+/// every resource of this emulator belongs to (`engine::EMULATOR_ACCOUNT_ID`),
+/// and which is how a caller tells "no such configuration in THIS account" from
+/// a lookup against another one. Returned as the service's HTTP 404.
+pub fn playback_configuration_read_not_found_message(name: &str) -> String {
+    format!(
+        "configuration {name} not found for awsAccountId: {}",
+        ::engine::EMULATOR_ACCOUNT_ID
+    )
 }
 
 /// How this service states that the ARN a request addresses names no resource

@@ -270,7 +270,7 @@ async fn every_refusal_carries_its_text_and_names_its_request() {
             body: Some(configure_logs_request("never-created", 10)),
             status: NOT_FOUND_STATUS,
             code: NOT_FOUND_CODE,
-            // The playback-configuration sentence carries the name the request
+            // The log write's own miss sentence carries the name the request
             // addressed.
             message: Some("PlaybackConfiguration never-created not found".to_string()),
             message_member: SYNTHETIC_ERROR_MESSAGE_MEMBER,
