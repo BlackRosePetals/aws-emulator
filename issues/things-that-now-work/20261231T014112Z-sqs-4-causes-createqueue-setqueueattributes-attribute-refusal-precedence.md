@@ -77,3 +77,17 @@ Cause 2: SetQueueAttributes with Attributes containing an unrecognised attribute
 Cause 3: CreateQueue with Attributes carrying out-of-range values for several known attributes (DelaySeconds and VisibilityTimeout); read $.message. Expected 'Invalid value for the parameter DelaySeconds.' Fixture sqs-attribute-refusal-precedence-in-both-key-orders, step task#15.
 
 Cause 4: CreateQueue with Attributes containing an unrecognised name (e.g. 'Theta') AND a malformed DelaySeconds; read $.__type, $.message and x-amzn-query-error. Expected InvalidAttributeValue / 'Invalid value for the parameter DelaySeconds.' Fixture sqs-create-queue-refusal-precedence-malformed-values, step task#2.
+
+## Resolution
+
+All four numbered causes are CLOSED: every step this report cites as evidence now replays clean, and the whole of the fixture the four were found in (sqs-attribute-refusal-precedence-in-both-key-orders) and of sqs-create-queue-refusal-precedence-malformed-values passes.
+
+`state::validate_attributes` (services/service-com-amazonaws-sqs-amazonsqs/src/state/refusals.rs) no longer ranks a map's faults by one class order with a published attribute list as the tie-break. It reads the answer off the WALK each call makes over the map (`state::refusals::fault_stage`):
+
+- both calls judge a value the attribute's published value SET does not hold ahead of every other entry, and the one change no queue admits (the queue-type designator on a queue that carries it) after all of them;
+- a WRITE walks the entries it is about to store in the order the REQUEST wrote them, so two faults standing in one step are answered for the one written first; an attribute that applies only to the FIFO kind of queue, then a value below the smallest its attribute takes, then the DEAD-LETTER policy's document (judged where the dead-letter link is judged) stand in later steps and are answered however early they were written;
+- a CREATE walks the attribute set the queue is to be built from in a FIXED order — a value above the largest its attribute takes, then text no number of that attribute's form could be read in, then a name the call does not have, then the forms it read no value in at all, then a value below the smallest — with the attribute whose name comes first inside one step, so a create answers the same attribute in any key order.
+
+An unreadable document is now its own fault class, and the dead-letter policy's document a class of its own again, which is what cause 1 turns on; the error CLASS causes 2 and 4 report follows from the step the walk reaches first rather than from an unknown-name check that ran ahead of value validation.
+
+RESIDUAL, documented rather than fitted: 51 of the 59 originally diverging steps still differ, and the six `Issue-Key` lines therefore still read `still_failing`. Those steps are mutually contradictory under ANY walk the emulator can express — two recorded writes whose entries fall in the same steps are answered for different attributes (one for an unrecognised key written last, one for a value with an unrecognised key written last), and one recorded create answers an unreadable DelaySeconds beside an above-maximum KmsDataKeyReusePeriodSeconds while another, adding only further entries, answers the encryption period — so no order of the classes, no order of the attribute names and no reading of the request's sequence (first or last) answers both members of either pair. Anyone re-opening this area should start from those four maps.
