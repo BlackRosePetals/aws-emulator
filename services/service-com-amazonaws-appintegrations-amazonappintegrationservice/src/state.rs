@@ -18,6 +18,10 @@ use std::time::SystemTime;
 /// holds for it. Its own file, because it is one of the two seams another service reaches this
 /// store through.
 pub mod client_application_associations;
+/// What a CLIENT SERVICE pointed at a DATA INTEGRATION asks this service about it: whether the
+/// identifier it was handed names one at all. Its own file, because it is the seam a client
+/// service RESOLVES a data integration through — reading only, writing nothing.
+pub mod client_data_integrations;
 /// What a CLIENT SERVICE associating an event integration puts in place: the association this
 /// service holds for it and the managed EventBridge rule it runs on. Its own file, because it
 /// is the one seam another service reaches this store through.

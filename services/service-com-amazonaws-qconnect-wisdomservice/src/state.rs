@@ -59,6 +59,11 @@ pub use message_template_render::*;
 mod chat_streaming_topic;
 pub use chat_streaming_topic::*;
 
+/// The Amazon AppIntegrations DataIntegration an external knowledge base's source names,
+/// resolved against the service that owns data integrations.
+mod app_integrations_source;
+pub use app_integrations_source::*;
+
 /// The replica-Region KMS keys a resource's encryption configuration carries.
 mod replica_keys;
 pub use replica_keys::*;
