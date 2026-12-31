@@ -23400,6 +23400,7 @@ dependencies = [
  "service-com-amazonaws-lambda-awsgirapiservice",
  "service-com-amazonaws-mediaconvert-mediaconvert",
  "service-com-amazonaws-mq-mq",
+ "service-com-amazonaws-networkfirewall-networkfirewall-20201112",
  "service-com-amazonaws-s3-amazons3",
  "service-com-amazonaws-scheduler-awschronosservice",
  "service-com-amazonaws-secretsmanager-secretsmanager",
