@@ -23417,6 +23417,7 @@ dependencies = [
  "service-com-amazonaws-mq-mq",
  "service-com-amazonaws-networkfirewall-networkfirewall-20201112",
  "service-com-amazonaws-s3-amazons3",
+ "service-com-amazonaws-sagemaker-sagemaker",
  "service-com-amazonaws-scheduler-awschronosservice",
  "service-com-amazonaws-secretsmanager-secretsmanager",
  "service-com-amazonaws-sfn-awsstepfunctions",

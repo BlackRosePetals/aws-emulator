@@ -1786,6 +1786,17 @@ mod not_found_wording;
 pub use not_found_wording::*;
 pub use public_hub::*;
 
+/// Record one resource's tag set in the projection the `tag_accessors!` walk builds, when
+/// the resource carries at least one tag.
+///
+/// Not generic, and called from the arm the walk expands for EVERY store, so the emptiness
+/// test and the copy are compiled once for the whole walk rather than once per store.
+fn record_tagged(found: &mut Vec<(String, Vec<Tag>)>, arn: &str, tags: &[Tag]) {
+    if !tags.is_empty() {
+        found.push((arn.to_string(), tags.to_vec()));
+    }
+}
+
 /// Generates the two tag accessors over the list of stores whose records carry BOTH an
 /// `arn` and a `tags` list, so the reader (`ListTags`) and the writers (`AddTags`,
 /// `DeleteTags`) resolve one ARN through exactly the same stores and cannot disagree
@@ -1864,6 +1875,30 @@ macro_rules! tag_accessors {
                 if found.is_none() {
                     found = hub_content_tags_mut(&mut self.hub_contents, arn);
                 }
+                found
+            }
+
+            /// Every resource of this service that carries at least one tag, as
+            /// `(ARN, tags)`.
+            ///
+            /// The PROJECTION of the same stores the two accessors above resolve one ARN
+            /// through, so the resource kinds this service reports a tag set for and the
+            /// kinds it resolves a `ResourceArn` to are one list: a resource whose tags
+            /// `ListTags` reports is a row here, and a resource a delete took away is out
+            /// of it with nothing to keep in step.
+            ///
+            /// A pure read, like `tags_of`: it reports what the stores hold and writes
+            /// nothing.
+            pub fn tagged_resources(&self) -> Vec<(String, Vec<Tag>)> {
+                let mut found: Vec<(String, Vec<Tag>)> = Vec::new();
+                $(
+                    for record in self.$store.values() {
+                        record_tagged(&mut found, &record.arn, &record.tags);
+                    }
+                )+
+                // A hub CONTENT's tag set, under the ARN a tag operation addresses the
+                // content by, as above.
+                found.extend(tagged_hub_contents(&self.hub_contents));
                 found
             }
         }
