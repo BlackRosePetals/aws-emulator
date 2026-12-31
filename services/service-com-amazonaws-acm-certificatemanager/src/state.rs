@@ -3792,7 +3792,7 @@ pub fn certificate_not_yet_issued_message(certificate_arn: &str) -> String {
 }
 
 /// The refusal sentence for a pagination token the service did not issue, as the
-/// certificate-scoped reads of this service word it.
+/// per-certificate domain-validation read of this service words it.
 ///
 /// A `NextToken` is opaque and belongs to the page that issued it, so a token this
 /// service cannot read as one of its own names no position to resume from. The
@@ -3802,7 +3802,10 @@ pub fn certificate_not_yet_issued_message(certificate_arn: &str) -> String {
 /// paginated read that answers this class reports the same sentence.
 ///
 /// The ACME reads answer the SAME class in the pagination framework's own words instead
-/// ([`pagination_token_message`]), which is what they are recorded doing.
+/// ([`pagination_token_message`]), and the organization-scoped INVENTORY reads — whose
+/// continuation token is a plain `String` member rather than this service's `NextToken`
+/// shape — report the offending input member by its path
+/// ([`malformed_continuation_token_message`]).
 pub const INVALID_NEXT_TOKEN_MESSAGE: &str = "Invalid next token.";
 
 /// The fixed text the SEARCH and listing reads of this service refuse a pagination token
