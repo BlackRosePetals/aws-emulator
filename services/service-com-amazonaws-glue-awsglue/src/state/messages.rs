@@ -129,19 +129,25 @@ pub const CRAWLER_ALREADY_RUNNING: &str = "Crawler is already running.";
 /// running, stops the crawl", so a crawler sitting in the state with no run in it
 /// ([`super::CRAWLER_STATE_READY`]) has no crawl for the call to stop.
 ///
-/// RECORDED constant, and the WHOLE message: like the start's refusal above, the stop states
-/// the run state it found — no crawl under way — as fixed text carrying no part of the
-/// request, so the crawler the call was addressed with does not appear in it.
-pub const CRAWLER_NOT_RUNNING: &str = "Crawler is not running.";
+/// RECORDED template: the stop NAMES the crawler it refused — the only variable part, the
+/// request's `Name` echoed exactly as sent — between the same fixed opening the crawl
+/// surface's miss uses ([`crawl_crawler_not_found`]) and the run state the stop found it in,
+/// and carries no terminal period. A client stopping several crawlers in one pass reads from
+/// the sentence alone which of them had no crawl to stop.
+pub fn crawler_not_running(name: &str) -> String {
+    format!("Crawler with name {name} is not running")
+}
 
 /// `StopCrawler` for a crawler whose crawl has ALREADY been asked to stop and has not
 /// finished ([`super::CRAWLER_STATE_STOPPING`]): the stop it asks for is already under way,
 /// which is the operation's own modelled `CrawlerStoppingException`.
 ///
 /// NOT recorded itself; worded as the SAME operation's recorded refusal above words this
-/// family ([`CRAWLER_NOT_RUNNING`]) — the run state the call found the crawler in, as fixed
-/// text carrying no part of the request.
-pub const CRAWLER_STOPPING: &str = "Crawler is stopping.";
+/// family ([`crawler_not_running`]) — the crawler the request addressed, by name, and then
+/// the run state the call found it in, with no terminal period.
+pub fn crawler_stopping(name: &str) -> String {
+    format!("Crawler with name {name} is stopping")
+}
 
 
 /// A request to suspend the schedule of a crawler that has NO schedule at all — one
