@@ -20,6 +20,12 @@ pub use provisioning_profiles::*;
 pub mod ota_tasks;
 pub use ota_tasks::*;
 
+/// The schema versions this service PUBLISHES — reference data no operation of this surface
+/// creates, updates or deletes — and the version arithmetic `$latest` resolves through.
+/// Re-exported on the same terms as [`provisioning_profiles`].
+pub mod schema_versions;
+pub use schema_versions::*;
+
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
