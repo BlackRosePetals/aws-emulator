@@ -310,6 +310,10 @@ pub mod rds_event_categories;
 /// The event source types the one `rds` front door accepts, and the sentence it refuses a
 /// `SourceType` outside them with — one set for the three service views it serves.
 pub mod rds_event_source_types;
+/// Whether a cluster-snapshot copy of the one `rds` front door may encrypt a source that is
+/// not encrypted, and the sentence it refuses one that would with — one rule for the views
+/// of that door which serve the copy.
+pub mod rds_cluster_snapshot_copy_encryption;
 /// The Route 53 hosted zone a Region's database endpoints live in, per Region and per the
 /// DNS domain the control plane that owns the engine publishes them under — one table of
 /// published ids, and one mint for a pair none is cited for, for both front doors that
