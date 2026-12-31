@@ -213,6 +213,18 @@ fn expected_arn(region: &str, command_id: &str) -> String {
     format!("arn:aws:iot:{region}:{ACCOUNT_ID}:command/{command_id}")
 }
 
+/// The smallest `CreateCommandRequest` body the base namespace admits: a command of that
+/// namespace carries the bytes its devices run, so a create states a payload and nothing
+/// else. A blob is base64 on the wire: this is `{"cmd":"reboot"}`.
+fn minimal_create_body() -> Value {
+    json!({
+        "payload": {
+            "content": "eyJjbWQiOiJyZWJvb3QifQ==",
+            "contentType": "application/json",
+        },
+    })
+}
+
 /// Epoch seconds now, for bounding a reported timestamp.
 fn now_epoch_seconds() -> f64 {
     SystemTime::now()
@@ -258,10 +270,18 @@ struct Case {
 fn cases() -> Vec<Case> {
     vec![
         Case {
-            label: "only the required command id",
+            label: "only the required command id and the payload its namespace requires",
             command_id: "minimal-command".to_string(),
             region: REGION,
-            body: json!({}),
+            // A command of the `AWS-IoT` namespace — the one a create naming none puts it in
+            // — carries the bytes its devices run, so the smallest create of one states a
+            // payload. A blob is base64 on the wire: this is `{"cmd":"reboot"}`.
+            body: json!({
+                "payload": {
+                    "content": "eyJjbWQiOiJyZWJvb3QifQ==",
+                    "contentType": "application/json",
+                },
+            }),
         },
         Case {
             label: "a static AWS-IoT command with a JSON payload and a display name",
@@ -359,6 +379,7 @@ fn cases() -> Vec<Case> {
             region: "eu-west-1",
             body: json!({
                 "displayName": "EU command",
+                "payload": { "content": "AAEC", "contentType": "application/octet-stream" },
                 "tags": [
                     { "Key": "team", "Value": "platform" },
                     { "Key": "env", "Value": "test" },
@@ -369,13 +390,18 @@ fn cases() -> Vec<Case> {
             label: "the shortest legal command id",
             command_id: "a".to_string(),
             region: REGION,
-            body: json!({ "namespace": "AWS-IoT" }),
+            body: json!({
+                "namespace": "AWS-IoT",
+                "payload": { "content": "AAEC", "contentType": "application/octet-stream" },
+            }),
         },
         Case {
             label: "the longest legal command id",
             command_id: "c".repeat(64),
             region: REGION,
-            body: json!({}),
+            body: json!({
+                "payload": { "content": "AAEC", "contentType": "application/octet-stream" },
+            }),
         },
     ]
 }
@@ -556,6 +582,12 @@ async fn a_command_is_created_in_a_namespace_every_reader_reports() {
         if let Some(role) = role_arn {
             body.insert("roleArn".to_string(), json!(role));
         }
+        // Every row carries the payload the base namespace requires, so what each one is
+        // decided on is the namespace it names.
+        body.insert(
+            "payload".to_string(),
+            json!({ "content": "AAEC", "contentType": "application/octet-stream" }),
+        );
         let created = emulator
             .create_command(command_id, &Value::Object(body))
             .await;
@@ -623,20 +655,22 @@ async fn a_repeat_create_of_one_command_id_is_refused_and_changes_nothing() {
 
     // The id is the command's identity, so a second create under an id the store
     // holds is refused 409 `ConflictException` whatever the second body says — and
-    // the command that exists is left exactly as it was.
+    // the command that exists is left exactly as it was. Every body carries the payload the
+    // base namespace requires — a create without one is refused before the id is read at all
+    // — so what each row differs in is the rest of the body.
     let rows: Vec<(&str, &str, Value)> = vec![
         (
             "the same body again",
             "repeat-same",
-            json!({ "description": "first" }),
+            json!({ "description": "first", "payload": { "content": "AAEC" } }),
         ),
         (
             "a different description",
             "repeat-description",
-            json!({ "description": "second" }),
+            json!({ "description": "second", "payload": { "content": "AAEC" } }),
         ),
         (
-            "a payload the first create did not carry",
+            "a payload with another content type",
             "repeat-payload",
             json!({
                 "description": "first",
@@ -646,12 +680,16 @@ async fn a_repeat_create_of_one_command_id_is_refused_and_changes_nothing() {
         (
             "another namespace",
             "repeat-namespace",
-            json!({ "description": "first", "namespace": "AWS-IoT" }),
+            json!({
+                "description": "first",
+                "namespace": "AWS-IoT",
+                "payload": { "content": "AAEC" },
+            }),
         ),
     ];
 
     for (label, command_id, second_body) in rows {
-        let first_body = json!({ "description": "first" });
+        let first_body = json!({ "description": "first", "payload": { "content": "AAEC" } });
         let first = emulator.create_command(command_id, &first_body).await;
         assert_eq!(
             first.status, 200,
@@ -697,7 +735,7 @@ async fn a_command_the_store_does_not_hold_is_not_found() {
     // One command exists, so the refusals below are about the ID not being in the
     // store rather than the store being empty.
     let created = emulator
-        .create_command("existing-command", &json!({}))
+        .create_command("existing-command", &minimal_create_body())
         .await;
     assert_eq!(
         created.status, 200,
@@ -828,6 +866,13 @@ async fn a_role_arn_is_accepted_only_with_the_fleetwise_namespace() {
         if let Some(role_arn) = role_arn {
             body.insert("roleArn".to_string(), json!(role_arn));
         }
+        // Every row carries the payload the base namespace requires, so what each one is
+        // decided on is the namespace/role pairing alone. The FleetWise namespace builds its
+        // own payload through the role, and a payload is admitted there too.
+        body.insert(
+            "payload".to_string(),
+            json!({ "content": "AAEC", "contentType": "application/octet-stream" }),
+        );
         let body = Value::Object(body);
 
         let created = emulator.create_command(command_id, &body).await;
@@ -881,7 +926,9 @@ async fn the_command_store_is_bounded() {
     // filled to `MAX_REGISTERED_COMMANDS`, every further create is refused with the
     // modelled `ServiceQuotaExceededException` (HTTP 402) and records nothing, while
     // the commands already recorded stay readable.
-    let recorded = emulator.create_command("under-the-ceiling", &json!({})).await;
+    let recorded = emulator
+        .create_command("under-the-ceiling", &minimal_create_body())
+        .await;
     assert_eq!(
         recorded.status, 200,
         "a create below the ceiling must succeed, got {recorded:?}"
@@ -889,7 +936,9 @@ async fn the_command_store_is_bounded() {
     emulator.fill_index(MAX_REGISTERED_COMMANDS - 1);
 
     for command_id in ["one-too-many", "another-too-many"] {
-        let refused = emulator.create_command(command_id, &json!({})).await;
+        let refused = emulator
+            .create_command(command_id, &minimal_create_body())
+            .await;
         assert_eq!(
             refused.status, 402,
             "case {command_id:?}: a create past the ceiling must be refused 402, got {refused:?}"
@@ -943,9 +992,12 @@ async fn the_index_records_the_payload_kind_the_create_decided() {
             true,
         ),
         (
-            "a payload template, which has placeholders a start fills",
+            "a payload template with its preprocessor, whose placeholders a start fills",
             "facts-templated",
-            json!({ "payloadTemplate": "{\"target\":\"${target}\"}" }),
+            json!({
+                "payloadTemplate": "{\"target\":\"${target}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+            }),
             false,
         ),
         (
@@ -954,6 +1006,7 @@ async fn the_index_records_the_payload_kind_the_create_decided() {
             json!({
                 "payload": { "content": "AAEC", "contentType": "application/octet-stream" },
                 "payloadTemplate": "{\"target\":\"${target}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
             }),
             false,
         ),
@@ -967,9 +1020,15 @@ async fn the_index_records_the_payload_kind_the_create_decided() {
             false,
         ),
         (
-            "neither a payload nor a template",
+            // Neither member at all is a command only the FleetWise namespace admits: that
+            // namespace builds the payload through the role it requires, while a command of
+            // the base namespace must carry one.
+            "neither a payload nor a template, in the namespace that builds one",
             "facts-neither",
-            json!({}),
+            json!({
+                "namespace": FLEETWISE_NAMESPACE,
+                "roleArn": "arn:aws:iam::000000000000:role/iot-fleetwise-command",
+            }),
             false,
         ),
     ];

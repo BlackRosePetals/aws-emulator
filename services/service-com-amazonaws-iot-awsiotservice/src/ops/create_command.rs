@@ -269,6 +269,36 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             _ => {}
         }
 
+        // `payloadTemplate` and `preprocessor` are the two halves of ONE command: the
+        // template is "The payload template for the dynamic command. This parameter is
+        // required for dynamic commands where the command execution placeholders are
+        // supplied either from mandatoryParameters or when StartCommandExecution is
+        // invoked", and the preprocessor is the "configuration that determines how
+        // payloadTemplate is processed to generate command execution payload. This
+        // parameter is required for dynamic commands, ALONG WITH payloadTemplate". So a
+        // request that names one of them and not the other describes a dynamic command
+        // whose payload could never be rendered, and it is refused with the modelled
+        // `ValidationException` (HTTP 400) rather than recorded.
+        if input.payload_template.is_some() != input.preprocessor.is_some() {
+            return Err(validation(DYNAMIC_COMMAND_PAIR_MESSAGE.to_string()));
+        }
+
+        // A command of the AWS-IoT namespace carries the bytes its devices run: `payload`
+        // is "The payload object for the static command […] that contains the instructions
+        // for the device to process", and a DYNAMIC command carries a `payloadTemplate`
+        // the preprocessor renders those bytes from instead. A command of that namespace
+        // with neither has nothing for a device to execute, so it is refused rather than
+        // created. The namespace compared is the one the command would be PUT IN — the
+        // record resolves a request that names none to the base namespace
+        // (`crate::state::RegisteredCommand::new`) — and the other namespace builds its
+        // payload through `roleArn` instead, so the rule is this namespace's alone.
+        if input.namespace.as_deref().unwrap_or(DEFAULT_NAMESPACE) == DEFAULT_NAMESPACE
+            && input.payload.is_none()
+            && input.payload_template.is_none()
+        {
+            return Err(validation(missing_payload_message(DEFAULT_NAMESPACE)));
+        }
+
         let region = crate::state::request_region(ctx.parts());
         let command_arn = crate::state::command_arn(&region, &input.command_id);
         let created_at = ::std::time::SystemTime::now();
@@ -359,3 +389,21 @@ const FLEETWISE_NAMESPACE: &str = "AWS-IoT-FleetWise";
 /// explicit namespace uses — so it is the namespace a refusal about a namespace-specific
 /// option names for such a request.
 const DEFAULT_NAMESPACE: &str = "AWS-IoT";
+
+/// How this service refuses a command of the `AWS-IoT` namespace that carries no payload at
+/// all: no static `payload` and no `payloadTemplate` to render one from.
+///
+/// The sentence names the MEMBER that is missing and the NAMESPACE that requires it, each
+/// single-quoted the way this plane quotes a member it names, and the namespace is the one
+/// the command would be put in.
+fn missing_payload_message(namespace: &str) -> String {
+    format!("The 'payload' field of the command is required when using the '{namespace}' namespace.")
+}
+
+/// How this service refuses a request that names ONE of `payloadTemplate` and
+/// `preprocessor`.
+///
+/// Entirely fixed text: both members are named, because what is refused is the pair and not
+/// either value, and nothing of the request reaches the sentence.
+const DYNAMIC_COMMAND_PAIR_MESSAGE: &str =
+    "both 'payloadTemplate' and 'preprocessor' must be set to use dynamic commands.";

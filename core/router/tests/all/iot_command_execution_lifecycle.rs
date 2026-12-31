@@ -189,11 +189,19 @@ fn a_started_command_execution_is_the_one_the_control_plane_reads_and_deletes() 
                 let parameters = parameters_of(case);
 
                 // The command the execution runs has to EXIST: the control plane creates
-                // it, and the data plane resolves the `commandArn` against that record.
+                // it, and the data plane resolves the `commandArn` against that record. A
+                // command of the `AWS-IoT` namespace carries the bytes its devices run, and
+                // this one is DYNAMIC — a payload template with the preprocessor that
+                // renders it — because its executions carry per-execution `parameters`,
+                // which a command with a static payload does not admit.
                 let (status, _, rendered, _) = control(
                     "PUT",
                     format!("/commands/{}", case.command_id),
-                    "{}".to_string(),
+                    json!({
+                        "payloadTemplate": "{\"cmd\":\"${mode}\"}",
+                        "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                    })
+                    .to_string(),
                 );
                 assert_eq!(
                     status, 200,
