@@ -1966,6 +1966,15 @@ pub fn identity_is_service_assigned(resource_type: &str) -> bool {
             == crate::state::provisioner::service_catalog_service_actions::SERVICECATALOG_SERVICE_ACTION
         || crate::state::provisioner::service_catalog_constraints::Kind::of(resource_type)
             .is_some()
+        // Both CODE SIGNING types are in that position: a signing profile's `Ref` returns the ARN
+        // AWS Signer minted for it and a code signing configuration's returns the ARN AWS Lambda
+        // built around the `csc-` id it assigned, and neither create takes an identifier at all —
+        // the profile is created under a name CloudFormation decides and the configuration takes
+        // no name whatsoever. So the identifiers the naming rules compute for one are stand-ins
+        // until the create has answered ([`crate::state::provisioning::code_signing`]), and a
+        // later deployment of the same declaration carries the recorded identity forward rather
+        // than replacing the resource.
+        || crate::state::provisioning::code_signing::kind_of(resource_type).is_some()
 }
 
 /// Whether `resource_type` is one of the six Amazon Bedrock AgentCore types whose identity is

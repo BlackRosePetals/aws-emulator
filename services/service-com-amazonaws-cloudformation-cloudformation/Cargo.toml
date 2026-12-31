@@ -194,6 +194,12 @@ service-com-amazonaws-mq-mq = { workspace = true }
 # tags back through that service's own wire — deliberately NOT by the shared harness, which no
 # other suite needs it in.
 service-com-amazonaws-internetmonitor-internetmonitor20210603 = { workspace = true }
+# AWS Signer, which OWNS the `AWS::Signer::SigningProfile` a stack really creates there
+# (`state::provisioning::code_signing`). It is mounted by ONE suite's own router
+# (`code_signing_stack_outputs`), which reads the signing profile back through that service's own
+# wire beside the AWS Lambda code signing configuration that trusts its versions — deliberately
+# NOT by the shared harness, which no other suite needs it in.
+service-com-amazonaws-signer-wallabyservice = { workspace = true }
 # Declares one module per `tests/all/<name>.rs` from the single `all` test target's root
 # (`tests/all/main.rs`), so a new suite is a new file and nothing lists it.
 automod = { workspace = true }

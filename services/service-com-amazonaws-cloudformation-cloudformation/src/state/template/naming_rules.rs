@@ -266,6 +266,16 @@ pub(super) fn naming_rules(resource_type: &str) -> Option<NameRules> {
         crate::state::provisioning::iot_topic_rule::IOT_TOPIC_RULE => {
             rules(128, Characters::AlphanumericUnderscore)
         }
+        // AWS Signer's `PutSigningProfile.profileName`: `ProfileName`,
+        // `@length(min: 2, max: 64)` with pattern `^[a-zA-Z0-9_]{2,}$` (that service's own Smithy
+        // model), which admits letters, digits and the UNDERSCORE and no hyphen at all — so a
+        // generated name's separators are what one breaks, beside the bound. Every signing
+        // profile is created under such a name: the type's `ProfileName` is a value AWS Signer
+        // assigns rather than an input ([`crate::state::provisioning::code_signing`]), so the
+        // identifier CloudFormation computes is the one the profile is created under.
+        crate::state::provisioning::code_signing::SIGNER_SIGNING_PROFILE => {
+            rules(64, Characters::AlphanumericUnderscore)
+        }
         // Amazon CloudWatch `PutMetricAlarm.AlarmName` / `PutCompositeAlarm.AlarmName`:
         // `AlarmName`, `@length(min: 1, max: 255)` (CloudWatch's own Smithy model).
         "AWS::CloudWatch::Alarm"
@@ -1671,6 +1681,17 @@ pub(super) fn declared_name_property(resource_type: &str) -> Option<&'static str
             Some("StatementName")
         }
         "AWS::BedrockAgentCore::Runtime" => Some("AgentRuntimeName"),
+        // AWS Signer's `PutSigningProfile` takes the profile's own name as its `profileName`
+        // member — the name every call of that service on a profile addresses it by — so
+        // `AWS::Signer::SigningProfile` publishes `ProfileName`, where the type's last segment is
+        // `SigningProfile`: neither `SigningProfileName` nor `Name` finds it, and a profile
+        // created under a generated name would be addressed by no name the template states. The
+        // name is what the create is MADE under; the identity in force afterwards is the ARN that
+        // service minted ([`crate::state::provisioning::code_signing`], which
+        // [`super::identity_is_service_assigned`] names the type for).
+        crate::state::provisioning::code_signing::SIGNER_SIGNING_PROFILE => {
+            Some(crate::state::provisioning::code_signing::PROFILE_NAME_PROPERTY)
+        }
         // Amazon WorkSpaces' `CreateIpGroup` takes the group's own name as its `GroupName`
         // member, so `AWS::WorkSpaces::WorkspaceIpGroup` publishes `GroupName`, where the type's
         // last segment is `WorkspaceIpGroup`: neither `WorkspaceIpGroupName` nor `Name` finds it.

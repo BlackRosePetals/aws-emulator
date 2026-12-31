@@ -332,6 +332,13 @@ mod autoscaling_scaling_policy;
 /// control its origins reach a private bucket with: created in Amazon CloudFront itself
 /// ([`cloudfront_resources`]).
 mod cloudfront_resources;
+/// The two types a stack deploys CODE SIGNING with — the AWS Signer signing profile and the AWS
+/// Lambda code signing configuration that trusts its versions: created in the services that own
+/// them ([`code_signing`]). Visible to the rest of this service's state because each type's own
+/// schema facts live here beside the arm that provisions it — the values AWS assigns, the ones a
+/// resource cannot take a new value for, and the publisher list whose items the provider's model
+/// validation holds to the ARN spelling.
+pub(in crate::state) mod code_signing;
 mod cognito_identity_pool;
 /// The three Amazon Cognito user-pool types a stack declares — the user pool, the app client
 /// that signs in against it and the identity provider it federates with: visible to the rest

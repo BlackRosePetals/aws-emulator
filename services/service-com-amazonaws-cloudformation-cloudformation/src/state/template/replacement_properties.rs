@@ -1961,6 +1961,18 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
                 crate::state::provisioning::lambda_resource_grants::create_only_properties,
             )
         }
+        // A SIGNING PROFILE cannot be changed: AWS Signer publishes no call that edits one, and
+        // `PutSigningProfile` under a name the endpoint already holds is refused rather than
+        // changing the profile stored — so the platform it signs under and the validity period its
+        // signatures carry are fixed when it is created, and a declaration restating either asks
+        // for a DIFFERENT profile, which CloudFormation replaces by creating one
+        // ([`crate::state::provisioning::code_signing`]). Its tags are not among them: they are
+        // the one part of such a profile that service's own tagging calls change. (A CODE SIGNING
+        // CONFIGURATION has no create-only property at all: `UpdateCodeSigningConfig` takes every
+        // input member of that type.)
+        crate::state::provisioning::code_signing::SIGNER_SIGNING_PROFILE => {
+            crate::state::provisioning::code_signing::PROFILE_CREATE_ONLY_PROPERTIES
+        }
         // A FUNCTION VERSION is the same case for the members the PUBLISH itself is made of:
         // `PublishVersion` "creates a version from the current code and configuration of a
         // function" and AWS Lambda publishes no call that edits the snapshot it took, so the
