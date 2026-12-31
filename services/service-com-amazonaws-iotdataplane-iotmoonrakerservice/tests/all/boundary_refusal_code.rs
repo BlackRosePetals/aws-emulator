@@ -17,11 +17,10 @@
 //!     which states both rules whichever of them the value broke;
 //!   - a `thingName` outside what the model admits names no thing the shadow-DOCUMENT route
 //!     (`/things/{thingName}/shadow`) can resolve, since that route resolves the thing before
-//!     it looks at the shadow, so every operation of it the model gives a not-found error
+//!     it looks at the shadow, so every operation of that route — the write among them —
 //!     reports such a name as the ABSENT resource the request addressed:
-//!     `ResourceNotFoundException` (HTTP 404) with the one thing-name sentence.
-//!     `UpdateThingShadow` declares no not-found error (`smithy_query(query="digest")`), so
-//!     for it such a name stays a bad request. The named-shadow LISTING route
+//!     `ResourceNotFoundException` (HTTP 404) with the one thing-name sentence. The
+//!     named-shadow LISTING route
 //!     (`/api/things/shadow/…/{thingName}`) addresses no resource at all — it weighs the name
 //!     itself — so there such a name is the malformed request it is: `InvalidRequestException`
 //!     (HTTP 400) with the fixed text `Invalid ThingName: ` and the name the request carried
@@ -211,30 +210,6 @@ fn refused_cases() -> Vec<RefusedCase> {
             value: Some("bad!shadow".to_string()),
         },
         RefusedCase {
-            // `UpdateThingShadow` models no not-found error, so a thing name it cannot
-            // resolve is a bad request rather than an absent resource.
-            name: "a thingName one character past its modelled maximum, on the write path",
-            method: "POST",
-            uri: format!("/things/{}/shadow", over_long_thing_name()),
-            body: state_document(),
-            status: 400,
-            code: INVALID_REQUEST,
-            expected: BAD_REQUEST,
-            member: "thingName",
-            value: Some(over_long_thing_name()),
-        },
-        RefusedCase {
-            name: "a thingName outside its modelled pattern, on the write path",
-            method: "POST",
-            uri: "/things/bad%21thing/shadow".to_string(),
-            body: state_document(),
-            status: 400,
-            code: INVALID_REQUEST,
-            expected: BAD_REQUEST,
-            member: "thingName",
-            value: Some("bad!thing".to_string()),
-        },
-        RefusedCase {
             // Two members at fault at once: no ONE name's rules were broken, so the terse
             // front-door sentence is what states it.
             name: "a reserved clientId beside a maxResults above its range",
@@ -345,12 +320,30 @@ fn refused_cases() -> Vec<RefusedCase> {
             format!("/things/{}/shadow", over_long_thing_name()),
             over_long_thing_name(),
         ),
+        (
+            // The WRITE of the same route resolves the thing before the shadow exactly as
+            // the read and the delete do, so it reports the same absent resource.
+            "a thingName one character past its modelled maximum on UpdateThingShadow",
+            "POST",
+            format!("/things/{}/shadow", over_long_thing_name()),
+            over_long_thing_name(),
+        ),
+        (
+            "a thingName outside its modelled pattern on UpdateThingShadow",
+            "POST",
+            "/things/bad%21thing/shadow".to_string(),
+            "bad!thing".to_string(),
+        ),
     ] {
         cases.push(RefusedCase {
             name,
             method,
             uri,
-            body: Vec::new(),
+            body: if method == "POST" {
+                state_document()
+            } else {
+                Vec::new()
+            },
             status: 404,
             code: NOT_FOUND,
             expected: INVALID_THING_NAME,
@@ -581,6 +574,187 @@ async fn a_request_at_each_modelled_bound_is_not_refused() {
 }
 
 // =============================================================================
+// A route addressed with an EMPTY path label
+// =============================================================================
+
+/// One request line that names a route of this plane with an EMPTY path label.
+struct EmptyLabelCase {
+    name: &'static str,
+    method: &'static str,
+    uri: &'static str,
+    /// The status and error shape the member that label binds is refused under.
+    status: u16,
+    code: &'static str,
+    expected: &'static str,
+}
+
+/// RULE: a label the model declares a minimum length for admits no empty value, so a request
+/// line that addresses one of this plane's routes with an empty label is refused as that
+/// member's own constraint violation — the status, error shape and sentence this plane states
+/// for that member wherever a value of it is outside the model's bounds — and not as a request
+/// line the plane routes nowhere.
+///
+/// The rows span both members the rule covers (`clientId` 1..128, `thingName` 1..128,
+/// `smithy_query(query="shape", shape="ClientId,ThingName")`), every route each is bound on,
+/// the three methods those routes bind, the label at the END of a path and one in the MIDDLE of
+/// it, and a request line carrying a query beside the empty label.
+#[tokio::test]
+async fn an_empty_path_label_is_refused_as_the_member_it_binds() {
+    let harness = Harness::new();
+    let rows = [
+        EmptyLabelCase {
+            name: "an empty clientId on DeleteConnection",
+            method: "DELETE",
+            uri: "/connections/",
+            status: 400,
+            code: INVALID_REQUEST,
+            expected: CLIENT_ID_NOT_VALID,
+        },
+        EmptyLabelCase {
+            name: "an empty clientId on DeleteConnection, with its query",
+            method: "DELETE",
+            uri: "/connections/?cleanSession=true&preventWillMessage=false",
+            status: 400,
+            code: INVALID_REQUEST,
+            expected: CLIENT_ID_NOT_VALID,
+        },
+        EmptyLabelCase {
+            name: "an empty clientId on GetConnection",
+            method: "GET",
+            uri: "/connections/",
+            status: 400,
+            code: INVALID_REQUEST,
+            expected: CLIENT_ID_NOT_VALID,
+        },
+        EmptyLabelCase {
+            // The label sits in the MIDDLE of this route's path, not at its end.
+            name: "an empty clientId on ListSubscriptions",
+            method: "GET",
+            uri: "/connections//subscriptions",
+            status: 400,
+            code: INVALID_REQUEST,
+            expected: CLIENT_ID_NOT_VALID,
+        },
+        EmptyLabelCase {
+            name: "an empty clientId on SendDirectMessage",
+            method: "POST",
+            uri: "/connections//messages?topic=empty-label-topic",
+            status: 400,
+            code: INVALID_REQUEST,
+            expected: CLIENT_ID_NOT_VALID,
+        },
+        EmptyLabelCase {
+            name: "an empty thingName on GetThingShadow",
+            method: "GET",
+            uri: "/things//shadow",
+            status: 404,
+            code: NOT_FOUND,
+            expected: INVALID_THING_NAME,
+        },
+        EmptyLabelCase {
+            name: "an empty thingName on UpdateThingShadow",
+            method: "POST",
+            uri: "/things//shadow",
+            status: 404,
+            code: NOT_FOUND,
+            expected: INVALID_THING_NAME,
+        },
+        EmptyLabelCase {
+            name: "an empty thingName on DeleteThingShadow, with its query",
+            method: "DELETE",
+            uri: "/things//shadow?name=sensor",
+            status: 404,
+            code: NOT_FOUND,
+            expected: INVALID_THING_NAME,
+        },
+    ];
+
+    let mut trace_ids: Vec<String> = Vec::new();
+    for case in rows {
+        let body = if case.method == "POST" {
+            state_document()
+        } else {
+            Vec::new()
+        };
+        let answer = harness.send(case.method, case.uri, &[], body).await;
+        assert_eq!(
+            answer.status, case.status,
+            "case {:?}: expected {}, got {} with body {}",
+            case.name,
+            case.status,
+            answer.status,
+            String::from_utf8_lossy(&answer.body)
+        );
+        assert_eq!(
+            answer.error_type.as_deref().unwrap_or_default(),
+            case.code,
+            "case {:?}: expected x-amzn-errortype {:?}, got {:?}",
+            case.name,
+            case.code,
+            answer.error_type
+        );
+        let stated = message(&answer);
+        assert_eq!(
+            stated, case.expected,
+            "case {:?}: expected the sentence {:?}, got {stated:?}",
+            case.name, case.expected
+        );
+        let trace = trace_id(&answer);
+        assert!(
+            is_uuid_shaped(&trace),
+            "case {:?}: expected a UUID-shaped traceId, got {trace:?} in body {}",
+            case.name,
+            String::from_utf8_lossy(&answer.body)
+        );
+        assert!(
+            !trace_ids.contains(&trace),
+            "case {:?}: expected a fresh traceId per request, got {trace:?} again",
+            case.name
+        );
+        trace_ids.push(trace);
+    }
+}
+
+/// A request line that names no route of this plane AT ALL is still the plane's 404: the
+/// rule above is about a label a route addresses a resource by, not about every path that
+/// happens to carry an empty segment. The rows span an empty segment on a path with no route,
+/// a method one of this plane's URIs does not bind, and the `topic` label, whose modelled
+/// target declares no length at all.
+#[tokio::test]
+async fn an_empty_segment_on_no_route_of_this_plane_is_still_not_found() {
+    let harness = Harness::new();
+    for (case, method, uri, expected) in [
+        (
+            "an empty segment on a path no route covers",
+            "GET",
+            "/nothing//here",
+            "Not Found",
+        ),
+        (
+            "an empty clientId on a method the connection URI does not bind",
+            "PUT",
+            "/connections/",
+            "Not Found",
+        ),
+        (
+            "an empty topic on the publish route",
+            "POST",
+            "/topics/",
+            "Not Found",
+        ),
+    ] {
+        let answer = harness.send(method, uri, &[], Vec::new()).await;
+        assert_eq!(
+            (answer.status, message(&answer).as_str()),
+            (404, expected),
+            "case {case:?}: expected the plane's 404 {expected:?}, got {} with body {}",
+            answer.status,
+            String::from_utf8_lossy(&answer.body)
+        );
+    }
+}
+
+// =============================================================================
 // The MQTT5 OPTIONS a publish asks for
 // =============================================================================
 
@@ -615,7 +789,7 @@ async fn a_quality_of_service_the_broker_does_not_deliver_at_names_the_level_it_
                 b"x".to_vec(),
             )
             .await;
-        let expected = format!("QoS {qos} is currently not supported");
+        let expected = format!("Invalid QoS value: {qos}");
         assert_eq!(
             (answer.status, answer.error_code().as_str()),
             (400, INVALID_REQUEST),

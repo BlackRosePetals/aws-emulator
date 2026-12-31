@@ -13,12 +13,9 @@
 //!     which states both rules a client id has to satisfy whichever of them the value broke;
 //!   - a shadow-DOCUMENT request (`/things/{thingName}/shadow`) resolves the thing before it
 //!     looks at the shadow, so a `thingName` outside what the model admits names no thing it
-//!     can resolve and an operation of that route the model gives a not-found error
-//!     ([`THING_NOT_FOUND_OPERATIONS`]) reports it as the ABSENT resource the request
-//!     addressed, `ResourceNotFoundException`, with the one thing-name sentence
-//!     ([`crate::state::INVALID_THING_NAME`]). `UpdateThingShadow`, the document-route
-//!     operation that declares no not-found error at all, has no absent resource to report
-//!     one in, so for it such a name stays the front door's bad request;
+//!     can resolve and every operation of that route ([`THING_NOT_FOUND_OPERATIONS`]) reports
+//!     it as the ABSENT resource the request addressed, `ResourceNotFoundException`, with the
+//!     one thing-name sentence ([`crate::state::INVALID_THING_NAME`]);
 //!   - a route that WEIGHS a value for itself rather than addressing a resource by it — the
 //!     named-shadow LISTING route (`/api/things/shadow/…/{thingName}`), the PAGE every
 //!     listing is asked for, the WAIT a direct message asks the service for and the QUALITY
@@ -28,7 +25,7 @@
 //!     that OPERATION states for that member ([`crate::state::malformed_thing_name`],
 //!     [`crate::state::invalid_page_size`], [`crate::state::invalid_max_results`],
 //!     [`crate::state::INVALID_SUBSCRIPTION_MAX_RESULTS`],
-//!     [`crate::state::unsupported_qos`]), whichever of the member's
+//!     [`crate::state::invalid_qos`]), whichever of the member's
 //!     modelled bounds the value broke.
 //! * A request whose value this plane could not READ AT ALL — a query parameter whose text is
 //!   no value of the member's modelled type, which fails while the request is being read and
@@ -154,16 +151,20 @@ const QOS_MEMBER: &str = "qos";
 /// it: the lowerCamel of its `@httpHeader` `x-amz-mqtt5-payload-format-indicator`.
 const PAYLOAD_FORMAT_INDICATOR_MEMBER: &str = "payloadFormatIndicator";
 
-/// The operations whose `thingName` is resolved to a thing and whose model gives them a
-/// not-found error to report one they cannot resolve with.
+/// The operations whose `thingName` is resolved to a thing, so a name outside what the model
+/// admits is reported as the thing it cannot resolve.
 ///
-/// Source: `smithy_query(query="digest")` — three operations are bound to
+/// Source: `smithy_query(query="digest")` — these three operations are bound to
 /// `/things/{thingName}/shadow`, the route that addresses a thing's shadow DOCUMENT and so
-/// resolves the thing first, and of those these two declare `ResourceNotFoundException` while
-/// `UpdateThingShadow` does not. `ListNamedShadowsForThing` is bound to
+/// resolves the thing before it looks at the shadow. Whether an operation's own `errors` list
+/// names `ResourceNotFoundException` does not change what the request ADDRESSED: the shape is
+/// one this service models with HTTP 404 ([`MODELLED_ERRORS`]) and binds to every operation of
+/// this route, so each of them reports an unresolvable thing name the same way.
+/// `ListNamedShadowsForThing` is bound to
 /// `/api/things/shadow/ListNamedShadowsForThing/{thingName}`, which addresses no resource at
 /// all ([`STATED_MEMBERS`]).
-const THING_NOT_FOUND_OPERATIONS: &[&str] = &["DeleteThingShadow", "GetThingShadow"];
+const THING_NOT_FOUND_OPERATIONS: &[&str] =
+    &["DeleteThingShadow", "GetThingShadow", "UpdateThingShadow"];
 
 /// The members an OPERATION of this plane WEIGHS for itself, each with the sentences that
 /// operation states a value of it that the plane will not read in.
@@ -214,7 +215,7 @@ const STATED_MEMBERS: &[StatedMember] = &[
     StatedMember {
         operation: PUBLISH,
         member: QOS_MEMBER,
-        out_of_bounds: crate::state::unsupported_qos,
+        out_of_bounds: crate::state::invalid_qos,
         // A `qos` whose text is no integer at all names no level the broker could be asked
         // for, so it stays the front door's terse sentence: the level it states is one it
         // READ.
@@ -340,6 +341,24 @@ pub fn stated_refusal(refusal: &Refusal) -> Option<Refused> {
 /// member ([`STATED_MEMBERS`]).
 fn stated_member_refusal(violations: &[Violation], operation: Option<&str>) -> Option<Refused> {
     let member = sole_member(violations)?;
+    stated_value_refusal(operation, member, refused_value(violations, member))
+}
+
+/// The refusal `operation` states for a value of `member` that the model does not admit, and
+/// `None` where it states none of its own — the terse front-door sentence.
+///
+/// The decision is the one above, taken on the member and the operation alone, so it is the
+/// same wherever this plane finds a value the model will not take: the constraint walk's
+/// violations ([`stated_member_refusal`]) and a path label that is EMPTY, which makes a request
+/// name no route at all and so never reaches the walk
+/// ([`crate::service::unrouted_requests`]). `value` is the value the request carried, which
+/// only a sentence that names the value back needs.
+#[must_use]
+pub fn stated_value_refusal(
+    operation: Option<&str>,
+    member: &str,
+    value: Option<&str>,
+) -> Option<Refused> {
     if member == CLIENT_ID_MEMBER {
         return Some(Refused {
             code: INVALID_REQUEST_EXCEPTION.to_string(),
@@ -355,8 +374,16 @@ fn stated_member_refusal(violations: &[Violation], operation: Option<&str>) -> O
     let stated = stated_member(operation?, member)?;
     Some(Refused {
         code: INVALID_REQUEST_EXCEPTION.to_string(),
-        message: (stated.out_of_bounds)(refused_value(violations, member)?),
+        message: (stated.out_of_bounds)(value?),
     })
+}
+
+/// The status this service's model binds to the error shape `code` names, or `None` for a code
+/// it does not model. The table is this module's ([`MODELLED_ERRORS`]), so a refusal this plane
+/// renders itself answers under the same status as one the framework rendered.
+#[must_use]
+pub fn status_of_modelled_error(code: &str) -> Option<u16> {
+    modelled_status(code)
 }
 
 /// The entry `operation` states refusals of `member` in, and `None` for a member that
@@ -662,11 +689,11 @@ mod tests {
                 states_the_value: false,
             },
             StatedCase {
-                name: "a thing name on the operation with no not-found error",
+                name: "a thing name on the write of the same route",
                 violations: vec![violation(THING_NAME_MEMBER, ViolationKind::MaxLength(128))],
                 operation: Some("UpdateThingShadow"),
-                code: INVALID_REQUEST_EXCEPTION,
-                message: crate::state::BAD_REQUEST.to_string(),
+                code: RESOURCE_NOT_FOUND_EXCEPTION,
+                message: crate::state::INVALID_THING_NAME.to_string(),
                 states_the_value: false,
             },
             StatedCase {
@@ -737,7 +764,7 @@ mod tests {
                 violations: vec![violation(QOS_MEMBER, ViolationKind::MaxValue("1".to_string()))],
                 operation: Some(PUBLISH),
                 code: INVALID_REQUEST_EXCEPTION,
-                message: crate::state::unsupported_qos(SENT_VALUE),
+                message: crate::state::invalid_qos(SENT_VALUE),
                 states_the_value: true,
             },
             StatedCase {

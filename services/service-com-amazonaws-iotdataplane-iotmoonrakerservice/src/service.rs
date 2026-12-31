@@ -531,7 +531,25 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // emulator, so this plane answers them 404 in its own envelope rather than taking
         // the framework's REST default of 501 `NotImplemented`
         // ([`unrouted_requests`]).
-        Some(unrouted_requests::not_found_response(req))
+        //
+        // One such request named a route this plane HAS: one that addressed it with an empty
+        // path label, which the framework's route matcher reads as no segment at all. The
+        // route it addressed is resolved here, from the request line with its empty labels
+        // filled, because the generated routing table the entry owns is the one place a
+        // request line is bound to an operation — and that operation is what decides the
+        // refusal the empty label is answered with.
+        let filled = unrouted_requests::request_with_filled_labels(req);
+        let operation = filled.as_ref().and_then(|filled| {
+            self.entry
+                .protocol()
+                .routing_key(filled)
+                .ok()
+                .map(str::to_string)
+        });
+        Some(unrouted_requests::unrouted_response(
+            req,
+            operation.as_deref(),
+        ))
     }
 
     fn override_framework_error(

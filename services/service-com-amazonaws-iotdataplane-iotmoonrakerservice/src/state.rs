@@ -424,8 +424,11 @@ pub fn addressed_shadow_name<'a>(thing_name: &'a str, shadow_name: Option<&'a st
 /// shadow name beginning with `$` for its own use, exactly as it keeps the `$` topic
 /// namespace ([`RESERVED_TOPIC_PREFIX`]), and refuses a request that
 /// addresses one — even though the modelled `shadowName` pattern admits `$` as a
-/// character, which makes the namespace the service's rule rather than the model's. Only
-/// the FIRST character is reserved: a `$` later in the name (`fleet$a`) is ordinary.
+/// character, which makes the namespace the service's rule rather than the model's.
+///
+/// The character is LEGAL only there: it opens the reserved namespace and is no part of an
+/// ordinary shadow name, so a name carrying it anywhere but at its front names no shadow
+/// this service addresses either ([`shadow_name_refusal`]).
 pub const RESERVED_SHADOW_PREFIX: char = '$';
 
 /// The shadow names in the reserved namespace this service SERVES to clients.
@@ -456,14 +459,26 @@ pub fn invalid_shadow_name(name: &str) -> String {
 /// ([`RESERVED_SHADOW_PREFIX`]) that this service serves no feature of its own under
 /// ([`SERVED_RESERVED_SHADOW_NAMES`]) is not a name a client may address. A request that
 /// names no shadow addresses the unnamed ("classic") shadow, which is never refused here.
-/// Every other bound on the name — its length and its character set — is the MODEL's, and
-/// is weighed at this service's front door before a handler runs (see [`BAD_REQUEST`]).
+/// Every other bound on the name — its length and the characters it admits — is the MODEL's,
+/// and is weighed at this service's front door before a handler runs (see [`BAD_REQUEST`]).
+///
+/// The modelled `shadowName` pattern admits `$` as an ordinary character
+/// (`^[$a-zA-Z0-9:_-]+$`, `smithy_query(query="shape", shape="ShadowName")`), so the
+/// constraint walk passes a name carrying one anywhere in it; the character opens this
+/// service's RESERVED namespace and is no part of an ordinary shadow name
+/// ([`RESERVED_SHADOW_PREFIX`]), so the service refuses both a reserved name it serves
+/// nothing under and a name carrying `$` away from its front, each naming the shadow the
+/// request addressed.
 pub fn shadow_name_refusal(shadow_name: Option<&str>) -> Option<String> {
     let name = shadow_name?;
-    if name.starts_with(RESERVED_SHADOW_PREFIX) && !SERVED_RESERVED_SHADOW_NAMES.contains(&name) {
-        return Some(invalid_shadow_name(name));
+    if name.starts_with(RESERVED_SHADOW_PREFIX) {
+        return (!SERVED_RESERVED_SHADOW_NAMES.contains(&name))
+            .then(|| invalid_shadow_name(name));
     }
-    None
+    // The prefix is the only place the character belongs, so one anywhere else makes the
+    // name as unaddressable as an unserved reserved one.
+    name.contains(RESERVED_SHADOW_PREFIX)
+        .then(|| invalid_shadow_name(name))
 }
 
 /// The service's fixed refusal of a request its front door will not take at all: a value
@@ -541,11 +556,62 @@ pub fn payload_too_large(max_allowed: usize) -> String {
 ///
 /// The broker delivers at QoS 0 and QoS 1 (`PublishRequest$qos` carries
 /// `range {min: 0, max: 1}`, `smithy_query(query="operation", operation="Publish")`), so a
-/// request asking for any other level asks for a delivery guarantee this service does not
-/// offer rather than writing a malformed number. Fixed text apart from the level: `QoS `
-/// and ` is currently not supported`.
-pub fn unsupported_qos(qos: &str) -> String {
-    format!("QoS {qos} is currently not supported")
+/// request asking for any other level asks for a level outside the only range the member
+/// admits. Fixed text apart from the level: `Invalid QoS value: `.
+pub fn invalid_qos(qos: &str) -> String {
+    format!("Invalid QoS value: {qos}")
+}
+
+/// How many BYTES one MQTT 5 message PROPERTY this API carries as a string may hold.
+///
+/// The properties a message request sets travel to a subscriber as MQTT 5 properties, and
+/// the broker bounds each of them at this many bytes — the same ceiling it bounds a topic
+/// name by ([`MAX_TOPIC_BYTES`]). The model declares no length on the members that carry
+/// them (`ContentType` and `ResponseTopic` are plain strings,
+/// `smithy_query(query="shape", shape="ContentType,ResponseTopic")`), so the limit is the
+/// broker's and is weighed here.
+pub const MAX_MESSAGE_PROPERTY_BYTES: usize = 256;
+
+/// The service's refusal of an MQTT 5 message property past [`MAX_MESSAGE_PROPERTY_BYTES`]:
+/// the PROPERTY it was set as and the ceiling it crossed, and nothing of the value the
+/// request carried.
+pub fn property_too_large(property: &str, max_bytes: usize) -> String {
+    format!("Property {property} cannot be greater than {max_bytes} bytes")
+}
+
+/// The member a message request sets the MQTT 5 Content Type property as, as the API names
+/// it (`smithy_query(query="operation", operation="Publish,SendDirectMessage")`:
+/// `@httpQuery("contentType")`).
+pub const CONTENT_TYPE_PROPERTY: &str = "contentType";
+
+/// The member a message request sets the MQTT 5 Response Topic property as, as the API
+/// names it (`@httpQuery("responseTopic")` on the same two operations).
+pub const RESPONSE_TOPIC_PROPERTY: &str = "responseTopic";
+
+/// Why the broker will not carry the MQTT 5 properties a message request set, or `None` when
+/// every one of them is inside what it carries — including for a request that set none.
+///
+/// The rule is the PROPERTY-size rule: each property the API carries as a string reaches a
+/// subscriber as an MQTT 5 property, which the broker bounds at
+/// [`MAX_MESSAGE_PROPERTY_BYTES`], so one past that ceiling is a request the broker refuses
+/// rather than a message delivered with the property truncated or dropped. It holds wherever
+/// a request sets those properties, so both paths that deliver a message weigh it, and it is
+/// weighed on the REQUEST, before the destination the message would be delivered to is
+/// resolved. The properties are weighed in the order the API lists them, so a request that
+/// sets two over-size properties is told about the first.
+pub fn message_property_refusal(
+    content_type: Option<&str>,
+    response_topic: Option<&str>,
+) -> Option<String> {
+    [
+        (CONTENT_TYPE_PROPERTY, content_type),
+        (RESPONSE_TOPIC_PROPERTY, response_topic),
+    ]
+    .into_iter()
+    .find_map(|(property, value)| {
+        (value?.len() > MAX_MESSAGE_PROPERTY_BYTES)
+            .then(|| property_too_large(property, MAX_MESSAGE_PROPERTY_BYTES))
+    })
 }
 
 /// The service's refusal of a `payloadFormatIndicator` the broker does not recognise.
