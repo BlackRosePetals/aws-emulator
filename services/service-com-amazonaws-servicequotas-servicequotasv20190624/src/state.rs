@@ -4027,6 +4027,17 @@ fn seed_quota_catalog() -> Vec<CatalogService> {
             pca_connector_ad_quotas(),
         ),
         service(
+            "pca-connector-scep",
+            "Private CA Connector for Simple Certificate Enrollment Protocol",
+            pca_connector_scep_quotas(),
+        ),
+        service("pcs", "AWS Parallel Computing Service", pcs_quotas()),
+        service("personalize", "Amazon Personalize", personalize_quotas()),
+        service("polly", "Amazon Polly", polly_quotas()),
+        service("proton", "AWS Proton", proton_quotas()),
+        service("rbin", "Amazon Recycle Bin", rbin_quotas()),
+        service("repostspace", "AWS re:Post Private", repostspace_quotas()),
+        service(
             "notifications-contacts",
             "AWS User Notifications Contacts",
             // The VALUE is the per-account email-contact quota AWS publishes for this

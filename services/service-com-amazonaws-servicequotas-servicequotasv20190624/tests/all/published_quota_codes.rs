@@ -164,7 +164,13 @@ fn services() -> Vec<Service> {
             code: "personalize",
             name: "Amazon Personalize",
             withdrawn: &["DatasetGroupsPerAccount"],
-            published: &[],
+            published: &[
+                "L-1B982452",
+                "L-3A79BA38",
+                "L-AE7FD4E5",
+                "L-D1699476",
+                "L-D551DB19",
+            ],
         },
         Service {
             code: "securityhub",
