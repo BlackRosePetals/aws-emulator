@@ -1442,17 +1442,6 @@ pub const EXPRESS_GATEWAY_ACTIVE: &str = "ACTIVE";
 /// tasks stop, the service and infrastructure are permanently removed."
 pub const EXPRESS_GATEWAY_DRAINING: &str = "DRAINING";
 
-/// `ExpressGatewayServiceStatusCode` of an Express service whose drain has run its course —
-/// the terminal status of the `DeleteExpressGatewayService` doc's "After all tasks stop, the
-/// service and infrastructure are permanently removed".
-///
-/// The RECORD is kept, exactly as the record of a service deleted through `DeleteService` is
-/// ("Services in the DRAINING or INACTIVE status can still be viewed with the DescribeServices
-/// API operation"), so a client that waits for the delete to finish reads the terminal status
-/// rather than an identifier that resolves to nothing. The name it held is free again from that
-/// instant.
-pub const EXPRESS_GATEWAY_INACTIVE: &str = "INACTIVE";
-
 /// The CPU units an Express service's task takes when the request names none —
 /// `CreateExpressGatewayService$cpu`: "The default value for an Express service is 256
 /// (.25 vCPU)."
@@ -1802,7 +1791,8 @@ pub struct ExpressGatewayServiceRecord {
     /// materialises it.
     pub rollout_due_at: Option<SystemTime>,
     /// When the drain a delete started finishes — "After all tasks stop, the service and
-    /// infrastructure are permanently removed", which is when the record goes.
+    /// infrastructure are permanently removed", which is when the record goes: from that
+    /// instant the `serviceArn` resolves to nothing, exactly as one never created does.
     pub removal_due_at: Option<SystemTime>,
 }
 
