@@ -124,23 +124,26 @@ pub fn gateway_page_size_violation_within(max_results: i32, ceiling: i32) -> Opt
 pub const GATEWAY_INVALID_NEXT_TOKEN_MESSAGE: &str = "Invalid nextToken";
 
 /// The `status` a gateway listing will not filter its results by: the FIRST value `requested`
-/// names that is not one the listing's own enum publishes (`published`), and `None` for a filter
-/// whose every entry names one.
+/// names that is not one the listing's own enum publishes (`published`), and `None` whenever the
+/// filter names at least one status it CAN read.
 ///
 /// A `status` member of this surface is a FILTER — "The <resource> status to filter the results
 /// by" — so what it names is a SET of statuses to report: the set two entries name is the set
 /// one of them names, and a filter naming more statuses than the member's modelled list admits
-/// still names a set of them. So the listing judges the VALUES, and nothing about how many
-/// entries carry them or how often one is repeated — RECORDED behaviour of this surface, which
-/// serves a filter that repeats a status and one that carries more statuses than that maximum.
+/// still names a set of them. So the listing judges neither how many entries carry the statuses
+/// nor how often one is repeated — RECORDED behaviour of this surface, which serves a filter
+/// that repeats a status and one that carries more entries than that maximum.
 ///
-/// Each VALUE is held to the listing's own enum ([`crate::ops::types::GATEWAY_STATUS_VALUES`],
-/// [`crate::ops::types::GATEWAY_ROUTE_STATUS_VALUES`]): a value outside it names no
-/// status the resource is ever in, so the filter states a set this listing cannot read and is
-/// refused ([`gateway_status_filter_message`]) naming the first such value — whatever else the
-/// filter carries, a published status of the resource beside it included. A caller that names a
-/// status of another resource, a misspelling or a status of a newer or older enum learns which
-/// value the listing could not read rather than being served a page filtered by the rest.
+/// An entry the listing's own enum does not publish
+/// ([`crate::ops::types::GATEWAY_STATUS_VALUES`],
+/// [`crate::ops::types::GATEWAY_ROUTE_STATUS_VALUES`]) names no status the resource is ever in,
+/// so it selects none of them: beside an entry the listing CAN read, the filter still states a
+/// set of statuses to report and the page is served, filtered by the statuses the listing read.
+/// Only a filter in which NO entry names a status the resource is ever in leaves the listing
+/// nothing to filter by at all, and that request is refused
+/// ([`gateway_status_filter_message`]) naming the first entry it could not read — RECORDED
+/// behaviour of this surface, which serves a filter carrying a status of a SIBLING resource of
+/// the surface beside its own published statuses and refuses one carrying that status alone.
 ///
 /// The GATEWAY, the GATEWAY-ROUTE and the gateway-cluster ASSOCIATION listings all read their
 /// filters this way, each over the set its own member publishes — which is why the set is handed
@@ -149,10 +152,14 @@ pub fn gateway_status_filter_violation<'a>(
     requested: &'a [String],
     published: &[&str],
 ) -> Option<&'a str> {
-    requested
-        .iter()
-        .map(String::as_str)
-        .find(|value| !published.contains(value))
+    let mut unreadable: Option<&'a str> = None;
+    for value in requested.iter().map(String::as_str) {
+        if published.contains(&value) {
+            return None;
+        }
+        unreadable = unreadable.or(Some(value));
+    }
+    unreadable
 }
 
 /// `ClientException$message` for a gateway listing's `status` filter carrying a value its own

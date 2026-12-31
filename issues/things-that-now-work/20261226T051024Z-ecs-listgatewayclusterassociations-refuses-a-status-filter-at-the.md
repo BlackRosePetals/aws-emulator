@@ -19,6 +19,19 @@ Issue-Commit: 5e9fbd9bf02a0e23ecb0d8137157438b8628ecd8
 ## Operation
 ListGatewayClusterAssociations
 
+## Resolution
+Cause 1 FIXED. The recorded request of this step carries FOUR status entries — the three the
+association enum publishes and one the gateway enum publishes — and AWS serves it, while the
+recording of the sibling fixture refuses that same foreign entry sent ALONE. So a gateway
+listing's `status` filter is not held entry by entry to its own enum: an entry naming no status
+the listed resource is ever in selects none of them, so a filter naming at least ONE status that
+resource can be in is served and filtered by the statuses the listing read, and only a filter in
+which NO entry names one leaves the listing nothing to filter by and is refused
+(`ClientException`, HTTP 400, `Invalid status filter value: <the first entry it could not read>`).
+`state::gateway_status_filter_violation`, which all three gateway listings read their filter
+through, now implements that; the suites that pinned the stricter reading of a mixed filter were
+re-pinned to it.
+
 ## Description
 ONE net-new cause: a ListGatewayClusterAssociations request whose status filter is within the modelled item ceiling is refused with HTTP 400 instead of being served.
 

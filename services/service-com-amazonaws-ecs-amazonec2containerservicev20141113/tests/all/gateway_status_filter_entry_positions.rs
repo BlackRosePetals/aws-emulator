@@ -7,12 +7,13 @@
 //! that listing's own enum (`smithy_query(query="operation",operation="ListGateways,\
 //! ListGatewayRoutes,ListGatewayClusterAssociations")`):
 //!
-//! > **A `status` filter names the set of statuses to report, and each VALUE it names is held to
-//! > the listing's own enum.** An entry that is no member of it names no status the resource is
-//! > ever in, so the filter states a set the listing cannot read and is refused with
-//! > `ClientException` (HTTP 400) and `Invalid status filter value: <the first entry it could not
-//! > read as one>` — wherever that entry sits and whatever else the filter carries, a published
-//! > status of the resource beside it included.
+//! > **A `status` filter names the set of statuses to report, and an entry the listing's own enum
+//! > does not publish names no status the resource is ever in, so it selects none of them.**
+//! > Where NO entry of the filter names a status the resource is ever in, the listing is left
+//! > nothing to filter by and the request is refused with `ClientException` (HTTP 400) and
+//! > `Invalid status filter value: <the first entry it could not read as one>` — wherever that
+//! > entry sits in the filter. Where a status the resource CAN be in travels beside it, the page
+//! > is served, filtered by the statuses the listing read.
 //!
 //! Every row below is driven against each of the three listings, so the rule is read back on the
 //! gateway, the gateway-route and the gateway-cluster association filters alike
@@ -23,7 +24,8 @@
 //! entry outside the enum sits (alone, ahead of the other entries, after them, between two of
 //! them, and twice over), WHAT FORM it takes (a status of a SIBLING listing's enum, a published
 //! status in the wrong case, a truncation, and a value that is no status of this API), and
-//! whether a status the resource can be in travels beside it.
+//! whether a status the resource can be in travels beside it — which is what decides whether the
+//! filter is refused or served.
 //! [`crate::list_status_filter_sets`] spans the other half of the same rule — that the filter
 //! names a SET, so repetition and length do not decide what it selects — and this suite is about
 //! the POSITION the judged entry holds, which that one holds fixed.
@@ -159,14 +161,16 @@ async fn a_filter_naming_no_status_of_its_own_enum_is_refused_for_its_first_such
 }
 
 #[tokio::test]
-async fn an_entry_outside_the_enum_is_refused_wherever_a_published_status_travels_beside_it() {
+async fn an_entry_outside_the_enum_selects_nothing_where_a_published_status_travels_beside_it() {
     let case = "entries outside the enum beside a published status";
     let router = gateway_environment(case).await;
 
     for listing in &LISTINGS {
-        // The status the resource is in, and a published status it is not in: neither saves a
-        // filter that also names a status the listing never reports, so each row is refused for
-        // the FIRST entry outside the enum — wherever in the filter it sits.
+        // The status the resource is in, and a published status it is not in: either leaves the
+        // listing a status to filter by, so each row below is SERVED however many entries beside
+        // it name no status the resource is ever in and wherever in the filter they sit. What the
+        // filter selects is what its published entries select — the unreadable ones select
+        // nothing.
         let held = listing.held;
         let other = listing
             .published
@@ -175,22 +179,22 @@ async fn an_entry_outside_the_enum_is_refused_wherever_a_published_status_travel
             .find(|status| *status != held)
             .expect("every one of these enums publishes more than one status");
         let lower_cased = held.to_lowercase();
-        // (the shape, the filter the row sends, the entry the refusal must name)
-        let rows: [(&str, Vec<&str>, &str); 6] = [
+        // (the shape, the filter the row sends, how many resources it selects)
+        let rows: [(&str, Vec<&str>, usize); 6] = [
             (
                 "an entry outside the enum behind the status the resource is in",
                 vec![held, NO_STATUS_OF_THIS_API],
-                NO_STATUS_OF_THIS_API,
+                listing.held_count,
             ),
             (
                 "an entry outside the enum ahead of it",
                 vec![NO_STATUS_OF_THIS_API, held],
-                NO_STATUS_OF_THIS_API,
+                listing.held_count,
             ),
             (
                 "a sibling listing's status beside it",
                 vec![listing.siblings_own, held],
-                listing.siblings_own,
+                listing.held_count,
             ),
             (
                 "three entries outside the enum around it",
@@ -200,12 +204,12 @@ async fn an_entry_outside_the_enum_is_refused_wherever_a_published_status_travel
                     NO_STATUS_OF_THIS_API,
                     lower_cased.as_str(),
                 ],
-                listing.siblings_own,
+                listing.held_count,
             ),
             (
                 "entries outside the enum beside a published status the resource is NOT in",
                 vec![NO_STATUS_OF_THIS_API, other, listing.siblings_own],
-                NO_STATUS_OF_THIS_API,
+                0,
             ),
             (
                 "every published status with entries outside the enum behind them, past the \
@@ -216,21 +220,24 @@ async fn an_entry_outside_the_enum_is_refused_wherever_a_published_status_travel
                     .copied()
                     .chain([listing.siblings_own, NO_STATUS_OF_THIS_API])
                     .collect(),
-                listing.siblings_own,
+                listing.held_count,
             ),
         ];
 
-        for (shape, statuses, named) in rows {
+        for (shape, statuses, expected) in rows {
             let row = format!("{}: {shape}", listing.operation);
-            let (code, message) = refusal(&router, listing.operation, filter(&statuses), &row).await;
             assert_eq!(
-                (code.as_str(), message.as_str()),
-                (
-                    CLIENT_EXCEPTION,
-                    format!("Invalid status filter value: {named}").as_str()
-                ),
-                "case {row:?}: expected the filter {statuses:?} to be refused naming {named:?}, \
-                 got {code} with {message:?}"
+                selected(
+                    &router,
+                    listing.operation,
+                    listing.member,
+                    filter(&statuses),
+                    &row,
+                )
+                .await,
+                expected,
+                "case {row:?}: expected the filter {statuses:?} to be served and to select \
+                 {expected} resource(s)"
             );
         }
     }
