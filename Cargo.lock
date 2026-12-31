@@ -12787,6 +12787,7 @@ dependencies = [
  "bytes",
  "hex",
  "http",
+ "pdf-writer",
  "serde_json",
  "service-com-amazonaws-cloudformation-cloudformation",
  "service-com-amazonaws-cloudwatch-graniteserviceversion20100801",

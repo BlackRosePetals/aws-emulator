@@ -77,8 +77,7 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // The operation's MODELED errors. `InternalServerException` and `IllegalArgumentException`
 // — shapes the SERVICE models, which this operation does not list — are widened in through
 // `extra_errors`, so an unreachable shared store has a modelled server failure to answer
-// with, and a `nextToken` this service never issued is refused with the shape it models
-// for an invalid argument.
+// with, and a refusal of an invalid argument has the shape this service models for one.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlanExecutionEvents",
     extra_errors = ["IllegalArgumentException", "InternalServerException"]
@@ -156,15 +155,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         // The token names the event the walk last served; a value this service did not
-        // serialise carries no such event, so it is an invalid argument, refused with the
-        // shape this service models for one.
-        let resume_after = crate::state::next_token_key(input.next_token.as_deref()).map_err(
-            |message| {
-                ListPlanExecutionEventsErrorModeled::IllegalArgumentException(
-                    IllegalArgumentException { message },
-                )
-            },
-        )?;
+        // serialise carries no such event, so it is refused as every paginated operation of
+        // this service refuses an unusable page marker.
+        let resume_after = crate::state::resume_after(input.next_token.as_deref())?;
         let page_size = crate::state::page_size(Some(input.max_results));
 
         let now = ::std::time::SystemTime::now();

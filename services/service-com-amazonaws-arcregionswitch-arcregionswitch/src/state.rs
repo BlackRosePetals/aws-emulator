@@ -40,6 +40,8 @@ pub mod execution_events;
 /// The report a finished plan execution generates, and its delivery into the bucket the
 /// plan's `reportConfiguration` names.
 pub mod execution_reports;
+/// The PDF document an execution report is delivered as.
+mod execution_report_pdf;
 /// Whether the role a plan's `executionRole` names is one a plan execution could act as.
 pub mod execution_role;
 /// The RESOLUTION every instant this service records is reported at: the one conversion

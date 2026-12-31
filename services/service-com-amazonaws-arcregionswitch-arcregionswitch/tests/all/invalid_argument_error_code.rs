@@ -11,17 +11,17 @@
 //! client branching on `__type` sees ONE code for one class of refusal.
 //!
 //! The rows span what the rule generalises over: the operation (a create, an update, a
-//! lifecycle call, five paginated reads), the kind of invalid argument (a Region a plan
-//! does not cover, a Region pair that names one Region twice, a tag key outside its
-//! modelled length, more tags than a plan carries, a pagination token the service never
-//! issued) and the member it arrives in (`primaryRegion`, `regions`, a trigger's
-//! `targetRegion`, a workflow's `workflowTargetRegion`, `tags`, `targetRegion`,
-//! `nextToken`).
+//! lifecycle call), the kind of invalid argument (a Region a plan does not cover, a Region
+//! pair that names one Region twice, a tag key outside its modelled length, more tags than a
+//! plan carries) and the member it arrives in (`primaryRegion`, `regions`, a trigger's
+//! `targetRegion`, a workflow's `workflowTargetRegion`, `tags`, `targetRegion`).
 //!
 //! The second test pins the line the rule stops at, so the one code is not simply every
 //! refusal's code: a value the MODEL's own constraints refuse never reaches a handler and
-//! carries the boundary validator's `ValidationException`, a plan the store does not hold
-//! is `ResourceNotFoundException`, and a call the addressed resource's own lifecycle has
+//! carries the boundary validator's `ValidationException`, a page marker this service could
+//! not have issued is refused under that same validation code (see
+//! [`crate::pagination_token_refusal`]), a plan the store does not hold is
+//! `ResourceNotFoundException`, and a call the addressed resource's own lifecycle has
 //! moved past is `IllegalStateException`. Each of those keeps the status ITS class carries
 //! too, which is why the rows state the status beside the code.
 //!
@@ -46,8 +46,8 @@ const UNCOVERED_REGION: &str = "eu-west-1";
 /// The code this service's model declares for a request carrying an invalid argument.
 const INVALID_ARGUMENT: &str = "IllegalArgumentException";
 
-/// A `nextToken` no page of this service ever handed out: its tokens are positions inside a
-/// listing, and this is not one.
+/// A `nextToken` no page of this service ever handed out: its tokens are values it
+/// serialises itself, and this is not one.
 const UNISSUED_TOKEN: &str = "forged-page-token-never-issued";
 
 /// One trigger designating `region`, in the form `TriggerList`'s member takes
@@ -162,31 +162,6 @@ fn invalid_argument_rows(arn: &str) -> Vec<(&'static str, &'static str, Value)> 
             "TagResource",
             json!({"arn": arn, "tags": { too_long_key.clone(): "value" }}),
         ),
-        (
-            "ListPlans with a nextToken it never issued",
-            "ListPlans",
-            json!({"nextToken": UNISSUED_TOKEN}),
-        ),
-        (
-            "ListPlansInRegion with a nextToken it never issued",
-            "ListPlansInRegion",
-            json!({"nextToken": UNISSUED_TOKEN}),
-        ),
-        (
-            "ListPlanExecutions with a nextToken it never issued",
-            "ListPlanExecutions",
-            json!({"planArn": arn, "nextToken": UNISSUED_TOKEN}),
-        ),
-        (
-            "GetPlanEvaluationStatus with a nextToken it never issued",
-            "GetPlanEvaluationStatus",
-            json!({"planArn": arn, "nextToken": UNISSUED_TOKEN}),
-        ),
-        (
-            "ListServiceQuotaWarnings with a nextToken it never issued",
-            "ListServiceQuotaWarnings",
-            json!({"nextToken": UNISSUED_TOKEN}),
-        ),
     ]
 }
 
@@ -295,6 +270,20 @@ async fn a_refusal_of_another_class_keeps_its_own_code() {
             "a tag value one character past its modelled length",
             "TagResource",
             json!({"arn": &arn, "tags": {"key": "v".repeat(TAG_VALUE_MAX_LENGTH + 1)}}),
+            400,
+            "ValidationException",
+        ),
+        (
+            "a page marker no page of this service ever handed out",
+            "ListPlanExecutions",
+            json!({"planArn": &arn, "nextToken": UNISSUED_TOKEN}),
+            400,
+            "ValidationException",
+        ),
+        (
+            "the same marker on an account-wide listing",
+            "ListPlans",
+            json!({"nextToken": UNISSUED_TOKEN}),
             400,
             "ValidationException",
         ),
