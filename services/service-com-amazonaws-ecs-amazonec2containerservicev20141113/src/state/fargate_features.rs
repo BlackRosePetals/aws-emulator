@@ -44,11 +44,10 @@ pub const RESOURCE_TYPE_GPU: &str = "GPU";
 pub const FARGATE_GPU_UNSUPPORTED_MESSAGE: &str =
     "Tasks using the Fargate launch type do not support GPU resource requirements.";
 
-/// `ClientException$message` for a Fargate registration that bind-mounts a path of a
-/// container instance, which Amazon ECS states by naming the one member that asked for it
+/// The member a `host` volume names the path of the container instance it presents, as the API
+/// spells it — one of the members Fargate capacity provides nothing for
 /// ([`fargate_unsupported_member_message`]).
-pub const FARGATE_SOURCE_PATH_UNSUPPORTED_MESSAGE: &str =
-    "Fargate compatible task definitions do not support sourcePath";
+pub const SOURCE_PATH_MEMBER: &str = "sourcePath";
 
 /// `ClientException$message` for a Fargate registration that declares a member Fargate
 /// capacity supports nothing for: the one sentence this API states for the class, naming the
@@ -207,23 +206,19 @@ pub fn fargate_feature_violation(
         return Some(fargate_capability_not_allowed_message(capability));
     }
     if binds_a_host_path(volumes) {
-        return Some(FARGATE_SOURCE_PATH_UNSUPPORTED_MESSAGE.to_string());
+        return Some(fargate_unsupported_member_message(SOURCE_PATH_MEMBER));
     }
     None
 }
 
 /// The member a revision declares its IPC resource namespace in, as the API spells it.
+///
+/// `RegisterTaskDefinition$ipcMode` is "the IPC resource namespace to use for the containers in
+/// the task", whose own note says "this parameter is not supported for Windows containers or
+/// tasks run on Fargate" — Fargate capacity shares no IPC namespace with a container instance
+/// and offers none of the modes, so the refusal names the MEMBER and not a value: there is no
+/// value of it Fargate serves ([`fargate_unsupported_member_message`]).
 pub const IPC_MODE_MEMBER: &str = "ipcMode";
-
-/// `ClientException$message` for a Fargate registration that declares an IPC resource
-/// namespace: `RegisterTaskDefinition$ipcMode` is "the IPC resource namespace to use for the
-/// containers in the task", whose own note says "this parameter is not supported for Windows
-/// containers or tasks run on Fargate" — Fargate capacity shares no IPC namespace with a
-/// container instance and offers none of the modes, so the sentence names the MEMBER and not a
-/// value: there is no value of it Fargate serves.
-pub fn fargate_member_unsupported_message(member: &str) -> String {
-    format!("Tasks using the Fargate launch type do not support {member}.")
-}
 
 /// `ClientException$message` for a Fargate registration whose PROCESS namespace is one Fargate
 /// does not serve: `RegisterTaskDefinition$pidMode` is "the process namespace to use for the
@@ -262,7 +257,7 @@ pub fn fargate_namespace_violation(
     if let Some(pid_mode) = stated(pid_mode).filter(|mode| mode != super::PID_MODE_TASK) {
         return Some(fargate_pid_mode_message(&pid_mode));
     }
-    stated(ipc_mode).map(|_| fargate_member_unsupported_message(IPC_MODE_MEMBER))
+    stated(ipc_mode).map(|_| fargate_unsupported_member_message(IPC_MODE_MEMBER))
 }
 
 impl TaskDefinitionRecord {
@@ -514,8 +509,8 @@ mod tests {
         for (case, volumes, refused) in rows {
             let answer = fargate_feature_violation(&[plain("app")], volumes);
             assert_eq!(
-                answer.as_deref(),
-                refused.then_some(FARGATE_SOURCE_PATH_UNSUPPORTED_MESSAGE),
+                answer,
+                refused.then(|| fargate_unsupported_member_message(SOURCE_PATH_MEMBER)),
                 "case {case:?}: expected refused == {refused}, got {answer:?}"
             );
         }

@@ -16,13 +16,15 @@
 //! file on the machine's storage is what this module reads ([`joined_cluster`]), whatever the
 //! document the launch carried did to write it.
 //!
-//! So: a RUNNING instance of the account whose user data configures the agent with a cluster
-//! of the account is a registered container instance of that cluster, from the instant that
-//! machine came UP ([`machine_up_at`]) — and it stops being capacity when the
-//! instance is no longer there to run anything: a stopped instance runs no agent (so its
-//! registration reports no connected agent, and nothing is placed on it), and a terminated
-//! instance's registration is deregistered, which is the `INACTIVE` status a deregistration
-//! leaves ("the instance then transitions to an `INACTIVE` status").
+//! So: an instance of the account whose user data configures the agent with a cluster of the
+//! account is a registered container instance of that cluster, from the instant the LAUNCH
+//! created that machine ([`machine_up_at`]) — the agent comes up WITH the guest it runs in, so a
+//! machine Amazon EC2 is still bringing up is already capacity its cluster reports and nothing of
+//! Amazon ECS's own is waited for after that bring-up ([`reached_state`]). It stops being
+//! capacity when the instance is no longer there to run anything: a stopped instance runs no
+//! agent (so its registration reports no connected agent, and nothing is placed on it), and a
+//! terminated instance's registration is deregistered, which is the `INACTIVE` status a
+//! deregistration leaves ("the instance then transitions to an `INACTIVE` status").
 //!
 //! TWO things can name the cluster a machine reports into, and the agent's own configuration is
 //! only the first. The second is the CAPACITY PROVIDER: a provider is the binding onto one Auto
@@ -492,9 +494,9 @@ fn read_launched_capacity(
 /// Where one instance has got to, as far as the agent on it is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReachedState {
-    /// Up, so its agent runs.
+    /// Up, or on its way up, so the agent that registers it is up or coming up with it.
     Running,
-    /// Not up — on its way up, or stopping, or stopped — so no agent of it runs.
+    /// Stopping, or stopped, so no agent of it runs.
     Stopped,
     /// Terminating or terminated: the instance is gone for good.
     Gone,
@@ -508,6 +510,18 @@ enum ReachedState {
 /// — so an instance whose move to `running` is due is running, which is what its agent sees
 /// from inside the instance. Nothing is written here: the other service's records are read,
 /// never changed.
+///
+/// A machine Amazon EC2 is still BRINGING UP is read the same way as one that is up: the
+/// container agent is part of the guest, so it comes up with the machine and registers it as
+/// that machine is created rather than at the end of a bring-up Amazon ECS would then add a step
+/// of its own after ([`machine_up_at`]). A client that reads the cluster straight after its
+/// launch therefore finds the host, and one that waited for Amazon EC2 to report the machine
+/// `running` finds it too — the capacity is never behind the machine. A `stopping` or `stopped`
+/// machine is the other direction and runs no agent at all; the asymmetry is the agent's own:
+/// coming up is a machine whose agent is on its way in, while stopping is one whose agent is
+/// already gone, and a task placed on a machine that is coming up waits out its own launch
+/// ([`TRANSITION_SPAN`] per step) before anything of it runs, which is the same wait the
+/// bring-up is.
 ///
 /// That instant is read off the MONOTONIC clock rather than off the `now` the pass was asked
 /// about: the due instant Amazon EC2 records for an instance's own move is a
@@ -523,7 +537,7 @@ fn reached_state(
         .filter(|pending| due >= pending.due_at)
         .map_or(instance.state, |pending| pending.to);
     match state {
-        ec2::InstanceStateName::Running => ReachedState::Running,
+        ec2::InstanceStateName::Running | ec2::InstanceStateName::Pending => ReachedState::Running,
         ec2::InstanceStateName::ShuttingDown | ec2::InstanceStateName::Terminated => {
             ReachedState::Gone
         }
@@ -534,25 +548,22 @@ fn reached_state(
 /// The instant the MACHINE under `instance` came up, which is the instant the agent on it
 /// registered it.
 ///
-/// The agent runs ON the machine and registers it once the machine is up, so what a caller
-/// waits out between a launch and the capacity is the machine's own START — never a span
-/// Amazon ECS measures from the launch on top of it. That start is Amazon EC2's own fact, so
-/// it is read off the instance's own record: the guest's FIRST boot, the operating system the
-/// agent runs under coming up — the instant it was stamped with once it has happened, and the
-/// instant it is owed at while it is still owed, which are the same instant, so two reads
-/// answer identically.
+/// The agent is part of the guest: it comes up WITH the machine, so the registration is owed
+/// from the instant the launch created that machine and never from a span Amazon ECS measures
+/// from the launch on top of Amazon EC2's own bring-up. That instant is Amazon EC2's own fact,
+/// so it is read off the instance's own record: the guest's FIRST boot once that boot has
+/// happened, and otherwise the launch that created the machine — the instant it was stamped
+/// with, so two reads answer identically.
 ///
-/// A machine Amazon EC2 is still bringing up is therefore no capacity yet: the span that
-/// service holds a launch of its own `pending` for is the span this registration waits out
-/// with it, which is what a cluster read straight after such a launch reports no capacity for.
-/// A machine another service of this emulator brought up INSIDE the call that asked for it —
-/// an Auto Scaling group's member, which that group holds in service by the time its capacity
-/// change answers ([`auto_scaling::LAUNCH_TRANSITION`]) — is capacity from that instant,
-/// because its start is already over. So a client chaining the steps of a capacity-provider
-/// flow waits once for each machine's start, and never once more for a span of Amazon ECS's
-/// own after it.
+/// What a caller waits out between a launch and the capacity is therefore nothing of this
+/// service's: a cluster read straight after a launch already reports the host, a machine another
+/// service of this emulator brought up INSIDE the call that asked for it — an Auto Scaling
+/// group's member, which that group holds in service by the time its capacity change answers
+/// ([`auto_scaling::LAUNCH_TRANSITION`]) — is capacity from that instant, and a client chaining
+/// the steps of a capacity-provider flow never waits once more for a span of Amazon ECS's own
+/// after each machine.
 ///
-/// A running machine whose record holds neither — a guest rebooted past the boots Amazon EC2
+/// A running machine whose record holds no boot — a guest rebooted past the boots Amazon EC2
 /// retains — is up either way, and its launch is the earliest instant it can have come up at.
 fn machine_up_at(
     instance: &::service_com_amazonaws_ec2_amazonec2::state::InstanceRecord,
@@ -561,7 +572,6 @@ fn machine_up_at(
         .boots
         .first()
         .map(|boot| boot.booted_at)
-        .or(instance.boot_due)
         .unwrap_or(instance.launch_time)
 }
 

@@ -576,7 +576,7 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
             } else if let Some(resource) = self.instance_resource_shortfall(instance, needs) {
                 (
                     resource_failure_reason(resource),
-                    resource_failure_detail(resource),
+                    self.resource_failure_detail(resource, instance, needs),
                 )
             } else {
                 // A host that takes the task: the placement was not refused at all.
@@ -593,17 +593,49 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
         }
         failures
     }
+
+    /// `Failure$detail` ("the details of the failure") beside the structured reason a placement
+    /// short of `resource` on `instance` carries, and `None` for a resource Amazon ECS states no
+    /// further detail about.
+    ///
+    /// What the detail says is WHAT RAN OUT, in the terms that resource is measured in:
+    ///
+    /// * MEMORY — the MiB the task asked of the host and the MiB the host had left of what its
+    ///   registration reported ([`memory_shortfall_detail`]), which is what a client sizes the
+    ///   next placement by;
+    /// * the ELASTIC NETWORK INTERFACES a host hands its tasks — a ceiling of the MACHINE that
+    ///   nothing in the API reports, so the detail is the sentence that states it
+    ///   ([`INTERFACE_LIMIT_DETAIL`]).
+    ///
+    /// RECORDED wording for both, trailing period included. The other resources a placement can
+    /// be short of (`CPU`, `PORTS`) carry no recorded sentence, so a failure about them states
+    /// the resource alone.
+    pub fn resource_failure_detail(
+        &self,
+        resource: &str,
+        instance: &ContainerInstanceRecord,
+        needs: &PlacementNeeds,
+    ) -> Option<String> {
+        match resource {
+            RESOURCE_ENI => Some(INTERFACE_LIMIT_DETAIL.to_string()),
+            RESOURCE_MEMORY => {
+                let registered = registered_resource_amount(instance, RESOURCE_MEMORY)?;
+                let held = self.reserved_instance_resources(&instance.arn).memory;
+                Some(memory_shortfall_detail(
+                    needs.reservation.memory,
+                    registered.saturating_sub(held),
+                ))
+            }
+            _ => None,
+        }
+    }
 }
 
-/// `Failure$detail` ("the details of the failure") beside the structured reason a placement short
-/// of `resource` carries, and `None` for a resource Amazon ECS states no further detail about.
-///
-/// The ELASTIC NETWORK INTERFACES a host hands its tasks are the one resource it does: the
-/// amounts a host is short of are read off `remainingResources`, while the interfaces it can hand
-/// out are a ceiling of the MACHINE that nothing in the API reports, so the failure says what ran
-/// out. RECORDED wording, trailing period included.
-fn resource_failure_detail(resource: &str) -> Option<String> {
-    (resource == RESOURCE_ENI).then(|| INTERFACE_LIMIT_DETAIL.to_string())
+/// What a MEMORY shortfall states: the MiB the task asked for and the MiB the host has left.
+/// RECORDED wording — the fixed text is the sentence around the two figures, which are the
+/// request's own and the host's own.
+pub fn memory_shortfall_detail(requested: i64, available: i64) -> String {
+    format!("Insufficient memory available ({requested} requested, {available} available).")
 }
 
 /// What such a failure states: the sentence Amazon ECS words the interface ceiling with.
