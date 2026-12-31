@@ -291,11 +291,17 @@ fn member_refusal(violations: &[Violation]) -> Option<Refused> {
 /// framework's own rendering this restates).
 ///
 /// Read BEFORE every wording the service states itself, because the layer that answers it is
-/// the one in front of them. `None` when no violation is an absent required member.
-fn absent_member_refusal(violations: &[Violation]) -> Option<Refused> {
+/// the one in front of them — except for a member whose own refusal AppSync WORDS ITSELF
+/// ([`enum_refusals::words`]): a value that member does not admit is stated in the service's
+/// voice whether the request carried the wrong one or none at all, so such a member is left to
+/// that sentence rather than stated here.
+///
+/// `None` when no violation is an absent required member this layer answers for.
+fn absent_member_refusal(operation: Option<&str>, violations: &[Violation]) -> Option<Refused> {
     let clauses: Vec<String> = violations
         .iter()
         .filter(|violation| matches!(violation.kind, ViolationKind::MissingRequiredMember))
+        .filter(|violation| !enum_refusals::words(operation, violation))
         .filter_map(::service_common::validation_message::valueless_clause)
         .collect();
     Some(Refused {
@@ -1076,7 +1082,8 @@ fn declared_form_refusal(violations: &[Violation]) -> Option<Refused> {
 ///   layer's own `ValidationException` with the constraint sentence naming that member
 ///   ([`absent_member_refusal`]), because a request omitting a member of the input SHAPE
 ///   never reaches the operation at all — which is why it is read ahead of every wording
-///   below;
+///   below; a member whose own refusal AppSync words itself ([`enum_refusals`]) is the one
+///   exception, because no value that member admits arrived either way;
 /// * a TAGGING `resourceArn` whose value cannot be a resource ARN at all is its
 ///   own `BadRequestException` with the service's sentence for a malformed ARN —
 ///   naming the vendor it expected when the value is an ARN of another one
@@ -1094,8 +1101,9 @@ fn declared_form_refusal(violations: &[Violation]) -> Option<Refused> {
 ///   `BadRequestException` naming that member, and its range when it has one
 ///   ([`member_refusal`]); the framework's `ValidationException` is a shape no operation of
 ///   this service models;
-/// * a value outside an enumerated type's value set at a member whose refusal AppSync
-///   WORDS ITSELF is its own `BadRequestException` carrying that sentence
+/// * a value a member whose refusal AppSync WORDS ITSELF does not admit — outside an
+///   enumerated type's value set, or no value at all where the shape requires one — is its own
+///   `BadRequestException` carrying that sentence
 ///   ([`enum_refusals`]), which for a few members is the operation's own; the v1
 ///   data-plane operations that EVALUATE a definition or a template recite the value set
 ///   instead, under their own modelled client error ([`reported_enum_refusal`]); a
@@ -1143,7 +1151,7 @@ pub(crate) fn stated_refusal(
     maps: &HashMap<String, String>,
     grouped_map_values: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Refused> {
-    absent_member_refusal(violations)
+    absent_member_refusal(operation, violations)
         .or_else(|| resource_arn_refusal(violations))
         .or_else(|| event_api_config_refusal(operation, violations))
         .or_else(|| authorizer_ttl_refusal(violations))
