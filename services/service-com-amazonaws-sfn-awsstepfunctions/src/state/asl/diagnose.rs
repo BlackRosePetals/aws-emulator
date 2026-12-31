@@ -325,6 +325,21 @@ pub struct Diagnostic {
 /// about the definition as a whole that place is the bare word `null`.
 const NO_LOCATION_STATED: &str = "null";
 
+/// Whether the diagnostic reported under `code` was found by reading the state machine's
+/// transition GRAPH rather than one node of the document.
+///
+/// A definition is read in two passes: what each NODE of it declares — the members an
+/// object carries, their values and the fields its type admits, reported as a defect of
+/// the language's SCHEMA — and then what the states a machine declares FORM, which is the
+/// graph its transitions make. The two codes read off that graph are
+/// [`MISSING_TRANSITION_TARGET`] (a transition naming no declared state, and a state no
+/// transition names) and [`MISSING_END_STATE`] (a workflow nothing can stop); every other
+/// code states a rule of one node, so it belongs to the pass before them
+/// ([`Diagnosis::report_each_pass_in_turn`]).
+fn read_off_the_graph(code: &str) -> bool {
+    matches!(code, MISSING_TRANSITION_TARGET | MISSING_END_STATE)
+}
+
 impl Diagnostic {
     /// Whether this diagnostic prevents a create or an update: "A value of `ERROR`
     /// means that you cannot create or update a state machine with this
@@ -2549,6 +2564,23 @@ impl Diagnosis {
     pub(super) fn looking(&self) -> bool {
         !self.errors_dropped
     }
+
+    /// Report what each PASS over the definition found in turn: everything read off the
+    /// document's own nodes first, then everything read off the transition graph the
+    /// states of a machine form ([`read_off_the_graph`]).
+    ///
+    /// A definition is judged against the language's schema and then against the graph
+    /// its states describe, and that is the order a caller is told what was found in:
+    /// a state whose `Type` names no state type the language defines is reported before
+    /// a transition of ANOTHER state that names nothing, however the document writes the
+    /// two states. The sort is STABLE, so within one pass every diagnostic keeps the
+    /// place it was reported at — the order the submitted document writes the member it
+    /// is located at ([`MemberOrder`]) — and nothing is reordered among findings of one
+    /// pass.
+    pub(super) fn report_each_pass_in_turn(&mut self) {
+        self.diagnostics
+            .sort_by_key(|found| read_off_the_graph(found.code));
+    }
 }
 
 /// What separates the subjects of an `InvalidDefinition` message: a definition
@@ -2706,6 +2738,10 @@ pub(super) fn collect(definition: &str, mut found: Diagnosis) -> Diagnosis {
             crate::state::json_parse_definition_diagnostic(definition, &why),
         )),
     }
+    // What the walk found, pass by pass: the rules of the document's own nodes are
+    // reported before the rules of the graph its states form, whichever of them the
+    // walk read first.
+    found.report_each_pass_in_turn();
     found
 }
 
@@ -2788,8 +2824,13 @@ pub(super) fn diagnose_machine(
             required_fields_message(&missing),
         ));
     }
+    // Whether the object carries a field the language does not declare THERE, which is
+    // what decides whether the state list it declares is judged at all (the `undeclared`
+    // return below).
+    let mut undeclared = false;
     for field in into.order().names(prefix, document) {
         if !machine_fields(processor).contains(&field.as_str()) {
+            undeclared = true;
             into.push(error(
                 SCHEMA_VALIDATION_FAILED,
                 object.clone(),
@@ -2828,20 +2869,13 @@ pub(super) fn diagnose_machine(
     // state's processor carries the `ProcessorConfig` that says how it runs.
     diagnose_declared_objects(document, machine_fields(processor), prefix, into);
     // A field the object DOES carry is judged on its own: that it is absent is
-    // already stated above, so what is left to say about it is its value.
+    // already stated above, so what is left to say about it is its value. Where that
+    // value NAMES a state, the name is resolved below against the state list, with the
+    // rest of the graph.
     let mut start_at: Option<&str> = None;
     if let Some(declared) = document.get("StartAt") {
         match declared.as_str() {
-            Some(declared) => {
-                start_at = Some(declared);
-                if states.is_some_and(|states| !states.contains_key(declared)) {
-                    into.push(error(
-                        MISSING_TRANSITION_TARGET,
-                        at(prefix, "/StartAt"),
-                        missing_target_message(declared),
-                    ));
-                }
-            }
+            Some(declared) => start_at = Some(declared),
             None => into.push(error(
                 SCHEMA_VALIDATION_FAILED,
                 at(prefix, "/StartAt"),
@@ -2859,6 +2893,28 @@ pub(super) fn diagnose_machine(
         }
         return;
     };
+    // An object carrying a field the language does not declare there is reported for
+    // that field, and the state list it declares is not judged: the fields an object
+    // carries are what say what the object IS, so a state list held by an object the
+    // language does not recognise describes the states of nothing. What is left unsaid
+    // is everything read off that list — the states themselves and the graph their
+    // transitions form; the object's OWN members are reported above, as they are for an
+    // object the language does recognise.
+    if undeclared {
+        return;
+    }
+    // `StartAt` names the state an execution of this machine begins at, so a name that
+    // resolves to no state the machine declares is read off the graph exactly as every
+    // other transition target is, and reported at the member that named it.
+    if let Some(declared) = start_at {
+        if !states.contains_key(declared) {
+            into.push(error(
+                MISSING_TRANSITION_TARGET,
+                at(prefix, "/StartAt"),
+                missing_target_message(declared),
+            ));
+        }
+    }
     if states.is_empty() {
         diagnose_empty_value(true, &nested_at(prefix, "/States"), into);
         diagnose_terminal_state(states, into);
