@@ -44,3 +44,48 @@ Observed: the check is cut at the 60 s per-check ceiling before any of those ass
 4. OBSERVE: this staging consumes the whole per-check ceiling and the check is cut ('Check timed out after 60.0s') before any delivery assertion runs. EXPECT create→available and enabling→active to advance on elapsed time so the graded legs are reached.
 5. EXPECT then: a command run against the node endpoint appears in the log group as a JSON slow-log record; disabling the log type stops new records; re-enabling resumes them.
 6. Re-replay elasticache__logs.slow-log-delivery-lands-the-engine-command-in-cloudwatch-logs to confirm it reaches a verdict.
+
+## Resolution
+
+Cause 1 (step 4 and step 6 of this report) is resolved on this checkout: the staging this
+report names no longer consumes the ceiling, and the check now reaches and GRADES its
+delivery assertions instead of being cut with nothing graded. Replayed against this
+checkout, the check's first divergence is an assertion of its own on a delivered record,
+not a timeout.
+
+What carries it: every transient phase of a cache falls due at a stored instant a fixed
+span after the call that opened it, and the spans one call opens run concurrently
+(`src/state.rs`, `CLUSTER_TRANSITION`), while a log-delivery configuration's settled
+status is owed from the call that asked for the change, so the client's FIRST report
+answers it (`src/state/log_delivery.rs`, `LOG_DELIVERY_TRANSITION`). A polling client
+therefore pays one wait per call it made and no poll interval per status: the body that
+first reports `CacheClusterStatus=available` reports the slow-log configuration
+`Status=active` in the same answer, and the record of a command run after it is in the
+destination group by the next read. That is pinned end to end by
+`tests/all/slow_log_delivery_into_the_log_group.rs` (both `LogFormat` values, all three
+arms: delivered, withheld while withdrawn, delivered again) and
+`tests/all/log_delivery_settles_on_the_first_report.rs`.
+
+What the check still fails on is step 5's record CONTENT, which is the open issue
+`20261119T003525Z-elasticache-logs-delivered-slow-log-records-are-synthesised.md` — its
+`Issue-Key` is exactly the assertion the replay now reports — and not this report's cause.
+Traced with the replay: the command whose record the check grades arrives over an ORDINARY
+SOCKET of the host rather than through the register of the planes this emulator serves, so
+the engine is told nothing about that client (`vendor/server/src/listeners.rs` hands a
+native handler a byte stream and keeps the accepted connection's peer), and the record
+carries the engine's own rendering of a peer it cannot name. A command issued from inside
+the cache's VPC — the only vantage point an ElastiCache endpoint has on AWS — is recorded
+and delivered with the address that client reaches the cache from, which is pinned by
+`core/router/tests/all/elasticache_slow_log_names_its_in_vpc_client.rs` and, per client
+position, by `tests/all/slow_log_record_names_its_client.rs` added with this resolution.
+Nothing here invents an address for a client this process is not told about: a record
+naming one would be the synthesised record that issue is about.
+
+The router crate's `elasticache_slow_log_delivery_to_cloudwatch_logs.rs` is relocated to this
+service's own crate with this change — it drove ElastiCache and CloudWatch Logs over one
+engine, which `tests/all/harness.rs`'s `Emulator::with_logs` mounts the same way — so that the
+router's one integration-test binary links inside the limit the merge gate measures. The two
+axes it carried alone are now `tests/all/slow_log_delivery_only_where_configured.rs`: a cache
+with no configuration, one configured for the other `LogType`, and one whose threshold no
+command reaches leave the destination group untouched, and `slowlog-max-len` bounds what the
+log keeps and not what was delivered.
