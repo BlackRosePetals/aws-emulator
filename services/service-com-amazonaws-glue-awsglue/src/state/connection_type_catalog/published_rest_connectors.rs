@@ -187,8 +187,19 @@ pub fn is_published_rest_connector(connection_type: &str) -> bool {
 /// so such a row records no credential key of its own — and neither does a connector the catalog
 /// records nothing about at all, which is reached with the key its provider issued. An absent
 /// credential key therefore cannot tell the two apart, and which of them a type is must be recorded.
-pub const REST_CONNECTORS_TAKING_ACCOUNT_CREDENTIALS: &[&str] =
-    &["CRISP", "MABL", "PIPELINER", "REAMAZE"];
+pub const REST_CONNECTORS_TAKING_ACCOUNT_CREDENTIALS: &[&str] = &[
+    "BAMBOOHR",
+    "CHARGEBEE",
+    "CRISP",
+    "GORGIAS",
+    "MABL",
+    "MAXIO",
+    "PIPELINER",
+    "REAMAZE",
+    "RECURLY",
+    "TEAMWORK",
+    "TESTRAIL",
+];
 
 /// Whether the provider's API of `connection_type` takes an account's own user name and password;
 /// see [`REST_CONNECTORS_TAKING_ACCOUNT_CREDENTIALS`]. A `const` lookup, because the catalog rows
@@ -336,7 +347,7 @@ pub fn published_rest_connector_authentication(
         o_auth2_properties: takes(AUTHENTICATION_TYPE_OAUTH2)
             .then(|| declared_oauth2_exchange(profile)),
         basic_authentication_properties: takes(AUTHENTICATION_TYPE_BASIC)
-            .then(declared_account_credentials),
+            .then(|| declared_account_credentials(profile)),
         custom_authentication_properties: takes(AUTHENTICATION_TYPE_CUSTOM).then(|| {
             CustomAuthenticationProperties {
                 authentication_parameters: declared_credentials(profile),
@@ -351,12 +362,23 @@ pub fn published_rest_connector_authentication(
 ///
 /// The declaration names them by the keys a create states them under
 /// ([`USERNAME_PROPERTY`](super::USERNAME_PROPERTY), [`PASSWORD_PROPERTY`](super::PASSWORD_PROPERTY)),
-/// so the declaration and the credential descriptors composed from it name one value.
-fn declared_account_credentials() -> BasicAuthenticationProperties {
+/// so the declaration and the credential descriptors composed from it name one value — and it
+/// states each half as DUE of a create exactly where the descriptors do, reading that from the
+/// connector's own row ([`ConnectorProfile::basic_authentication_properties`]), so the two cannot
+/// publish one credential two ways.
+fn declared_account_credentials(profile: Option<&ConnectorProfile>) -> BasicAuthenticationProperties {
+    let recorded = |name: &str| {
+        profile.and_then(|profile| {
+            profile
+                .basic_authentication_properties
+                .iter()
+                .find(|spec| spec.name == name)
+        })
+    };
     let declared = |name: &str| {
         Some(ConnectorProperty {
             name: name.to_string(),
-            required: true,
+            required: recorded(name).is_none_or(|spec| spec.required),
             property_type: PROPERTY_TYPE_SECRET.to_string(),
             property_location: Some(PROPERTY_LOCATION_HEADER.to_string()),
             ..ConnectorProperty::default()

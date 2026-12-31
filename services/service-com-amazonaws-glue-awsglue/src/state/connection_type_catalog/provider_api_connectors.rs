@@ -429,6 +429,41 @@ const CONTENTFUL_AUTHORIZATION_URLS: &[PublishedValue] = &[described_value(
 /// placeholder.
 const DBT_TOKEN_FORMAT: &str = "Token {value}";
 
+/// The base addresses of the Brex platform API, one per environment of the product a connection
+/// may be created against.
+const BREX_ENDPOINTS: &[PublishedValue] = &[
+    described_value(
+        "https://platform.brexapis.com",
+        "The production environment of the Brex platform API.",
+    )
+    .named(PRODUCTION_ENVIRONMENT),
+    described_value(
+        "https://platform.staging.brexapis.com",
+        "The customer's own staging environment of the Brex platform API.",
+    )
+    .named(STAGING_ENVIRONMENT),
+];
+
+/// The base addresses of the ShipBob API, one per environment of the product, under the same
+/// rule; see [`BREX_ENDPOINTS`].
+const SHIPBOB_ENDPOINTS: &[PublishedValue] = &[
+    described_value(
+        "https://api.shipbob.com",
+        "The production environment of the ShipBob API.",
+    )
+    .named(PRODUCTION_ENVIRONMENT),
+    described_value(
+        "https://sandbox-api.shipbob.com",
+        "The customer's own test environment of the ShipBob API.",
+    )
+    .named(SANDBOX_ENVIRONMENT),
+];
+
+/// The media type the Recurly API answers a request in: the type that provider versions its own
+/// API by, so the version this connector reads through is the media type it accepts rather than a
+/// header of its own.
+const RECURLY_MEDIA_TYPE: &str = "application/vnd.recurly.v2021-02-25";
+
 /// One row per connector read over its provider's own API whose published catalog the service
 /// records; see this module's own documentation for what a row holds.
 pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
@@ -501,6 +536,33 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
         )])
         .authorization_urls(BITBUCKET_AUTHORIZATION_URLS)
         .token_urls(BITBUCKET_TOKEN_URLS),
+    // The financial platform, read with the token its provider issues presented as a bearer
+    // token, in the environment of the product the account was created against.
+    profile("BREX")
+        .properties(&[base_address_among(BREX_ENDPOINTS)])
+        .credentials(&[bearer_credential(
+            "api_token",
+            "The API token Brex issues for your account.",
+        )]),
+    // The scheduling platform served at the one address its provider runs its API on, read with
+    // the personal access token that provider issues: a request addresses the ORGANIZATION whose
+    // events it reads in the query the connector writes.
+    profile("CALENDLY")
+        .properties(&[
+            addressed_by(
+                "organization",
+                "Enter the URI of the Calendly organization this connection reads.",
+                PROPERTY_LOCATION_QUERY_PARAM,
+            )
+            .sent_as("organization"),
+            published_base_address("https://api.calendly.com")
+                .published()
+                .required(),
+        ])
+        .credentials(&[bearer_credential(
+            "personalAccessToken",
+            "The personal access token Calendly issues for your account.",
+        )]),
     // The payments platform served on the account's OWN subdomain: the subdomain is the one
     // thing a create has to name, and the address the connector reaches is written over it.
     profile("CHECKOUT")
@@ -510,12 +572,28 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
                 "Enter the subdomain of the Checkout.com account this connection reads.",
                 PROPERTY_LOCATION_PATH,
             ),
-            published_base_address("https://{SUBDOMAIN}.api.checkout.com").required(),
+            // Recorded: the catalog publishes the address this connector reaches, written over
+            // the subdomain a create names, as a value the SERVICE supplies and the caller reads.
+            published_base_address("https://{SUBDOMAIN}.api.checkout.com")
+                .published()
+                .required(),
         ])
         .credentials(&[bearer_credential(
             "apiKey",
             "The API key Checkout.com issues for your account.",
         )]),
+    // The work-management platform served at the one address its provider runs its API on: that
+    // provider takes the token it issues in the one header an authorization scheme names, written
+    // into no template at all — the value is sent as the provider issued it.
+    profile("CLICKUP")
+        .properties(&[published_base_address("https://api.clickup.com/api/v2")
+            .published()
+            .required()])
+        .credentials(&[provider_credential(
+            "api_token",
+            "The API token ClickUp issues for your workspace.",
+        )
+        .sent_as(AUTHORIZATION_HEADER)]),
     // The data-transformation platform, read with the access token its provider issues presented
     // as a bearer token, at the address of the region the account's data is served in.
     profile("COALESCE")
@@ -587,6 +665,16 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
         "The API token dbt Cloud issues for your account.",
         DBT_TOKEN_FORMAT,
     )]),
+    // The customer-communication platform served at the one address its provider runs its API on,
+    // read with the token that provider issues presented as a bearer token.
+    profile("FRONT")
+        .properties(&[published_base_address("https://api2.frontapp.com")
+            .published()
+            .required()])
+        .credentials(&[bearer_credential(
+            "api_token",
+            "The API token Front issues for your workspace.",
+        )]),
     // The publishing platform, whose content API takes the key it issues as a parameter of the
     // QUERY rather than in a header, and whose requests state how many records of a collection
     // the connector reads at a time.
@@ -770,6 +858,14 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
             "auth_token",
             "The authentication token Sentry issues for your organization.",
         )]),
+    // The fulfilment platform, read with the token its provider issues presented as a bearer
+    // token, in the environment of the product the account was created against.
+    profile("SHIPBOB")
+        .properties(&[base_address_among(SHIPBOB_ENDPOINTS)])
+        .credentials(&[bearer_credential(
+            "api_token",
+            "The API token ShipBob issues for your account.",
+        )]),
     // The project-tracking platform: its API takes the token it issues under a header the
     // provider named after itself, which is the key the descriptor is named by as well.
     profile("SHORTCUT")
@@ -858,6 +954,110 @@ pub(super) const PROVIDER_API_CONNECTORS: &[ConnectorProfile] = &[
         )
         .supplied_at_connection_creation(),
         published_base_address("https://{SUBDOMAIN}.reamaze.io/api/v1"),
+    ]),
+    // The human-resources platform, called with an account's own user name and password: a
+    // request addresses the COMPANY whose records it reads through a segment of the address, and
+    // the connector states the media type it accepts.
+    profile("BAMBOOHR").properties(&[
+        accepts_json("The media type the BambooHR API answers this connector in.")
+            // Recorded: the media type is one the connector states for itself and a create may
+            // leave unstated, as the catalog publishes it for this connector.
+            .optional(),
+        addressed_by(
+            "SUBDOMAIN",
+            "Enter the subdomain of the BambooHR company this connection reads.",
+            PROPERTY_LOCATION_PATH,
+        )
+        .supplied_at_connection_creation(),
+        published_base_address("https://api.bamboohr.com/api/gateway.php/{SUBDOMAIN}/v1")
+            .published()
+            .required(),
+    ]),
+    // The subscription-billing platform served on the account's own SITE, called with an account's
+    // own credential: the key that provider issues is the user name of the pair and the password
+    // half is one a create may leave unstated, and the address the connector reaches is written
+    // over the subdomain that site is published under.
+    profile("CHARGEBEE")
+        .properties(&[
+            addressed_by(
+                "SUBDOMAIN",
+                "Enter the subdomain of the Chargebee site this connection reads.",
+                PROPERTY_LOCATION_PATH,
+            )
+            .supplied_at_connection_creation(),
+            published_base_address("https://{SUBDOMAIN}.chargebee.com/api/v2")
+                .published()
+                .required(),
+        ])
+        .basic_credentials(&[PropertySpec::restating(PASSWORD_PROPERTY)
+            .credential()
+            .optional()]),
+    // The customer-support platform served on the account's own subdomain, called with an
+    // account's own user name and password.
+    profile("GORGIAS").properties(&[
+        addressed_by(
+            "SUBDOMAIN",
+            "Enter the subdomain of the Gorgias account this connection reads.",
+            PROPERTY_LOCATION_PATH,
+        )
+        .supplied_at_connection_creation(),
+        published_base_address("https://{SUBDOMAIN}.gorgias.com/api")
+            .published()
+            .required(),
+    ]),
+    // The billing platform served on the account's own subdomain, called with an account's own
+    // user name and password.
+    profile("MAXIO").properties(&[
+        addressed_by(
+            "SUBDOMAIN",
+            "Enter the subdomain of the Maxio site this connection reads.",
+            PROPERTY_LOCATION_PATH,
+        )
+        .supplied_at_connection_creation(),
+        published_base_address("https://{SUBDOMAIN}.chargify.com")
+            .published()
+            .required(),
+    ]),
+    // The subscription-management platform served at the one address its provider runs its API
+    // on, called with an account's own user name and password: that provider versions its API by
+    // the media type a request accepts, so the connector states that media type on every request
+    // it makes and a create neither writes nor overrides it.
+    profile("RECURLY").properties(&[
+        published_header(
+            ACCEPT_HEADER,
+            "The media type the Recurly API answers this connector in, which is the version of \
+             that API it reads through.",
+            RECURLY_MEDIA_TYPE,
+        ),
+        published_base_address("https://v3.recurly.com")
+            .published()
+            .required(),
+    ]),
+    // The project-management platform served on the account's own subdomain, called with an
+    // account's own user name and password.
+    profile("TEAMWORK").properties(&[
+        addressed_by(
+            "SUBDOMAIN",
+            "Enter the subdomain of the Teamwork site this connection reads.",
+            PROPERTY_LOCATION_PATH,
+        )
+        .supplied_at_connection_creation(),
+        published_base_address("https://{SUBDOMAIN}.teamwork.com")
+            .published()
+            .required(),
+    ]),
+    // The test-management platform served on the account's own subdomain, called with an
+    // account's own user name and password.
+    profile("TESTRAIL").properties(&[
+        addressed_by(
+            "SUBDOMAIN",
+            "Enter the subdomain of the TestRail instance this connection reads.",
+            PROPERTY_LOCATION_PATH,
+        )
+        .supplied_at_connection_creation(),
+        published_base_address("https://{SUBDOMAIN}.testrail.io")
+            .published()
+            .required(),
     ]),
     // The payroll platform, authorized through the provider's own authorization server: its API
     // states the version the connector reads through and the media type it accepts on every

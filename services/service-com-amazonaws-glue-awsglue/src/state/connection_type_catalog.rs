@@ -2279,6 +2279,17 @@ fn basic_authentication_properties(
                 if credential.order.is_none() {
                     credential.order = shared.order;
                 }
+                // A descriptor RESTATING a half the shared pair already publishes an account of
+                // keeps that account and that label ([`PropertySpec::restating`]): such a row
+                // records only what the connector publishes BESIDE them — whether a create of
+                // this connector's connections has to carry that half at all — so the catalog
+                // still states what the value is, and spells its name, once.
+                if spec.description.is_empty() {
+                    credential.description.clone_from(&shared.description);
+                }
+                if spec.display_name.is_none() {
+                    credential.display_name.clone_from(&shared.display_name);
+                }
             }
             properties.insert(spec.name.to_string(), credential);
         }

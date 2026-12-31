@@ -154,7 +154,7 @@ const PROVIDER_KEYED: &[ProviderKeyed] = &[
     },
     ProviderKeyed {
         case: "a connector the catalog records no credential of its own for",
-        connection_type: "BAMBOOHR",
+        connection_type: "CLOSE",
         credentials: &[Credential {
             key: "api_key",
             key_override: Some("Authorization"),
@@ -416,7 +416,7 @@ const BASE_ADDRESSES: &[BaseAddress] = &[
         case: "an address written over the subdomain a create names",
         connection_type: "CHECKOUT",
         addresses: &["https://{SUBDOMAIN}.api.checkout.com"],
-        property_type: USER_INPUT,
+        property_type: READ_ONLY,
         properties: &[PublishedProperty {
             key: "SUBDOMAIN",
             property_type: USER_INPUT,
@@ -438,7 +438,7 @@ const BASE_ADDRESSES: &[BaseAddress] = &[
     },
     BaseAddress {
         case: "a connector the catalog records no address of",
-        connection_type: "BAMBOOHR",
+        connection_type: "CLOSE",
         addresses: &[],
         property_type: USER_INPUT,
         properties: &[],
@@ -555,7 +555,7 @@ async fn a_rest_applications_base_address_is_published_as_its_row_records_it() {
 async fn a_rest_application_publishes_no_form_for_the_entity_option() {
     let router = emulator();
 
-    for connection_type in ["AMPLITUDE", "CODA", "BAMBOOHR", "COPPER"] {
+    for connection_type in ["AMPLITUDE", "CODA", "CLOSE", "COPPER"] {
         let case = connection_type;
         let read = describe(&router, connection_type).await;
         let option = &read["ConnectionOptions"][ENTITY_OPTION];

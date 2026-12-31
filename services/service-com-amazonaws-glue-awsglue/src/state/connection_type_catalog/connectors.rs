@@ -622,7 +622,7 @@ impl ConnectorProfile {
     }
 
     /// The same profile, publishing these descriptors of an account's own credential.
-    const fn basic_credentials(mut self, properties: &'static [PropertySpec]) -> Self {
+    pub(super) const fn basic_credentials(mut self, properties: &'static [PropertySpec]) -> Self {
         self.basic_authentication_properties = properties;
         self
     }
@@ -1223,6 +1223,10 @@ pub const PRODUCTION_ENVIRONMENT: &str = "Production";
 
 /// The environment a customer tests against; see [`PRODUCTION_ENVIRONMENT`].
 pub const SANDBOX_ENVIRONMENT: &str = "Sandbox";
+
+/// The environment a customer runs a release candidate against, as the providers that publish one
+/// name it; see [`PRODUCTION_ENVIRONMENT`].
+pub const STAGING_ENVIRONMENT: &str = "Staging";
 
 /// Where in the request a connector writes a value travels when it travels in the request's
 /// BODY, one of the modelled `PropertyLocation` values
