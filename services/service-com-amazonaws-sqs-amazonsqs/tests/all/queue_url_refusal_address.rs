@@ -17,8 +17,9 @@
 //! Amazon SQS endpoint this emulator stands in for, whatever socket the call reached it on.
 //!
 //! The rows span what the rule generalises over: whether the value carries an authority of its
-//! own (the region's published endpoint, another address of this emulator, a host of some other
-//! site), a PATH alone
+//! own (the region's published endpoint, the endpoint another region publishes, another address
+//! of this emulator, a host of some other site), with a queue path under that authority or with
+//! no path at all, a PATH alone
 //! (rooted, relative, naming another account or no account at all), or neither (a queue ARN, a
 //! lone value shaped like no queue name); the ADDRESS the request arrives on, which the
 //! refusal must NOT depend on (a loopback socket of this emulator's own, and the
@@ -119,6 +120,26 @@ const ROWS: &[Row] = &[
         address: published_endpoint_root,
     },
     Row {
+        case: "the region's published endpoint root alone, with no queue path under it",
+        value: published_endpoint_root_value,
+        address: published_endpoint_root,
+    },
+    Row {
+        case: "the endpoint root another region publishes, with no queue path under it",
+        value: another_regions_endpoint_root,
+        address: the_other_regions_endpoint_root,
+    },
+    Row {
+        case: "another address this emulator answers on, with no queue path under it",
+        value: another_emulator_endpoint_root,
+        address: published_endpoint_root,
+    },
+    Row {
+        case: "a host of some other site, with no queue path under it",
+        value: foreign_endpoint_root_value,
+        address: foreign_endpoint_root,
+    },
+    Row {
         case: "a rooted path whose first segment is a word, not an account id",
         value: rooted_path_naming_no_account,
         address: published_endpoint_root,
@@ -170,6 +191,45 @@ fn another_accounts_url_on_a_foreign_host(_region: &str) -> String {
 
 /// That foreign endpoint's own root, which is where the value above points.
 fn foreign_endpoint_root(_region: &str, _received_on: &str) -> String {
+    FOREIGN_ENDPOINT.to_string()
+}
+
+/// The region's own published endpoint root supplied as the WHOLE value: a url naming an
+/// endpoint with no queue path under it at all, which is the form a client that kept only the
+/// root of a queue url sends.
+fn published_endpoint_root_value(region: &str) -> String {
+    published_root(region)
+}
+
+/// The endpoint root ANOTHER region publishes, supplied to a call made in this one: the seam
+/// that shows the address a refusal names is read off the value the request supplied and not off
+/// the region the call was made in.
+fn another_regions_endpoint_root(region: &str) -> String {
+    published_root(other_region(region))
+}
+
+/// That other region's root as the address its own refusal names: the value points at that
+/// endpoint, so that endpoint is the one the sentence names.
+fn the_other_regions_endpoint_root(region: &str, _received_on: &str) -> String {
+    published_root(other_region(region))
+}
+
+/// The region of [`REGIONS`] the call was NOT made in.
+fn other_region(region: &str) -> &'static str {
+    REGIONS
+        .iter()
+        .copied()
+        .find(|candidate| *candidate != region)
+        .expect("the table is driven in more than one region")
+}
+
+/// Another address this emulator answers on, with no queue path under it.
+fn another_emulator_endpoint_root(_region: &str) -> String {
+    ANOTHER_ENDPOINT.to_string()
+}
+
+/// A host of some other site, with no queue path under it.
+fn foreign_endpoint_root_value(_region: &str) -> String {
     FOREIGN_ENDPOINT.to_string()
 }
 

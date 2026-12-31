@@ -483,6 +483,11 @@ mod tests {
     /// address.
     const ANOTHER_ACCOUNT: &str = "111122223333";
 
+    /// The root of the endpoint this API publishes for a region OTHER than the one the rows
+    /// are driven in: a value pointing at it points at an endpoint of this service that is not
+    /// the one the call was made to.
+    const ANOTHER_REGIONS_ROOT: &str = "https://sqs.ap-southeast-2.amazonaws.com/";
+
     /// RULE: this endpoint answers for exactly ONE account, so what a value addresses is
     /// read off the account its path names — the queue being the one segment that follows
     /// that account's id, or the whole value where it carries no path and is shaped like a
@@ -896,8 +901,9 @@ mod tests {
     /// published endpoint, a named host, a request a front end states the client dialled
     /// elsewhere, and one it states the client dialled over the other scheme. The value rows
     /// span the forms a value takes — an
-    /// authority of its own (the published endpoint, another address of this emulator, a host
-    /// of some other site), a path alone (rooted,
+    /// authority of its own (the published endpoint, the endpoint another region publishes,
+    /// another address of this emulator, a host of some other site), with a queue path under
+    /// that authority and with no path at all, a path alone (rooted,
     /// relative, with and without a trailing queue name), and neither (a queue ARN, a lone
     /// unnameable value, no text).
     #[test]
@@ -921,9 +927,29 @@ mod tests {
                 Named::This(published.clone()),
             ),
             (
+                "the region's published endpoint root alone, with no queue path under it",
+                published.clone(),
+                Named::This(published.clone()),
+            ),
+            (
+                "the endpoint root another region publishes, with no queue path under it",
+                ANOTHER_REGIONS_ROOT.to_string(),
+                Named::This(ANOTHER_REGIONS_ROOT.to_string()),
+            ),
+            (
                 "a url on another address this emulator answers on",
                 format!("http://127.0.0.2:40193/{ANOTHER_ACCOUNT}/{name}"),
                 Named::AddressedEndpointRoot,
+            ),
+            (
+                "another address this emulator answers on, with no queue path under it",
+                "http://127.0.0.2:40193/".to_string(),
+                Named::AddressedEndpointRoot,
+            ),
+            (
+                "a host of some other site, with no queue path under it",
+                "https://queues.example.test/".to_string(),
+                Named::This("https://queues.example.test/".to_string()),
             ),
             (
                 "a url on a host of some other site",
@@ -993,6 +1019,11 @@ mod tests {
                 forwarded: Some(("127.0.0.2:8080", Some("http"))),
             },
         ];
+        assert_ne!(
+            ANOTHER_REGIONS_ROOT, published,
+            "case another region's endpoint: the row above needs an endpoint of this service \
+             that is not the one the call was made to"
+        );
         assert_eq!(
             published_host,
             endpoints[1].reached_on,
