@@ -1009,25 +1009,21 @@ pub fn scaling_policy_arn(key: &PolicyKey) -> String {
 /// A scheduled action's ARN, in the shape Application Auto Scaling documents:
 /// `arn:aws:autoscaling:<region>:<account>:scheduledAction:<id>:resource/<namespace>/<resource id>:scheduledActionName/<name>`.
 ///
-/// Derived from the action's identity for the same reason the policy ARN is: re-putting
-/// the same scheduled action must not hand the caller a second ARN.
-pub fn scheduled_action_arn(key: &ScheduledActionKey) -> String {
-    let id = uuid_shaped_id(
-        &[
-            "scheduledAction",
-            &key.target.region,
-            &key.target.service_namespace,
-            &key.target.resource_id,
-            &key.target.scalable_dimension,
-            &key.scheduled_action_name,
-        ]
-        .join("\u{1f}"),
-    );
+/// The id segment is the SCALABLE TARGET's own identifier, read off the ARN that target
+/// holds ([`scalable_target_id`]), because that segment sits before the resource the action
+/// belongs to and names it rather than the action: the action itself is named by the
+/// `scheduledActionName` segment at the end. So every scheduled action of one target carries
+/// the same segment, two dimensions of one resource carry different ones (they are different
+/// targets, each with its own ARN), and the segment is unchanged by anything that happens to
+/// the actions themselves — an upsert, a sibling's delete, or a re-put under a deleted name.
+/// It is the same identifier a refusal about one of the target's scheduled actions quotes
+/// ([`scheduled_action_not_found_message`]).
+pub fn scheduled_action_arn(key: &ScheduledActionKey, scalable_target_id: &str) -> String {
     ::emulator_server::emulator_arn(
         "autoscaling",
         &key.target.region,
         &format!(
-            "scheduledAction:{id}:resource/{}/{}:scheduledActionName/{}",
+            "scheduledAction:{scalable_target_id}:resource/{}/{}:scheduledActionName/{}",
             key.target.service_namespace, key.target.resource_id, key.scheduled_action_name
         ),
     )
@@ -1923,9 +1919,13 @@ pub fn take_page<T>(
 /// Cut `items` down to one page whose `NextToken` only the SERVICE's own cap hands out.
 ///
 /// The same page as [`take_page`], and a token only where the listing was cut by `cap`
-/// rather than by a smaller `MaxResults` the caller asked for: recorded behaviour of the
-/// scheduled-action listing, where four stored actions read at `MaxResults=1` answer one
-/// action and NO token, so a page the caller's own page size truncated ENDS the listing.
+/// rather than by a smaller `MaxResults` the caller asked for: a page size BELOW the
+/// service's own is a cut rather than a page boundary, so the call answers at most that many
+/// items and nothing resumes it, while a page the service's own size filled carries the token
+/// that resumes after its last item. Recorded behaviour of this service's listings — four
+/// stored scheduled actions read at `MaxResults=1` answer one action and NO token, two
+/// scaling activities read at `MaxResults=1` answer one activity and no token, and three
+/// scaling policies read at `MaxResults=2` answer two policies and no token.
 pub fn take_capped_page<T>(
     items: Vec<T>,
     page_size: usize,
