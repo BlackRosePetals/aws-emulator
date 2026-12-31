@@ -676,9 +676,10 @@ async fn a_next_token_this_service_did_not_issue_is_refused() {
             "case {token:?}: expected the refusal to answer {BAD_REQUEST_CODE}, got {:?}",
             refused.error_code
         );
-        assert!(
-            refused.message().contains("NextToken"),
-            "case {token:?}: expected the refusal to name the member, got {:?}",
+        assert_eq!(
+            refused.message(),
+            crate::state::INVALID_PAGE_TOKEN_MESSAGE,
+            "case {token:?}: expected the invalid-token sentence, got {:?}",
             refused.message()
         );
     }

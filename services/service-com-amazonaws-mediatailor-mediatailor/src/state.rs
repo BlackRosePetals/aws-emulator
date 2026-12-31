@@ -64,6 +64,12 @@ mod functions_over_the_wire;
 #[path = "state/source_locations_over_the_wire.rs"]
 mod source_locations_over_the_wire;
 
+/// What the channel listing reports, and what it refuses, driven through the
+/// router with this service mounted on it.
+#[cfg(test)]
+#[path = "state/channel_listing_over_the_wire.rs"]
+mod channel_listing_over_the_wire;
+
 /// What a source create stores and what it refuses, driven through the router
 /// with this service mounted on it.
 #[cfg(test)]
@@ -821,6 +827,51 @@ impl ChannelRecord {
                 log_types: Some(self.log_types.clone()),
             },
             time_shift_configuration,
+            audiences,
+        }
+    }
+
+    /// The stored channel as a LISTING reports it.
+    ///
+    /// `Channel` — the item `ListChannelsResponse$Items` carries — declares the
+    /// read's member set apart from `TimeShiftConfiguration`, which it does not
+    /// declare at all, and declares `Arn`, `ChannelName`, `ChannelState`,
+    /// `Outputs`, `PlaybackMode`, `Tier` and `LogConfiguration` REQUIRED
+    /// (`smithy_query(query="shape",shape="Channel")`). Every stored channel has
+    /// all seven, so they are rendered from the same record unwrapped, and the
+    /// rest is the read's rendering member for member — so what a listing
+    /// reports about a channel is what the read of that channel reports.
+    pub fn list_item(&self, stored_tags: HashMap<String, String>) -> Channel {
+        let DescribeChannelOutput {
+            arn,
+            channel_name,
+            channel_state,
+            creation_time,
+            filler_slate,
+            last_modified_time,
+            outputs,
+            playback_mode,
+            tags,
+            tier,
+            log_configuration,
+            // `Channel` declares no time-shift member, so the listing reports
+            // none: a caller reads a channel's time-shift configuration from
+            // the channel's own read.
+            time_shift_configuration: _,
+            audiences,
+        } = self.describe_output(stored_tags);
+        Channel {
+            arn: arn.unwrap_or_else(|| self.arn.clone()),
+            channel_name: channel_name.unwrap_or_else(|| self.name.clone()),
+            channel_state: channel_state.unwrap_or_else(|| self.channel_state.clone()),
+            creation_time,
+            filler_slate,
+            last_modified_time,
+            outputs: outputs.unwrap_or_default(),
+            playback_mode: playback_mode.unwrap_or_else(|| self.playback_mode.clone()),
+            tags,
+            tier: tier.unwrap_or_else(|| self.tier.clone()),
+            log_configuration,
             audiences,
         }
     }
