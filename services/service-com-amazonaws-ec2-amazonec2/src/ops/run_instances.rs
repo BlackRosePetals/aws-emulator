@@ -3284,22 +3284,23 @@ fn interface_asks_for_ipv6(interface: &InstanceNetworkInterfaceSpecification) ->
 }
 
 /// The sentence EC2 refuses a launch whose own `NetworkInterfaces` entries ask for ONE
-/// position on ONE network card with, naming the position two of them asked for.
+/// position on ONE network card with.
 ///
 /// "The position of the network interface in the attachment order"
 /// (`InstanceNetworkInterfaceSpecification$DeviceIndex`) is a position on the card the
 /// interface attaches to ("some instance types support multiple network cards",
-/// `$NetworkCardIndex`), so two interfaces the request named cannot be attached at the same
-/// position of the same card — while the same position on two DIFFERENT cards is no conflict
-/// at all. A set merged in from a launch template is attached in the order the template lists
-/// it instead ([`read_interface_specifications`]), so this refusal is only ever about the
-/// request's own entries.
-fn interfaces_sharing_a_position(device_index: i32) -> RunInstancesError {
-    crate::state::invalid_parameter_value(format!(
-        "Value ({device_index}) for parameter deviceIndex is invalid. Each network interface \
-         must be attached at a device index of its own"
-    ))
-}
+/// `$NetworkCardIndex`), so what an interface is attached at is the PAIR of the two indexes and
+/// two of a request's entries cannot share one pair — while the same device index on two
+/// DIFFERENT cards is no conflict at all. A set merged in from a launch template is attached in
+/// the order the template lists it instead ([`read_interface_specifications`]), so this refusal
+/// is only ever about the request's own entries.
+///
+/// Entirely FIXED text, carrying neither index: what is wrong is that two entries name one
+/// combination rather than anything about the values themselves, and the sentence states the
+/// rule over BOTH members the way EC2 words it for this class.
+const INTERFACES_SHARING_A_POSITION: &str =
+    "Each network interface requires a unique combination of device index and network card \
+     index.";
 
 /// The network card one `NetworkInterfaces` entry attaches to: "the default is network card
 /// index 0" (`InstanceNetworkInterfaceSpecification$NetworkCardIndex`).
@@ -3513,7 +3514,9 @@ fn read_interface_specifications(
             }
             (Some(named), true) => {
                 if taken(network_card_index, named, &requests) {
-                    return Err(interfaces_sharing_a_position(named));
+                    return Err(crate::state::invalid_parameter_value(
+                        INTERFACES_SHARING_A_POSITION,
+                    ));
                 }
                 named
             }
