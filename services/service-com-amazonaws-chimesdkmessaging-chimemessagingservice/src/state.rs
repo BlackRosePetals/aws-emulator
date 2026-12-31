@@ -3155,8 +3155,8 @@ pub enum SubChannelRefusal {
     /// The channel carries no `ElasticChannelConfiguration`, so it has no sub-channels at
     /// all: the modelled `BadRequestException` with [`NON_ELASTIC_SUB_CHANNEL_MESSAGE`].
     NonElasticChannel,
-    /// The channel IS elastic, so the request addresses ONE of its sub-channels — which
-    /// nothing here serves ([`sub_channels_unserved`]).
+    /// The channel IS elastic, so the request NAMES one of its sub-channels — which nothing
+    /// here routes a request to ([`sub_channels_unserved`]).
     SubChannelsUnserved,
 }
 
@@ -3172,8 +3172,8 @@ pub enum MessageScopeRefusal {
     /// The channel carries no `ElasticChannelConfiguration` and the request named a
     /// `SubChannelId` — [`SubChannelRefusal::NonElasticChannel`].
     NonElasticChannel,
-    /// The request named a `SubChannelId` of an elastic channel, which nothing here serves —
-    /// [`SubChannelRefusal::SubChannelsUnserved`].
+    /// The request named a `SubChannelId` of an elastic channel, which nothing here routes a
+    /// request to — [`SubChannelRefusal::SubChannelsUnserved`].
     SubChannelsUnserved,
     /// The channel IS elastic and the request names no `SubChannelId`, while it has no
     /// placement of its own to fall back on — a caller whose membership the channel placed in
@@ -3317,11 +3317,22 @@ impl ElasticChannelAtCapacity {
     }
 }
 
-/// The answer a request that addresses ONE sub-channel of an ELASTIC channel owes: HTTP
-/// 501, because nothing here routes a request to a single sub-channel — an elastic channel's
-/// memberships are placed in its sub-channels
-/// ([`ChannelRecord::assign_sub_channel`]) and counted by `ListSubChannels`, but no
-/// operation reads or writes one sub-channel's own memberships or messages.
+/// The answer a request that NAMES one sub-channel of an ELASTIC channel owes: HTTP 501,
+/// because nothing here routes a request to the sub-channel it NAMES — the sub-channel an
+/// operation is about is the one the SERVICE placed the caller's own membership in
+/// ([`ChannelRecord::assign_sub_channel`], read back by [`ChannelRecord::member_sub_channel`]),
+/// never one the request chose, so a request that chose one addresses a sub-channel this
+/// emulator has no way to route it to.
+///
+/// What an elastic channel's sub-channels DO serve is the state every membership and every
+/// message of such a channel carries: a membership records the sub-channel it was placed in,
+/// which `ListSubChannels` counts and every read of the membership reports, and a message
+/// records the sub-channel it was sent to, so a message operation that names NO sub-channel
+/// reads and writes exactly the messages of the one sub-channel it is about and can reach a
+/// message of no other ([`ChannelRecord::message_sub_channel`] resolves which,
+/// [`ChannelRecord::message_in`] and [`ChannelRecord::visible_messages`] scope the messages to
+/// it). This 501 is owed by the request's choice of sub-channel alone, never by an absence of
+/// per-sub-channel state.
 ///
 /// Stated once, generically over an operation's error channel, so the honest "not written
 /// yet" answer reads the same whichever operation carried the `SubChannelId` — and so it
