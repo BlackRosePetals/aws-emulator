@@ -8,7 +8,18 @@
 //! `[startTimeInclusive, endTimeExclusive)` window and by
 //! `filters`, and paged by `maxResults` with an opaque `nextToken` that resumes where
 //! the previous page stopped. `@paginated(inputToken: nextToken, outputToken:
-//! nextToken, items: automationEvents)`. A REPORTING operation: it writes nothing.
+//! nextToken, items: automationEvents)`.
+//!
+//! A REPORTING operation: nothing it answers with is taken from the request, and the
+//! only writes it makes are the ones this service's store already owed at the instant
+//! the call observes it — the event status transitions that have fallen due
+//! (`crate::state::EventSelection::events_positioned`, through
+//! `crate::state::…::settle_due`) and the stored organization enrollment
+//! configurations brought up to date with the organization and the opt-ins as they
+//! stand ([`crate::state::ObservedOrganization::observe`]). Both were owed whoever
+//! called next, both are a function of the store and of the two sibling stores alone,
+//! and both are idempotent, so nothing is advanced BECAUSE the events were listed and
+//! one listing leaves the next caller exactly what it read itself.
 //!
 //! ## Shape of an operation
 //!

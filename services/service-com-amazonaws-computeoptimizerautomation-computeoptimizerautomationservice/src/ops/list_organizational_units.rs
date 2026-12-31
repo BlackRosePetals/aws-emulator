@@ -6,7 +6,14 @@
 //! (OU) under it, each with the effective organization rule mode of that node,
 //! where the mode came from, and whether an organization enrollment
 //! configuration applies to it — which is what "enables Automation for
-//! member accounts" beneath it. `@readonly`: it stores nothing.
+//! member accounts" beneath it. `@readonly`: nothing it reports is taken from
+//! the request and no configuration is stored here, and the only write the call
+//! makes is the one this service's store already owed — the stored organization
+//! enrollment configurations brought up to date with the organization and the
+//! opt-ins as they stand ([`crate::state::ObservedOrganization::observe`]). That
+//! write was owed from the instant an account became affected, whoever called
+//! next, and it is idempotent, so one listing leaves the next caller exactly the
+//! nodes it read itself.
 //!
 //! The root and the OUs come from the ORGANIZATIONS control plane, which owns
 //! the organization hierarchy (`crate::state::OrganizationHierarchy`), so this
