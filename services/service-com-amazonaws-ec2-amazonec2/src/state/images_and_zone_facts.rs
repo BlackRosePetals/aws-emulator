@@ -901,8 +901,11 @@ pub fn only_one_parameter_can_be_specified<E>(parameters: &[&str]) -> Scaffolded
 /// what the caller is to DO about the pair, and the code is EC2's generic
 /// [`INVALID_REQUEST`] rather than the parameter-combination one, because what is refused is
 /// the request's shape rather than one member's value. Each caller names the two parameters as
-/// its own refusal spells them, which for the reports that answer this sentence is the form the
-/// CLI spells them in ([`RECYCLE_BIN_PAGE_SIZE_PARAMETER`] and its sibling).
+/// its own refusal spells them, which for the reports that answer this sentence is the hyphenated
+/// parameter form — the one the CLI spells a member in and the one AWS's sentence states
+/// ([`RECYCLE_BIN_PAGE_SIZE_PARAMETER`] and its sibling, and
+/// [`crate::state::STORE_IMAGE_TASK_PAGE_SIZE_PARAMETER`] and its own) — and in the order that
+/// report's sentence names them in.
 pub fn invalid_parameter_combination_of<E>(first: &str, second: &str) -> Scaffolded<E> {
     crate::state::invalid_request(format!(
         "Invalid parameter combination: You can't include both \"{first}\" and \"{second}\" \
