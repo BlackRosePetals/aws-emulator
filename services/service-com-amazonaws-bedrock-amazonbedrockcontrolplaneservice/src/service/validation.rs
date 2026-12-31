@@ -646,6 +646,7 @@ fn value_quoting_shape(pattern: &str) -> bool {
 /// operation not listed here keeps the shape and binding rules below, which are the same
 /// metadata as far as a violation can name the shape it came from.
 const VALUE_FREE_OPERATIONS: &[&str] = &[
+    "CreateAdvancedPromptOptimizationJob",
     "CreateAutomatedReasoningPolicyVersion",
     "DeleteAutomatedReasoningPolicyTestCase",
     "DeletePromptRouter",
