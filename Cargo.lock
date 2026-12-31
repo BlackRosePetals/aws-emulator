@@ -14342,6 +14342,7 @@ dependencies = [
  "service-com-amazonaws-s3-amazons3",
  "service-com-amazonaws-s3control-awss3controlservicev20180820",
  "service-com-amazonaws-s3tables-s3tablebuckets",
+ "service-com-amazonaws-s3vectors-s3vectors",
  "service-com-amazonaws-scheduler-awschronosservice",
  "service-com-amazonaws-secretsmanager-secretsmanager",
  "service-com-amazonaws-servicediscovery-route53autonaming-v20170314",
