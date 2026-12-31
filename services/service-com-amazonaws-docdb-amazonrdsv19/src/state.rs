@@ -54,7 +54,7 @@ use crate::ops::types::{
     AvailabilityZone, Certificate, DBCluster, DBClusterMember, DBClusterParameterGroup,
     DBClusterSnapshot, DBClusterSnapshotAttribute, DBClusterSnapshotAttributesResult,
     DBEngineVersion, DBInstance, DBSubnetGroup, Endpoint, EventCategoriesMap,
-    OrderableDBInstanceOption, Parameter, PendingModifiedValues,
+    OrderableDBInstanceOption, Parameter, PendingModifiedValues, ServerlessV2FeaturesSupport,
     ServerlessV2PlatformVersionInfo, ServerlessV2ScalingConfigurationInfo, Subnet, Tag,
     UpgradeTarget, VpcSecurityGroupMembership,
 };
@@ -2342,9 +2342,14 @@ pub fn engine_version_description(version: &str) -> String {
 /// of the same door, rather than reading it as absent.
 ///
 /// `ServerlessV2FeaturesSupport` reports "any Amazon DocumentDB Serverless properties or
-/// limits that differ between Amazon DocumentDB engine versions"; no limit this emulator
-/// publishes differs between the versions of this engine, so the member is left absent
-/// rather than invented.
+/// limits that differ between Amazon DocumentDB engine versions": the capacity window a
+/// serverless cluster of this engine scales in, in Amazon DocumentDB capacity units, which the
+/// shared engine catalog of the front door publishes
+/// ([`::service_common::docdb_engine_catalog::SERVERLESS_CAPACITY_WINDOW`]) — the same window
+/// the Amazon RDS view of the same door reports on a record of this engine and the one its
+/// serverless platform versions are published with, so a client reading the window through
+/// either view reads one window. The window is this ENGINE's rather than one version's, so
+/// every published version carries it, as every other capability answer of this engine does.
 ///
 /// `DBEngineDescription` is left absent too: the recorded engine-version record of this engine
 /// carries no such element, and the one description it does carry is the version's
@@ -2368,7 +2373,10 @@ pub fn engine_version_to_shape(version: &str) -> DBEngineVersion {
         supports_certificate_rotation_without_restart: Some(
             capabilities.certificate_rotation_without_restart,
         ),
-        serverless_v2_features_support: None,
+        serverless_v2_features_support: Some(ServerlessV2FeaturesSupport {
+            min_capacity: Some(::service_common::docdb_engine_catalog::SERVERLESS_CAPACITY_WINDOW.0),
+            max_capacity: Some(::service_common::docdb_engine_catalog::SERVERLESS_CAPACITY_WINDOW.1),
+        }),
     }
 }
 

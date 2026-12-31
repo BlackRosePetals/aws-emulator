@@ -79,3 +79,42 @@ Cause 9 (rds-option-group-mutation-envelopes#task#4): OptionGroupOption[0].Optio
 3. Re-replay the other eight causes by fixture#step: rds-catalog-describe-engine-default-parameters#task#1; rds-catalog-describe-orderable-db-instance-options-db-c6gd-12xlarge-db-r5d-4xlarge#task#17, #task#82 and #task#91; rds-catalog-describe-reserved-db-instances-offerings#task#1 and #task#3; rds-catalog-describe-serverless-v2-platform-versions#task#1; rds-option-group-mutation-envelopes#task#4.
 4. For each, compare the recorded response body with the emulator's: the HTTP status and envelope match, so diff the list elements named in the evidence (DBMajorEngineVersion[*], Parameter[*], OrderableDBInstanceOption[*], ReservedDBInstancesOffering[*], ServerlessV2PlatformVersions.member[*], OptionGroupOption[*].OptionGroupOptionSettings).
 5. A fix is confirmed only when all nine fixture#step bindings above replay clean, not just the representative one.
+
+## Resolution
+
+Not every cause of this bundle is served. What was fixed, what was already correct and why the
+rest is declined:
+
+* Cause 6 (the offering id's SHAPE) — FIXED. Every identifier this service mints in UUID form is
+  now a canonical RFC 4122 version-4 UUID: the digest the id is derived from goes through the
+  `uuid` crate's own builder, which writes the version and variant bits a client parses an id by,
+  so the id keeps being the one seed's own (stable across reads, unique per row) while declaring
+  a version a generator defines. The id VALUE the recording carries is per-environment — the
+  issue says so itself — so the value is not reproduced and is not a defect.
+* Cause 7 (the 3-year term) — ALREADY SERVED. The offering catalogue publishes both terms
+  crossed with every payment option and deployment shape, and the three-year All Upfront row of
+  the cited class and engine is pinned by this crate's own suite
+  (`tests/all/reserved_offering_published_price_list.rs`).
+* Cause 8 (the missing document-engine rows) — FIXED in the capability it names: the serverless
+  platform report now publishes the DOCUMENT engine's platform versions beside the two Aurora
+  engines' and the graph engine's, each row carrying the capacity window that engine's own
+  catalog publishes, in that engine's own capacity units, and both views of the one front door
+  now report that window on the engine's version records. The per-row text of the recorded
+  catalogue is withheld by the replay, so the fixture still diverges on rows this change cannot
+  read.
+* Causes 3, 4 and 5 (the orderable-option member set) — DECLINED, as in the earlier bundle:
+  every member `OrderableDBInstanceOption` declares, the four provisioned-IOPS bounds and the two
+  list members included, is already populated per engine, class and storage type. The recorded
+  element additionally carries `SupportsOptimizedReads`, `SupportsOptimizedWrites` and
+  `RequiresCustomProcessorFeatures`, which that shape does not declare in this service's model,
+  so the recorded element cannot be reproduced on the wire.
+* Cause 9 — the `RebootType` half is DECLINED: `OptionGroupOption` declares no such member in
+  this service's model, so no handler of this crate can write one. The setting table's order and
+  its published text are declined for the reason causes 1 and 2 are.
+* Causes 1 and 2 (the major-version catalogue and the engine-default parameter set), and the
+  option-setting table of cause 9 — DECLINED. Each is the membership, the order or the literal
+  text of a published table that the model does not state and the replay withholds: a per-engine
+  major-version list with its support windows, a several-hundred-row per-family default-parameter
+  set, and a per-option setting table whose published order conflicts with the order the same
+  table's group projection is recorded serving. Writing in the handful of rows each report quotes
+  would fit the recorded instance rather than implement a rule.
