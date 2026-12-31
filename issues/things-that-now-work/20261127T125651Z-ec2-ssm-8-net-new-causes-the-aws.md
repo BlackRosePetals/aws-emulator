@@ -18,6 +18,18 @@ Issue-Commit: ae5d8a902292096d9ed4c36fc40ed704ee301e98
 
 > _Note: this issue was identified against the code base at commit `ae5d8a902292096d9ed4c36fc40ed704ee301e98`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+> _Resolution note: all eight causes are closed on the rule each states, and nine of the ten
+> recorded units replay clean. The tenth,
+> `ec2__ssm.sg-resolution-prefix-list-and-reachability-analyzer` (cause 7), still ends "Check
+> timed out after 60.0s": both halves that cause names — a managed prefix list resolved in
+> security-group evaluation, and a Reachability Analyzer path analysis reaching a terminal status
+> — are implemented and asserted by tests, and what remains is the per-program host cost of an
+> in-guest interpreter, which keeps that check's many in-guest observations from fitting the
+> harness budget. That residual is measured and filed on its own in
+> `issues/things-that-do-not-work/20261216T014500Z-ssm-in-guest-python-programs-cost-seconds-of-host-time.md`
+> and `issues/things-that-do-not-work/20261221T061940Z-ec2-ssm-2-net-new-causes-an-aws.md`, both
+> of which carry this check's replay key._
+
 ## Operation
 StartAutomationExecution
 
