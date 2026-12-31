@@ -21,10 +21,13 @@
 //!
 //! This suite needs more than one service on one engine — CodeBuild reaches S3 (and IAM,
 //! for the project's service role) through the in-process callback, so a single-service
-//! router has no store to read or write — which is why it lives here rather than in the
-//! CodeBuild crate, exactly as `codebuild_artifacts_override_bucket.rs` does for the
-//! bucket a start resolves. The CodeBuild crate's own suite pins what the build's commands
-//! do (`buildspec_control_flow.rs`, `buildspec_file_tree.rs`), which needs no store.
+//! router has no store to read or write — and it mounts exactly those three HERE, in the
+//! crate that owns the rule, the way `artifact_sealed_under_an_aliased_key.rs` beside it
+//! mounts the four it needs. It is not in the router's own test target because that one
+//! links every service crate of the workspace and its compiled code has to stay inside the
+//! link budget: a suite whose services this crate already carries belongs in this crate.
+//! The suites beside it pin what the build's commands do (`buildspec_control_flow.rs`,
+//! `buildspec_file_tree.rs`), which needs no store.
 //!
 //! The rows span what the composition rule generalises over: which of the destination's
 //! parts are stated, the packaging, the buildspec's `base-directory` and `discard-paths`,

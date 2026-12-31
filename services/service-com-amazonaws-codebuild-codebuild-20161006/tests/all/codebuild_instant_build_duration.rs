@@ -8,7 +8,7 @@
 //! phases that occupy real time before any command of its buildspec runs, so its window never
 //! collapses to a single instant however little those commands do.** Two crates have to agree
 //! for that to hold (CodeBuild runs the builds and reports their windows, CloudWatch answers
-//! for the series), which is why the suite lives here.
+//! for the series), which is why this suite drives both on ONE engine.
 //!
 //! Why it is a rule and not a preference: a client bounds the published `Duration` by the
 //! window the build itself reports, which is the only ground truth it has for how long the

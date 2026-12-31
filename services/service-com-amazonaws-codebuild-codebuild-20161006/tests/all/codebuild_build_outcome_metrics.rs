@@ -10,9 +10,9 @@
 //! a client error or because of a timeout, and neither for a build that ended in some other
 //! way — with the counters in `Count`, so a client summing a window gets the builds of that
 //! window and an alarm on failing builds has something to grade.** Two crates have to agree
-//! for that to hold (CodeBuild runs the builds, CloudWatch answers for the series), so the
-//! suite lives here: a CodeBuild-only router has no metric store to publish into, and a
-//! CloudWatch-only one has nothing publishing.
+//! for that to hold (CodeBuild runs the builds, CloudWatch answers for the series), so this
+//! suite mounts the two of them on ONE engine: a CodeBuild-only router has no metric store to
+//! publish into, and a CloudWatch-only one has nothing publishing.
 //!
 //! The rows differ along what the rule generalises over: how many builds one project runs
 //! (one, two, three, four), which outcomes they reach, in which ORDER they reach them, and

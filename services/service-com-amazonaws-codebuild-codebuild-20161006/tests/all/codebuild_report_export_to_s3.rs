@@ -20,11 +20,11 @@
 //!
 //! Four services have to agree for that to hold — CodeBuild runs the build and minted the
 //! report, Amazon S3 holds the object and records what it was stored under, KMS resolves the
-//! key a reference names and IAM holds the role the build runs as — so the suite lives here
-//! rather than in the CodeBuild crate, exactly as `codebuild_artifact_encryption.rs` does for
+//! key a reference names and IAM holds the role the build runs as — so this suite mounts the
+//! four of them on one engine, exactly as `codebuild_artifact_encryption.rs` beside it does for
 //! the objects a build's ARTIFACTS go to. The wire those services are driven over is
-//! `codebuild_s3_build_output.rs`'s, shared rather than copied: the router's one
-//! integration-test target compiles every suite into one binary whose code has to stay inside
+//! `codebuild_s3_build_output.rs`'s, shared rather than copied: one test target
+//! compiles every suite of this crate into one binary whose code has to stay inside
 //! the link budget.
 //!
 //! The rows span what the rule generalises over: each `ReportPackagingType` value, the two

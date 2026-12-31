@@ -883,15 +883,17 @@ pub const REPORT_GROUP_NOT_FOUND_MESSAGE: &str = "Report group does not exist";
 /// What CodeBuild states as the reason a `DeleteReportGroup` that did not ask for the
 /// group's reports to go with it is refused: the group still holds reports.
 ///
-/// The sentence is the rule the model itself states for the member that governs it
+/// The condition is the rule the model itself states for the member that governs it
 /// (`DeleteReportGroupInput$deleteReports`: "If false, you must delete any reports in the
 /// report group. [...] If you call DeleteReportGroup for a report group that contains one or
-/// more reports, an exception is thrown", beside the operation's own "Before you delete a
-/// report group, you must delete its reports"). Fixed text, like this service's other
-/// report-group sentence ([`REPORT_GROUP_NOT_FOUND_MESSAGE`]): the condition is a property of
-/// the group the request already named, so nothing of the request is interpolated into it.
+/// more reports, an exception is thrown"), and the sentence is the one CodeBuild serves for
+/// that refusal — which is not the operation's documentation sentence ("Before you delete a
+/// report group, you must delete its reports"), but the service's own wording for the error.
+/// Fixed text, like this service's other report-group sentence
+/// ([`REPORT_GROUP_NOT_FOUND_MESSAGE`]): the condition is a property of the group the request
+/// already named, so neither the group nor its reports is interpolated into it.
 pub const REPORT_GROUP_HOLDS_REPORTS_MESSAGE: &str =
-    "Before you delete a report group, you must delete its reports";
+    "Report group could only be deleted after its reports are deleted";
 
 /// What CodeBuild states as the reason a listing of ONE project's records names a project
 /// this account does not hold, carried by the modelled `ResourceNotFoundException`.

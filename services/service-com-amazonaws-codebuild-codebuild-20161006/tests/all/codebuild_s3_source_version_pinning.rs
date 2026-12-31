@@ -16,8 +16,9 @@
 //! object has changed since.
 //!
 //! Three services have to agree for that to hold — Amazon S3 holds the versioned object, IAM
-//! holds the project's service role, and CodeBuild runs the build — so the suite lives here:
-//! the CodeBuild crate's own suites have no object store to stage an archive in.
+//! holds the project's service role, and CodeBuild runs the build — so this suite mounts the
+//! three of them on one engine, beside the other suites of this crate that stage an archive in
+//! the object store.
 //! `codebuild_s3_build_output.rs` pins what a build PUTS in the store and that an unpinned
 //! build runs on the archive its project names; what is pinned here is the VERSION the
 //! download resolves, which the archive-reading alone cannot show.

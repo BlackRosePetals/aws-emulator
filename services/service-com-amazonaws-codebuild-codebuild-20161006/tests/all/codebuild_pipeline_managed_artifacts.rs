@@ -18,8 +18,8 @@
 //! pipeline) have nothing to put anywhere, which is no error either.
 //!
 //! This suite needs CodeBuild, Amazon S3 and IAM on ONE engine — what the build put at the
-//! destination has to be readable where it put it — so it lives here and shares the harness
-//! `codebuild_s3_build_output.rs` built for exactly those three services.
+//! destination has to be readable where it put it — so it mounts those three through the
+//! harness `codebuild_s3_build_output.rs` beside it built for exactly them.
 //!
 //! The rows span what the rule generalises over: which artifacts type the build runs with,
 //! whether that destination names an object, whether the buildspec declares an `artifacts`

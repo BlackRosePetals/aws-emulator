@@ -9,17 +9,15 @@
 //! keeps encrypting under the key the project names. What a build's artifacts are sealed with in
 //! the first place — `Project$encryptionKey` in every form it documents, the managed key a
 //! project that names none runs with, and the destination that opts out — is the CodeBuild
-//! crate's own `tests/all/artifact_sealed_under_an_aliased_key.rs`, which needs only the four
-//! services that crate already mounts on one engine; this crate's one integration-test target
-//! links every service crate, so a suite that does not need the assembled router belongs in the
-//! crate that owns the rule.
+//! own `artifact_sealed_under_an_aliased_key.rs` beside this file, which drives the same four
+//! services over one engine.
 //!
 //! Four crates have to agree for that to hold — CodeBuild runs the build, Amazon S3 holds the
 //! object and records what it was stored under, KMS resolves the key a reference names and IAM
 //! holds the role the build runs as — so the helpers below are shared with
 //! `codebuild_report_export_to_s3.rs`, which reads the same two answers out of the same store.
 //! The wire those services are driven over is `codebuild_s3_build_output.rs`'s, shared rather
-//! than copied: the router's one integration-test target compiles every suite into one binary
+//! than copied: one test target compiles every suite of this crate into one binary
 //! whose code has to stay inside the link budget, so a second copy of the same request builder is
 //! code for nothing.
 

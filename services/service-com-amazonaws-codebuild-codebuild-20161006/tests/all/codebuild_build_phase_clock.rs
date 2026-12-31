@@ -19,11 +19,11 @@
 //! `phaseStatus` `TIMED_OUT` with a context explaining it, the phases after it were never
 //! attempted and are not reported, and the build is `FAILED` and `buildComplete`.**
 //!
-//! Two crates have to agree for the whole of it to hold, which is why the suite lives here:
-//! CodeBuild runs the builds and reports their windows, and the `Duration` series it
+//! Two crates have to agree for the whole of it to hold, which is why this suite mounts both on
+//! ONE engine: CodeBuild runs the builds and reports their windows, and the `Duration` series it
 //! publishes about each build that ended is answered by CloudWatch — so the window a client
 //! reads off the build record and the one it reads off the metric are checked against each
-//! other over the assembled router.
+//! other over one router carrying the two.
 //!
 //! Every phase, status and metric name below is written out as a literal taken from the
 //! CodeBuild API model and metric reference, rather than from the service crate's constants,
