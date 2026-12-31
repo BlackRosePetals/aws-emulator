@@ -27,6 +27,11 @@ pub(crate) use scopes::*;
 mod expressions;
 pub(crate) use expressions::*;
 
+/// What a `Map` state's `Label` — the name its Map Runs are identified by — is judged
+/// against.
+mod labels;
+pub use labels::*;
+
 /// The diagnostic code `INVALID_JSON_DESCRIPTION`: "JSON syntax problem found".
 ///
 /// The codes below are the ones this emulator's validation can reach, out of
@@ -1569,6 +1574,73 @@ fn diagnose_figures(
 /// The member a retrier grows its interval by on each attempt.
 const BACKOFF_RATE_MEMBER: &str = "BackoffRate";
 
+/// The TYPE rules of the figures of ONE object of the definition: each figure it writes
+/// that is not a number at all, reported at the figure itself.
+///
+/// The counterpart of [`diagnose_figures`], which judges the figures an object DID write:
+/// a value of another type carries no figure to bound, so what is wrong with it is its
+/// type. It is read only where the language declares the member as a number in BOTH query
+/// languages — a `Retry` retrier's own figures ([`RETRIER_FIGURES`]) — because a JSONata
+/// state writes an embedded expression wherever the language admits one and what that
+/// evaluates to is known when the state RUNS, so the fields that admit one are judged by
+/// their own rules and not here.
+///
+/// A figure is judged only where the object DECLARES it (`declared`, the object's own
+/// closed field set), exactly as its bound is: a member the object cannot carry is
+/// reported as the unsupported field it is rather than twice.
+fn diagnose_figure_types(
+    object: &Map<String, Value>,
+    figures: &[Bounded],
+    declared: &[&str],
+    here: &str,
+    into: &mut Diagnosis,
+) {
+    for figure in figures {
+        if !declared.contains(&figure.member) {
+            continue;
+        }
+        let Some(written) = object.get(figure.member) else {
+            continue;
+        };
+        if written.is_number() {
+            continue;
+        }
+        let at_figure = nested_at(here, format_args!("/{}", figure.member));
+        into.push(error(
+            SCHEMA_VALIDATION_FAILED,
+            at(&at_figure, ""),
+            figure_type_message(figure.member, figure_type(figure.member)),
+        ));
+    }
+}
+
+/// What a schema diagnostic says about a figure written as something other than a number:
+/// the field, and the type the language declares for it.
+///
+/// It opens with the value of the field it is stating ([`FIELD_VALUE_OPENING`]), which is
+/// RECORDED text and the opening of every sentence this service states about what a field
+/// may hold; WHICH value was written is not echoed, because what a caller has to do is
+/// write a figure there. The TYPE phrase after it ([`figure_type`]) is this service's own
+/// reading of the family rather than a recorded sentence of its own: no recording of a
+/// figure written at the wrong type is available to read it off, so it is written as the
+/// one recorded member of the family that names a type writes one.
+pub fn figure_type_message(field: &str, declared: &str) -> String {
+    format!("{FIELD_VALUE_OPENING}{}' must be {declared}", echoed(field))
+}
+
+/// The type the Amazon States Language declares for the figure `member`, as this service
+/// NAMES a type in this family of sentences: the recorded member of the family renders the
+/// type in CAPITALS (`crate::state::integration`'s "The value for the field 'Payload' must
+/// be a STRING"), so an attempt count and a number of seconds are named as the whole
+/// number the language documents them as, and the RATE a retrier grows its interval by —
+/// "The value must be greater than or equal to 1.0" — as the number it is.
+fn figure_type(member: &str) -> &'static str {
+    match member {
+        BACKOFF_RATE_MEMBER => "a NUMBER",
+        _ => "a POSITIVE INTEGER",
+    }
+}
+
 /// The smallest `BackoffRate` the Amazon States Language admits: "BackoffRate
 /// (Optional) … The value must be greater than or equal to 1.0", a rate below which
 /// would SHRINK the interval it is documented to grow.
@@ -2198,8 +2270,24 @@ const MAX_BATCH_INPUT_BYTES_STATED: &str = "262144";
 ///
 /// "MaxItems: Limits the number of data items passed to the `Map` state […] must be a
 /// positive integer value greater than zero", so it is bounded below like a batch's own
-/// two figures and for the same reason.
-const READER_CONFIG_FIGURES: &[Bounded] = &[at_least("MaxItems", 1.0, "1")];
+/// two figures and for the same reason — and ABOVE by the ceiling the member publishes
+/// ([`MAX_READER_ITEMS`]): a read asking for more items than the service delivers
+/// describes work no execution of the definition could perform, exactly as a read of none
+/// does.
+const READER_CONFIG_FIGURES: &[Bounded] = &[between(
+    "MaxItems",
+    (1.0, "1"),
+    (MAX_READER_ITEMS, MAX_READER_ITEMS_STATED),
+)];
+
+/// The largest `MaxItems` a `ReaderConfig` declares: "MaxItems […] The maximum value you
+/// can specify is 100,000,000" — the items ONE `Map` state's reader delivers.
+const MAX_READER_ITEMS: f64 = 100_000_000.0;
+
+/// That bound as the language writes it, which is what the diagnostic about it states
+/// ([`maximum_value_message`]): a count of items, so it is stated as the whole number it
+/// is.
+const MAX_READER_ITEMS_STATED: &str = "100000000";
 
 /// Which figures the object `object` declares, for the one checker every bounded figure
 /// of a definition is judged by: an object whose fields the language bounds none of
@@ -2358,6 +2446,11 @@ pub struct Diagnosis {
     /// machine ([`Self::declare_state_name`]) — the nested machines of a definition are one
     /// workflow, whose state names reach one execution history.
     names: BTreeSet<String>,
+    /// Every `Map` state LABEL this walk has read declared, in the definition and in every
+    /// state machine nested in it: a label identifies a Map Run of the state machine the
+    /// definition created, so uniqueness is a property of the WALK rather than of one
+    /// machine ([`Self::declare_label`]).
+    labels: BTreeSet<String>,
     /// What the walk has found inside a node it reports in the order the DEFINITION writes
     /// that node's members, innermost last ([`Self::collecting_members`]).
     ///
@@ -2386,6 +2479,7 @@ impl Default for Diagnosis {
             workflow_type: crate::state::STATE_MACHINE_TYPE_STANDARD,
             given: BTreeSet::new(),
             names: BTreeSet::new(),
+            labels: BTreeSet::new(),
             collecting: Vec::new(),
         }
     }
@@ -2515,6 +2609,16 @@ impl Diagnosis {
     /// written ([`MemberOrder`]).
     pub(super) fn declare_state_name(&mut self, name: &str) -> bool {
         self.names.insert(name.to_string())
+    }
+
+    /// Record that a `Map` state of the definition is identified by the label `label`, and
+    /// answer whether it is the FIRST declaration of that label in the whole definition.
+    ///
+    /// Read exactly as a state name's own uniqueness is ([`Self::declare_state_name`]):
+    /// the declaration that is a duplicate of nothing is the first the walk reads, which
+    /// is the first the DEFINITION writes.
+    pub(super) fn declare_label(&mut self, label: &str) -> bool {
+        self.labels.insert(label.to_string())
     }
 
     /// Whether this walk reports WARNINGS at all: the lints that cost a walk of their
@@ -3306,6 +3410,9 @@ fn diagnose_state_members<'a, 'b>(
     // What the state does with a failure of its own work, for a type that declares
     // it.
     diagnose_error_handlers(state, state_type, &here, into);
+    // The `Label` a `Map` state's Map Runs are identified by, judged where the state's own
+    // type declares the member ([`diagnose_map_label`]).
+    diagnose_map_label(state, state_type, name, &here, into);
     // The figures the state writes that the language BOUNDS, each judged where its
     // own type declares it ([`bounded_figures`]).
     diagnose_figures(
@@ -4516,6 +4623,12 @@ fn diagnose_error_handlers(
             // and one written there is reported as the unsupported field it is above
             // rather than twice.
             diagnose_figures(entry, RETRIER_FIGURES, fields, &at_entry, into);
+            // And a retrier figure the entry wrote as something OTHER than a number
+            // carries no figure at all, which the bound checker above has nothing to say
+            // about: the language declares each of them as a number in BOTH query
+            // languages — a retrier takes no JSONata expression — so a value of another
+            // type is a schema error of this entry ([`diagnose_figure_types`]).
+            diagnose_figure_types(entry, RETRIER_FIGURES, fields, &at_entry, into);
             // And its `JitterStrategy` names one of the two strategies the language
             // has, judged by the one checker every named-value field is judged by
             // ([`NAMED_VALUE_FIELDS`]) and only where the entry declares it — a catcher

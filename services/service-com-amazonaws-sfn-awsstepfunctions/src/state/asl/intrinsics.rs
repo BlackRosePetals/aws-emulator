@@ -377,6 +377,26 @@ fn stated_count_rule(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether the intrinsic function `name` computes FROM arguments, so that a call of it
+/// written with an empty argument list passed it nothing to compute from
+/// ([`ARGUMENTS_CANNOT_BE_EMPTY`]).
+///
+/// Read off what the language documents each function's signature as: a function of a
+/// fixed arity that takes at least one argument ([`argument_counts`]) and `States.Format`,
+/// which "takes a template and arguments to insert into it" and so takes a template
+/// however many placeholders that template carries. The two that compute from no argument
+/// are not among them — `States.Array` builds an array OF its arguments, so a call of it
+/// with none builds the empty array, and `States.UUID` draws a value from nothing — and
+/// neither is a name this emulator does not evaluate at all, which is reported as the
+/// unknown function it is ([`apply_intrinsic`]).
+fn demands_arguments(name: &str) -> bool {
+    argument_counts(name).is_some_and(|counts| !counts.contains(&0)) || name == FORMAT_FUNCTION
+}
+
+/// The function that renders a TEMPLATE, which is the one function of no fixed arity that
+/// still takes an argument: the template itself.
+const FORMAT_FUNCTION: &str = "States.Format";
+
 /// How `States.Format` renders its template, and what it reports when the template cannot
 /// be read or the arguments it was handed are not one per `{}` occurrence in it.
 ///
@@ -626,6 +646,16 @@ pub(super) fn apply_intrinsic(
         Ok(items)
     };
 
+    // A call written with an EMPTY argument list handed the function nothing to compute
+    // FROM, which is a defect of its own rather than a count that does not match the
+    // function's signature: the service states that rule after the sentence naming the
+    // function ([`ARGUMENTS_CANNOT_BE_EMPTY`]). It is read for every function the language
+    // computes from arguments ([`demands_arguments`]) and before the count rule below, so
+    // a call of one of them carrying no argument at all is told what is missing rather than
+    // which count it should have had.
+    if arguments.is_empty() && demands_arguments(name) {
+        return Err(Invalid::ArgumentsBecause(ARGUMENTS_CANNOT_BE_EMPTY));
+    }
     // An intrinsic whose arguments are what it computes FROM has a fixed arity
     // ([`argument_counts`]), so a call of one made with another number of arguments is
     // refused here — before the function is applied — rather than evaluated on the
