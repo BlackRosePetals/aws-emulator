@@ -93,19 +93,64 @@ pub const SERVICE_NOT_FOUND_MESSAGE: &str = "The specified service does not exis
 /// spelling every member path of this API's refusals carries.
 pub const FORMAT_VERSION_PARAMETER: &str = "formatVersion";
 
+/// The `AttributeName` member as this API spells a parameter: lowerCamel, as above.
+pub const ATTRIBUTE_NAME_PARAMETER: &str = "attributeName";
+
+/// The `ServiceCode` member as this API spells a parameter: lowerCamel, as above.
+pub const SERVICE_CODE_PARAMETER: &str = "serviceCode";
+
+/// A `Filter`'s `Type` member as this API spells it in the one refusal that names it: the
+/// shape and the member, spelled as the member's own documentation names them ("The type of
+/// filter that you want to use", on `com.amazonaws.pricing#Filter$Type`).
+pub const FILTER_TYPE_PARAMETER: &str = "Filter Type";
+
+/// The fixed opening of every refusal in this API's OWN input-parameter class.
+///
+/// This is the OTHER refusal class of the Price List API, beside the boundary envelope the
+/// framework words a constraint violation in (`<N> validation error(s) detected: …`): the
+/// API states which parameter it would not take and what that parameter has to carry, in one
+/// sentence whose only variable part is the parameter and its requirement. Stated once here,
+/// so no operation words the class differently.
+const INVALID_INPUT_PARAMETERS: &str = "Input Parameters are invalid. ";
+
 /// The message this API refuses a parameter whose value it does not accept with: the
 /// parameter as the API spells it, and the value that parameter has to carry.
 ///
-/// This is the OTHER refusal class of the Price List API, beside the boundary envelope the
-/// framework words a constraint violation in (`<N> validation error(s) detected: …`): a
-/// value the model's own constraints ADMIT and the service still does not accept — the one
+/// A value the model's own constraints ADMIT and the service still does not accept — the one
 /// format version this catalog publishes — is refused with this sentence rather than with a
 /// constraint clause, because no declared constraint was broken. The sentence is the fixed
 /// half; the parameter it names and the value it requires are the request's and this
 /// catalog's, so one place words it for every operation that takes such a parameter.
 #[must_use]
 pub fn invalid_input_parameter_message(parameter: &str, required: &str) -> String {
-    format!("Input Parameters are invalid. {parameter} should be {required}")
+    format!("{INVALID_INPUT_PARAMETERS}{parameter} should be {required}")
+}
+
+/// The message this API refuses a REQUIRED parameter carried with no content with: the
+/// parameter as the API spells it, and the one thing it may not be.
+///
+/// A member the model requires but constrains no further admits the empty string at the
+/// boundary — `@required` screens out an ABSENT member, not an empty one — so the service
+/// itself screens it, with this sentence. The whole text is fixed but the parameter, which is
+/// the member the request left empty.
+#[must_use]
+pub fn empty_input_parameter_message(parameter: &str) -> String {
+    format!("{INVALID_INPUT_PARAMETERS}{parameter} cannot be null or empty")
+}
+
+/// The message this API refuses a value outside an ENUMERATED parameter's published set
+/// with: the parameter as the API spells it, and the set it publishes for that parameter, in
+/// the order it publishes them.
+///
+/// The set is the API's published one — the values the model declares for the enum the member
+/// targets, in the model's own declaration order — so a client reading the refusal is told
+/// exactly which values the member takes, and never the value it was refused for.
+#[must_use]
+pub fn enumerated_input_parameter_message(parameter: &str, published: &[&str]) -> String {
+    format!(
+        "{INVALID_INPUT_PARAMETERS}{parameter} should be: [{}]",
+        published.join(", ")
+    )
 }
 
 /// Page size used when a request names no `MaxResults`.
@@ -3045,6 +3090,51 @@ const S3_STORAGE_CLASSES: &[StorageClassSeed] = &[
 
 // --- Every other service code ----------------------------------------------
 
+/// One priced usage dimension of such a service: the product family its offer file bills the
+/// dimension under, the usage type it is metered by, the unit the rate is per, and the
+/// us-east-1 rate in 1e-10 USD.
+#[derive(Debug, Clone, Copy)]
+struct UsageSeed {
+    product_family: &'static str,
+    usagetype: &'static str,
+    unit: &'static str,
+    /// The us-east-1 rate per `unit`, in 1e-10 USD.
+    rate_e10: u64,
+}
+
+impl UsageSeed {
+    const fn new(
+        product_family: &'static str,
+        usagetype: &'static str,
+        unit: &'static str,
+        rate_e10: u64,
+    ) -> Self {
+        Self {
+            product_family,
+            usagetype,
+            unit,
+            rate_e10,
+        }
+    }
+}
+
+/// The further usage dimensions `AmazonSNS` publishes beside its API requests.
+///
+/// Amazon SNS bills the NOTIFICATIONS it delivers as well as the API requests that publish
+/// them, and its offer file bills a delivery under the `Message Delivery` family — one
+/// dimension per endpoint type a topic fans out to. A service billing several dimensions
+/// therefore publishes products in several families, which is what makes a `productFamily`
+/// filter over this service select the deliveries rather than nothing.
+const SNS_MESSAGE_DELIVERY: &[UsageSeed] = &[
+    UsageSeed::new("Message Delivery", "DeliveryAttempts-HTTP", "Attempts", 6_000),
+    UsageSeed::new(
+        "Message Delivery",
+        "DeliveryAttempts-SMTP",
+        "Attempts",
+        200_000,
+    ),
+];
+
 /// One service the catalog prices with a single usage type per Region.
 ///
 /// The Price List API publishes a service code for essentially every AWS service, so
@@ -3058,9 +3148,14 @@ struct GenericServiceSeed {
     unit: &'static str,
     /// The us-east-1 rate per `unit`, in 1e-10 USD.
     rate_e10: u64,
+    /// The FURTHER usage dimensions this service's offer file publishes beside the one
+    /// above, each under the product family it is billed in.
+    also: &'static [UsageSeed],
 }
 
 impl GenericServiceSeed {
+    /// A service the catalog prices along ONE usage dimension, so its offers all sit in one
+    /// product family.
     const fn new(
         service_code: &'static str,
         service_name: &'static str,
@@ -3069,6 +3164,28 @@ impl GenericServiceSeed {
         unit: &'static str,
         rate_e10: u64,
     ) -> Self {
+        Self::billing(
+            service_code,
+            service_name,
+            product_family,
+            usagetype,
+            unit,
+            rate_e10,
+            &[],
+        )
+    }
+
+    /// A service the catalog prices along SEVERAL usage dimensions, publishing a product in
+    /// the family each of them is billed under.
+    const fn billing(
+        service_code: &'static str,
+        service_name: &'static str,
+        product_family: &'static str,
+        usagetype: &'static str,
+        unit: &'static str,
+        rate_e10: u64,
+        also: &'static [UsageSeed],
+    ) -> Self {
         Self {
             service_code,
             service_name,
@@ -3076,7 +3193,21 @@ impl GenericServiceSeed {
             usagetype,
             unit,
             rate_e10,
+            also,
         }
+    }
+
+    /// Every usage dimension this service is priced along, in published order: the one its
+    /// row names first, then every further one.
+    fn usage(&self) -> Vec<UsageSeed> {
+        let mut usage = vec![UsageSeed::new(
+            self.product_family,
+            self.usagetype,
+            self.unit,
+            self.rate_e10,
+        )];
+        usage.extend_from_slice(self.also);
+        usage
     }
 }
 
@@ -3137,7 +3268,7 @@ const GENERIC_SERVICES: &[GenericServiceSeed] = &[
     GenericServiceSeed::new("AmazonRedshift", "Amazon Redshift", "Compute Instance", "Node:dc2.large", "Hrs", 2_500_000_000),
     GenericServiceSeed::new("AmazonRoute53", "Amazon Route 53", "DNS Zone", "HostedZone", "HostedZones", 5_000_000_000),
     GenericServiceSeed::new("AmazonSES", "Amazon Simple Email Service", "Sending Email", "Message", "Messages", 1_000),
-    GenericServiceSeed::new("AmazonSNS", "Amazon Simple Notification Service", "API Request", "Requests-Tier1", "Requests", 5_000),
+    GenericServiceSeed::billing("AmazonSNS", "Amazon Simple Notification Service", "API Request", "Requests-Tier1", "Requests", 5_000, SNS_MESSAGE_DELIVERY),
     GenericServiceSeed::new("AmazonSageMaker", "Amazon SageMaker", "ML Instance", "ml.m5.large-Hosting", "Hrs", 1_340_000_000),
     GenericServiceSeed::new("AmazonStates", "AWS Step Functions", "State Transition", "StateTransition", "Transitions", 250_000),
     GenericServiceSeed::new("AmazonTimestream", "Amazon Timestream", "Write Requests", "Timestream-WriteBytes", "Writes", 500_000),
@@ -3392,32 +3523,35 @@ fn s3_products() -> Vec<Product> {
     products
 }
 
-/// The products of a service the catalog prices with one usage type per Region.
+/// The products of a service the catalog prices with one usage type per Region, per usage
+/// dimension its offer file publishes.
 fn generic_products(seed: &GenericServiceSeed) -> Vec<Product> {
     let mut products = Vec::new();
     for region_code in CORE_REGIONS.iter().copied() {
         let Some(region) = region(region_code) else {
             continue;
         };
-        let draft = ProductDraft {
-            sku: sku(&[seed.service_code, region.code]),
-            product_family: seed.product_family,
-            unit: seed.unit,
-            rate_e10: scale(seed.rate_e10, region.rate_percent),
-            reserved: false,
-            attributes: attributes(vec![
-                ("location", region.location.to_string()),
-                ("locationType", AWS_REGION_LOCATION_TYPE.to_string()),
-                ("regionCode", region.code.to_string()),
-                ("servicecode", seed.service_code.to_string()),
-                ("servicename", seed.service_name.to_string()),
-                (
-                    "usagetype",
-                    format!("{}{}", region.usage_prefix, seed.usagetype),
-                ),
-            ]),
-        };
-        products.push(product_from_draft(seed.service_code, draft));
+        for usage in seed.usage() {
+            let draft = ProductDraft {
+                sku: sku(&[seed.service_code, usage.usagetype, region.code]),
+                product_family: usage.product_family,
+                unit: usage.unit,
+                rate_e10: scale(usage.rate_e10, region.rate_percent),
+                reserved: false,
+                attributes: attributes(vec![
+                    ("location", region.location.to_string()),
+                    ("locationType", AWS_REGION_LOCATION_TYPE.to_string()),
+                    ("regionCode", region.code.to_string()),
+                    ("servicecode", seed.service_code.to_string()),
+                    ("servicename", seed.service_name.to_string()),
+                    (
+                        "usagetype",
+                        format!("{}{}", region.usage_prefix, usage.usagetype),
+                    ),
+                ]),
+            };
+            products.push(product_from_draft(seed.service_code, draft));
+        }
     }
     products
 }

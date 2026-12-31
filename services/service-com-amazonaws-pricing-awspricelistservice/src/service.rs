@@ -35,6 +35,12 @@
 //!   body). The default returns `None`, keeping the entry's protocol-correct
 //!   rendering. Return `Some(resp)` to reword it if desired.
 //!
+//! Beside those seams, [`authorization`] holds the IAM decision every operation of this
+//! service takes before it reads the catalog: whether the calling principal's identity-based
+//! policies allow `pricing:<OperationName>`. It lives here, once, rather than in the
+//! handlers — each of them only asks it — because authorization is a property of the REQUEST
+//! rather than of any one operation.
+//!
 //! The model-derived half of this service — its identity, wire protocol, routing
 //! table, and the default error renderers — lives in the generated `ServiceDefinition`
 //! and is reached, not edited, through the one `definition` method below. You
@@ -45,6 +51,7 @@ use smithy_server_runtime::{
 };
 use std::sync::Arc;
 
+pub mod authorization;
 mod enum_value_set;
 mod error_message_member;
 mod stated_error_bodies;
@@ -144,15 +151,19 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // restatement below needs, which declines exactly what that call declines.
         //
         // The VALUE half of a clause is restored before this seam is reached, around the
-        // operation ([`super::stated_error_bodies`]): this seam is handed the violations
-        // alone, so neither the whole value the framework elided nor the collection it
-        // summarised can be recovered here.
+        // operation ([`super::stated_error_bodies`]), so the value a clause carries is the one
+        // the request sent — which is what lets the enumerated screen below tell the service's
+        // own validator's refusal from the API's. What cannot be recovered here is what that
+        // restoration does not reach: a collection the framework summarised by its SIZE.
         //
-        // The one thing restated BEFORE that call is the value set an enumerated member's
-        // clause quotes, which this service states as it publishes it rather than as the
-        // model declares it ([`enum_value_set`], which holds only this service's data and
-        // defers the restatement itself to the same shared home). The check is untouched
-        // there too: only the quoting moves.
+        // The one refusal NOT worded through that call is the second screen an ENUMERATED
+        // member carries: a value the service's own request validator ADMITS and the API does
+        // not publish is refused by the API's own parameter validation, in its own sentence
+        // rather than in a constraint clause ([`enum_value_set`], which holds both sets and
+        // the parameter the API names the member by). A value outside the stated set is the
+        // boundary's own refusal and keeps the envelope below, with that stated set quoted in
+        // it. Answered first, because it replaces the whole sentence rather than a clause
+        // inside it.
         //
         // The ORDER the clauses of ONE member are stated in is this service's as well, and
         // it is not the order the walk collected them in: the EXPRESSION a value had to
@@ -165,6 +176,12 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         let Refusal::Invalid(violations) = refusal else {
             return None;
         };
+        if let Some(stated) = violations.iter().find_map(enum_value_set::stated_refusal) {
+            return Some(Refused {
+                code: INVALID_PARAMETER_EXCEPTION.to_string(),
+                message: stated,
+            });
+        }
         let restated: Vec<smithy_server_runtime::Violation> = violations
             .iter()
             .map(enum_value_set::as_this_service_states_it)
