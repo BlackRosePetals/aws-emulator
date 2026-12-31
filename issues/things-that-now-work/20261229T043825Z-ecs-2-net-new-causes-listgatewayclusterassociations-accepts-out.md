@@ -75,3 +75,37 @@ Cause 2:
 3. Poll ecs.ListContainerInstances / DescribeContainerInstances on the cluster for one ACTIVE, agent-connected instance — observe that none ever registers.
 4. ecs.RegisterTaskDefinition (bridge, busybox, memory 128), then ecs.RunTask(cluster, taskDefinition, count=1, capacityProviderStrategy=[{capacityProvider:<cp>, weight:1}]) and poll DescribeTasks for launchType 'EC2', the ASG instance's containerInstanceArn and lastStatus 'RUNNING' — observe that the task never becomes placed/RUNNING.
 5. Re-replay ecs.deploy-ecs-capacity-provider-cfn-usable-for-run-task (it currently exhausts its budget while polling).
+
+## Resolution
+
+Cause 1 — ALREADY SATISFIED by the current code base, and now pinned one step further. The code
+base drifted since the commit this report names: `ListGatewayClusterAssociations` judges every
+`status` entry against the statuses an association is ever in before it reads anything
+(`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/src/ops/list_gateway_cluster_associations.rs`,
+through `crate::state::gateway_status_filter_violation` and `gateway_status_filter_message`), as
+the sibling `ListGateways` and `ListGatewayRoutes` listings do over their own enums. Both of this
+issue's replay keys — `ecs.gateway-cluster-associations-filter-by-cluster-and-status` and
+`ecs.list-gateway-cluster-associations-rejects-malformed-inputs` — PASS. What the rule did not yet
+have a suite for is WHEN the judgement happens, which this report's own Fix sentence states
+("before any state is read or any page assembled"):
+`tests/all/gateway_status_filter_precedes_the_store.rs` now drives each of the three listings with
+an unreadable status entry beside a fault only the store could have found (a `gateway` name this
+account resolves nothing for, a `nextToken` the listing never minted — each first driven alone, so
+every paired row carries two faults), and asserts the surface is reported identically afterwards.
+
+Cause 2 — NOT A DEFECT OF THE CURRENT CODE BASE, and kept out of the resolution above rather than
+claimed as fixed. The chain it describes is implemented and driven end to end:
+`core/router/tests/all/ecs_capacity_provider_stack_is_usable_for_run_task.rs` deploys exactly this
+estate (the SSM-published ECS-optimized AMI, the instance role and profile, the launch template
+whose user data configures the agent, the group at desired capacity one, the
+`AWS::ECS::CapacityProvider` and the `AWS::ECS::ClusterCapacityProviderAssociations`) against the
+STARTED binary over its own front door, and reads back the `ACTIVE`, agent-connected container
+instance, the `RunTask` answered with no failures and the task at `RUNNING` with `launchType` `EC2`
+on that instance, then the stack down to `DELETE_COMPLETE`. The CloudFormation crate's
+`tests/all/ecs_capacity_provider_stack_registers_its_container_instance.rs` spans ten declarations
+of the same estate. The two traces `ecs.deploy-ecs-capacity-provider-cfn-usable-for-run-task` and
+`ecs.e2e-daemon-instance-join-schedules-task-consequence` still end as "the check timed out: its
+process outlived its 60s budget and was killed", with NOTHING graded: they report no divergent
+status, error code, message or value of this emulator, they carry no `Issue-Key` line, and the
+replay places no cause for them. The same two traces have ended that way across every earlier
+report that listed them (see the several `issues/things-that-now-work/` reports carrying both).
