@@ -286,18 +286,36 @@ pub const FAILURE_STAGE_EXECUTION: &str = "Execution";
 /// own (same stages).
 pub const FAILURE_STAGE_INVOCATION: &str = "Invocation";
 
-/// The `FailureDetails$FailureType` of a step whose action could not be run at all ("Action,
-/// Permission, Throttling, Verification, Internal", `FailureDetails$FailureType`).
+/// The `FailureDetails$FailureType` of a step whose ACTION is what failed — it could not be run
+/// at all, or the service call it invoked was refused ("Action, Permission, Throttling,
+/// Verification, Internal", `FailureDetails$FailureType`).
 pub const FAILURE_TYPE_ACTION: &str = "Action";
 
-/// The `FailureDetails$FailureType` of a step the API it invoked refused, or whose asserted
-/// property was not at a value the step accepts: what the step came to was the VERIFYING of
-/// the call it made (same types).
+/// The `FailureDetails$FailureType` of a step whose action RAN and whose asserted property was
+/// not at a value the step accepts: nothing refused the call, so what did not hold is the
+/// condition the step verifies (same types).
 pub const FAILURE_TYPE_VERIFICATION: &str = "Verification";
 
-/// The `FailureDetails$Details` key the refusal text of a verification failure is reported
-/// under.
+/// The `FailureDetails$Details` key the text of what the step's call came to is reported under.
 pub const DETAIL_VERIFICATION_ERROR_MESSAGE: &str = "VerificationErrorMessage";
+
+/// The `FailureDetails$Details` keys a step's REFUSED call is reported under: the service the
+/// action called, the operation of it, the status its answer carried and the refusal itself.
+///
+/// A refused call is the step's own action failing ([`FAILURE_TYPE_ACTION`]), so what the
+/// failure records is the CALL that was made — which service, which operation, what came back
+/// and how that service worded it. Each value is read off the call and the answer rather than
+/// off the runbook that asked for it.
+pub const DETAIL_SERVICE: &str = "ServiceName";
+
+/// See [`DETAIL_SERVICE`].
+pub const DETAIL_API: &str = "APIName";
+
+/// See [`DETAIL_SERVICE`].
+pub const DETAIL_MESSAGE: &str = "ExceptionMessage";
+
+/// See [`DETAIL_SERVICE`].
+pub const DETAIL_STATUS_CODE: &str = "StatusCode";
 
 /// The `aws:branch` action: "aws:branch" runs a conditional branch over the execution's
 /// own values, from the Systems Manager Automation action reference.
@@ -777,11 +795,37 @@ impl StepFailure {
         }
     }
 
-    /// A step the API it INVOKED refused, or whose asserted property was not at a value the
-    /// step accepts: the failure happened invoking that call and what it came to is the
-    /// verifying of it ([`FAILURE_STAGE_INVOCATION`], [`FAILURE_TYPE_VERIFICATION`]), so what
-    /// the call came to is reported as the detail of the failure beside being wrapped into
-    /// its message.
+    /// A step the API it INVOKED REFUSED: the failure happened while the step's action was
+    /// being invoked ([`FAILURE_STAGE_INVOCATION`]) and what failed is that action itself
+    /// ([`FAILURE_TYPE_ACTION`]) — the call never ran, so no condition of the step was verified
+    /// at all. The CALL is what the failure records: which service was called, which operation
+    /// of it, what its answer's status was and how that service worded the refusal
+    /// ([`DETAIL_SERVICE`]), which the step's own message wraps besides.
+    pub fn refused(refused: actions::RefusedCall) -> Self {
+        Self {
+            details: BTreeMap::from([
+                (
+                    DETAIL_VERIFICATION_ERROR_MESSAGE.to_string(),
+                    vec![refused.detail.clone()],
+                ),
+                (DETAIL_SERVICE.to_string(), vec![refused.service.clone()]),
+                (DETAIL_API.to_string(), vec![refused.api.clone()]),
+                (DETAIL_MESSAGE.to_string(), vec![refused.message.clone()]),
+                (
+                    DETAIL_STATUS_CODE.to_string(),
+                    vec![refused.status.to_string()],
+                ),
+            ]),
+            message: step_action_failure_message(&refused.detail),
+            stage: FAILURE_STAGE_INVOCATION.to_string(),
+            failure_type: FAILURE_TYPE_ACTION.to_string(),
+        }
+    }
+
+    /// A step whose action RAN and whose asserted property was not at a value the step accepts:
+    /// the call the step made was answered, so what did not hold is the condition the step
+    /// verifies ([`FAILURE_TYPE_VERIFICATION`]), reported in the same place the refusal of a
+    /// call is ([`Self::refused`]).
     pub fn verification(detail: String) -> Self {
         Self {
             details: BTreeMap::from([(
@@ -2811,8 +2855,13 @@ impl AutomationExecutionRecord {
             actions::ActionOutcome::Failed(why) => {
                 self.fail_step(index, now, step_action_failure_message(&why))
             }
-            // What failed the step was the VERIFYING of the call it made: the API refused it,
-            // or the property it asserted was not at a value the step accepts
+            // The API the step invoked REFUSED the call, so the step failed where its action
+            // was being invoked and what failed is that action ([`StepFailure::refused`]).
+            actions::ActionOutcome::Refused(refused) => {
+                self.fail_step_with(index, now, StepFailure::refused(refused))
+            }
+            // The call the step made was answered and the property it asserts was not at a
+            // value it accepts: what did not hold is the step's own condition
             // ([`StepFailure::verification`]).
             actions::ActionOutcome::Verification(detail) => {
                 self.fail_step_with(index, now, StepFailure::verification(detail))
