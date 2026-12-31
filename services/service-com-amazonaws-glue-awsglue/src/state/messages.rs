@@ -2822,16 +2822,21 @@ pub const CONNECTION_TYPE_DOES_NOT_EXIST: &str = "The connection type does not e
 /// two namespaces differ in the sentence they word an absence in and in nothing else.
 pub const CONNECTION_TYPE_NOT_AVAILABLE: &str = "The connection type is not available.";
 
-/// `RegisterConnectionType` whose `RestConfiguration$ValidationEndpointConfiguration` states a
-/// `ResponseConfiguration`.
+/// A `RegisterConnectionType` request that states a member the registration does not act on —
+/// a `ResponseConfiguration` on `RestConfiguration$ValidationEndpointConfiguration`, whose
+/// endpoint "validates connection credentials and tests connectivity during connection
+/// creation" and so answers no data for the connector to parse.
 ///
-/// NOT recorded: what is pinned is the behaviour — the operation's own
-/// `InvalidInputException`, HTTP 400, nothing registered — and the sentence states the rule the
-/// registration broke, that the endpoint which "validates connection credentials and tests
-/// connectivity during connection creation" answers no data for the connector to parse, so it
-/// takes no response configuration. Nothing of the request is echoed.
-pub const VALIDATION_ENDPOINT_TAKES_NO_RESPONSE_CONFIGURATION: &str =
-    "The validation endpoint configuration cannot have a response configuration.";
+/// RECORDED template: the registration answers 400 `InvalidInputException` with nothing
+/// registered, and the sentence is the service's bracketed LIST form — one entry reading
+/// "<member path> is not supported." inside square brackets — so a caller is told which member
+/// of its request to drop rather than only that something was wrong. Its one variable part is
+/// the dotted path of that member, spelled with the names the model gives the members
+/// (`RestConfiguration`, `ValidationEndpointConfiguration`, `ResponseConfiguration`), because
+/// the path is what a caller matches against the request it sent.
+pub fn member_not_supported(member_path: &str) -> String {
+    format!("[{member_path} is not supported.]")
+}
 
 /// `RegisterConnectionType` whose `ConnectionType` is a name it will not register a custom
 /// connection type under — one that does not carry the prefix the member itself requires
@@ -2923,13 +2928,13 @@ pub const DATA_QUALITY_DATA_SOURCE_NOT_FOUND: &str = "Entity Not Found";
 
 /// `CreateTable` whose `TableInput` states both a `TargetTable` and a `StorageDescriptor`.
 ///
-/// NOT recorded word for word: what is pinned is the behaviour — `InvalidInputException`,
-/// HTTP 400, nothing created — and the sentence states the rule the input broke, that a table
-/// created as a RESOURCE LINK holds no data of its own because the storage of the rows is the
-/// target's. It names the two members it was broken with, as the API spells them, and nothing
-/// of their values.
+/// RECORDED CONSTANT, and the whole message: the create answers 400 `InvalidInputException`
+/// with nothing created, and the sentence states the rule the input broke — a table created as
+/// a RESOURCE LINK holds no data of its own, because the storage of the rows is the target's —
+/// naming the two things that cannot sit in one table and nothing of their values, so every
+/// such input is refused in the same words.
 pub const RESOURCE_LINK_TAKES_NO_STORAGE_DESCRIPTOR: &str =
-    "Resource link cannot have a storage descriptor.";
+    "Resource path / storage descriptor and resource link cannot exist together in a table!";
 
 /// `CreateTable` for a table name the database already holds. NOT recorded either:
 /// inferred from the recorded `CreateDatabase` duplicate, like
