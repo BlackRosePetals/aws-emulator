@@ -240,6 +240,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .delete_input_description(&input.input_id, now)
             .ok_or_else(unavailable)?;
         drop(state);
+        // An accepted delete takes the input out of the account, so the outputs this service
+        // owns on the MediaConnect flows it named go with it: the flow it ingested through
+        // reports no output naming this input from now on
+        // (`crate::state::media_connect_managed_outputs`). Written with this store's lock
+        // RELEASED, and asking for NO flow, which is the remove side of the one
+        // reconciliation the create's add side goes through.
+        if let Some(arn) = arn.as_deref() {
+            crate::state::reconcile_managed_flow_outputs(&*self.engine, arn, &[]);
+        }
         let deleted = crate::state::with_connected_router_outputs(&*self.engine, deleted);
         Ok(crate::state::input_description_output!(
             DescribeInputOutput,

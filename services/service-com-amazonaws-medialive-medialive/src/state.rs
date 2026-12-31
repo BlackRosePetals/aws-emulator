@@ -292,8 +292,8 @@ pub mod pipeline_lists;
 
 pub use pipeline_lists::{
     channel_destination_settings_error, destination_settings_message,
-    push_destination_count_error, PIPELINES_PER_STANDARD_CLASS,
-    PUSH_DESTINATION_COUNT_MESSAGE,
+    media_connect_flow_count_error, push_destination_count_error, MEDIA_CONNECT_FLOW_COUNT_MESSAGE,
+    PIPELINES_PER_STANDARD_CLASS, PUSH_DESTINATION_COUNT_MESSAGE,
 };
 
 /// The INGEST ENTRY slice: the one rule every write of an input's configuration
@@ -311,6 +311,16 @@ pub mod router_connections;
 
 pub use router_connections::{
     connected_router_output_message, router_output_still_connected, with_connected_router_outputs,
+};
+
+/// The MANAGED MEDIACONNECT OUTPUT slice: the output this service owns on each
+/// MediaConnect flow an input of this service names, and the right the role that
+/// input assumes must carry for it to be added.
+pub mod media_connect_managed_outputs;
+
+pub use media_connect_managed_outputs::{
+    flow_withholding_managed_add_output, managed_add_output_denied_message, named_flow_arns,
+    reconcile_managed_flow_outputs,
 };
 
 /// The channel DEFAULTS slice: the values the service applies to a channel's
@@ -2729,6 +2739,11 @@ impl ComAmazonawsMedialiveMedialiveState {
         // than the pipelines it can feed ([`pipeline_lists`], the one rule every
         // per-pipeline list is written under).
         if let Some(message) = push_destination_count_error(input) {
+            return Some(message);
+        }
+        // A MediaConnect input ingests through one flow per pipeline, so
+        // `MediaConnectFlows` is a per-pipeline list under that same rule.
+        if let Some(message) = media_connect_flow_count_error(input) {
             return Some(message);
         }
         if pulls_from_sources(input.input_type.as_deref()) && input.sources.is_empty() {

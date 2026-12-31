@@ -100,6 +100,9 @@ mod flow_events;
 /// service that OWNS those inputs is answered from, and the refusal a delete of a connected
 /// output carries.
 pub mod media_live_connections;
+/// The outputs MEDIALIVE owns on this service's flows: the ones that service adds when one
+/// of its inputs names a flow, and takes away again when that input stops naming it.
+pub mod media_live_managed_outputs;
 mod offerings;
 mod rist_ports;
 mod router_filters;
@@ -114,6 +117,7 @@ pub use endpoints::*;
 pub use flow_events::*;
 pub use flows::*;
 pub use media_live_connections::*;
+pub use media_live_managed_outputs::*;
 pub use source_report_preconditions::*;
 pub use vpc_interface_role::*;
 pub use gateways::*;
