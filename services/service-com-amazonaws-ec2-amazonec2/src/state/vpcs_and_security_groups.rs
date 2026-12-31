@@ -47,18 +47,70 @@ const ALLOTTED_ID_FIRST_BLOCK: u64 = 0x2c_f1a7 << ALLOTTED_ID_MIXED_BITS;
 /// The ONE statement of the allotment, read by the mint that spends it
 /// ([`ComAmazonawsEc2Amazonec2State::mint_allotted_long_id`]) and by the reader that bounds
 /// what the mint can have spent ([`ComAmazonawsEc2Amazonec2State::allotted_long_identifier_reach`]),
-/// so the two cannot drift apart. The position inside the block is the ordinal MIXED by the
-/// store's shared bijection ([`spread_counter`]), so nothing is read off a clock or a random
-/// source: the same sequence of calls allots the same identifiers. The arithmetic is written
-/// saturating, so a run longer than the space holds answers the top of it rather than wrapping
-/// onto an identifier already allotted.
+/// so the two cannot drift apart. The layout itself is the one every allotted identifier of
+/// this crate takes ([`allotted_identifier`]): nothing is read off a clock or a random source,
+/// so the same sequence of calls allots the same identifiers, and the arithmetic is saturating,
+/// so a run longer than the space holds answers the top of it rather than wrapping onto an
+/// identifier already allotted.
 fn allotted_long_identifier(ordinal: u64) -> u64 {
-    let block = ordinal.saturating_mul(1 << ALLOTTED_ID_MIXED_BITS);
-    let mixed = spread_counter(ordinal) & ((1 << ALLOTTED_ID_MIXED_BITS) - 1);
-    ALLOTTED_ID_FIRST_BLOCK
-        .saturating_add(block)
+    allotted_identifier(ALLOTTED_ID_FIRST_BLOCK, ALLOTTED_ID_MIXED_BITS, ordinal)
+}
+
+/// The identifier the `ordinal`th allotment of an identifier run carries: `first_block`, plus
+/// `ordinal` whole blocks of `mixed_bits` bits each, plus a MIXED position inside that block.
+///
+/// The ONE statement of how this crate ALLOTS an identifier it prints into a fixed-width
+/// hexadecimal field — the long resource-id form ([`allotted_long_identifier`]) and every other
+/// such field this service hands a caller (a reservation id, a private hosted zone id, a
+/// Scheduled Instance's node group, the Dedicated Host offering catalog's ids) — each run
+/// naming the block it starts at and how wide its blocks are. An identifier is allotted and not
+/// COUNTED because a count written out into a field wider than the count prints as a run of
+/// `0`s with the count at its end: digits a reader can count with, derive the neighbouring id
+/// from or guess the next of, and, in a field at least as wide as an account id, a leading run
+/// of zeros that a caller rewriting account numbers out of a response would rewrite the id
+/// along with.
+///
+/// The identifier still CLIMBS once per allotment — each one sits a whole block above the one
+/// before it — so no two allotments of a run can land on one identifier and allotment order is
+/// still identifier order, which is the order the describes of these resources report and page
+/// over. Inside the block the position is the ordinal MIXED by the store's shared bijection
+/// ([`spread_counter`]) with the block's own leading bit set, so every identifier carries
+/// significant digits from that bit down and nothing is read off a clock or a random source:
+/// the same sequence of calls allots the same identifiers. The arithmetic is written
+/// saturating, so a run longer than its space holds answers the top of it rather than wrapping
+/// onto an identifier already allotted.
+///
+/// `mixed_bits` is at least one and leaves room above itself in the field the caller prints
+/// into, the way each run's own constants below are written.
+pub fn allotted_identifier(first_block: u64, mixed_bits: u32, ordinal: u64) -> u64 {
+    let block = 1_u64 << mixed_bits;
+    let leading = block >> 1;
+    let mixed = leading | (spread_counter(ordinal) & leading.saturating_sub(1));
+    first_block
+        .saturating_add(ordinal.saturating_mul(block))
         .saturating_add(mixed)
 }
+
+/// How many of a private hosted zone identifier's low bits are MIXED
+/// ([`ComAmazonawsEc2Amazonec2State::mint_hosted_zone_id`]): twenty-eight, seven of the thirteen
+/// hexadecimal digits such an id prints.
+///
+/// Wide enough that the digits of one zone id say nothing about the next, and narrow enough that
+/// the block above them — the part that climbs once per mint — leaves room for orders of
+/// magnitude more zones than this store's record ceilings admit.
+const HOSTED_ZONE_ID_MIXED_BITS: u32 = 28;
+
+/// The block an account's FIRST private hosted zone id sits in
+/// ([`ComAmazonawsEc2Amazonec2State::mint_hosted_zone_id`]), which is the part of that identifier
+/// above [`HOSTED_ZONE_ID_MIXED_BITS`] — the part that climbs once per mint.
+///
+/// High enough in the thirteen-digit space that a zone id reads as an opaque identifier from its
+/// leading digit down, and far enough below the top of that space that the whole run this mint
+/// can climb stays inside it.
+const FIRST_HOSTED_ZONE_ID_BLOCK: u64 = 0x1a_7c3d << HOSTED_ZONE_ID_MIXED_BITS;
+
+/// How many hexadecimal digits a private hosted zone id carries after its leading `Z`.
+const HOSTED_ZONE_ID_DIGITS: usize = 13;
 
 impl ComAmazonawsEc2Amazonec2State {
     /// Mint the id of the next resource `prefix` names: `prefix`, a hyphen and
@@ -218,15 +270,23 @@ impl ComAmazonawsEc2Amazonec2State {
         format!("{prefix}-{mixed}")
     }
 
-    /// Mint the next hosted zone id a DNS entry names, e.g. `Z0000000000001`.
+    /// Mint the next hosted zone id a DNS entry names, e.g. `Z1A7C3D8F2A0B4`.
     ///
     /// A hosted zone id is an opaque identifier beginning with `Z` (`DnsEntry$HostedZoneId`
-    /// — "The ID of the private hosted zone"), so it takes that form over the store's own
-    /// monotonic counter, the source [`Self::next_id`] draws on: unique within a run, the
-    /// same across runs, and never read off a clock or a random source.
+    /// — "The ID of the private hosted zone"), so it takes that form over an identifier
+    /// ALLOTTED out of the thirteen-digit space ([`allotted_identifier`], the layout every
+    /// allotted identifier of this crate takes) rather than out of the store's own counter
+    /// written as a number: unique within a run, the same across runs, never read off a clock
+    /// or a random source, and carrying no run of `0`s a reader could count with or mistake
+    /// for another value.
     pub fn mint_hosted_zone_id(&mut self) -> String {
         self.id_counter = self.id_counter.saturating_add(1);
-        format!("Z{:013X}", self.id_counter)
+        let identifier = allotted_identifier(
+            FIRST_HOSTED_ZONE_ID_BLOCK,
+            HOSTED_ZONE_ID_MIXED_BITS,
+            self.id_counter,
+        );
+        format!("Z{identifier:0width$X}", width = HOSTED_ZONE_ID_DIGITS)
     }
 
     /// Mint an Amazon-provided IPv6 CIDR block with the `/56` prefix length

@@ -253,6 +253,15 @@ service-com-amazonaws-organizations-awsorganizationsv20161128 = { workspace = tr
 # parameters, mounted beside this one on a single engine exactly as the assembled emulator does.
 # TEST-ONLY — `src/` reaches that service over the in-process callback instead.
 service-com-amazonaws-ssm-amazonssm = { workspace = true }
+# The AWS Price List API, so the pricing suite can look up the on-demand product of an instance
+# this service launched through the service that OWNS the price list, mounted beside this one on a
+# single engine exactly as the assembled emulator does.
+# TEST-ONLY — `src/` prices nothing and reaches that service not at all.
+service-com-amazonaws-pricing-awspricelistservice = { workspace = true }
+# Amazon DynamoDB, whose regional endpoint is gated on the SAME Region opt-in this service
+# publishes, so the opt-in suite can present a request to it at every step and watch the two
+# endpoints agree. TEST-ONLY — `src/` reaches that service not at all.
+service-com-amazonaws-dynamodb-dynamodb-20120810 = { workspace = true }
 # Builds the real certificate, chain and key the Client VPN export suite imports into ACM, so
 # the material the exported configuration file embeds is a certificate something other than the
 # code under test produced. TEST-ONLY.
