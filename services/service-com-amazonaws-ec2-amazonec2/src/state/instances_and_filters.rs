@@ -849,6 +849,12 @@ impl ComAmazonawsEc2Amazonec2State {
         // move `CopyImage` left it owing fell due at its own instant whether or not anybody
         // called — the same contract as the `pending` VPC below.
         self.materialize_due_image_copies(now);
+        // The root volume replacement a task was started for is carried out at the instant its
+        // own `in-progress` state falls due — "the original volume is being detached and the
+        // replacement volume is being attached" — whether or not anybody called: the original
+        // volume comes off the instance and the replacement goes on in its place
+        // ([`crate::state::root_volume_replacements`]).
+        self.materialize_due_root_volume_replacements(now);
         // The primary private addresses the terminations that just COMPLETED release, taken
         // while the moves are applied so each is released exactly ONCE: an instance already
         // at `terminated` has no transition left to apply, so a later sweep collects nothing

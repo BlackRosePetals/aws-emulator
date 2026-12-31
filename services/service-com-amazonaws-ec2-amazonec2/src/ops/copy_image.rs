@@ -24,8 +24,9 @@
 //!    each of the snapshots associated with the AMI" and "specifies whether to encrypt the
 //!    snapshots of the copied image", so every Amazon EBS device of the copy restores from a
 //!    snapshot of THIS account that this call makes — stored beside the ones `CopySnapshot`
-//!    makes, with the encryption state the request, the source and the destination Region's
-//!    encryption-by-default setting add up to — rather than from the source's own snapshot.
+//!    makes, each with the encryption state and key ITS OWN source device carries, raised to
+//!    encrypted where the request or the destination Region's encryption-by-default setting
+//!    asks for it ([`copied_mappings`]) — rather than from the source's own snapshot.
 //! 4. THE COPY IS ASYNCHRONOUS: "initiates an AMI copy operation", so the image is stored
 //!    [`crate::state::IMAGE_STATE_PENDING`] and reaches
 //!    [`crate::state::IMAGE_STATE_AVAILABLE`] on the clock, once the snapshots it is backed
@@ -42,6 +43,11 @@
 //!    one of this Region's Local Zones is backed by snapshots in that zone. An Outpost
 //!    destination (`DestinationOutpostArn`) is refused, this emulator having no Outpost in
 //!    any Region.
+//! 7. THE COPY INHERITS THE SOURCE'S WATERMARKS: "watermarks are inherited by derivative
+//!    images created with CopyImage" (`AttachImageWatermark`), and each row names the AMI the
+//!    watermark was originally attached to, so the source's `ImageWatermarks` are carried
+//!    across unchanged onto a list of the copy's own — which is why a later detach from the
+//!    source leaves the copy carrying it.
 //!
 //! The SOURCE is the AMI the request names IN THE REGION it named as the source:
 //! `SourceRegion` is "the name of the Region that contains the AMI to copy", and an AMI is a
@@ -601,11 +607,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The encryption outcome […] depends on the Amazon EBS encryption by default setting
         // for the destination Region, the encryption status of the source snapshot, and the
         // encryption parameters you specify in the request" (`CopySnapshot` states the rule
-        // for the snapshots an AMI copy makes too). The setting is read under the guard this
-        // copy is written under, and it is the DESTINATION Region's — this call's own.
-        let encrypted = input.encrypted == Some(true)
-            || source_is_encrypted
-            || store.ebs_encryption_by_default(&region);
+        // for the snapshots an AMI copy makes too) — a rule about EACH snapshot and ITS OWN
+        // source, so what the request and the Region decide is only whether an UNENCRYPTED
+        // device is raised to encrypted; the state of a source device that is already
+        // encrypted is its own and is carried per device ([`copied_mappings`]). The setting is
+        // read under the guard this copy is written under, and it is the DESTINATION Region's
+        // — this call's own.
+        let raise_encryption =
+            input.encrypted == Some(true) || store.ebs_encryption_by_default(&region);
         // "If this parameter is not specified, your Amazon Web Services managed KMS key for
         // Amazon EBS is used" (`KmsKeyId`) — this emulator models no KMS keys, so an unnamed
         // default key is reported as no key, the way `CopySnapshot` reports it.
@@ -638,7 +647,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut mappings = copied_mappings(
             &source_mappings,
             &placeholder_snapshot_id,
-            encrypted,
+            raise_encryption,
             kms_key_id.as_deref(),
         );
         let snapshots_to_copy = mappings
@@ -721,6 +730,21 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // the new AMI is a resource of THIS Region, and the source stays a resource of the
             // Region `SourceRegion` names, so the two ids resolve one Region each.
             region: Some(region.clone()),
+            // "Watermarks are inherited by derivative images created with CopyImage"
+            // (`AttachImageWatermark`), and every member of one names the AMI the watermark
+            // was ORIGINALLY attached to — "the ID of the AMI to which the watermark was
+            // originally attached" (`ImageWatermark$SourceImageId`), its Region and its
+            // creation time — so the source's rows are carried across UNCHANGED rather than
+            // re-derived for the copy: the provenance a watermark records is of the image the
+            // chain started at. The copy's list is then its own, so detaching the watermark
+            // from the source afterwards leaves the copy carrying it ("removing a watermark
+            // from an image does not affect derivative images that already carry the
+            // watermark", `DetachImageWatermark`). An AMI this emulator holds no record of
+            // publishes none to inherit.
+            image_watermarks: source
+                .as_ref()
+                .and_then(|source| source.image_watermarks.clone())
+                .unwrap_or_default(),
             ..state::ImageSpec::default()
         };
 
@@ -782,8 +806,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     // "The same tag is applied to all the new snapshots"
                     // (`TagSpecifications`).
                     tags: Some(snapshot_tags.clone()),
-                    encrypted: Some(encrypted),
-                    kms_key_id: kms_key_id.clone().filter(|_| encrypted),
+                    encrypted: Some(ebs.encrypted.unwrap_or(false)),
+                    kms_key_id: ebs.kms_key_id.clone(),
                     // The copy holds the source device's data, so its volume size is that
                     // device's.
                     volume_size: ebs.volume_size,
@@ -997,20 +1021,32 @@ fn copied_image_tags(source: &Image, account: &str, copy_image_tags: Option<bool
 }
 
 /// The copy's block device mappings: the SOURCE's, with each Amazon EBS device restored from
-/// a snapshot of this copy's own and carrying the encryption state the copy was given.
+/// a snapshot of this copy's own and carrying the encryption state that device has.
 ///
 /// "Initiates an AMI copy operation" — the copy holds the source's data, so it describes the
 /// same devices, and every other member of a mapping (the device name, the virtual name, the
 /// size, the type, the IOPS, the throughput and whether the volume is deleted on instance
 /// termination) is the source's. What a copy does NOT share is the snapshots: each device of
-/// the copy restores from `snapshot_id`, a snapshot of this account that the copy makes, and
-/// "specifies whether to encrypt the snapshots of the copied image" (`Encrypted`) is what
-/// decides their encryption state. A device the source restores from no snapshot (an
-/// ephemeral device, or one a mapping omits) restores from none here either.
+/// the copy restores from `snapshot_id`, a snapshot of this account that the copy makes.
+///
+/// Their ENCRYPTION is settled DEVICE BY DEVICE: "you can encrypt a copy of an unencrypted
+/// snapshot, but you cannot create an unencrypted copy of an encrypted snapshot"
+/// (`Encrypted`), so `raise_encryption` — what the request asked for, or what the destination
+/// Region encrypts every new volume with — can only raise a device the source holds
+/// unencrypted, and a device the source holds encrypted stays encrypted whatever the request
+/// said. An AMI whose devices differ in that state therefore copies to one whose devices
+/// differ the same way, rather than to one flattened onto the state of its most-encrypted
+/// device. The KEY follows the same reading: the one the request named, and otherwise the key
+/// THAT device is already protected under, because "the ARN of the KMS key that was used to
+/// protect the volume encryption key for the parent volume" is a fact of each snapshot rather
+/// than of the AMI; a device that is not encrypted at all is protected by no key.
+///
+/// A device the source restores from no snapshot (an ephemeral device, or one a mapping
+/// omits) restores from none here either.
 fn copied_mappings(
     source_mappings: &[BlockDeviceMapping],
     snapshot_id: &str,
-    encrypted: bool,
+    raise_encryption: bool,
     kms_key_id: Option<&str>,
 ) -> Vec<BlockDeviceMapping> {
     source_mappings
@@ -1020,11 +1056,12 @@ fn copied_mappings(
             if let Some(ebs) = copied.ebs.as_mut() {
                 if ebs.snapshot_id.is_some() {
                     ebs.snapshot_id = Some(snapshot_id.to_string());
-                    ebs.encrypted = Some(encrypted);
+                    let encrypted = raise_encryption || ebs.encrypted == Some(true);
                     ebs.kms_key_id = kms_key_id
                         .map(str::to_string)
-                        .filter(|_| encrypted)
-                        .or_else(|| ebs.kms_key_id.clone().filter(|_| encrypted));
+                        .or_else(|| ebs.kms_key_id.clone())
+                        .filter(|_| encrypted);
+                    ebs.encrypted = Some(encrypted);
                 }
             }
             copied

@@ -2530,6 +2530,12 @@ pub use launched_root_volumes::{
     block_device_mapping_bytes, root_block_device_bytes, template_block_device_mapping,
 };
 
+/// Carrying out the replacement a root volume replacement task was started for: the original
+/// root volume off the instance and the new one attached in its place, at the instant the
+/// task's own `in-progress` state falls due. In a module of its own, beside the launch's
+/// volumes.
+mod root_volume_replacements;
+
 /// The tags a LAUNCH asks for on the resources it CREATES, read per resource type, and the
 /// instance tags a launch-template VERSION declares — the readings every launch form shares.
 pub mod launch_resource_tags;

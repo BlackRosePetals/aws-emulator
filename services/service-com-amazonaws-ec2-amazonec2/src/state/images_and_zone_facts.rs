@@ -1789,6 +1789,17 @@ pub struct ImageSpec {
     /// Region, or an owner that belongs to no organization. "Amazon EC2 doesn't add it to AMIs
     /// that already exist", so nothing writes it onto a stored image afterwards.
     pub owner_organization_paths: Option<Vec<crate::ops::types::OwnerOrganizationPath>>,
+    /// "The watermarks attached to the AMI" (`Image$ImageWatermarks`), for an image created
+    /// as a DERIVATIVE of one that already carried some.
+    ///
+    /// "Watermarks are inherited by derivative images created with `CopyImage`"
+    /// (`AttachImageWatermark`), and every member of an inherited watermark names the image the
+    /// watermark was ORIGINALLY attached to (`ImageWatermark$SourceImageId`,
+    /// `$SourceImageRegion`, `$SourceImageCreationTime`), so the rows are carried across
+    /// unchanged rather than re-derived for the derivative. An image created from no such
+    /// parent carries none until something attaches one
+    /// ([`crate::ops::attach_image_watermark`]).
+    pub image_watermarks: Vec<crate::ops::types::ImageWatermark>,
 }
 
 /// An EBS-backed Linux machine image of the calling account, created now and available:
@@ -1844,6 +1855,9 @@ impl Default for ImageSpec {
             // The catalog Amazon publishes, which every Region holds (see the field's own
             // docs); a writer storing an image a REQUEST asked for names its Region.
             region: None,
+            // No watermark is attached until something attaches one, and only a derivative of
+            // an image that carried some inherits any (see the field's own docs).
+            image_watermarks: Vec::new(),
         }
     }
 }
@@ -1915,6 +1929,11 @@ pub fn image_payload_bytes(spec: &ImageSpec) -> usize {
         .saturating_add(optional(spec.tpm_support.as_ref()))
         .saturating_add(optional(spec.image_location.as_ref()))
         .saturating_add(optional(spec.uefi_data.as_ref()))
+        // The watermarks a derivative inherits: each row's key is the caller-chosen name the
+        // attach retained on the parent, and the derivative holds a copy of its own.
+        .saturating_add(spec.image_watermarks.iter().fold(0usize, |total, watermark| {
+            total.saturating_add(optional(watermark.watermark_key.as_ref()))
+        }))
         // The parent link a copy records: the source AMI's id and the Region it lives in.
         .saturating_add(optional(spec.source_image_id.as_ref()))
         .saturating_add(optional(spec.source_image_region.as_ref()))
@@ -1989,6 +2008,35 @@ pub fn image_is_free_tier_eligible(product_codes: &[ProductCode]) -> bool {
 /// reading so an AMI's mapping reports the same state whichever path stored it.
 pub fn restored_device_is_encrypted(snapshot_encrypted: Option<bool>) -> bool {
     snapshot_encrypted.unwrap_or(false)
+}
+
+/// The KMS key an Amazon EBS device restored from a snapshot is protected by: the one the
+/// request named, and otherwise — for an ENCRYPTED device — the key that snapshot is itself
+/// encrypted under.
+///
+/// "Volumes that are created from encrypted snapshots are also automatically encrypted"
+/// (`CreateSnapshot`), and the key such a volume is encrypted under is the snapshot's unless
+/// the request names another one: `Volume$KmsKeyId` is "the ARN of the KMS key that was used
+/// to protect the volume encryption key for the volume" and `Snapshot$KmsKeyId` the same of
+/// "the parent volume", so the reference is carried through as the snapshot holds it. A device
+/// that is not encrypted at all is protected by no key, and an encrypted device whose snapshot
+/// names none is encrypted under the account's default EBS key, which this emulator holds no
+/// record of and so reports as no key.
+///
+/// The ONE reading of that question, shared by every path that creates a volume from a
+/// snapshot — a caller's own `CreateVolume` and the volumes a LAUNCH creates for the devices
+/// its block device mapping names — so a volume restored from one snapshot cannot report two
+/// different keys depending on which path created it. It is the sibling of
+/// [`restored_device_is_encrypted`], which answers the state the same way.
+pub fn restored_device_kms_key(
+    requested_key: Option<&str>,
+    snapshot_key: Option<&str>,
+    encrypted: bool,
+) -> Option<String> {
+    requested_key
+        .or(snapshot_key)
+        .filter(|_| encrypted)
+        .map(str::to_string)
 }
 
 impl ComAmazonawsEc2Amazonec2State {
@@ -2203,8 +2251,11 @@ impl ComAmazonawsEc2Amazonec2State {
                 // name as it lies in that namespace and the parameter name itself stays what
                 // Parameter Store resolves it by.
                 .map(super::reported_public_ssm_parameter_name),
-            // No watermark is attached until something attaches one.
-            image_watermarks: Some(Vec::new()),
+            // "Watermarks are inherited by derivative images created with CopyImage"
+            // (`AttachImageWatermark`): the rows the writer carried over from the image this
+            // one was derived from, and none at all for an image derived from no such parent —
+            // nothing is attached until something attaches it.
+            image_watermarks: Some(spec.image_watermarks),
             // An image whose owner published no instance-type specification is
             // compatible with every instance type its architecture offers.
             instance_type_specification: None,
@@ -2428,6 +2479,37 @@ impl ComAmazonawsEc2Amazonec2State {
     /// `None` when the two agree, when this store holds no image under that id, and when the
     /// image it holds declares no architecture: a refusal is grounded in what the store holds.
     pub fn launch_architecture_mismatch(
+        &self,
+        image_id: &str,
+        instance_type: &str,
+    ) -> Option<String> {
+        let image_architecture = self.images.get(image_id)?.architecture.as_deref()?;
+        architecture_mismatch_message(image_architecture, instance_type)
+    }
+
+    /// Why the root volume of the instance `instance_id` cannot be RESTORED FROM the AMI
+    /// `image_id` — or `None` when the two agree, which is the replacement EC2 makes.
+    ///
+    /// "Replaces the EBS-backed root volume … with a new volume that is … restored from an AMI
+    /// that has the same key characteristics as that of the instance"
+    /// (`CreateReplaceRootVolumeTask`): the instance goes on running the machine code its root
+    /// volume holds, so an image built for a processor architecture the instance does not have
+    /// could never boot on it. The agreement itself is the ONE reading this crate has of which
+    /// architectures an instance's type runs ([`instance_type_runs_architecture`], which the
+    /// launch of an instance asks too), so a replacement cannot put a root volume on an
+    /// instance that a launch would have refused.
+    ///
+    /// The SENTENCE is the one EC2 words that DISAGREEMENT with wherever it arises
+    /// ([`architecture_mismatch_message`], the crate's one statement of this error class): it
+    /// is Amazon EC2's own recorded text for an AMI whose architecture an instance type does
+    /// not run, which Auto Scaling relays verbatim when a launch template carries such a pair —
+    /// the sentence belongs to the condition rather than to one operation, so this reading and
+    /// [`Self::launch_architecture_mismatch`] answer with it alike and the architectures in it
+    /// are taken from the image this store holds and from the instance's own type.
+    ///
+    /// `None` when this store holds no image under that id and when the image declares no
+    /// architecture: a refusal is grounded in what the store holds.
+    pub fn replacement_architecture_mismatch(
         &self,
         image_id: &str,
         instance_type: &str,

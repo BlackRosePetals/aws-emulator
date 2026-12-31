@@ -687,9 +687,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
         let now = ::std::time::Instant::now();
 
         // "The snapshot from which to create the volume" (`CreateVolumeRequest$SnapshotId`):
-        // the id is resolved against the snapshots this ACCOUNT holds — the ones this store
-        // keeps and the ones the EBS direct APIs keep, which are snapshots of the same
-        // account ([`crate::state::direct_api_snapshot`], read above) — and a value that
+        // the id is resolved against the snapshots this account can SEE — the ones this store
+        // keeps, the public ones the AMI catalogue restores its devices from, "all Amazon Web
+        // Services accounts have create volume permissions" for those
+        // ([`crate::state::ComAmazonawsEc2Amazonec2State::visible_snapshot_restore_source`]),
+        // and the ones the EBS direct APIs keep, which are snapshots of the same account
+        // ([`crate::state::direct_api_snapshot`], read above) — and a value that
         // resolves to none is refused with this operation's own classification
         // ([`crate::state::volume_source_snapshot_unresolvable`]) rather than restored from
         // nothing. The snapshot's own size, encryption state and encryption KEY are what the
@@ -697,15 +700,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
         let source_snapshot = match input.snapshot_id.as_deref() {
             None => None,
             Some(snapshot_id) => {
-                let held_here = store.snapshots.get(snapshot_id).map(|record| {
-                    crate::state::SnapshotRestoreSource {
-                        volume_size: record.view.volume_size,
-                        encrypted: record.view.encrypted,
-                        kms_key_id: record.view.kms_key_id.clone(),
-                        state: record.state_at(now).to_string(),
-                        assembled_by_the_direct_api: false,
-                    }
-                });
+                let held_here = store.visible_snapshot_restore_source(snapshot_id, now);
                 let resolved = match held_here {
                     Some(facts) => Some(facts),
                     None => direct_api_snapshot.map(|snapshot| {
@@ -803,24 +798,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> CreateVolume<Eng>
             )
             || store.ebs_encryption_by_default(&region);
 
-        // The CMK the volume is protected by: "the identifier of the KMS key to use for
-        // Amazon EBS encryption" the request named, and otherwise — for a volume restored
-        // from an ENCRYPTED snapshot — the key that snapshot is encrypted under, because
-        // "volumes that are created from encrypted snapshots are also automatically
-        // encrypted" and the key such a volume is encrypted under is the snapshot's unless
-        // the request names another one. `Volume$KmsKeyId` is "the ARN of the KMS key that
-        // was used to protect the volume encryption key for the volume", so the reference is
-        // carried through as the snapshot holds it, which is how `crate::ops::copy_volumes`
-        // and `crate::ops::copy_snapshot` carry their own source's key. A volume that is not
-        // encrypted at all is protected by no key, and an encrypted volume that names none
-        // is encrypted under the account's default EBS key, which this emulator holds no
-        // record of and so reports as no key.
-        let kms_key_id = input.kms_key_id.clone().or_else(|| {
+        // The CMK the volume is protected by, through the ONE reading of that question this
+        // crate has ([`crate::state::restored_device_kms_key`], which every path that creates a
+        // volume from a snapshot shares): "the identifier of the KMS key to use for Amazon EBS
+        // encryption" the request named, and otherwise — for a volume restored from an
+        // ENCRYPTED snapshot — the key that snapshot is encrypted under.
+        let kms_key_id = crate::state::restored_device_kms_key(
+            input.kms_key_id.as_deref(),
             source_snapshot
                 .as_ref()
-                .and_then(|source| source.kms_key_id.clone())
-                .filter(|_| encrypted)
-        });
+                .and_then(|source| source.kms_key_id.as_deref()),
+            encrypted,
+        );
 
         // The caller-chosen bytes this create would retain for the process's lifetime:
         // the tags, the KMS key identifier the record keeps and the client token the token
