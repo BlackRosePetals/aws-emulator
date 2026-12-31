@@ -4648,7 +4648,8 @@ pub mod request_auth_type;
 // namespace AWS keeps for its own tags may be stored.
 mod tag_key_origin;
 // The user-defined metadata a write carries, as the object stores it and as a read states it:
-// the value each `x-amz-meta-` header carried, kept as it arrived and replayed as it stands.
+// the TEXT each `x-amz-meta-` header states, an RFC 2047 encoded word decoded to the text it
+// spells, and the one spelling a read states text a response field cannot carry in.
 mod user_metadata;
 // The system-metadata header values a write carries, as the object stores them: the value each
 // header carried, kept whichever way the request could state it.
