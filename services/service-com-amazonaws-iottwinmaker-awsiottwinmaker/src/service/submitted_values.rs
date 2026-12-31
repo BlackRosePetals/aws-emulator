@@ -41,7 +41,11 @@ const LARGEST_DECLARED_LENGTH: usize = 17_880;
 /// while one clause can never carry request-sized content, which makes this a MODEL constant
 /// rather than a request-sized one. Past it the framework's own bounded rendering stands,
 /// which is the fail-safe direction.
-const MAX_QUOTED_VALUE: usize = 2 * LARGEST_DECLARED_LENGTH;
+///
+/// Reached by the one further clause this service states that the walk reports no violation
+/// for at all — the one about a map's KEYS ([`super::requested_map_keys`]) — so every clause
+/// of this service quotes a value up to one ceiling.
+pub(crate) const MAX_QUOTED_VALUE: usize = 2 * LARGEST_DECLARED_LENGTH;
 
 /// The structure shapes of this model a quoted value may hold BELOW a member schema: the
 /// members a clause prints such a structure over are its own shape's, and codegen writes a

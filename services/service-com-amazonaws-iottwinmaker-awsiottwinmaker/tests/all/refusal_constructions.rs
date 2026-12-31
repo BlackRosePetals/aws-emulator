@@ -17,10 +17,15 @@
 //!   position of that token as a 1-BASED line and column and quoting the text
 //!   the lexer consumed for it.
 //!
-//! and two more about how a constraint clause QUOTES the value it is about: the
-//! value the request carried, whole and with none of the framework's own
-//! renderings in it, and a COLLECTION quoted element by element with every
-//! structure element printed over the members its shape declares.
+//! Beside them, the classes of CONSTRAINT refusal: a value outside a constraint
+//! the model declares for a member, a KEY outside the set its map's key shape
+//! declares — the one constraint class no walk ahead of a handler reports, so a
+//! request carrying such a key would otherwise be served and the resource created
+//! under a name the real service refuses — and two about how a constraint clause
+//! QUOTES the value it is about: the value the request carried, whole and with
+//! none of the framework's own renderings in it, and a COLLECTION quoted element
+//! by element with every structure element printed over the members its shape
+//! declares.
 
 use serde_json::{json, Value};
 
@@ -291,6 +296,236 @@ async fn a_conflicting_create_leaves_the_stored_resource_alone() {
         read.member("entityName").as_str(),
         first["entityName"].as_str(),
         "the refused create must not have rewritten the entity, got {read:?}"
+    );
+}
+
+/// The workspace the map-key cases work in, so they share nothing with the
+/// conflict rows above.
+const KEY_WORKSPACE: &str = "mapKeyWs";
+
+/// RULE: a key outside the set its map's KEY SHAPE declares is refused 400
+/// `ValidationException`, in one clause stated at the map's own member path that
+/// quotes the whole map the request carried and lists that shape's complete
+/// declared set inside `Map keys must satisfy constraint: [ … ]` — and nothing is
+/// written, so the id the refused request named is still free.
+///
+/// The rows differ along what the rule generalises over: WHICH operation carries
+/// the map, which member it is, how deeply the map is nested (a top-level member,
+/// one reached through two maps and a structure), which constraint the key broke
+/// (the `@pattern`, the `@length` maximum) and which key shape states the set
+/// (`Name`, `ComponentPath`). The bounds and patterns are the modelled ones
+/// (`smithy_query(query="shape", shape="Name,ComponentPath")`).
+#[tokio::test]
+async fn a_map_key_outside_its_declared_set_is_refused_in_the_published_clause() {
+    let emulator = Emulator::new();
+    assert_eq!(
+        emulator.create_workspace(KEY_WORKSPACE).await.status,
+        200,
+        "the workspace the map-key cases work in must exist"
+    );
+    assert_eq!(
+        emulator
+            .create_component_type(
+                KEY_WORKSPACE,
+                "com.example.valve",
+                json!({"propertyDefinitions": {"Pressure": {"dataType": {"type": "DOUBLE"}}}}),
+            )
+            .await
+            .status,
+        200,
+        "the component type the entity rows instantiate must exist"
+    );
+
+    // One key a character past `Name`'s maximum of 256.
+    let over_long = "v".repeat(257);
+    // The set every `Name`-keyed map states, as this endpoint publishes it.
+    let name_keys = "Map keys must satisfy constraint: [Member must have length less than or \
+                     equal to 256, Member must have length greater than or equal to 1, Member \
+                     must satisfy regular expression pattern: [a-zA-Z_\\-0-9]+]";
+
+    let rows = vec![
+        Clause {
+            case: "a propertyGroups key carrying a separator Name refuses",
+            refused: emulator
+                .create_component_type(
+                    KEY_WORKSPACE,
+                    "com.example.motor",
+                    json!({
+                        "propertyGroups": {"motor.readings": {
+                            "groupType": "TABULAR",
+                            "propertyNames": ["Temp", "Speed"],
+                        }},
+                    }),
+                )
+                .await,
+            stated: format!(
+                "1 validation error detected: Value '{{motor.readings=PropertyGroupRequest(\
+                 groupType=TABULAR, propertyNames=[Temp, Speed])}}' at 'propertyGroups' failed \
+                 to satisfy constraint: {name_keys}"
+            ),
+        },
+        Clause {
+            case: "a components key one character past Name's maximum",
+            refused: emulator
+                .create_entity(
+                    KEY_WORKSPACE,
+                    json!({
+                        "entityId": "overLongComponent",
+                        "entityName": "overLongComponent",
+                        "components": {over_long.clone(): {"componentTypeId": "com.example.valve"}},
+                    }),
+                )
+                .await,
+            stated: format!(
+                "1 validation error detected: Value '{{{over_long}=ComponentRequest(\
+                 description=null, componentTypeId=com.example.valve, properties=null, \
+                 propertyGroups=null)}}' at 'components' failed to satisfy constraint: \
+                 {name_keys}"
+            ),
+        },
+        Clause {
+            case: "a compositeComponents key carrying a character ComponentPath refuses",
+            refused: emulator
+                .create_entity(
+                    KEY_WORKSPACE,
+                    json!({
+                        "entityId": "offPathComposite",
+                        "entityName": "offPathComposite",
+                        "compositeComponents": {"valve#1/inner": {"description": "the inner one"}},
+                    }),
+                )
+                .await,
+            stated: "1 validation error detected: Value '{valve#1/inner=\
+                     CompositeComponentRequest(description=the inner one, properties=null, \
+                     propertyGroups=null)}' at 'compositeComponents' failed to satisfy \
+                     constraint: Map keys must satisfy constraint: [Member must have length \
+                     less than or equal to 2048, Member must have length greater than or equal \
+                     to 1, Member must satisfy regular expression pattern: [a-zA-Z_\\-0-9/]+]"
+                .to_string(),
+        },
+        Clause {
+            case: "a property definition's configuration key, two maps and a structure down",
+            refused: emulator
+                .update_entity(
+                    KEY_WORKSPACE,
+                    "patched",
+                    json!({
+                        "componentUpdates": {"tag": {"propertyUpdates": {"serial": {
+                            "definition": {"configuration": {"source.key": "plant-7"}},
+                        }}}},
+                    }),
+                )
+                .await,
+            stated: format!(
+                "1 validation error detected: Value '{{source.key=plant-7}}' at \
+                 'componentUpdates.tag.member.propertyUpdates.serial.member.definition.\
+                 configuration' failed to satisfy constraint: {name_keys}"
+            ),
+        },
+        Clause {
+            case: "a sceneMetadata key carrying a separator Name refuses",
+            refused: emulator
+                .create_scene(
+                    KEY_WORKSPACE,
+                    json!({
+                        "sceneId": "offKeyScene",
+                        "contentLocation": "s3://bucket/scene.json",
+                        "sceneMetadata": {"floor.3": "north"},
+                    }),
+                )
+                .await,
+            stated: format!(
+                "1 validation error detected: Value '{{floor.3=north}}' at 'sceneMetadata' \
+                 failed to satisfy constraint: {name_keys}"
+            ),
+        },
+    ];
+
+    for row in &rows {
+        let case = row.case;
+        assert_eq!(
+            (row.refused.status, row.refused.error_type.as_deref()),
+            (400, Some("ValidationException")),
+            "case {case:?}: expected a 400 ValidationException, got {:?}",
+            row.refused
+        );
+        assert_eq!(
+            message(&row.refused),
+            row.stated,
+            "case {case:?}: expected {:?}, got {:?}",
+            row.stated,
+            row.refused
+        );
+    }
+
+    // The refusal is what keeps the namespace the real service's: the ids the
+    // refused requests named are still free, so a probe finds nothing there and
+    // the legitimate create of the SAME id is served rather than conflicting.
+    let probed = emulator
+        .get_component_type(KEY_WORKSPACE, "com.example.motor")
+        .await;
+    assert_eq!(
+        (probed.status, probed.error_type.as_deref()),
+        (404, Some("ResourceNotFoundException")),
+        "the refused create must have stored nothing, got {probed:?}"
+    );
+    assert_eq!(
+        message(&probed),
+        format!("Cannot find component type com.example.motor in workspace {KEY_WORKSPACE}."),
+        "the probe must answer this service's not-found construction, got {probed:?}"
+    );
+    let probed_entity = emulator
+        .get_entity(KEY_WORKSPACE, "overLongComponent")
+        .await;
+    assert_eq!(
+        (probed_entity.status, probed_entity.error_type.as_deref()),
+        (404, Some("ResourceNotFoundException")),
+        "the refused entity create must have stored nothing, got {probed_entity:?}"
+    );
+    assert_eq!(
+        message(&probed_entity),
+        format!("Entity overLongComponent in workspace {KEY_WORKSPACE} not found."),
+        "the probe must answer this service's not-found construction, got {probed_entity:?}"
+    );
+
+    let created = emulator
+        .create_component_type(
+            KEY_WORKSPACE,
+            "com.example.motor",
+            json!({
+                "propertyDefinitions": {"Temp": {"dataType": {"type": "DOUBLE"}}},
+                "propertyGroups": {"motor_readings-1": {
+                    "groupType": "TABULAR",
+                    "propertyNames": ["Temp"],
+                }},
+            }),
+        )
+        .await;
+    assert_eq!(
+        created.status, 200,
+        "the legitimate create of the same id must be served, got {created:?}"
+    );
+    let created_entity = emulator
+        .create_entity(
+            KEY_WORKSPACE,
+            json!({
+                "entityId": "overLongComponent",
+                "entityName": "overLongComponent",
+                "components": {"v".repeat(256): {"componentTypeId": "com.example.valve"}},
+            }),
+        )
+        .await;
+    assert_eq!(
+        created_entity.status, 200,
+        "a component named at the maximum exactly must be served, got {created_entity:?}"
+    );
+    let read = emulator
+        .get_entity(KEY_WORKSPACE, "overLongComponent")
+        .await;
+    assert_eq!(
+        read.member("components")["v".repeat(256)]["componentTypeId"].as_str(),
+        Some("com.example.valve"),
+        "the created component must be read back under its own name, got {read:?}"
     );
 }
 

@@ -4308,6 +4308,93 @@ fn renderings_in(
     walk.renderings
 }
 
+/// One MAP member of a request, as [`submitted_map_members`] read it.
+#[derive(Debug, Clone)]
+pub struct SubmittedMapMember {
+    /// The member path the validating walk names this map by — the one a clause about it is
+    /// stated at, with a map entry spelled `<key>.member` and a list element
+    /// `<position>.member`, so a map declared on a nested structure carries the whole path
+    /// it sits under.
+    pub member: String,
+    /// The keys the request held there, in the order the built value wrote them.
+    pub keys: Vec<String>,
+    /// How a clause quoting this map states it — `{<key>=<value>, …}` in key order — or
+    /// `None` for a map the walk could not render whole (an entry whose value has no text
+    /// rendering, or a rendering past the ceiling the caller stated), which leaves such a
+    /// clause stating no value at all.
+    pub rendering: Option<String>,
+}
+
+/// Every MAP position of `input` this walk reaches, paired with the keys the request held
+/// there and the rendering a clause quoting that map states.
+///
+/// THE reading a service's own key check is made from: a map's KEY is the one constrained
+/// value no walk ahead of a handler reports — the validating walk treats it as a path
+/// SEGMENT rather than as a constrained leaf, and codegen captures a collection member's
+/// element constraints for its VALUES only — so a key outside the set its shape declares
+/// reaches the handler, and the handler has to read the keys themselves to refuse it
+/// (`crate::validation_message::map_key_requirements_refusal` words that refusal).
+///
+/// The SIBLING of [`submitted_leaves`] and [`submitted_renderings`], over the SAME walk and
+/// so the same path spelling: the position of a map is the member path the validating walk
+/// would report a clause about that map at.
+///
+/// A structure inside the value renders over every member its SHAPE declares, in declaration
+/// order, with one the request left unset as [`UNSET_MEMBER`] — the form the validation layer
+/// in front of an AWS service prints one in — reading the members of a structure reached as a
+/// map VALUE or a struct MEMBER off `shapes`, the one position a member schema cannot answer
+/// for itself ([`DeclaringShapes`]).
+///
+/// `max_positions` is how many member positions the walk may visit and record and
+/// `max_render` the largest single value it keeps — a leaf's own text and a composite's whole
+/// rendering alike — both stated by the caller from its own model's declared maxima, so
+/// neither the memory nor the text this produces is sized by the request.
+#[must_use]
+pub fn submitted_map_members(
+    input: &dyn SerializableStruct,
+    schema: &Schema,
+    shapes: DeclaringShapes,
+    max_positions: usize,
+    max_render: usize,
+) -> Vec<SubmittedMapMember> {
+    let mut walk = SubmittedValues {
+        renders: true,
+        keys: true,
+        max_positions: Some(max_positions),
+        max_value: Some(max_render),
+        max_echo: Some(max_render),
+        max_render: Some(max_render),
+        structures: StructureForm::MembersDeclaredBy(shapes),
+        maps: MapForm::Entries,
+        // A MAP is the only position this reading looks up, so a leaf's and a structure's
+        // own rendering is held for the composite above it and recorded nowhere.
+        positions: RecordedPositions::CollectionsOnly,
+        ..SubmittedValues::default()
+    };
+    let _ = walk.write_struct(schema, input);
+    let rendered: HashMap<&str, Option<&str>> = walk
+        .renderings
+        .iter()
+        .map(|(position, rendering)| (position.as_str(), rendering.as_deref()))
+        .collect();
+    let mut members: Vec<SubmittedMapMember> = Vec::new();
+    for (position, key) in &walk.map_keys {
+        match members.iter_mut().find(|map| map.member == *position) {
+            Some(map) => map.keys.push(key.clone()),
+            None => members.push(SubmittedMapMember {
+                member: position.clone(),
+                keys: vec![key.clone()],
+                rendering: rendered
+                    .get(position.as_str())
+                    .copied()
+                    .flatten()
+                    .map(str::to_string),
+            }),
+        }
+    }
+    members
+}
+
 /// One child of an open composite: the member name it reported under (absent for a
 /// collection element), the shape that DECLARES that member, the map KEY it was held
 /// under, and how its value renders.
