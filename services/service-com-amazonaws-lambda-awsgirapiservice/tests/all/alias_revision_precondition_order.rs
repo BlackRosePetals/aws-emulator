@@ -156,7 +156,7 @@ async fn a_stale_revision_is_refused_before_the_requests_own_values_are_judged()
     let function = "ar-precondition-order";
     // Three published versions, so a row can name a second version the function HAS and
     // another it has not.
-    create_function(&router, function, 3).await;
+    create_function(&router, &engine, function, 3).await;
     let created = create_alias(
         &router,
         function,
@@ -346,7 +346,7 @@ async fn a_version_the_function_never_published_earns_one_answer_at_every_revisi
     let engine = Arc::new(engine::InMemoryEngine::new());
     let router = router_on(&engine);
     let function = "ar-version-before-precondition";
-    create_function(&router, function, PUBLISHED_VERSIONS).await;
+    create_function(&router, &engine, function, PUBLISHED_VERSIONS).await;
     let created = create_alias(
         &router,
         function,

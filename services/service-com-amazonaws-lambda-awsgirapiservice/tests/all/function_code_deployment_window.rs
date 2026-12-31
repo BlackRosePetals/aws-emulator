@@ -341,6 +341,26 @@ async fn a_code_deployment_reports_the_window_it_opens() {
         let name = format!("deployment-window-{index}");
         given_active(&router, &engine, &name).await;
         for round in 1..=row.held_versions {
+            // "Lambda doesn't publish a version if the function's configuration and code
+            // haven't changed since the last version", and what that rule compares is the
+            // FUNCTION's own code and configuration — a description the publish request states
+            // is not a change to it — so each held version follows a change of its own. The
+            // window that change opens is brought forward rather than waited out.
+            let described = json_call(
+                &router,
+                "PUT",
+                &format!("{FUNCTIONS_URI}/{name}/configuration"),
+                &json!({ "Description": format!("snapshot {round}") }),
+            )
+            .await;
+            assert_eq!(
+                described.status,
+                200,
+                "case {case:?}: UpdateFunctionConfiguration must answer 200, got {} {}",
+                described.status,
+                text(&described)
+            );
+            move_due_instants(&engine, &name, HELD, false);
             let published = publish_version(&router, &name, round).await;
             assert_eq!(
                 published.status,

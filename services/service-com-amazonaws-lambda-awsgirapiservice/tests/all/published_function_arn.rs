@@ -176,15 +176,37 @@ async fn update_function_code(
     .await
 }
 
-/// `PublishVersion` with a description, so each call is a change the function has not
-/// published yet ("Lambda doesn't publish a version if the function's configuration and
-/// code haven't changed since the last version").
-async fn publish_version(router: &MultiServiceRouter, reference: &str, round: u32) -> Answer {
+/// A CHANGE to the function followed by `PublishVersion`, so each round publishes a version
+/// of its own ("Lambda doesn't publish a version if the function's configuration and code
+/// haven't changed since the last version", and what that compares is the function's own code
+/// and configuration, not a description the publish request states).
+async fn publish_version(
+    router: &MultiServiceRouter,
+    engine: &Arc<engine::InMemoryEngine>,
+    reference: &str,
+    round: u32,
+) -> Answer {
+    crate::function_lifecycle::make_update_due(engine);
+    let described = call(
+        router,
+        "PUT",
+        &format!("{FUNCTIONS_URI}/{reference}/configuration"),
+        &json!({ "Description": format!("snapshot {round}") }),
+    )
+    .await;
+    assert_eq!(
+        described.status,
+        200,
+        "describing {reference:?} for round {round} must answer 200, got {} {}",
+        described.status,
+        described.text()
+    );
+    crate::function_lifecycle::make_update_due(engine);
     call(
         router,
         "POST",
         &format!("{FUNCTIONS_URI}/{reference}/versions"),
-        &json!({ "Description": format!("snapshot {round}") }),
+        &Value::Null,
     )
     .await
 }
@@ -330,7 +352,7 @@ async fn a_call_addressed_to_the_function_reports_the_unqualified_arn() {
             Subject::UpdateCode { versions, publish } => {
                 create_function(&router, function, Some(versions >= 1)).await;
                 for round in 2..=versions {
-                    publish_version(&router, function, round).await;
+                    publish_version(&router, &engine, function, round).await;
                 }
                 make_activation_due(&engine);
                 (
@@ -417,7 +439,7 @@ async fn a_call_addressed_to_a_qualifier_reports_the_qualified_arn() {
 
     // Three versions, so the assertion holds for more than the first number.
     for round in 1..=3u32 {
-        let answer = publish_version(&router, function, round).await;
+        let answer = publish_version(&router, &engine, function, round).await;
         assert_eq!(
             answer.status,
             201,
