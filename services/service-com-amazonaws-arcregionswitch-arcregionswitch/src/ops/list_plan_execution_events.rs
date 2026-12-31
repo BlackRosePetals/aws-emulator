@@ -180,8 +180,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         };
 
-        // `name` selects the events of one step; the execution's own lifecycle events
-        // carry no step name, so they are not in a filtered timeline. Each selected event
+        // `name` selects the events ABOUT one step: every event the timeline carries for
+        // a step of that name, whether it reports what became of the step itself
+        // (`stepStarted`, `stepSucceeded`, …) or what the step's outcome did to the
+        // execution around it (the `executionCanceled` a declined approval or a cancel
+        // appends, which names the step it interrupted). An event about no step carries no
+        // step name, so it is not in a filtered timeline. Each selected event
         // is carried with its KEY in the timeline — its ordinal among every event the
         // execution ever appended — so the token names the event a page ended on: the
         // timeline grows at its tail and drops its head at its ceiling, and neither moves
