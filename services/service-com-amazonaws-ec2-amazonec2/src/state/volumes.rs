@@ -513,15 +513,33 @@ pub const MAX_THROUGHPUT_MIB_PER_IOPS: f64 = 0.25;
 /// The most IOPS one GiB of a volume may carry, per volume type whose IOPS a request
 /// provisions outright ([`PROVISIONED_IOPS_VOLUME_TYPES`]), as `(type, IOPS per GiB)`.
 ///
-/// Source: the Amazon EBS User Guide's "Provisioned IOPS SSD volumes" ratios of provisioned
-/// IOPS to the volume's size in GiB — io1 "a maximum ratio of 50:1", io2 (which that guide
-/// now describes as io2 Block Express throughout) "a maximum ratio of 1,000:1". A type absent
-/// from this table is bounded by its IOPS range alone ([`VOLUME_IOPS_RANGES`]): the types that
-/// provision throughput carry a documented default every size of them is given
-/// ([`DEFAULT_GP3_IOPS`]) rather than a figure the request has to provision, and the rest
-/// provision no IOPS at all.
-pub const VOLUME_IOPS_PER_GIB_MAXIMA: [(&str, i32); 3] =
-    [("io1", 50), ("io2", 1_000), ("io2a", 1_000)];
+/// Source: the Amazon EBS User Guide's ratios of provisioned IOPS to the volume's size in
+/// GiB — the "Provisioned IOPS SSD volumes" ones for io1 ("a maximum ratio of 50:1") and io2
+/// (which that guide now describes as io2 Block Express throughout, "a maximum ratio of
+/// 1,000:1"), and the "General Purpose SSD volumes" one for gp3 ("a maximum ratio of 500:1"),
+/// which a volume may exceed only up to the baseline its type includes at any size
+/// ([`volume_included_iops`]). A type absent from this table is bounded by its IOPS range
+/// alone ([`VOLUME_IOPS_RANGES`]): the guide publishes no ratio for it, and the rest provision
+/// no IOPS at all.
+pub const VOLUME_IOPS_PER_GIB_MAXIMA: [(&str, i32); 4] =
+    [("gp3", 500), ("io1", 50), ("io2", 1_000), ("io2a", 1_000)];
+
+/// The IOPS a volume of `volume_type` carries whatever its size, which the ratio per GiB of
+/// [`VOLUME_IOPS_PER_GIB_MAXIMA`] is therefore read ON TOP of.
+///
+/// A type that provisions throughput is given a documented default at EVERY size — "gp3: 3,000
+/// (default)" (`CreateVolumeRequest$Iops`), which a one-GiB volume of that type is created
+/// with as readily as a one-tebibyte one ([`default_volume_iops`]) — so that figure is
+/// included rather than earned per GiB, and asking for it is never above the type's ratio. A
+/// type whose IOPS a request provisions outright includes none: every one of them is measured
+/// against the size the volume has.
+pub fn volume_included_iops(volume_type: &str) -> i32 {
+    if provisions_throughput(volume_type) {
+        DEFAULT_GP3_IOPS
+    } else {
+        0
+    }
+}
 
 /// The most IOPS one GiB of a `volume_type` volume may carry, or `None` for a type
 /// [`VOLUME_IOPS_PER_GIB_MAXIMA`] publishes no ratio for.
@@ -543,11 +561,11 @@ pub fn volume_iops_per_gib_maximum(volume_type: &str) -> Option<i32> {
 ///
 /// Shared by every operation that provisions a volume's performance — the create, the copy
 /// and the modify — because a configuration has to hold together however it is asked for: the
-/// ratio each sentence states is computed from the figures the REQUEST would leave the volume
-/// with and reported to six decimal places beside the maximum in the same form, while the
-/// comparisons themselves are made in whole IOPS and MiB/s, so a volume exactly at either
-/// bound is accepted. A size of zero or less has no ratio to report and is refused by the
-/// size rule instead.
+/// IOPS sentence states the ratio the REQUEST asks for to six decimal places and the type's
+/// published maximum as a bare integer, and the throughput one states both figures to six
+/// decimal places, while the comparisons themselves are made in whole IOPS and MiB/s, so a
+/// volume exactly at either bound is accepted. A size of zero or less has no ratio to report
+/// and is refused by the size rule instead.
 pub fn volume_performance_refusal<E>(
     volume_type: &str,
     size: i32,
@@ -555,12 +573,19 @@ pub fn volume_performance_refusal<E>(
     throughput: Option<i32>,
 ) -> Option<Scaffolded<E>> {
     if let (Some(iops), Some(maximum)) = (iops, volume_iops_per_gib_maximum(volume_type)) {
-        if size > 0 && i64::from(iops) > i64::from(size) * i64::from(maximum) {
+        // What the size EARNS at the type's ratio, or the IOPS the type includes at any size
+        // where that is more ([`volume_included_iops`]) — so a small volume of a type with an
+        // included baseline is held to that baseline rather than to a ratio it was never
+        // measured against.
+        let allowance =
+            (i64::from(size) * i64::from(maximum)).max(i64::from(volume_included_iops(volume_type)));
+        if size > 0 && i64::from(iops) > allowance {
             let ratio = f64::from(iops) / f64::from(size);
-            let maximum = f64::from(maximum);
+            // The sentence ENDS at the maximum, which is stated as the bare integer the type
+            // publishes: that is how AWS words this class, and the recorded refusals of both
+            // the create and the modify carry it.
             return Some(invalid_parameter_value(format!(
-                "Iops to volume size ratio of {ratio:.6} is too high; \
-                 maximum is {maximum:.6} IOPS per GiB"
+                "Iops to volume size ratio of {ratio:.6} is too high; maximum is {maximum}"
             )));
         }
     }

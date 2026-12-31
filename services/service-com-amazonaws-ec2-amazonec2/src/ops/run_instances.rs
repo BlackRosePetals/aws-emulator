@@ -419,7 +419,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             MAX_INSTANCES_PER_RUN,
             MAX_SECURITY_GROUPS_PER_INSTANCE, MAX_STORED_INSTANCES,
             MAX_STORED_SPOT_INSTANCE_REQUESTS,
-            MAX_NETWORK_INTERFACES, MAX_USER_DATA_BYTES, RUN_INSTANCES_TAGGABLE_RESOURCES,
+            MAX_NETWORK_INTERFACES, RUN_INSTANCES_TAGGABLE_RESOURCES,
             PRIMARY_NETWORK_INTERFACE_DEVICE_INDEX,
             STORED_RECORD_OVERHEAD_BYTES,
             TRANSITION_DELAY,
@@ -722,16 +722,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         // Each member below is CLONED into every instance the request mints, so a
         // count ceiling on `MaxCount` alone does not bound the BYTES one request can
-        // retain: each needs a size bound of its own.
-        if input
-            .user_data
-            .as_ref()
-            .is_some_and(|user_data| user_data.len() > MAX_USER_DATA_BYTES)
-        {
-            return Err(Scaffolded::invalid_parameter_value(format!(
-                "User data accepts at most {MAX_USER_DATA_BYTES} bytes"
-            )));
-        }
+        // retain: each needs a size bound of its own. The user data's is the one reading of
+        // the documented ceiling every launch path of this crate takes
+        // ([`crate::state::refuse_oversized_user_data`]).
+        crate::state::refuse_oversized_user_data(input.user_data.as_deref())?;
         // A kernel or RAM disk id is copied onto every instance the launch mints, exactly
         // as its user data is, and neither member carries a modelled `@length`.
         validate_kernel_or_ramdisk_id("kernelId", input.kernel_id.as_deref())?;

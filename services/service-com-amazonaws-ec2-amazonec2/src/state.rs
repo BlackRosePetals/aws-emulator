@@ -1059,7 +1059,8 @@
 //! [`ComAmazonawsEc2Amazonec2State::materialize_due_image_copies`]. The `ClientToken` such a
 //! call carried names the image it minted in
 //! [`ComAmazonawsEc2Amazonec2State::image_client_tokens`], so a replay of the same request
-//! answers that image and mints nothing more.
+//! answers that image and mints nothing more, and a call carrying that token with different
+//! parameters is refused rather than minting a second one ([`ImageClaim`]).
 //!
 //! ## Allowed AMIs is an account-and-Region SETTING, not a resource
 //!
@@ -3910,6 +3911,21 @@ mod vpc_endpoint_service_private_dns_verification;
 /// `crate::state::endpoint_service_principal_type` like any primitive of this module.
 mod vpc_endpoint_service_permissions;
 mod volumes;
+/// What every request member that carries a launch's user data is held to: the documented
+/// ceiling on its text, and the base64 form a launch TEMPLATE's own member states. Everything
+/// it declares is re-exported below, so a handler reaches it as
+/// `crate::state::refuse_unusable_user_data` like any other primitive of this module.
+mod launch_user_data;
+/// What one AMI-minting `ClientToken` claimed — the image it minted and the digest of the
+/// request it was spent on — and the sentence an AMI copy refuses a replay that does not match
+/// it with. Everything it declares is re-exported below, so a handler reaches it as
+/// `crate::state::ImageClaim` like any other primitive of this module.
+mod image_copy_idempotency;
+/// Which tag keys an instance whose tags are readable from its metadata may carry: the option
+/// that publishes them, and the keys the metadata service could not publish. Everything it
+/// declares is re-exported below, so a handler reaches it as
+/// `crate::state::instance_publishes_tags_in_metadata` like any other primitive of this module.
+mod instance_metadata_tag_keys;
 /// What one EBS-volume `ClientToken` claimed: the members of a stored volume the request that
 /// minted it decided, and the sentence a volume COPY refuses a replay that does not match them
 /// with. Everything it declares is re-exported below, so a handler reaches it as
@@ -4090,6 +4106,9 @@ pub use multi_volume_snapshot_notifications::*;
 pub use image_state_notifications::*;
 pub use instance_state_notifications::*;
 pub use volumes::*;
+pub use launch_user_data::*;
+pub use image_copy_idempotency::*;
+pub use instance_metadata_tag_keys::*;
 pub use volume_idempotency::*;
 pub use import_image_tasks_and_verified_access::*;
 pub use export_image_tasks::*;
