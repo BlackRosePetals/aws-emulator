@@ -53,3 +53,35 @@ Actual (emulator): none of these observations arrived; the check's process outli
 5. ecs.RegisterTaskDefinition(family=<f>, networkMode='bridge', containerDefinitions=[{name:'app', image:'public.ecr.aws/docker/library/busybox:1.36', command:['sh','-c','sleep 300'], memory:128, essential:true}]).
 6. ecs.RunTask(cluster=<cluster>, taskDefinition=<f>, count=1, capacityProviderStrategy=[{capacityProvider:<cp>, weight:1}]) and poll ecs.DescribeTasks for lastStatus 'RUNNING' with launchType 'EC2' and containerInstanceArn equal to the registered instance — observe that it never leaves PENDING.
 7. Re-replay the check id in trace_ids (it currently exhausts its budget while polling).
+
+## Resolution
+
+NOT A DEFECT OF THIS CODE BASE, with the one leg nothing pinned now pinned.
+
+Every observation the check waits for is produced by this code base, driven end to end:
+
+* the CloudFormation estate itself — the published ECS-optimized AMI, the instance role and
+  profile, the launch template whose user data writes `ECS_CLUSTER`, the group at desired
+  capacity one, the provider over that group and the association that makes it the cluster's
+  default strategy — reaching `CREATE_COMPLETE`, the group's machine registering as an
+  `ACTIVE`, agent-connected container instance, `RunTask(capacityProviderStrategy)` answering
+  no `failures`, the task settling at `RUNNING` with `launchType` `EC2` on that host, and the
+  stack coming down again: `core/router/tests/all/ecs_capacity_provider_stack_is_usable_for_run_task.rs`
+  (the built binary over its own TLS front door with verified signatures) and
+  `services/service-com-amazonaws-cloudformation-cloudformation/tests/all/ecs_capacity_provider_stack_registers_its_container_instance.rs`
+  (ten rows of the same estate in process);
+* the same chain from the group's own launch, including the row whose launch configures the
+  agent with nothing at all:
+  `services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/asg_backed_provider_capacity_runs_a_task.rs`;
+* the RELEASE half this report's step 7 asks for — the association dropped by a
+  `PutClusterCapacityProviders` that omits it while the client's own task still runs on that
+  capacity, the host deregistered (refused without `force` exactly while that task has not
+  stopped), and the registration this service owes a RUNNING machine not bringing the
+  deregistered host back — which nothing pinned before and which this change pins:
+  `services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/released_asg_provider_capacity_stays_released.rs`.
+
+The two checks in `Issue-Trace-Ids` still end as "the check timed out: its process outlived
+its 60s budget and was killed", with NOTHING graded: they report no divergent value of this
+emulator, the replay places no cause and no `Issue-Key` for them, and the ECS surface has no
+scaffolded operation left for either flow to reach. The same was recorded for the same pair in
+`20261220T043316Z-ecs-2-net-new-causes-a-cfn-asg.md`.
