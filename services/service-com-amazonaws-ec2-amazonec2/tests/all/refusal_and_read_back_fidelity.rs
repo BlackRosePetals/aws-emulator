@@ -956,8 +956,9 @@ fn tag_target(tags: &[TargetTag]) -> Params {
     params
 }
 
-/// A tag another window already targets, a key in the namespace AWS reserves and more tags
-/// than a window may hold are each refused, and the window is left as it was.
+/// A tag another window already targets and more tags than a window may hold are each
+/// refused, and the window is left as it was — while a key in the namespace AWS reserves is
+/// SERVED, because a target tag is a selector rather than a tag being written.
 #[tokio::test]
 async fn an_event_window_target_tag_is_one_windows() {
     let (router, _engine) = emulator();
@@ -981,13 +982,6 @@ async fn an_event_window_target_tag_is_one_windows() {
             "a tag the other window already targets",
             targeted.clone(),
             format!("The instance tag 'Stage=production' is already associated with the event window '{held}'."),
-        ),
-        (
-            "a key in the namespace AWS reserves",
-            vec![tag("aws:cloudformation:stack-name", "a-stack")],
-            "Value ( aws:cloudformation:stack-name ) for parameter key is invalid. Tag keys \
-             starting with 'aws:' are reserved for internal use"
-                .to_string(),
         ),
         (
             "one tag more than a window may hold",
