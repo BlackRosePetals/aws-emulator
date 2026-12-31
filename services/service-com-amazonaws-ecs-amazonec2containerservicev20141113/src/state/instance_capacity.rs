@@ -883,6 +883,7 @@ mod tests {
             agent_update_status: None,
             agent_update_due_at: None,
             agent_connection_lost_due_at: None,
+            host_departure_applied: false,
             registered_resources: Vec::new(),
             attributes: Vec::new(),
             platform_devices: Vec::new(),

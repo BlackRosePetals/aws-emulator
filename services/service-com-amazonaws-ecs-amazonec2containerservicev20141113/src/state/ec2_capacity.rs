@@ -888,12 +888,19 @@ fn attribute(name: &str, value: String) -> Attribute {
 /// instance's version counter: "every time a container instance experiences a change ...
 /// the version counter is incremented."
 ///
-/// A registration already `INACTIVE` is left as it is: it has nothing left to lose, and a
-/// caller that deregistered an instance of its own accord is not overruled here.
+/// The STATUS of a registration already `INACTIVE` is left as it is: it has nothing left to
+/// lose, and a caller that deregistered an instance of its own accord is not overruled here.
 ///
 /// The TASKS placed on such an instance stop with it ([`stop_tasks_of_departed_hosts`]): the
 /// containers of a task run on that machine, so a machine that is no longer running is running
-/// none of them.
+/// none of them — whatever status the registration of that machine is in. A task left on a
+/// host the caller deregistered is one of those: `DeregisterContainerInstance$force` leaves it
+/// running "until you terminate the instance or the tasks stop through some other means", so
+/// terminating the instance is exactly when it stops, and the cluster it was running in can
+/// then be deleted. That stop is owed ONCE per departure of a machine
+/// ([`ContainerInstanceRecord::host_departure_applied`]): a machine that stopped and was then
+/// terminated took the tasks it was running down when it stopped, and the termination that
+/// followed only moves the registration on.
 fn apply_departures(
     store: &mut ComAmazonawsEcsAmazonec2containerservicev20141113State,
     departed: &DepartedInstances,
@@ -906,9 +913,6 @@ fn apply_departures(
         let Some(gone) = departed.get(&instance.ec2_instance_id).copied() else {
             continue;
         };
-        if instance.status == CONTAINER_INSTANCE_INACTIVE {
-            continue;
-        }
         // The first pass that sees the machine stopped is the pass that sees the agent stop
         // reporting in, so that is when the connection starts timing out; a later pass reads
         // the instant it was already owed at rather than pushing it out.
@@ -919,16 +923,24 @@ fn apply_departures(
             continue;
         }
         let mut changed = false;
-        if gone {
-            instance.status = CONTAINER_INSTANCE_INACTIVE.to_string();
-            changed = true;
-        }
-        if instance.agent_connected {
-            instance.agent_connected = false;
-            changed = true;
+        if instance.status != CONTAINER_INSTANCE_INACTIVE {
+            if gone {
+                instance.status = CONTAINER_INSTANCE_INACTIVE.to_string();
+                changed = true;
+            }
+            if instance.agent_connected {
+                instance.agent_connected = false;
+                changed = true;
+            }
         }
         if changed {
             instance.version += 1;
+        }
+        // The TASKS are stopped once per departure of a machine, whatever the registration's
+        // status is and however many times the machine moves on after it: a machine that
+        // stopped and was then terminated took the tasks it was running down when it stopped.
+        if !instance.host_departure_applied {
+            instance.host_departure_applied = true;
             hosts_gone.push((
                 instance.arn.clone(),
                 instance.ec2_instance_id.clone(),
@@ -1059,6 +1071,8 @@ fn register_one(
                 instance.auto_scaling_group_name = registration.auto_scaling_group_name.clone();
                 instance.private_ipv4_address = registration.private_ipv4_address.clone();
                 instance.agent_connection_lost_due_at = None;
+                // A machine that is running again owes a stop of its own when it next goes.
+                instance.host_departure_applied = false;
                 if !instance.agent_connected {
                     instance.agent_connected = true;
                     instance.version += 1;
@@ -1099,6 +1113,8 @@ fn register_one(
         // The agent that registered is reporting in, so its connection is timing out
         // nowhere.
         agent_connection_lost_due_at: None,
+        // A machine that has just registered has gone nowhere yet.
+        host_departure_applied: false,
         registered_resources: registration.resources.clone(),
         attributes: registration.attributes.clone(),
         platform_devices: Vec::new(),
