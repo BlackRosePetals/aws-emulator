@@ -542,6 +542,47 @@ pub async fn reconcile(
                     outcome.resources.push(resource);
                     continue;
                 }
+                // ...nor under an `UpdatePolicy` CLOUDFORMATION itself refuses: a policy
+                // stating a share of the group that is no share of one states what no update
+                // could be carried out under, so the change fails with CloudFormation's own
+                // account of it and the owning service is not asked to apply anything — the
+                // group is left exactly as it is
+                // ([`crate::state::group_update_policy`]).
+                if let Some(reason) =
+                    crate::state::provisioner::compute_fleet::instance_refresh::refused_policy(
+                        stack, &resource,
+                    )
+                {
+                    failed.push((resource.logical_id.clone(), crate::state::failed_action::UPDATE));
+                    // The rollback declares this resource's previous configuration again all
+                    // the same ([`Materialised::part_changed`]): its update was opened and
+                    // failed, and the record still states the configuration in force — so a
+                    // revert judged on the records alone would ask the owning service for
+                    // nothing and report no revert at all of a resource whose update did fail.
+                    outcome.part_changed.insert(resource.logical_id.clone());
+                    outcome.transitions.push(
+                        ResourceTransition::finished(
+                            &resource,
+                            crate::state::resource_status::UPDATE_FAILED,
+                            Some(reason),
+                        )
+                        .applying(&declared_properties),
+                    );
+                    Box::pin(roll_back_failed_resource(
+                        ctx,
+                        region,
+                        stack,
+                        &mut resource,
+                        existing,
+                        &mut outcome,
+                        // Nothing was asked of the owning service, so there is nothing of this
+                        // change for a revert to put back.
+                        None,
+                    ))
+                    .await;
+                    outcome.resources.push(resource);
+                    continue;
+                }
                 // Which CodeDeploy DEPLOYMENT, if any, is what carries this change out: an
                 // `AWS::Lambda::Alias` whose declaration hands its traffic shift to CodeDeploy
                 // is moved by a deployment in the group its `UpdatePolicy` names rather than by
@@ -612,6 +653,52 @@ pub async fn reconcile(
                     // nothing anywhere to change: the stack's own record IS the resource,
                     // and the declared configuration is applied by recording it.
                     None => Ok(Some(Created::default())),
+                };
+                // ...and what the resource's own `UpdatePolicy` asks for BESIDE that change,
+                // for an Auto Scaling group: a group whose declaration carries an
+                // `AutoScalingInstanceRefresh` has the replacement of its instances carried out
+                // by Amazon EC2 Auto Scaling, under exactly the preferences the policy states,
+                // once the group's own configuration change is applied — so a preference that
+                // service refuses, and a policy CloudFormation refuses, fail the resource's
+                // update exactly as a refused configuration change does
+                // ([`crate::state::provisioner::compute_fleet::instance_refresh`]). BOXED for
+                // the reason the change's own call above is.
+                let applied = {
+                    use crate::state::provisioner::compute_fleet::instance_refresh;
+                    match applied {
+                        Ok(Some(updated)) => match instance_refresh::planned(
+                            stack,
+                            &resource,
+                            &existing.properties,
+                            &declared_properties,
+                        ) {
+                            None => Ok(Some(updated)),
+                            Some(policy) => {
+                                Box::pin(instance_refresh::start(
+                                    ctx,
+                                    region,
+                                    &resource.physical_resource_id,
+                                    &policy,
+                                ))
+                                .await
+                                .map(|started| {
+                                    // The refresh the resource's update is now held open on:
+                                    // the instances the policy asked to be replaced are
+                                    // replaced by that refresh, so the change this deployment
+                                    // asked for is finished when the owning service reports
+                                    // the refresh over
+                                    // ([`Stabilising::awaited_operation`]). A STAGED refresh
+                                    // is not one the deployment waits out
+                                    // ([`instance_refresh::Started::held_open`]).
+                                    if started.held_open {
+                                        awaited_operation = Some(started.instance_refresh_id);
+                                    }
+                                    Some(updated)
+                                })
+                            }
+                        },
+                        applied => applied,
+                    }
                 };
                 match applied {
                     // The owning service applied it, so the configuration in force is the

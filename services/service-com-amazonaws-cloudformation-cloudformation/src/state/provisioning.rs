@@ -1211,6 +1211,18 @@ pub struct StackProvenance {
     /// carries; EMPTY for a deployment that deploys RECORDS rather than declarations, which
     /// holds no declaration to read a policy off.
     pub alias_updates: Vec<super::codedeploy_alias_update::DeclaredAliasUpdate>,
+    /// The Auto Scaling GROUPS of the template being deployed whose `UpdatePolicy` states what
+    /// the update of the group itself does about its instances, with what each one's policy
+    /// states ([`crate::state::group_update_policy::DeclaredGroupUpdate`]).
+    ///
+    /// The walk reads it to decide what a changed group owes BESIDE its own configuration
+    /// change: a group whose policy asks for an instance refresh has one started in the owning
+    /// service for every change to the configuration it launches from, and a policy
+    /// CloudFormation refuses fails the group's update ([`instance_refresh`]).
+    ///
+    /// Read off the stack with the store locked, and EMPTY for a deployment that deploys
+    /// RECORDS rather than declarations, for the reason the alias updates above records.
+    pub group_updates: Vec<super::group_update_policy::DeclaredGroupUpdate>,
 }
 
 /// Whether THIS deployment is what puts back a resource whose change it could not carry
@@ -2933,6 +2945,26 @@ pub fn alias_updates_in_flight(
     match stack.pending_deployment.as_ref() {
         Some(deployment) => deployment.alias_updates.clone(),
         None => Vec::new(),
+    }
+}
+
+/// The Auto Scaling groups of the operation IN FLIGHT on `stack` whose `UpdatePolicy` states
+/// what the update of the group does about its instances ([`StackProvenance::group_updates`]),
+/// or an EMPTY set for a deployment that deploys the stack's RECORDS rather than a template.
+///
+/// Read beside the alias updates above and under the same lock, for the same reason.
+pub fn group_updates_in_flight(
+    stack: &super::StoredStack,
+) -> Vec<super::group_update_policy::DeclaredGroupUpdate> {
+    match stack.pending_deployment.as_ref() {
+        Some(deployment) => deployment.group_updates.clone(),
+        // A deployment that deploys the stack's RECORDS holds no declaration to read a policy
+        // off, and a record carries no resource attribute — so what governs it is the policy of
+        // the revision IN FORCE, which a rolled-back update has put back with the rest of the
+        // stack's configuration ([`super::StoredStack::group_update_policies`]). That is the
+        // policy the group's put-back is carried out under: the one the revision being put back
+        // declared, never the one the failed update submitted.
+        None => stack.group_update_policies.clone(),
     }
 }
 

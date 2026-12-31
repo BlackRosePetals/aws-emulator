@@ -99,6 +99,7 @@ impl StoredStack {
             retained_event_properties_bytes: 0,
             signals: ::std::collections::VecDeque::new(),
             rolling_updates: Vec::new(),
+            group_update_policies: Vec::new(),
             withheld_group_launches: BTreeSet::new(),
             imports: BTreeMap::new(),
             stack_outputs: super::stack_outputs::Values::new(),
@@ -432,6 +433,18 @@ impl StoredStack {
         // ([`super::codedeploy_alias_update::declared`]).
         let alias_updates =
             super::codedeploy_alias_update::declared(&declared, Some(&resolved), &mut budget);
+        // ...and the Auto Scaling groups whose `UpdatePolicy` states what the update of the
+        // group itself does about its instances — the instance refresh it starts, and the
+        // bound its batched replacement's own percentage is held to — read from the same
+        // parsed template, evaluated in the same scope and charged to the same budget
+        // ([`super::group_update_policy::declared`]).
+        let group_updates =
+            super::group_update_policy::declared(&declared, Some(&resolved), &mut budget);
+        // ...and those policies are the stack's OWN record as well, restored with the rest of
+        // its configuration when a failed update is rolled back: the put-back of a group starts
+        // the refresh the revision being put back declared
+        // ([`super::StoredStack::group_update_policies`]).
+        self.group_update_policies = group_updates.clone();
         // Which exports this template really IMPORTS, resolved against the same scope its
         // resources and outputs were: only those names belong on the stack, and they are
         // what makes each exporting stack's export in use.
@@ -498,6 +511,7 @@ impl StoredStack {
             wait_conditions,
             rolling_updates,
             alias_updates,
+            group_updates,
             // Nothing has been acted on yet: this deployment has not started.
             attempted: BTreeSet::new(),
             dependencies,

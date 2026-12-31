@@ -503,6 +503,28 @@ impl Owner {
         putting_back: bool,
     ) -> Result<Readiness, Refusal> {
         match self {
+            // An Auto Scaling group whose instances are being replaced by an instance REFRESH
+            // of the owning service is READY when that service reports the refresh over: the
+            // change this deployment asked for is that refresh, under the preferences the
+            // group's `UpdatePolicy` declared, so the stack reports the group updated only once
+            // the instances it asked to be replaced have been
+            // ([`crate::state::provisioner::compute_fleet::instance_refresh::readiness`]). A
+            // group changed with no refresh to wait for is ready as its own change answers,
+            // which the builtin arm below answers.
+            Self::Builtin(Provisioner::AutoScalingGroup) if awaited_operation.is_some() => {
+                let Some(refresh) = awaited_operation else {
+                    return Ok(Readiness::Ready);
+                };
+                Box::pin(
+                    crate::state::provisioner::compute_fleet::instance_refresh::readiness(
+                        ctx,
+                        region,
+                        physical_resource_id,
+                        refresh,
+                    ),
+                )
+                .await
+            }
             Self::Builtin(provisioner) => {
                 // Boxed for the reason [`Self::create`]'s arm records.
                 Box::pin(provisioner.readiness(ctx, region, physical_resource_id, declared)).await

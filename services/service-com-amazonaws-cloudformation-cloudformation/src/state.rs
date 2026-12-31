@@ -464,6 +464,10 @@ pub mod rolling_update;
 /// and the AppSpec that deployment is declared with.
 pub mod codedeploy_alias_update;
 
+/// The `UpdatePolicy` of an Auto Scaling group as far as the UPDATE of the group is concerned:
+/// the instance REFRESH that update starts, and the bound its batched replacement is held to.
+pub mod group_update_policy;
+
 /// The REPLACEMENT an update cannot carry out: one that targets a resource whose physical
 /// name the template states itself, which CloudFormation refuses rather than attempts.
 pub mod custom_named_replacement;
@@ -2311,6 +2315,12 @@ pub struct PendingDeployment {
     /// say, from the version the declaration now names
     /// ([`provisioning::codedeploy_alias_deployment`]).
     pub alias_updates: Vec<codedeploy_alias_update::DeclaredAliasUpdate>,
+    /// The Auto Scaling GROUPS of the template being deployed whose `UpdatePolicy` states what
+    /// the update of the group itself does about its instances
+    /// ([`group_update_policy::declared`]). Computed where the template is READ, outside the
+    /// store lock, beside the two above; which of them an update really starts a refresh for is
+    /// the walk's to say ([`provisioning::instance_refresh`]).
+    pub group_updates: Vec<group_update_policy::DeclaredGroupUpdate>,
 
     /// The logical ids this operation has ACTED ON: every resource it planned a transition
     /// for ([`StoredStack::schedule_resource_events`]).
@@ -2370,6 +2380,10 @@ pub struct StackConfiguration {
     pub rollback_configuration: Option<StoredRollbackConfiguration>,
     pub deployment_config: Option<StoredDeploymentConfig>,
     pub resource_types: Vec<String>,
+    /// What this revision's `UpdatePolicy` states for each of its Auto Scaling groups
+    /// ([`StoredStack::group_update_policies`]): part of the configuration, because the
+    /// put-back of a group deploys the policy the revision being put back declared.
+    pub group_update_policies: Vec<group_update_policy::DeclaredGroupUpdate>,
 }
 
 /// What a ROLLBACK a client ASKED for ([`StoredStack::begin_requested_rollback`]) has to do
