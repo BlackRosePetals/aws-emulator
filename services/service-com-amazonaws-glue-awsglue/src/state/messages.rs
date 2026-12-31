@@ -1909,27 +1909,59 @@ pub fn database_not_found(name: &str) -> String {
 /// database the request resolved (`GetUserDefinedFunction`, `UpdateUserDefinedFunction`,
 /// `DeleteUserDefinedFunction`).
 ///
-/// Not recorded: what is pinned is the behaviour — 400 with the operation's modelled
-/// `EntityNotFoundException` — and the sentence states the function the request addressed,
-/// which is what tells a client WHICH of the names it sent was not found. Worded as the
-/// database miss beside it is ([`database_not_found`]), the two being the same kind of miss of
-/// the same catalog.
-pub fn function_not_found(name: &str) -> String {
-    format!("Function {name} not found.")
+/// RECORDED constant: entirely fixed text, and deliberately NOT worded like the database and
+/// table misses beside it ([`database_not_found`]) — this surface states that the function
+/// cannot be found and names NEITHER the function the request addressed nor the database it
+/// looked in, so nothing of the request is echoed back in it.
+pub const FUNCTION_NOT_FOUND: &str = "Cannot find function.";
+
+/// `CreateUserDefinedFunction` or `UpdateUserDefinedFunction` for a definition of a function
+/// governed by Lake Formation that names no `ArtifactLocation`
+/// ([`super::artifact_location_missing`]).
+///
+/// RECORDED constant: entirely fixed text for this error class, with nothing of the request
+/// interpolated — neither the function the definition names nor the governance mode it declares.
+pub const LAKE_FORMATION_ARTIFACT_LOCATION_REQUIRED: &str =
+    "LakeFormation-governed UDF requires artifactLocation";
+
+/// `GetUserDefinedFunctions` whose `Pattern` is no regular expression, which is what this
+/// listing's filter is read as ([`super::compile_function_name_pattern`]).
+///
+/// RECORDED template: the fixed part is this surface's own opening, and the rest is the
+/// statement the COMPILE made about the caller's own value, relayed as it was made — so every
+/// variable part of it is read off that value and nothing of the compiler behind it appears
+/// (`::service_common::pattern_syntax_fault`).
+pub fn invalid_function_name_pattern(stated: &str) -> String {
+    format!("Invalid pattern syntax: {stated}")
 }
+
+/// `CreateUserDefinedFunction` or `UpdateUserDefinedFunction` whose `FunctionInput` declares an
+/// `OwnerType` that is no member of the enum that member targets
+/// ([`super::owner_type_outside_set`]).
+///
+/// RECORDED constant: entirely fixed text, with the value the request sent deliberately
+/// withheld, and the member named in words rather than as the wire spells it.
+pub const OWNER_TYPE_NOT_VALID: &str = "Owner Type is not valid";
 
 /// `CreateUserDefinedFunction` for a `FunctionInput$FunctionName` the database already holds a
 /// function under: the create is refused with its modelled `AlreadyExistsException` and
-/// nothing is written, so the function the first create stored stays as it was.
-pub fn function_already_exists(name: &str) -> String {
-    format!("Function {name} already exists.")
-}
+/// nothing is written, so the function the first create stored stays as it was. An update that
+/// RENAMES a function onto a name the database already holds is the same collision, stated the
+/// same way.
+///
+/// RECORDED constant: entirely fixed text, with the name the request submitted deliberately
+/// withheld — worded exactly as the database's own duplicate-create refusal beside it
+/// ([`DATABASE_ALREADY_EXISTS`]).
+pub const FUNCTION_ALREADY_EXISTS: &str = "Function already exists.";
 
 /// `CreateUserDefinedFunction` whose `FunctionInput` carries no `FunctionName`: the name is
 /// what every later call addresses a function by, so a definition without one names no
 /// function at all and nothing is stored for it.
-pub const FUNCTION_NAME_REQUIRED: &str =
-    "FunctionInput.FunctionName is required to create a user-defined function.";
+///
+/// RECORDED constant: entirely fixed text, with nothing of the request interpolated — the
+/// member is named as the service names it internally rather than as the wire spells it, and
+/// the sentence carries no trailing period.
+pub const FUNCTION_NAME_REQUIRED: &str = "Name for function can not be null";
 
 /// `CreateDatabase` for a `DatabaseInput$Name` already taken. Recorded constant: the
 /// requested name is deliberately withheld. `UpdateDatabase` never reaches it, because a

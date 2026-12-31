@@ -1240,6 +1240,27 @@ pub(crate) const TABLE_NAME_NULL_OR_EMPTY: &str = "Table name cannot be equal to
 /// value it will not take, so the two are not one shared string.
 const DATABASE_NAME_REQUIRED: &str = "Database name is required";
 
+/// The sentence the catalog refuses a USER-DEFINED FUNCTION's own name member — the
+/// `FunctionName` a function read, update or delete addresses one by — supplied as null or
+/// empty with.
+///
+/// RECORDED constant, and the whole message: it states both halves of the check at once and
+/// names neither the operation nor a value, exactly as the database's and the table's own
+/// name members are refused ([`DATABASE_NAME_NULL_OR_EMPTY`], [`TABLE_NAME_NULL_OR_EMPTY`]).
+const FUNCTION_NAME_NULL_OR_EMPTY: &str = "Function name cannot be equal to null or empty";
+
+/// The sentence the catalog refuses a function DEFINITION whose `FunctionName` is the EMPTY
+/// string with (`UserDefinedFunctionInput$FunctionName`).
+///
+/// RECORDED constant, and a DIFFERENT sentence from [`FUNCTION_NAME_NULL_OR_EMPTY`]: a
+/// function is addressed by the PATH its catalog, its database and its own name spell, and an
+/// empty component of that path is stated as the path's fault rather than as the member's — so
+/// the sentence names no member at all. A definition carrying no name member whatsoever never
+/// reaches it: the model requires none, so there is no violation to state and the create that
+/// read the definition answers that one itself
+/// (`crate::state::messages::FUNCTION_NAME_REQUIRED`).
+const FUNCTION_PATH_NULL_OR_EMPTY: &str = "Some part of the path is null or an empty string.";
+
 /// The sentence the catalog refuses a `ResourceShareType` outside the enum its member
 /// targets with.
 ///
@@ -1902,6 +1923,21 @@ fn glue_input_validation_table<Eng: Send + Sync + 'static>(
     register_input_validation::<crate::ops::get_table::GetTable<Eng>>(&mut refusals);
     register_input_validation::<crate::ops::get_tables::GetTables<Eng>>(&mut refusals);
     register_input_validation::<crate::ops::delete_table::DeleteTable<Eng>>(&mut refusals);
+    // The USER-DEFINED FUNCTION surface, whose own name members the catalog refuses null or
+    // empty in its own words ([`FUNCTION_NAME_NULL_OR_EMPTY`],
+    // [`FUNCTION_PATH_NULL_OR_EMPTY`]).
+    register_input_validation::<
+        crate::ops::create_user_defined_function::CreateUserDefinedFunction<Eng>,
+    >(&mut refusals);
+    register_input_validation::<
+        crate::ops::update_user_defined_function::UpdateUserDefinedFunction<Eng>,
+    >(&mut refusals);
+    register_input_validation::<crate::ops::get_user_defined_function::GetUserDefinedFunction<Eng>>(
+        &mut refusals,
+    );
+    register_input_validation::<
+        crate::ops::delete_user_defined_function::DeleteUserDefinedFunction<Eng>,
+    >(&mut refusals);
     // The TABLE OPTIMIZER family, whose API states every required member it was given none
     // of as `<Member> is required for <Operation>` ([`MEMBER_REQUIRED_OPERATIONS`]).
     register_input_validation::<crate::ops::create_table_optimizer::CreateTableOptimizer<Eng>>(
@@ -2950,20 +2986,35 @@ fn required_member_message(operation: &str, path: &str) -> Option<String> {
 }
 
 /// The catalog's sentence for the name member at `path` of `operation`, or `None` when
-/// `path` is no name member of the catalog's databases and tables.
+/// `path` is no name member of the catalog's databases, tables and functions.
 ///
 /// The member paths are the ones the model declares, spelled as the framework spells a
 /// violation path (lowerCamel, a nested member under its enclosing member). Which sentence
-/// a member takes is a property of what it names, not of the operation that carries it: a
-/// resource's OWN name member is the one the catalog will not take null or empty, the
-/// `DatabaseName` that addresses the database an operation works in is the one it states as
-/// a requirement, and a bare `Name` is the own name of the resource that operation
-/// addresses — which is what the operation's name says it is.
+/// a member takes is mostly a property of what it names rather than of the operation that
+/// carries it: a resource's OWN name member is the one the catalog will not take null or
+/// empty, the `DatabaseName` that addresses the database an operation works in is the one it
+/// states as a requirement, and a bare `Name` is the own name of the resource that operation
+/// addresses — which is what the operation's name says it is. The SURFACE decides where Glue
+/// words one check two ways, which is why the function surface's own `databaseName` is asked
+/// before the catalog's.
 fn name_refusal_message(operation: &str, path: &str) -> Option<&'static str> {
     match path {
+        // The USER-DEFINED FUNCTION surface addresses a function by the PATH its database and
+        // its own name spell, so the database a function lives in is refused there as a value
+        // the catalog will not take rather than as a requirement — Glue words this one refusal
+        // per surface, as the sentences above already show.
+        "databaseName" if operation.ends_with("UserDefinedFunction") => {
+            Some(DATABASE_NAME_NULL_OR_EMPTY)
+        }
         "databaseName" => Some(DATABASE_NAME_REQUIRED),
         "databaseInput.name" => Some(DATABASE_NAME_NULL_OR_EMPTY),
         "tableInput.name" => Some(TABLE_NAME_NULL_OR_EMPTY),
+        // The user-defined function's own name, addressed by the request
+        // ([`FUNCTION_NAME_NULL_OR_EMPTY`]) and stated inside the definition a write submits,
+        // where an empty one is a component of the function's PATH
+        // ([`FUNCTION_PATH_NULL_OR_EMPTY`]).
+        "functionName" => Some(FUNCTION_NAME_NULL_OR_EMPTY),
+        "functionInput.functionName" => Some(FUNCTION_PATH_NULL_OR_EMPTY),
         "name" if operation.ends_with("Database") => Some(DATABASE_NAME_NULL_OR_EMPTY),
         "name" if operation.ends_with("Table") => Some(TABLE_NAME_NULL_OR_EMPTY),
         _ => None,
