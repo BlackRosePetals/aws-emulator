@@ -568,3 +568,38 @@ fn each_budget_status_earns_the_severity_and_wording_of_its_verdict() {
         );
     }
 }
+
+/// An instant the dynamic instrumentation operations state is stated at the WHOLE SECOND it
+/// falls in, whatever sub-second part the reading it came from carried.
+///
+/// The rows span the sub-second part the clock can hand over: none at all, a single
+/// nanosecond, the millisecond and microsecond this service's other resource is stated at,
+/// half a second, and the last nanosecond of a second — the far side of the boundary, which
+/// stays inside its own second rather than being carried into the next.
+#[test]
+fn an_instrumentation_instant_is_stated_at_the_second_it_falls_in() {
+    let cases: [(&str, u32); 7] = [
+        ("no sub-second part at all", 0),
+        ("a single nanosecond", 1),
+        ("a microsecond", 1_000),
+        ("a millisecond", NANOS_PER_MILLISECOND),
+        ("half a second", 500_000_000),
+        ("the last microsecond of the second", 999_999_000),
+        ("the last nanosecond of the second", NANOS_PER_SECOND - 1),
+    ];
+
+    for (label, subsec_nanos) in cases {
+        for second in [0i64, JAN_01_2020, JAN_01_2030] {
+            let stated = instrumentation_instant(DateTime::from_secs_and_nanos(
+                second,
+                subsec_nanos,
+            ));
+            assert_eq!(
+                (stated.secs(), stated.subsec_nanos()),
+                (second, 0),
+                "case {label:?} at {second}: expected the whole second it falls in, got \
+                 {stated:?}"
+            );
+        }
+    }
+}

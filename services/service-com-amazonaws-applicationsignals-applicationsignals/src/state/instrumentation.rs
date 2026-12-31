@@ -39,6 +39,46 @@ pub const BREAKPOINT_MAX_EXPIRY: Duration = BREAKPOINT_DEFAULT_EXPIRY;
 /// suggests exactly that floor.
 pub const SYNC_INTERVAL_SECONDS: i32 = 60;
 
+/// `at` stated at the resolution the dynamic instrumentation operations report an instant at:
+/// WHOLE epoch seconds, carrying no sub-second part.
+///
+/// `restJson1` renders a `Timestamp` as epoch seconds, and every `Timestamp` these operations
+/// STATE — a configuration's `CreatedAt`, its `ExpiresAt`, and the `SyncedAt` a listing hands
+/// back for the next sync — is a whole-second number in the recorded responses of these
+/// operations, so that is the numeric form a client reads: one it can send in again as an
+/// input `Timestamp` or compare against an epoch-second clock, and one that reports the same
+/// digits each time the same configuration is read instead of differing sub-second noise.
+///
+/// It is the resolution an instant is STATED at rather than the one the store keeps, which is
+/// the clock's own: this service's change history is ordered across BOTH its resource kinds
+/// ([`ComAmazonawsApplicationsignalsApplicationsignalsState::change_records`]), and the other
+/// kind states its instants to the millisecond ([`wire_instant`]), so a stored instrumentation
+/// instant rounded to its second would date a configuration written after an objective before
+/// it.
+///
+/// The sub-second part is DROPPED rather than rounded to the nearest second — the instant is
+/// the one the call was served at, and rounding up would state one that had not arrived yet —
+/// which is the direction [`wire_instant`] settles an instant in for the same reason.
+pub fn instrumentation_instant(at: DateTime) -> DateTime {
+    DateTime::from_secs(at.secs())
+}
+
+/// A stored configuration as a response STATES it: every member as the store holds it, with
+/// each instant stated at the resolution these operations report one at
+/// ([`instrumentation_instant`]).
+///
+/// The ONE projection the create's own answer and every later read of the record go through,
+/// so a create and the read that follows it cannot state one configuration's instants
+/// differently — including the `ExpiresAt` a request named, which is stated in the form this
+/// service states an instant in whichever way the record came by it.
+pub fn stated_configuration(stored: &InstrumentationConfiguration) -> InstrumentationConfiguration {
+    InstrumentationConfiguration {
+        created_at: instrumentation_instant(stored.created_at),
+        expires_at: stored.expires_at.map(instrumentation_instant),
+        ..stored.clone()
+    }
+}
+
 /// The page `ListInstrumentationConfigurations` returns when the caller names no
 /// `MaxResults`: the member's modelled `@default` of 50 ("The default is 50 and the maximum
 /// is 100").
@@ -886,15 +926,24 @@ impl ComAmazonawsApplicationsignalsApplicationsignalsState {
     /// Strictly after: a caller that synced at the instant of the last change already saw
     /// it, which is what makes an unchanged-since poll answer `Changed: false`. A scope that
     /// has never held a configuration has nothing new either.
+    ///
+    /// Both instants are compared at the resolution this operation STATES a sync watermark at
+    /// ([`instrumentation_instant`]): `SyncedAt` is what a page hands a caller to send back on
+    /// its next poll, so a watermark is compared in the domain the caller received it in —
+    /// comparing the clock's finer reading against it would report a change the caller was
+    /// already served, on every poll that followed a change inside one second.
     pub fn instrumentation_changed_since(
         &self,
         scope: &InstrumentationScope,
         since: &DateTime,
     ) -> bool {
+        let watermark = instant_nanos(&instrumentation_instant(*since));
         self.instrumentation_configurations
             .get(scope)
             .and_then(|set| set.last_changed_at)
-            .is_some_and(|changed| instant_nanos(&changed) > instant_nanos(since))
+            .is_some_and(|changed| {
+                instant_nanos(&instrumentation_instant(changed)) > watermark
+            })
     }
 
     /// One page of `scope`'s configurations, in key order, starting strictly after `cursor`,
@@ -1269,20 +1318,24 @@ pub(super) fn stable_hash(fields: &[Option<&str>]) -> String {
 /// A stored configuration as a list reports it: every member of the record except the
 /// service and environment, "because they are provided in the request" and the page states
 /// them once.
+///
+/// The members it keeps are the ones [`stated_configuration`] states, so a listing and a read
+/// of one configuration state its instants in the same form.
 pub fn without_service_env(
     stored: &InstrumentationConfiguration,
 ) -> InstrumentationConfigurationWithoutServiceEnv {
+    let stated = stated_configuration(stored);
     InstrumentationConfigurationWithoutServiceEnv {
-        instrumentation_type: stored.instrumentation_type.clone(),
-        signal_type: stored.signal_type.clone(),
-        location: stored.location.clone(),
-        location_hash: stored.location_hash.clone(),
-        description: stored.description.clone(),
-        expires_at: stored.expires_at,
-        attribute_filters: stored.attribute_filters.clone(),
-        capture_configuration: stored.capture_configuration.clone(),
-        created_at: stored.created_at,
-        arn: stored.arn.clone(),
+        instrumentation_type: stated.instrumentation_type,
+        signal_type: stated.signal_type,
+        location: stated.location,
+        location_hash: stated.location_hash,
+        description: stated.description,
+        expires_at: stated.expires_at,
+        attribute_filters: stated.attribute_filters,
+        capture_configuration: stated.capture_configuration,
+        created_at: stated.created_at,
+        arn: stated.arn,
     }
 }
 
