@@ -175,8 +175,8 @@ async fn the_callers_own_connected_app_is_required_and_names_its_provider() {
     let rows = [
         (
             "a connector whose provider is the product the listing names",
-            "SALESFORCE",
-            "Salesforce",
+            "ADOBEANALYTICS",
+            "Adobe Analytics",
         ),
         (
             "a connector whose published name is several words",
@@ -248,9 +248,9 @@ async fn an_authorization_server_recording_no_prompt_is_asked_for_the_users_cons
             "login,consent",
         ),
         (
-            "a connector whose row records that the user signs in",
-            "SNAPCHATADS",
-            "login",
+            "a connector whose row records that the user consents",
+            "DOMO",
+            "consent",
         ),
     ];
     for (case, connection_type, prompt) in rows {

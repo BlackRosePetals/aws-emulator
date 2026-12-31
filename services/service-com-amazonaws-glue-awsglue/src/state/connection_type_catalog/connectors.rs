@@ -1396,27 +1396,28 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .authorization_urls(SALESFORCE_AUTHORIZATION_URLS)
         .token_urls(SALESFORCE_TOKEN_URLS)
         // The caller PICKS which of the provider's authorization servers the connection is
-        // authorized against, so the address is one it writes on the create — and an address
-        // the caller writes is published with the form that provider's own endpoint is written
-        // in, which is what a client matches the value it is about to send against. The choice
-        // is made in the authorization exchange the address is read in, which is the phase this
-        // connector's catalog records for it, and the connector states in its own words what
-        // picking one means.
-        .oauth2(&[
-            PropertySpec::new("AuthorizationCodeUrl", SALESFORCE_AUTHORIZATION_CODE_URL_DESCRIPTION)
-                .supplied_at_authentication()
-                .matching(
-                    SALESFORCE_AUTHORIZATION_URL_PATTERN,
-                    "Entry must be a valid Salesforce auth code url",
-                ),
-        ])
-        .asking_for("api refresh_token offline_access"),
+        // authorized against, and the connector states in its own words what picking one means.
+        // The choice is made in the authorization exchange the address is read in, which is the
+        // phase this connector's catalog records for it; the catalog publishes no form for the
+        // address, because what the caller writes is one of the published addresses rather than
+        // an address of its own tenant.
+        .oauth2(&[PropertySpec::new(
+            "AuthorizationCodeUrl",
+            SALESFORCE_AUTHORIZATION_CODE_URL_DESCRIPTION,
+        )
+        .supplied_at_authentication()])
+        // The provider issues the client application of this service as well, so a connection
+        // authorized through it names no application of the caller's own.
+        .requiring(&[("UserManagedClientApplicationClientId", false)])
+        .asking_for("api refresh_token id"),
     profile("SALESFORCEPARDOT")
         .properties(&[
             PropertySpec::new(INSTANCE_URL, "Enter your Salesforce Pardot instance URL.")
                 .required()
                 // The provider serves this product's API at one address for every tenant, so
-                // that address is the value a create that states none is served with.
+                // that address is the one value the property admits and the value a create
+                // that states none is served with.
+                .admitting(PARDOT_INSTANCE_URLS)
                 .defaulting_to(PARDOT_INSTANCE_URL)
                 // The address of a tenant's own instance takes the form every address of this
                 // document does ([`ENDPOINT_URL_PATTERN`]).
@@ -1447,9 +1448,43 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         ])
         .authorization_urls(SALESFORCE_AUTHORIZATION_URLS)
         .token_urls(SALESFORCE_TOKEN_URLS)
-        .asking_for("pardot_api refresh_token offline_access"),
+        // Both of the provider's endpoints are published per ENVIRONMENT of the product and the
+        // caller picks the one its account lives on, which this connector states in its own
+        // words: picking an authorization server picks the environment of THIS product, and
+        // picking a token endpoint picks the environment of the vendor's platform the token is
+        // issued on. A token cannot be obtained at all without that address, so it is due of
+        // every create of such a connection.
+        .oauth2(&[
+            PropertySpec::new(
+                "AuthorizationCodeUrl",
+                "Select an authentication code URL to access Salesforce Pardot Production \
+                 (default option) or Sandbox (2nd option) environment.",
+            )
+            .supplied_at_authentication(),
+            PropertySpec::new(
+                "TokenUrl",
+                "Select a token URL to access Salesforce Production (default option) or Sandbox \
+                 (2nd option) environment.",
+            )
+            .required(),
+        ])
+        // The connected app the caller registers is registered with the VENDOR's own platform,
+        // which this product is one of, and the provider authorizes a caller that registers
+        // none: its credential is not due of a create that presents it.
+        .registered_with("Salesforce")
+        .requiring(&[(USER_MANAGED_CLIENT_SECRET_PROPERTY, false)])
+        .asking_for("pardot_api refresh_token api offline_access"),
+    // The marketing platform whose provider authorizes the client APPLICATION of the tenant
+    // rather than a user, so the grant its token is obtained by is the client-credentials one
+    // and every conditional requirement of its credentials names that grant.
     profile("SALESFORCEMARKETINGCLOUD")
+        .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
         .properties(&[
+            PropertySpec::new(
+                SUBDOMAIN,
+                "The subdomain of the Salesforce Marketing Cloud tenant this connection reads.",
+            )
+            .required(),
             PropertySpec::new(
                 INSTANCE_URL,
                 "The URL of the Salesforce Marketing Cloud tenant this connection reads.",
@@ -1463,11 +1498,6 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             // The address of a tenant's own instance takes the form every address of this
             // document does ([`ENDPOINT_URL_PATTERN`]).
             .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
-            PropertySpec::new(
-                SUBDOMAIN,
-                "The subdomain of the Salesforce Marketing Cloud tenant this connection reads.",
-            )
-            .required(),
         ])
         .authorization_urls(&[described_value(
             "https://{SUBDOMAIN}.auth.marketingcloudapis.com/v2/authorize",
@@ -1475,20 +1505,29 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         )])
         .token_urls(&[described_value(
             "https://{SUBDOMAIN}.auth.marketingcloudapis.com/v2/token",
-            "SalesforceMarketingCloud token URL.",
+            "SalesforceMarketingCloud Production token URL.",
         )])
         // The provider runs one token endpoint per TENANT, on that tenant's own subdomain, so
         // the address is the caller's to write when the connection is created and its value is
-        // matched against the form a Marketing Cloud token endpoint is written in.
+        // matched against the form a Marketing Cloud token endpoint is written in. The access
+        // the exchange asks for outlives the user's own session, which is what a refresh token
+        // is issued for, and the provider is asked for the tenant's consent to it: both are
+        // values this connector supplies and the caller reads, each due of a create stating the
+        // grant whose exchange reads them.
         .oauth2(&[
-            PropertySpec::new("TokenUrl", "SalesforceMarketingCloud token URL.")
+            PropertySpec::new("TokenUrl", "SalesforceMarketingCloud Production token URL.")
                 .required()
                 .supplied_at_connection_creation()
                 .matching(
                     MARKETING_CLOUD_TOKEN_URL_PATTERN,
-                    "entry must be in valid salesforce marketing cloud token url",
+                    "entry must be a valid Salesforce Marketing Cloud token url",
                 ),
-            SALESFORCE_PROMPT,
+            PropertySpec::new("AccessType", ACCESS_TYPE_DESCRIPTION)
+                .published()
+                .supplied_at_authentication()
+                .defaulting_to(OFFLINE_ACCESS)
+                .due_of_the_connectors_grant(),
+            prompt(ASK_FOR_THE_USERS_CONSENT_PROMPT),
         ]),
     profile("SALESFORCECOMMERCECLOUD")
         // The provider authorizes the client APPLICATION of the realm rather than a user, so
@@ -1528,18 +1567,35 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .named(PRODUCTION_ENVIRONMENT)])
         // The provider issues the realm's tokens at ONE endpoint of its own, which the catalog
         // publishes as the value the property takes when a create states none and matches the
-        // value against that endpoint's own address.
+        // value against that endpoint's own address; its authorization server is asked for the
+        // realm's consent to the access the token is issued against; and the access itself is
+        // one the CALLER states for this connector, under the label and the account its own
+        // catalog publishes for that key.
         .oauth2(&[
-            PropertySpec::new("TokenUrl", "SalesforceCommerceCloud token URL.")
-                .required()
-                .supplied_at_connection_creation()
-                .defaulting_to(COMMERCE_CLOUD_TOKEN_URL)
-                .matching(
-                    COMMERCE_CLOUD_TOKEN_URL_PATTERN,
-                    "Entry must be a valid Salesforce Commerce Cloud token url",
-                ),
-            SALESFORCE_PROMPT,
-        ]),
+            PropertySpec::new(
+                "TokenUrl",
+                "SalesforceCommerceCloud Production token URL.",
+            )
+            .required()
+            .supplied_at_connection_creation()
+            .defaulting_to(COMMERCE_CLOUD_TOKEN_URL)
+            .matching(
+                COMMERCE_CLOUD_TOKEN_URL_PATTERN,
+                "Entry must be a valid Salesforce Commerce Cloud token url",
+            ),
+            PropertySpec::new(
+                "OAuthScopes",
+                "Add one or more scopes. Separate each scope with a space.",
+            )
+            .required()
+            .labelled("OAuth scopes"),
+            prompt(ASK_FOR_THE_USERS_CONSENT_PROMPT),
+        ])
+        // The connected app the caller registers is registered with the product as this catalog
+        // names it, and the credentials it is authorized with are held in a secret of this
+        // cloud, which every create of such a connection names.
+        .registered_with("SalesforceCommerceCloud")
+        .requiring_the_stored_secret(),
     profile("FACEBOOKADS")
         .options(&[api_version("Select the Facebook Ads API version.")
             .required()
@@ -2177,7 +2233,7 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
                 .published()
                 .supplied_at_authentication()
                 .defaulting_to("offline"),
-            prompt(SHOW_THE_LOGON_SCREEN_PROMPT),
+            prompt(ASK_FOR_THE_USERS_CONSENT_PROMPT),
         ])
         .asking_for("snapchat-marketing-api"),
     // The collaboration platform whose records are read through the provider's graph API: the
@@ -2229,12 +2285,30 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         ])
         .authorization_urls(&[described_value(
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-            "MicrosoftDynamics365Crm auth code URL.",
+            "Select an authentication code URL to access Microsoft Dynamics 365 CRM instance.",
         )])
         .token_urls(&[described_value(
             "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-            "MicrosoftDynamics365Crm token URL.",
-        )]),
+            "Microsoft Dynamics 365 CRM's token URL.",
+        )])
+        // The token this connector's exchange obtains is published as the provider names it,
+        // and the address that exchange posts to is the CALLER's to write — the provider issues
+        // the token on the tenant's own authorization host — so the address is due of every
+        // create and matched against the form that host's token endpoint is written in.
+        .oauth2(&[
+            PropertySpec::new(
+                "ACCESS_TOKEN",
+                "OAuth2 access token for authenticating with Microsoft Dynamics 365.",
+            )
+            .credential(),
+            PropertySpec::restating("TokenUrl").required().matching(
+                MICROSOFT_IDENTITY_TOKEN_URL_PATTERN,
+                MICROSOFT_IDENTITY_TOKEN_URL_VALIDATION,
+            ),
+        ])
+        // The access this connector's token is asked for: the renewal of the token itself,
+        // which is what its authorization exchange asks the provider for.
+        .asking_for("refresh_token"),
     profile("MICROSOFTDYNAMIC365FINANCEANDOPS")
         .authorization_urls(&[described_value(
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -2285,6 +2359,17 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     // requirement of its credentials names that grant.
     profile("PAYPAL")
         .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
+        // The version of the provider's API a job reads and writes an entity through, and the
+        // entity itself, as this connector's own catalog publishes them.
+        .options(&[
+            api_version("Select the PayPal API version.")
+                .required()
+                .admitting(PAYPAL_API_VERSIONS)
+                .defaulting_to("v1")
+                .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
+            entity_name("Select your PayPal entity.")
+                .scoped_to(&[DATA_OPERATION_READ, DATA_OPERATION_WRITE]),
+        ])
         .authorization_urls(&[described_value(
             "https://www.paypal.com/connect",
             "PayPal auth code URL.",
@@ -2293,12 +2378,15 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // The provider runs one token endpoint per environment of the product and the CALLER
         // writes the one its account lives on, so the address is stated when the connection is
         // created and matched against the form a PayPal token endpoint is written in.
-        .oauth2(&[PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
-            .required()
-            .matching(
-                PAYPAL_TOKEN_URL_PATTERN,
-                "Entry must be a valid PayPal token URL.",
-            )])
+        .oauth2(&[PropertySpec::new(
+            "TokenUrl",
+            "Token URL to access PayPal instance.",
+        )
+        .required()
+        .matching(
+            PAYPAL_TOKEN_URL_PATTERN,
+            "Entry must be a valid PayPal token URL.",
+        )])
         .asking_for("https://uri.paypal.com/services/reporting/search/read"),
     profile("ADOBEANALYTICS")
         .properties(&[
@@ -2446,21 +2534,35 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // credential of the caller's application is not due of a create that presents it.
         .requiring(&[(USER_MANAGED_CLIENT_SECRET_PROPERTY, false)])
         .asking_for("data"),
+    // The work-management platform reached either through its provider's own authorization
+    // server or with the PERSONAL ACCESS TOKEN the account issues, whose key the connector
+    // itself defines: the mechanism that credential authenticates by is the one the provider
+    // names it after, which is what this row publishes it as.
     profile("MONDAY")
-        .credentials(&[PropertySpec::new(
-            "personalAccessToken",
-            "Your monday.com personal API token.",
-        )
-        .required()
-        .credential()])
+        // The connected app the caller registers is registered with the product as this catalog
+        // names it, which is not the domain the product is addressed on.
+        .registered_with("Monday")
+        .describing_authentication(&[(AUTHENTICATION_TYPE_CUSTOM, "PAT Authentication")])
+        .credentials(&[PropertySpec::new("personalAccessToken", "Your Monday PAT Token.")
+            .required()
+            .credential()])
         .oauth2(&[
-            PropertySpec::new("AuthorizationCodeUrl", "Monday authorization code URL.")
-                .published()
-                .defaulting_to("https://auth.monday.com/oauth2/authorize"),
-            PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
+            PropertySpec::new(
+                "AuthorizationCodeUrl",
+                "Select an authorization code URL to access Monday instance.",
+            )
+            .published()
+            .defaulting_to("https://auth.monday.com/oauth2/authorize"),
+            // The provider issues every account's tokens at ONE endpoint of its own, so the
+            // address a create writes is matched against that endpoint's own address rather
+            // than against the form every address of this document takes.
+            PropertySpec::new("TokenUrl", "Monday Production token URL.")
                 .required()
                 .defaulting_to("https://auth.monday.com/oauth2/token")
-                .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
+                .matching(
+                    MONDAY_TOKEN_URL_PATTERN,
+                    "Entry must be in valid Monday token url format",
+                ),
         ])
         .asking_for("me:read boards:read"),
     profile("NETSUITEERP")
@@ -2483,38 +2585,68 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         // so the authorization server the user is sent to is published per account and the
         // token endpoint is written by the caller.
         .oauth2(&[
-            PropertySpec::new("AuthorizationCodeUrl", "NetSuiteERP authorization code URL.")
-                .published()
-                .defaulting_to(
-                    "https://{ACCOUNT_ID}.app.netsuite.com/app/login/oauth2/authorize.nl",
-                ),
-            PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
+            PropertySpec::new(
+                "AuthorizationCodeUrl",
+                "Select an authentication code URL to access NetSuiteERP instance.",
+            )
+            .published()
+            .defaulting_to("https://{ACCOUNT_ID}.app.netsuite.com/app/login/oauth2/authorize.nl"),
+            // The token endpoint is the ACCOUNT's own SuiteTalk endpoint, so the address a
+            // create writes is matched against the form that endpoint is written in rather than
+            // against the form every address of this document takes.
+            PropertySpec::new("TokenUrl", "NetSuiteERP Production token URL.")
                 .required()
                 .defaulting_to(
                     "https://{ACCOUNT_ID}.suitetalk.api.netsuite.com/services/rest/auth/oauth2/v1/token",
                 )
-                .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
+                .matching(
+                    NETSUITE_TOKEN_URL_PATTERN,
+                    "entry must be in valid NetSuite token url format",
+                ),
         ])
-        // The provider authorizes a caller that names no connected app of its own, so the
-        // credential of the caller's application is not due of a create that presents it.
-        .requiring(&[("USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET", false)])
+        // The connected app the caller registers is registered with the product as this catalog
+        // names it rather than as the listing spells the vendor's product.
+        .registered_with("NetSuiteERP")
+        // The provider authorizes a caller that names no connected app of its own, so neither
+        // half of that application's credential is due of a create that presents it.
+        .requiring(&[
+            (USER_MANAGED_CLIENT_SECRET_PROPERTY, false),
+            ("UserManagedClientApplicationClientId", false),
+        ])
         .asking_for("rest_webservices"),
+    // The product-management platform reached either through its provider's own authorization
+    // server or with the signed token the account issues, whose key the connector itself
+    // defines: that token is a JSON Web Token, which is the mechanism this row publishes the
+    // connector's own credential as.
     profile("PRODUCTBOARD")
+        .describing_authentication(&[(AUTHENTICATION_TYPE_CUSTOM, "JWT Authentication")])
         .credentials(&[PropertySpec::new(
-            "accessToken",
-            "Your Productboard access token.",
+            "access_token",
+            "Enter a valid value for Access Token.",
         )
         .required()
         .credential()])
         .oauth2(&[
-            PropertySpec::new("AuthorizationCodeUrl", "Productboard authorization code URL.")
-                .published()
-                .defaulting_to("https://app.productboard.com/oauth2/authorize"),
-            PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
+            PropertySpec::new(
+                "AuthorizationCodeUrl",
+                "Select an authentication code URL to access Productboard instance.",
+            )
+            .published()
+            .defaulting_to("https://app.productboard.com/oauth2/authorize"),
+            // The provider issues every account's tokens at ONE endpoint of its own; see the
+            // token endpoint of the work-management platform above for the rule.
+            PropertySpec::new("TokenUrl", "Productboard Production token URL.")
                 .required()
                 .defaulting_to("https://app.productboard.com/oauth2/token")
-                .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
-        ]),
+                .matching(
+                    PRODUCTBOARD_TOKEN_URL_PATTERN,
+                    "Entry must be in valid Productboard token url format",
+                ),
+        ])
+        .asking_for(
+            "product_hierarchy_data:read custom_fields:read notes:create notes:read \
+             product_hierarchy_data:create product_hierarchy_data:manage",
+        ),
     // The customer-service platform whose API is called with the API key the account issues for
     // its own instance, whose key the connector itself defines, read one version of that API at
     // a time.
@@ -2568,21 +2700,34 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
             .required()
             .matching(ENDPOINT_URL_PATTERN, URL_VALIDATION_DESCRIPTION),
         ])
-        .credentials(&[PropertySpec::new(
-            "OktaApiToken",
-            "The API token the Okta organization issues this connection.",
-        )
-        .required()
-        .credential()])
+        .credentials(&[PropertySpec::new("OktaApiToken", "Your Okta Api Token.")
+            .required()
+            .credential()
+            .labelled("Api Token")])
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            "Okta API Token Authentication",
+        )])
         .authorization_urls(&[described_value(
             "https://{yourOktaSubdomain}.okta.com/oauth2/v1/authorize",
-            "Okta auth code URL.",
+            "Authorization Code URL for your Okta account. Okta domain can be one of okta.com, \
+             okta-emea.com and oktapreview.com.",
         )])
         .token_urls(&[described_value(
             "https://{yourOktaSubdomain}.okta.com/oauth2/v1/token",
             "Okta token URL.",
         )])
-        .asking_for("okta.users.read"),
+        // The organization's own authorization server is addressed on whichever of the
+        // provider's domains that organization is served on, so the address is the CALLER's to
+        // write and is matched against the form such an authorize endpoint is written in.
+        .oauth2(&[PropertySpec::restating("AuthorizationCodeUrl").matching(
+            OKTA_AUTHORIZATION_URL_PATTERN,
+            "Entry must be in valid Okta Auth URL format.",
+        )])
+        .asking_for(
+            "offline_access okta.apps.read okta.devices.read okta.groups.read okta.users.read \
+             okta.userTypes.read",
+        ),
     // The payment platforms reached with a token the vendor issues to the ACCOUNT, under the
     // key that vendor's own API takes it under: a bearer token the connector presents, or the
     // key pair a store's REST API is called with.
@@ -3480,12 +3625,42 @@ const SALESFORCE_TOKEN_URLS: &[PublishedValue] = &[
     .named(SANDBOX_ENVIRONMENT),
 ];
 
-/// The form an address of the Salesforce authorization server is written in: the authorize
-/// endpoint of either environment of the product and no other address. See
-/// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a connector's
-/// own published form follows.
-const SALESFORCE_AUTHORIZATION_URL_PATTERN: &str =
-    r"^https:\/\/(login|test)\.salesforce\.com\/services\/oauth2\/authorize$";
+/// The form the catalog publishes for the token endpoint of the identity host the CRM product
+/// of the other vendor is authorized through: the token endpoint of ONE tenant on that host,
+/// the tenant being the label of the path a create fills in. See
+/// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a connector's own
+/// published form follows.
+const MICROSOFT_IDENTITY_TOKEN_URL_PATTERN: &str =
+    r"^https:\/\/login\.microsoftonline\.com\/([-0-9a-zA-Z]+)\/oauth2\/v2.0\/token$";
+
+/// What that form requires of the value.
+const MICROSOFT_IDENTITY_TOKEN_URL_VALIDATION: &str =
+    "Entry must be in valid Microsoft Dynamics 365 CRM Token URL format.";
+
+/// The form the token endpoint of the work-management platform is written in: the ONE token
+/// endpoint that provider runs, and no other address.
+const MONDAY_TOKEN_URL_PATTERN: &str = r"^https:\/\/auth\.monday\.com\/oauth2\/token$";
+
+/// The form the token endpoint of the product-management platform is written in; see
+/// [`MONDAY_TOKEN_URL_PATTERN`].
+const PRODUCTBOARD_TOKEN_URL_PATTERN: &str = r"^https:\/\/app\.productboard\.com\/oauth2\/token$";
+
+/// The form the token endpoint of the ERP suite is written in: the SuiteTalk token endpoint of
+/// ONE account of that provider, the account being the label of the host a create fills in.
+const NETSUITE_TOKEN_URL_PATTERN: &str = r"^https:\/\/([a-zA-Z0-9-_]{1,20})\.suitetalk\.api\.netsuite\.com\/services\/rest\/auth\/oauth2\/v1\/token$";
+
+/// The form the authorize endpoint of an identity-provider organization is written in: that
+/// organization's own authorize endpoint on any of the three domains the provider serves an
+/// organization on, the organization being the label of the host a create fills in.
+const OKTA_AUTHORIZATION_URL_PATTERN: &str =
+    r"^https:\/\/([-_0-9a-zA-Z]+)\.(okta|okta-emea|oktapreview)\.com\/oauth2\/v1\/authorize$";
+
+/// The versions of the payments platform's API this connector reads and writes an entity
+/// through, each under the release of that API it names.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+const PAYPAL_API_VERSIONS: &[PublishedValue] =
+    &[described_value("v1", "PayPal v1 API version.")];
 
 /// What picking one of those addresses means, as this connector's catalog states it: the
 /// environment of the product the connection is authorized against, named in the order the
@@ -3497,8 +3672,17 @@ const SALESFORCE_AUTHORIZATION_CODE_URL_DESCRIPTION: &str =
 /// The versions of the Salesforce REST API this connector reads an entity through, each under
 /// the release of that API it names.
 ///
-/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]).
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the catalog
+/// publishes every release of that API this connector reads through, not the newest ones alone.
 const SALESFORCE_API_VERSIONS: &[PublishedValue] = &[
+    described_value("v52.0", "The v52.0 release of the Salesforce REST API."),
+    described_value("v53.0", "The v53.0 release of the Salesforce REST API."),
+    described_value("v54.0", "The v54.0 release of the Salesforce REST API."),
+    described_value("v55.0", "The v55.0 release of the Salesforce REST API."),
+    described_value("v56.0", "The v56.0 release of the Salesforce REST API."),
+    described_value("v57.0", "The v57.0 release of the Salesforce REST API."),
+    described_value("v58.0", "The v58.0 release of the Salesforce REST API."),
+    described_value("v59.0", "The v59.0 release of the Salesforce REST API."),
     described_value("v60.0", "The v60.0 release of the Salesforce REST API."),
     described_value("v61.0", "The v61.0 release of the Salesforce REST API."),
     described_value("v62.0", "The v62.0 release of the Salesforce REST API."),
@@ -3508,19 +3692,13 @@ const SALESFORCE_API_VERSIONS: &[PublishedValue] = &[
 /// [`SALESFORCE_API_VERSIONS`].
 const SALESFORCE_DEFAULT_API_VERSION: &str = "v60.0";
 
-/// What the authorization servers of the Salesforce products prompt the user for when the user
-/// is sent to one, as those connectors publish it: the provider is asked to show its logon
-/// screen, so the value the property takes is that provider's own `login` prompt. Published as
-/// a value the SERVICE supplies and the caller reads, in the exchange that uses it, which is
-/// what the shared descriptor of the member already states.
-const SALESFORCE_PROMPT: PropertySpec = prompt(SHOW_THE_LOGON_SCREEN_PROMPT);
+/// The one address the marketing-automation product serves its own API at, as the value that
+/// product's instance address admits: the product serves every tenant at it, so the one address
+/// the catalog publishes is the one value a create may write.
+const PARDOT_INSTANCE_URLS: &[PublishedValue] = &[value(PARDOT_INSTANCE_URL)];
 
-/// The prompt a provider asked to show its own logon screen is published with, which is the
-/// value the connectors whose rows record one publish.
-const SHOW_THE_LOGON_SCREEN_PROMPT: &str = "login";
-
-/// The prompt a provider asked to show the user its CONSENT screen is published with; see
-/// [`SHOW_THE_LOGON_SCREEN_PROMPT`].
+/// The prompt a provider asked to show the user its CONSENT screen is published with, which is
+/// the access the token a connection is authorized with is issued against.
 const ASK_FOR_THE_USERS_CONSENT_PROMPT: &str = "consent";
 
 /// What the prompt parameter IS, as the row of the business-intelligence platform records it:

@@ -350,7 +350,10 @@ const API_VERSION_ROWS: &[ApiVersionRow] = &[
     ApiVersionRow {
         case: "several releases the caller picks between",
         connection_type: "SALESFORCE",
-        admits: &["v60.0", "v61.0", "v62.0"],
+        admits: &[
+            "v52.0", "v53.0", "v54.0", "v55.0", "v56.0", "v57.0", "v58.0", "v59.0", "v60.0",
+            "v61.0", "v62.0",
+        ],
         default_value: "v60.0",
         scopes: &["READ"],
     },

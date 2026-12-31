@@ -258,10 +258,15 @@ const AUTHENTICATION_ROWS: &[AuthenticationRow] = &[
 /// the catalog against the same wording, so neither suite can expect a different one.
 pub fn published_wording(connection_type: &str, authentication_type: &str) -> &'static str {
     match (connection_type, authentication_type) {
-        // The work-tracking platform names the mechanism after the personal access token its
-        // accounts issue, and the business-intelligence platform ends its own account of the
-        // OAuth2 mechanism with a full stop.
+        // The work-tracking and work-management platforms name the mechanism after the
+        // personal access token their accounts issue, the identity provider after the API token
+        // its organizations issue and the product-management platform after the signed token it
+        // takes; the business-intelligence platform ends its own account of the OAuth2
+        // mechanism with a full stop.
         ("ASANA", "CUSTOM") => "PAT Authentication",
+        ("MONDAY", "CUSTOM") => "PAT Authentication",
+        ("OKTA", "CUSTOM") => "Okta API Token Authentication",
+        ("PRODUCTBOARD", "CUSTOM") => "JWT Authentication",
         ("DOMO", "OAUTH2") => "OAUTH2 Authentication.",
         (_, "CUSTOM") => "CUSTOM Authentication",
         (_, "OAUTH2") => "OAUTH2 Authentication",
