@@ -4966,10 +4966,11 @@ pub use durable_execution_arn::*;
 /// invocation entry point it is not invoked through; see the module's own header.
 mod durable_function_support;
 pub use durable_function_support::{
-    durable_async_only, durable_async_only_message, durable_config_addition_refusal,
-    durable_destination_refusal, durable_invocation_mode_refusal, durable_invoke_async_refusal,
+    durable_async_only, durable_config_addition_refusal, durable_destination_refusal,
+    durable_invocation_mode_refusal, durable_invoke_async_refusal,
     DURABLE_CONFIG_NOT_ADDABLE_MESSAGE, DURABLE_DESTINATION_UNSUPPORTED_MESSAGE,
-    DURABLE_INVOKE_ASYNC_UNSUPPORTED_MESSAGE, MAX_SINGLE_INVOCATION_SECONDS,
+    DURABLE_INVOKE_ASYNC_UNSUPPORTED_MESSAGE, DURABLE_SYNCHRONOUS_EXECUTION_TIMEOUT_MESSAGE,
+    MAX_SYNCHRONOUS_DURABLE_EXECUTION_SECONDS,
 };
 
 /// The settings a function the CREATE configures for DURABLE EXECUTION starts at — the
