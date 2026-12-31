@@ -1205,11 +1205,15 @@ pub const INVALID_ARN_MESSAGE: &str = "An invalid ARN was supplied for the input
 /// What the service states for an identity a request names that this service's family holds
 /// no registration of ([`unregistered_member_refusal`]), beside the modelled
 /// `ForbiddenException` (HTTP 403, `Code` `Forbidden`) — the answer AWS gives for a
-/// well-formed `AppInstanceUserArn` naming an `AppInstanceUser` that was never created.
+/// well-formed `AppInstanceUserArn` naming an `AppInstanceUser` that was never created — and
+/// for a value INSIDE this service's app-instance scope that names no identity, supplied to a
+/// member whose own documentation names the kind it holds as an app instance USER
+/// ([`ArnMember::AppInstanceUser`]), beside the modelled `BadRequestException`.
 ///
-/// Distinct from [`INVALID_ARN_MESSAGE`], which refuses a value the service cannot READ as an
-/// identity's ARN at all, and from [`INVALID_BEARER_MESSAGE`], which refuses the caller the
-/// `x-amz-chime-bearer` header names.
+/// Distinct from [`INVALID_ARN_MESSAGE`], which refuses a value this service cannot read as a
+/// resource of its app-instance scope at all, or one it cannot read as an identity's ARN at a
+/// member that names no kind, and from [`INVALID_BEARER_MESSAGE`], which refuses the caller
+/// the `x-amz-chime-bearer` header names.
 pub const INVALID_APP_INSTANCE_USER_ARN_MESSAGE: &str =
     "An invalid app instance user ARN was supplied for the input parameter.";
 
@@ -1244,8 +1248,13 @@ pub enum ArnMember<'a> {
     /// A `ChannelFlowArn` (`ChannelFlowArn`), on any operation that takes one.
     ChannelFlow(&'a str),
     /// A member documented as the ARN of an app instance identity: `MemberArn`,
-    /// `ChannelModeratorArn`, `AppInstanceUserArn`, a `SearchChannels` field value.
+    /// `ChannelModeratorArn`, `AppInstanceUserArn`.
     Identity(&'a str),
+    /// A member whose own documentation names the kind it holds as an app instance USER: a
+    /// `SearchChannels` field value, documented "The values must be `AppInstanceUserArns`
+    /// specified as a list of strings"
+    /// (`smithy_query(query="shape",shape="SearchField")`).
+    AppInstanceUser(&'a str),
     /// The `x-amz-chime-bearer` header as the request carried it — `None` when it carried
     /// none, which is a bearer the service cannot resolve either.
     Bearer(Option<&'a str>),
@@ -1255,16 +1264,18 @@ impl ArnMember<'_> {
     /// The sentence a refusal of THIS member states for a value inside this service's
     /// app-instance scope that names the wrong KIND there.
     ///
-    /// The API words a sentence for ONE kind: a CHANNEL, which is the kind named for every
-    /// member of this slice but the identity ones — the channel is the resource those
-    /// requests address, and the API words no sentence of its own for a channel flow. For a
-    /// member that needs an app instance IDENTITY the API names no kind at all, so a value
-    /// it cannot be read from takes the generic sentence ([`INVALID_ARN_MESSAGE`]) wherever
-    /// it arrived from; what the family holds no REGISTRATION of is a different refusal
-    /// altogether ([`INVALID_APP_INSTANCE_USER_ARN_MESSAGE`]).
+    /// The API words a sentence for the kinds a member's own documentation NAMES: a CHANNEL,
+    /// which is the kind named for every member of this slice but the identity ones — the
+    /// channel is the resource those requests address, and the API words no sentence of its
+    /// own for a channel flow — and an app instance USER, which is the kind the search field's
+    /// values are documented to hold. For a member that needs an app instance IDENTITY, which
+    /// a user and a bot both are, the API names no kind at all, so a value it cannot be read
+    /// from takes the generic sentence ([`INVALID_ARN_MESSAGE`]) wherever it arrived from;
+    /// what the family holds no REGISTRATION of is a different refusal altogether.
     fn kind_message(self) -> &'static str {
         match self {
             Self::Identity(_) => INVALID_ARN_MESSAGE,
+            Self::AppInstanceUser(_) => INVALID_APP_INSTANCE_USER_ARN_MESSAGE,
             Self::Channel(_) | Self::ChannelFlow(_) | Self::Bearer(_) => {
                 INVALID_CHANNEL_ARN_MESSAGE
             }
@@ -1300,6 +1311,12 @@ pub fn input_arn_refusal(members: &[ArnMember<'_>]) -> Option<InputArnRefusal> {
         ArnMember::ChannelFlow(arn) => (!names_channel_flow(arn))
             .then(|| InputArnRefusal::BadRequest(unadmitted_arn(*member, arn))),
         ArnMember::Identity(arn) => (!names_app_instance_identity(arn))
+            .then(|| InputArnRefusal::BadRequest(unadmitted_arn(*member, arn))),
+        // A member documented to hold an app instance USER's ARN is read for the same
+        // identities, and differs only in the sentence a value INSIDE this service's
+        // app-instance scope that names no identity takes ([`ArnMember::kind_message`]): the
+        // kind the member is documented to hold.
+        ArnMember::AppInstanceUser(arn) => (!names_app_instance_identity(arn))
             .then(|| InputArnRefusal::BadRequest(unadmitted_arn(*member, arn))),
         ArnMember::Bearer(bearer) => bearer
             .is_none_or(|arn| !names_app_instance_identity(arn))
@@ -1339,7 +1356,7 @@ pub fn scoped_identity_refusal(app_instance_user_arn: &str) -> Option<&'static s
 ///   ([`::service_common::arn::has_arn_fields`]), one of another vendor, or one of this
 ///   family that hangs off no app instance — takes the generic [`INVALID_ARN_MESSAGE`],
 ///   which names no kind, because every resource this service addresses hangs off an app
-///   instance and the value names none of them;
+///   instance and the value names none of them, whichever member carried it;
 /// * a value inside that scope that names a CHANNEL takes [`INVALID_CHANNEL_ARN_MESSAGE`]
 ///   whatever member carried it, so a caller that put a channel's ARN where another kind
 ///   belongs is told which kind it supplied;

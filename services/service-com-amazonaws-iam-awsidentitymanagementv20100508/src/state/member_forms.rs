@@ -195,6 +195,21 @@ const WALK_TAKEN_MEMBERS: &[&str] = &[
     // envelope — quoting the value and the class AWS publishes for a document — where
     // `PolicyDocument` and `AssumeRolePolicyDocument` are recorded refused with the sentence.
     "resourcePolicy",
+    // The id of a SERVICE-SPECIFIC CREDENTIAL, which targets the same minted-identifier class
+    // a signing certificate's id does: a `ServiceSpecificCredentialId` off that pattern is
+    // recorded refused with the walk's clause on both operations that address one
+    // (`DeleteServiceSpecificCredential`, `ResetServiceSpecificCredential`), quoting the
+    // expression without the pair of anchors the model writes, where a signing certificate's
+    // own id is recorded refused with the sentence above. The member is what splits them.
+    "serviceSpecificCredentialId",
+    // The key material an SSH PUBLIC KEY is uploaded with, which targets the same
+    // printable-text class a certificate body and a policy document declare: an
+    // `UploadSSHPublicKey` whose `SSHPublicKeyBody` carries a character outside that class is
+    // recorded refused inside the model-level walk's envelope, quoting the class as the model
+    // declares it — the collapsed range, not the split one `addPrivateKey`'s own clause states
+    // ([`PUBLISHED_MEMBER_CLASSES`]) — where the certificate's `PrivateKey` is recorded
+    // refused with the sentence above.
+    "sSHPublicKeyBody",
 ];
 
 /// The input members whose model-level clause QUOTES the value the request supplied —

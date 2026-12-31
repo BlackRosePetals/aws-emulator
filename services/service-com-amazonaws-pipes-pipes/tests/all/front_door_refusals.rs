@@ -2065,3 +2065,127 @@ async fn credentials_that_are_one_alternative_are_accepted_and_read_back() {
         }
     }
 }
+
+/// An MSK source ARN, for the ordering row whose two findings are about members of one
+/// parameters object.
+const SOURCE_MSK: &str = "arn:aws:kafka:us-west-2:000000000000:cluster/ledger/0a1b2c3d-4e5f";
+
+/// The modelled `@pattern` of `ConsumerGroupID`, which targets `URI`. Source:
+/// `smithy_query(query="shape",shape="PipeSourceManagedStreamingKafkaParameters")`.
+const CONSUMER_GROUP_PATTERN: &str = r"^[a-zA-Z0-9-\/*:_+=.@-]*$";
+
+/// The whole value set of the enumerated type the first ordering row gets wrong, in the order
+/// the type declares its members. Source:
+/// `smithy_query(query="shape",shape="MSKStartPosition")`.
+const MSK_START_POSITION: &[&str] = &["TRIM_HORIZON", "LATEST"];
+
+/// The finding the body-schema validator states for a value outside the set its member's shape
+/// enumerates, WITHOUT the brackets a whole refusal carries, so a row can state it beside
+/// another finding.
+fn enum_finding(value: &str, permitted: &[&str]) -> String {
+    let quoted: Vec<String> = permitted
+        .iter()
+        .map(|admitted| format!("\"{admitted}\""))
+        .collect();
+    format!(
+        "instance value (\"{value}\") not found in enum (possible values: [{}])",
+        quoted.join(",")
+    )
+}
+
+/// The finding it states for a value outside its member's expression, likewise bare.
+fn pattern_finding(pattern: &str, value: &str) -> String {
+    format!("ECMA 262 regex \"{pattern}\" does not match input string \"{value}\"")
+}
+
+/// One refused `CreatePipe` whose values broke two different constraint classes: the body it
+/// carries and the two findings the refusal states, the enumerated one first.
+struct FindingOrderRow {
+    /// Also the pipe's name, so every row is independent.
+    case: &'static str,
+    source: &'static str,
+    /// The members merged into the request body beside the required three.
+    body: fn() -> Value,
+    out_of_enum: String,
+    out_of_pattern: String,
+}
+
+/// RULE: a value outside the set its type ENUMERATES is stated BEFORE a value stated only as
+/// outside its `@pattern`, whichever of the two members the validating walk takes first.
+///
+/// The rows span three enumerated types and two patterned members, a member at the top level of
+/// the body and members one and two structures down, and in every row the PATTERNED member is
+/// the one the walk takes first — its path sorts ahead of the enumerated member's — so what is
+/// asserted is the class order and not the walk's.
+#[tokio::test]
+async fn an_enumerated_value_is_stated_before_a_value_outside_its_expression() {
+    let rows: Vec<FindingOrderRow> = vec![
+        FindingOrderRow {
+            // Two structures down, both findings about members of ONE parameters object:
+            // `consumerGroupID` is the member the walk takes first.
+            case: "mskconsumergroupandstartingposition",
+            source: SOURCE_MSK,
+            body: || {
+                json!({"SourceParameters": {"ManagedStreamingKafkaParameters": {
+                    "TopicName": "ledger",
+                    "ConsumerGroupID": "ledger readers",
+                    "StartingPosition": "NEWEST",
+                }}})
+            },
+            out_of_enum: enum_finding("NEWEST", MSK_START_POSITION),
+            out_of_pattern: pattern_finding(CONSUMER_GROUP_PATTERN, "ledger readers"),
+        },
+        FindingOrderRow {
+            // A top-level patterned member and an enumerated member one structure down.
+            case: "kmskeyandloglevel",
+            source: SOURCE_SQS,
+            body: || {
+                json!({
+                    "KmsKeyIdentifier": "alias/pipes key",
+                    "LogConfiguration": {"Level": "DEBUG"},
+                })
+            },
+            out_of_enum: enum_finding("DEBUG", LOG_LEVEL),
+            out_of_pattern: pattern_finding(KMS_KEY_PATTERN, "alias/pipes key"),
+        },
+        FindingOrderRow {
+            // The same patterned member against an enumerated one two structures down, in the
+            // target half of the request.
+            case: "kmskeyandinvocationtype",
+            source: SOURCE_SQS,
+            body: || {
+                json!({
+                    "KmsKeyIdentifier": "alias/pipes key",
+                    "TargetParameters": {"LambdaFunctionParameters": {
+                        "InvocationType": "ASYNC",
+                    }},
+                })
+            },
+            out_of_enum: enum_finding("ASYNC", TARGET_INVOCATION_TYPE),
+            out_of_pattern: pattern_finding(KMS_KEY_PATTERN, "alias/pipes key"),
+        },
+    ];
+
+    for row in rows {
+        let case = row.case;
+        let router = router();
+        let mut body = minimal_body(row.source, TARGET_LAMBDA);
+        for (member, value) in (row.body)()
+            .as_object()
+            .expect("the extra members are an object")
+        {
+            body[member.clone()] = value.clone();
+        }
+        let refused = create(&router, case, body).await;
+        assert_refused(
+            case,
+            &refused,
+            &format!("[{}, {}]", row.out_of_enum, row.out_of_pattern),
+        );
+        let described = describe(&router, case).await;
+        assert_eq!(
+            described.status, 404,
+            "case {case:?}: a refused CreatePipe must have stored no pipe, got {described:?}"
+        );
+    }
+}

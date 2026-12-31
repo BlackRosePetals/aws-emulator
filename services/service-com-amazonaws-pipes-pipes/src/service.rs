@@ -849,12 +849,13 @@ fn place(stated: &mut Vec<(usize, String, Vec<String>)>, broke: usize, at: Strin
 /// Where the findings about ONE value sit among the findings about the OTHER values a refusal
 /// is about: the class of that value's FIRST finding decides ([`finding_order`] says which of
 /// its findings that is) — a value outside its numeric `@range`, past its `@length` MAXIMUM or
-/// merely under its `@length` MINIMUM first, then one outside its `@pattern`, then one that is
-/// under its minimum AND outside that expression.
+/// outside the set its type ENUMERATES, or merely under its `@length` MINIMUM first, then one
+/// outside its `@pattern`, then one that is under its minimum AND outside that expression.
 ///
 /// Recorded behaviour, from the refusals of requests two of whose values broke different
 /// classes: a list entry past its maximum is stated before a path outside its expression, a
-/// number under its range's minimum is stated before a name outside its expression, and an
+/// number under its range's minimum is stated before a name outside its expression, a value
+/// outside its enumerated set is stated before an identifier outside its expression, and an
 /// EMPTY list entry — under the minimum its member declares and outside that member's
 /// expression both — is stated AFTER that same path, while a value whose ONLY fault is being
 /// under a minimum its member declares, its member declaring no expression to be outside of, is
@@ -862,11 +863,15 @@ fn place(stated: &mut Vec<(usize, String, Vec<String>)>, broke: usize, at: Strin
 /// member declares, where the walk reaches it first. So `outside_its_expression` is what splits
 /// the two readings of a value under its minimum; it is the reverse of the order the findings
 /// about ONE value take, which is why a value is ranked by its first finding rather than by all
-/// of them. The two bounds of a numeric range rank alike, there being no recorded refusal that
-/// states one beside the other.
+/// of them. The two bounds of a numeric range rank alike, and a value outside an enumerated set
+/// ranks with them, there being no recorded refusal that states one of those three beside
+/// another.
 fn value_order(kind: &ViolationKind, outside_its_expression: bool) -> usize {
     match kind {
-        ViolationKind::MaxLength(_) | ViolationKind::MinValue(_) | ViolationKind::MaxValue(_) => 0,
+        ViolationKind::MaxLength(_)
+        | ViolationKind::MinValue(_)
+        | ViolationKind::MaxValue(_)
+        | ViolationKind::EnumValue(_) => 0,
         ViolationKind::MinLength(_) if !outside_its_expression => 0,
         ViolationKind::Pattern(_) => 1,
         ViolationKind::MinLength(_) => 2,
