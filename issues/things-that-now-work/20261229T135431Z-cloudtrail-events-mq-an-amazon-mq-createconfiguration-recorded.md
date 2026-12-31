@@ -40,3 +40,43 @@ Actual: no such message is ever delivered. The wiring phase succeeds (PutRule re
 3. events:PutRule on the default bus with EventPattern {"source":["aws.amazonmq"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventSource":["amazonmq.amazonaws.com"],"eventName":["CreateConfiguration"],"requestParameters":{"name":[{"prefix":"<run prefix>"}]}}} and events:PutTargets with the queue ARN as the single target (observe FailedEntryCount=0).
 4. Call mq:CreateConfiguration with Name="<run prefix>-0", EngineType=ACTIVEMQ, EngineVersion=5.18 (returns 200 with Id, Arn, LatestRevision.Revision=1).
 5. Poll sqs:ReceiveMessage on the queue. Expected: an 'AWS API Call via CloudTrail' event for source aws.amazonmq arrives. Actual: the queue stays empty indefinitely; the check is killed at the 60 s runner budget.
+
+## Resolution
+
+The cause as REPORTED — "Nothing in the emulator turns a recorded Amazon MQ management call into a
+default-bus event; the MQ handler records (at most) an audit entry and publishes nothing to
+EventBridge" — is fixed. Every control-plane call Amazon MQ serves is now recorded as a management
+event of `amazonmq.amazonaws.com` (the name CloudTrail and EventBridge know the service by, which is
+not the `mq` a request is addressed and signed under), and that record is what the account's
+CloudTrail publishes onto the Region's default event bus as `AWS API Call via CloudTrail` with
+`source` `aws.amazonmq`:
+
+- `services/service-com-amazonaws-mq-mq/src/service/management_events.rs` states what this service
+  contributes to each record (its event source, the Region and account the call was served for, the
+  credential material its records withhold, and which of its 25 operations report state and which
+  change it) and routes every modelled operation through the shared audit wrapper; `src/service.rs`
+  wires that table into the definition the router resolves operations from.
+- `services/service-com-amazonaws-mq-mq/tests/all/management_event_recording.rs` pins the records
+  themselves over a table of served and refused calls of both kinds.
+- `core/router/tests/all/cloudtrail_amazonmq_api_call_events.rs` drives the whole channel — Amazon
+  MQ, CloudTrail, EventBridge and Amazon SQS over one engine — and reads the envelope and the record
+  back off the rule's queue: `source` `aws.amazonmq`, `detail-type` `AWS API Call via CloudTrail`,
+  `version` `0`, the account and Region, `resources` empty, and a `detail` carrying
+  `eventSource`/`eventName`/`awsRegion`/`recipientAccountId`/`readOnly`/`eventCategory`/`eventType`/
+  `managementEvent`, the `requestParameters.name` the rule's prefix matcher pins, and the
+  `responseElements` (`id`, `arn`, `name`, the lower-cased `authenticationStrategy`,
+  `latestRevision.revision`) the create answered. The whole suite runs in well under a second.
+
+What remains is the recorded check's own PRECONDITION, which no AWS rule lets the emulator supply.
+This channel exists only while a trail of the Region is logging management events — AWS documents a
+trail with logging enabled as the requirement for an `AWS API Call via CloudTrail` event, and the
+emulator pins exactly that in `core/router/tests/all/dynamodb_api_call_events.rs`
+(`a_control_plane_call_publishes_nothing_while_no_trail_logs`). The recording was made in an account
+that already had such a trail ("recorded by the account's trail"), and this check never creates one:
+its wiring phase is the queue, the rule and the target, and nothing else. Against a fresh emulator
+account there is therefore no trail to log the call, so nothing is published and the drain loop runs
+to the harness cap — the `_drain#2|Timeout|msgs = sqs.receive_message(` key this report carries. With
+that trail condition lifted in a throwaway local experiment (reverted; it would have contradicted the
+pinned rule above), the check passes in full, its envelope and detail assertions included, which is
+the measurement that the Amazon MQ leg is complete. A sibling check of the same family that DOES
+create its trail (`cloudtrail__elasticbeanstalk__events`) is served by this same channel.
