@@ -14,13 +14,6 @@ const CONDITION_PARAMETER_TYPE_MESSAGE: &str =
     "One or more parameter values were invalid: Condition parameter type does not match \
      schema type";
 
-/// The type a vector index requires of the attribute it indexes, as DynamoDB names it in
-/// the refusals [`Table::check_vector_attributes`] states: "Each element is a 32-bit
-/// IEEE-754 floating point number, provided in DynamoDB list format"
-/// (`SearchVectors$SearchVector`), so the attribute is a LIST of that type and each of its
-/// elements is one.
-const VECTOR_PARAMETER_TYPE: &str = "32-bit floating point number";
-
 /// How the item being held to the secondary-index key rules reached the service: in an
 /// `Item` the request carried, or as what an UPDATE leaves behind.
 ///
@@ -920,123 +913,33 @@ impl Table {
     /// VECTOR-INDEX vector attribute it carries to the vector that index holds
     /// ([`Self::check_vector_attributes`]).
     ///
-    /// Every write path that stores an item goes through here. The transactional
-    /// write, whose answer depends on WHICH of the rules was broken, calls
-    /// [`Self::check_index_key_types`], [`Self::check_index_key_values`] and
-    /// [`Self::check_vector_attributes`] separately instead.
+    /// Every write path that stores an item in the ITEM API's own voice goes through here.
+    /// A path whose answer depends on WHICH of the rules was broken, or that states the
+    /// vector refusal in another voice — the transactional write, the statement surfaces,
+    /// the item an update leaves — calls [`Self::check_index_key_types`],
+    /// [`Self::check_index_key_values`] and [`Self::vector_write_refusal`] separately
+    /// instead.
     pub fn check_index_keys(&self, item: &Item) -> Result<(), RequestError> {
         self.check_index_key_types(item)?;
         self.check_index_key_values(item)?;
         self.check_vector_attributes(item)
     }
 
-    /// The same three rules for the item an UPDATE leaves behind, whose empty
-    /// index-key value is worded as the update's own defect
-    /// ([`Self::check_index_key_values_of_update`]).
-    pub fn check_index_keys_of_update(&self, item: &Item) -> Result<(), RequestError> {
-        self.check_index_key_types(item)?;
-        self.check_index_key_values_of_update(item)?;
-        self.check_vector_attributes(item)
-    }
-
     /// Hold the item's VECTOR attributes to the shape every vector index over them was
-    /// built for: "The number of dimensions in each vector" (`VectorIndex$Dimensions`),
-    /// and "If multiple vector indexes reference the same attribute, they must all use
-    /// the same number of dimensions" (`CreateVectorIndexAction$VectorAttribute`) — so an
-    /// attribute an index indexes carries a list of exactly that many numbers.
+    /// built for ([`Self::vector_write_refusal`] is the rule), refused in the sentence the
+    /// ITEM API states: the attribute reported as the PARAMETER at fault beside the index
+    /// that requires it.
     ///
-    /// An item carrying something else under that name could not be indexed at all, so
-    /// the write is refused rather than stored outside the index it was written for. An
-    /// item that carries NO value for the attribute is simply not covered by the index
-    /// ([`VectorIndex::covers`]) and is written as it stands.
-    ///
-    /// Each refusal is DynamoDB's parameter sentence for what the value broke, reporting
-    /// the attribute as the PARAMETER at fault beside the index that requires it: a value
-    /// of another type is told the type the parameter has to be, an element of another
-    /// type is named by its position in the list and reports the type it arrived as, and a
-    /// list of the wrong length reports the count the index was built for beside the count
-    /// supplied — which is the only place a caller is told either figure.
-    ///
-    /// Every write path that stores an item reaches this, through
-    /// [`Self::check_index_keys`] or beside it, so one rule decides what a table with a
-    /// vector index accepts whichever operation the write arrived on.
+    /// It is the rendering for a write that CARRIED the whole item — the item API's puts
+    /// and the bulk import's records. A surface that states the refusal in another voice —
+    /// a PartiQL statement, a transaction's cancellation reason, the item an UPDATE
+    /// computes — asks [`Self::vector_write_refusal`] and renders it itself
+    /// ([`VectorRefusalVoice`]).
     pub fn check_vector_attributes(&self, item: &Item) -> Result<(), RequestError> {
-        for index in &self.vector_indexes {
-            let name = index.vector_attribute.attribute_name.as_str();
-            let Some(value) = item.get(name) else {
-                continue;
-            };
-            // The TYPE of the attribute and of each of its elements before the COUNT of
-            // them: a value that is no list of 32-bit floats has no dimensions to compare
-            // with the index's, so the caller is told what the parameter has to be before
-            // being told how many of them to send.
-            let AttributeValue::L(elements) = value else {
-                return Err(RequestError::Validation(format!(
-                    "{INVALID_PARAMETER_CLAUSE}. Invalid type for parameter {name}, Expected: \
-                     {VECTOR_PARAMETER_TYPE} list IndexName: {}",
-                    index.name
-                )));
-            };
-            for (position, element) in elements.iter().enumerate() {
-                if vector_component(element).is_none() {
-                    // WHICH element is at fault is reported here and nowhere else, so the
-                    // position is part of the parameter named, beside the
-                    // `AttributeValue` type the element arrived as.
-                    return Err(RequestError::Validation(format!(
-                        "{INVALID_PARAMETER_CLAUSE}. Invalid type for parameter \
-                         {name}[{position}], Expected: {VECTOR_PARAMETER_TYPE}, Actual: {}. \
-                         IndexName: {}",
-                        attribute_value_type(element),
-                        index.name
-                    )));
-                }
-            }
-            if i64::try_from(elements.len()).unwrap_or(i64::MAX) != index.dimensions {
-                return Err(RequestError::Validation(format!(
-                    "{INVALID_PARAMETER_CLAUSE}. Invalid size for parameter {name}, Expected: {}, \
-                     Actual: {} IndexName: {}",
-                    index.dimensions,
-                    elements.len(),
-                    index.name
-                )));
-            }
-            // The search schema partitions and filters by the VALUE of each attribute it
-            // names, so its type is the one the table declared for that attribute:
-            // "Partition key and inline filter attributes defined in the search schema must
-            // have data types matching the index schema definition" (the `PutItem$Item`
-            // doc's own list of what a vector index requires of a write).
-            for element in &index.search_schema {
-                let attribute = element.attribute_name.as_str();
-                // The `HASH` element is what "partitions the vector index"
-                // (`SearchSchemaElementType`), so it is a key attribute of the index: an
-                // item that carries this index's vector and a value no key may hold under
-                // that name — "Attribute values of type String and Binary must have a
-                // length greater than zero if the attribute is used as a key attribute for
-                // a table or index" (the `PutItem$Item` doc) — could not be indexed, so
-                // the write is refused rather than stored outside the index it was written
-                // for. An item that carries NO value for the attribute states no partition
-                // of the index and is simply not covered by it
-                // ([`VectorIndex::covers`]), which is the same rule a secondary index's
-                // key follows, so it is written as it stands.
-                let Some(supplied) = item.get(attribute) else {
-                    continue;
-                };
-                if element.search_schema_element_type == SEARCH_SCHEMA_PARTITION_KEY {
-                    if let Some(kind) = empty_key_value_kind(supplied) {
-                        return Err(empty_index_key_attribute(attribute, kind, &index.name));
-                    }
-                }
-                if let Some(declared) = self.declared_type(attribute) {
-                    let actual = attribute_value_type(supplied);
-                    if declared != actual {
-                        return Err(index_key_type_mismatch(
-                            attribute, declared, actual, &index.name,
-                        ));
-                    }
-                }
-            }
+        match self.vector_write_refusal(item) {
+            Some(refusal) => Err(refusal.stated(VectorRefusalVoice::ItemParameter)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// The TYPE rule for the item's secondary-index key attributes: "If you specify

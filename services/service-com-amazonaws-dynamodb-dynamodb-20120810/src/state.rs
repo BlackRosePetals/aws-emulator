@@ -4607,6 +4607,13 @@ pub use index_backfill::*;
 mod async_capacity;
 pub use async_capacity::*;
 
+/// What a write to a table carrying a VECTOR INDEX is held to, and WHICH SENTENCE each
+/// write surface states that refusal with, in its own file: one rule about the value, and
+/// one rendering per voice. Re-exported below, so every caller still names them
+/// `crate::state::…`.
+mod vector_writes;
+pub use vector_writes::*;
+
 /// How the VECTOR-INDEX declarations one request carries are refused — more of them than a
 /// table may carry, a search-schema element nothing declares, and two of them disagreeing
 /// about one vector attribute's dimensions — in its own file, because all three are facts

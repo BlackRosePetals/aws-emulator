@@ -941,7 +941,15 @@ fn write_transaction<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
                 }
                 table.check_index_key_types(&item).map_err(keying)?;
                 table.check_index_key_values(&item).map_err(lift)?;
-                table.check_vector_attributes(&item).map_err(lift)?;
+                // A vector the index over it cannot hold is a failure of THIS statement
+                // against its table, so the transaction is cancelled with that statement's
+                // reason carrying the sentence a statement states it with
+                // ([`crate::state::VectorRefusalVoice::StatementParameter`]).
+                if let Some(refusal) = table.vector_write_refusal(&item) {
+                    return Err(keying(
+                        refusal.stated(crate::state::VectorRefusalVoice::StatementParameter),
+                    ));
+                }
                 let key = table
                     .key_of_transact_statement_item(&item)
                     .map_err(key_refusal)?;
@@ -1064,7 +1072,16 @@ fn write_transaction<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
                         table
                             .check_index_key_values_of_update(&item)
                             .map_err(lift)?;
-                        table.check_vector_attributes(&item).map_err(lift)?;
+                        // The same cancellation for the vector rule, in the voice the value
+                        // it refused came in
+                        // ([`crate::state::VectorWriteRefusal::voice_of_update`]).
+                        if let Some(refusal) = table.vector_write_refusal(&item) {
+                            let voice = refusal.voice_of_update(
+                                &clauses,
+                                crate::state::VectorRefusalVoice::StatementParameter,
+                            );
+                            return Err(keying(refusal.stated(voice)));
+                        }
                     }
                     Planned {
                         table: name,

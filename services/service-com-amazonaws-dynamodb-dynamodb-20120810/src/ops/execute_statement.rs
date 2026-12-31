@@ -1093,7 +1093,17 @@ fn insert_item(
                 crate::state::ITEM_SIZE_EXCEEDED_MESSAGE,
             ));
         }
-        table.check_index_keys(&item).map_err(lift)?;
+        table.check_index_key_types(&item).map_err(lift)?;
+        table.check_index_key_values(&item).map_err(lift)?;
+        // The vector every index over an attribute of this item was built for, refused in
+        // the sentence a STATEMENT states that refusal with
+        // ([`crate::state::VectorRefusalVoice::StatementParameter`]) — an `INSERT` carries
+        // the whole item, so the value refused is one the statement supplied.
+        if let Some(refusal) = table.vector_write_refusal(&item) {
+            return Err(lift(
+                refusal.stated(crate::state::VectorRefusalVoice::StatementParameter),
+            ));
+        }
         // The key values the statement SPELLED are held to the non-emptiness a key value
         // must have, in this surface's own sentence
         // ([`crate::state::check_statement_item_key_values`]).
@@ -1248,7 +1258,21 @@ fn update_item(
                 crate::state::ITEM_UPDATE_SIZE_EXCEEDED_MESSAGE,
             ));
         }
-        table.check_index_keys_of_update(&item).map_err(lift)?;
+        table.check_index_key_types(&item).map_err(lift)?;
+        table
+            .check_index_key_values_of_update(&item)
+            .map_err(lift)?;
+        // And the vector rule, in this surface's voice where the statement SPELLED the
+        // value it refused and in the schema-violation form where the statement's clauses
+        // computed it from what the item held
+        // ([`crate::state::VectorWriteRefusal::voice_of_update`]).
+        if let Some(refusal) = table.vector_write_refusal(&item) {
+            let voice = refusal.voice_of_update(
+                &clauses,
+                crate::state::VectorRefusalVoice::StatementParameter,
+            );
+            return Err(lift(refusal.stated(voice)));
+        }
     }
     // The write is ADMITTED against the capacity the table is provisioned for before
     // anything is stored ([`admit_write`]).
