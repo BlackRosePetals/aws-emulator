@@ -705,29 +705,51 @@ fn issuer_host(region: &str, issuer_type: &str) -> String {
 /// UI asset locators a UI customization publishes
 /// ([`UserPool::to_ui_customization_type`]), which a browser fetches.
 ///
-/// It is the endpoint the request itself reached when that endpoint is the
-/// emulator's own ([`::service_common::data_plane_addressing::reached_emulator_endpoint`]),
-/// which is a client that resolves nothing else; otherwise the one address this
-/// process answers on
-/// ([`::service_common::data_plane_addressing::served_endpoint_authority`]), so a
-/// value minted by an in-process call of another service publishes an address that
-/// service's caller can reach too. `None` only for an emulator served on no port
-/// at all, where there is no endpoint to publish and the caller is the one that resolves
-/// AWS's own hostnames: such a value falls back to the host AWS's own documented form
-/// names ([`issuer_host`] for a pool's documents, the pool's asset distribution for an
-/// asset).
+/// It is the FRONT DOOR of this emulator the CLIENT dialled, which is the whole of the
+/// workspace's shared reading of that question
+/// ([`::service_common::data_plane_addressing::announced_emulator_authority`]) — so this
+/// service writes no rule of its own about which address a client reached this process at,
+/// and nothing a client states about where it dialled is dropped:
 ///
-/// Both readings are the workspace's shared ones
-/// ([`::service_common::data_plane_addressing::reached_emulator_endpoint_of_parts`] and
-/// [`::service_common::data_plane_addressing::served_endpoint_authority`]), so this service
-/// writes no second rule for which host is the emulator's own.
+/// * the endpoint a forwarding FRONT END states the client dialled IT at, and the PORT it
+///   states alone for a client it serves one of AWS's own hostnames at — the only statement
+///   of the client's own address that survives the hop, since such a front end replaces the
+///   `Host` the client wrote with this process's upstream socket;
+/// * else the endpoint of this emulator the request states about ITSELF, which is what a
+///   client configured with one local endpoint URL sends;
+/// * else this process's own host carrying the port the request was dialled at on one of
+///   AWS's own endpoint hosts, because AWS answers those hosts at the default port of the
+///   scheme they are dialled over, so any other port names the front door of THIS emulator
+///   the client reached through its own resolution of that name — and the locator has to be
+///   rooted there and not at the socket this process happens to report for itself;
+/// * else the one address this process is served at, so a value minted by an in-process
+///   call of another service publishes an address that service's caller can reach too.
+///
+/// `None` only for an emulator served on no port at all whose caller stated no address
+/// either, where there is no endpoint of this process to publish and the caller is the one
+/// that resolves AWS's own hostnames: such a value falls back to the host AWS's own
+/// documented form names ([`issuer_host`] for a pool's documents, the pool's asset
+/// distribution for an asset). That deployment is the one the shared reading answers with
+/// the host nothing resolves that its own unserved base names
+/// ([`::smithy_server_runtime::UNSERVED_URL_BASE`]), which is no address to hand a client.
 #[must_use]
 pub fn reached_endpoint_authority(
     parts: &::http::request::Parts,
     served_base: &str,
 ) -> Option<String> {
-    ::service_common::data_plane_addressing::reached_emulator_endpoint_of_parts(parts)
-        .or_else(|| ::service_common::data_plane_addressing::served_endpoint_authority(served_base))
+    let announced =
+        ::service_common::data_plane_addressing::announced_emulator_authority(parts, served_base);
+    (announced != unserved_authority()).then_some(announced)
+}
+
+/// The authority of the base an emulator served on no port at all reports
+/// ([`::smithy_server_runtime::UNSERVED_URL_BASE`]): a host RFC 6761 reserves so that nothing
+/// resolves it, which is what [`reached_endpoint_authority`] reads as "no endpoint of this
+/// emulator to publish".
+fn unserved_authority() -> &'static str {
+    ::service_common::data_plane_addressing::url_authority(
+        ::smithy_server_runtime::UNSERVED_URL_BASE,
+    )
 }
 
 /// The token issuer the user pool `user_pool_id` PUBLISHES, read out of that pool's own
