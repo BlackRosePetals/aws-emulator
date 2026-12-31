@@ -78,6 +78,7 @@ pub mod body_door;
 pub mod identity_gate;
 pub mod ignored_page_size;
 pub mod no_content_framing;
+pub mod tag_entry_bounds;
 pub mod workspace_api;
 
 use no_content_framing::NoContentRestJson;
