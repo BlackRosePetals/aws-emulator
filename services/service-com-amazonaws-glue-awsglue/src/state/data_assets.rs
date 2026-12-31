@@ -174,15 +174,17 @@ fn matches_form_type_name_pattern(name: &str) -> bool {
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Every requirement of `FormTypeName` the `Name` of a form type write breaks, in the order
-/// the member declares them — empty when the name is one this surface admits.
+/// Every requirement of `FormTypeName` the `Name` of a form type write breaks — empty when the
+/// name is one this surface admits.
 ///
 /// Checked HERE, and not at the framework boundary, because this surface answers a name it
 /// will not take with its OWN client-input error rather than with the cross-service
 /// `ValidationException` (`skip_validation` on `PutFormTypeRequest` in `src/ops/types/`),
 /// the same division every other member Glue judges itself follows. The requirements are
 /// the member's own, so the clauses a refusal states are the clauses the boundary would
-/// have stated for the same value.
+/// have stated for the same value — in the ORDER this service states a member's clauses in,
+/// which the renderer below applies to every report alike
+/// ([`stated_business_metadata_constraint`]).
 fn form_type_name_violations(name: &str) -> Vec<::smithy_server_runtime::Violation> {
     let path = ::aws_smithy_schema_server::constraints::path::member("Name");
     let characters = i64::try_from(name.chars().count()).unwrap_or(i64::MAX);
@@ -235,6 +237,11 @@ pub fn malformed_form_type_name_message(name: &str) -> Option<String> {
 /// model declares it, anchoring pair included, rather than in the unanchored rendering the
 /// catalog surface's refusals quote.
 ///
+/// The clauses about ONE member are stated in this service's own order
+/// ([`crate::service::in_glue_clause_order`]): a value that broke the expression its member
+/// declares and a bound on it at once states the expression first, exactly as a report the
+/// framework's own boundary walk found does.
+///
 /// `None` for no violation at all, so a caller cannot state an empty report.
 fn stated_business_metadata_constraint(
     violations: Vec<::smithy_server_runtime::Violation>,
@@ -243,7 +250,9 @@ fn stated_business_metadata_constraint(
         return None;
     }
     let stated = ::service_common::validation_message::aws_validation_refusal_withholding_with(
-        &::smithy_server_runtime::Refusal::Invalid(violations),
+        &::smithy_server_runtime::Refusal::Invalid(crate::service::in_glue_clause_order(
+            &violations,
+        )),
         |pattern| pattern.to_string(),
         |_| true,
     )?;
@@ -778,6 +787,52 @@ pub fn qualified_type_namespace(identifier: &str) -> Option<(&str, &str)> {
 /// sent it; it is the read that answers from the catalog's record of the form.
 pub fn reported_form_type_id(identifier: &str) -> &str {
     qualified_type_namespace(identifier).map_or(identifier, |(_, name)| name)
+}
+
+/// The namespace the SERVICE itself defines the types and forms of, and which a caller
+/// therefore cannot author one in: `amazon`, and every namespace nested inside it, which is how
+/// the types this catalog publishes of its own are spelled (`amazon::ReferenceLink` and
+/// `amazon.glue::Table`, [`BUILT_IN_ASSET_TYPE_IDENTITIES`]).
+pub const RESERVED_TYPE_NAMESPACE: &str = "amazon";
+
+/// Whether the type or form identifier `identifier` is qualified by the namespace the service
+/// reserves for its own definitions ([`RESERVED_TYPE_NAMESPACE`]) — that namespace itself, or
+/// one nested inside it — read off the identifier the way every namespace of this surface is
+/// ([`qualified_type_namespace`]), so an identifier carrying no namespace at all is a name of
+/// the caller's own whatever it spells.
+pub fn in_reserved_type_namespace(identifier: &str) -> bool {
+    qualified_type_namespace(identifier).is_some_and(|(namespace, _)| {
+        namespace == RESERVED_TYPE_NAMESPACE
+            || namespace
+                .strip_prefix(RESERVED_TYPE_NAMESPACE)
+                .is_some_and(|nested| nested.starts_with('.'))
+    })
+}
+
+/// The message `PutAsset` refuses a form entry the caller may not author with — the value of
+/// that refusal's `InvalidInputException$Message` — or `None` when the entry is one a caller
+/// may supply.
+///
+/// A form of an asset is KEYED by its name, and a name qualified by the namespace the service
+/// reserves for its own definitions ([`in_reserved_type_namespace`]) names a form the service
+/// defines rather than one its caller authors. RECORDED: such a form may be supplied only as
+/// the form of the asset's own TYPE — a put whose forms carry that key while the asset type the
+/// same request names is a different type is refused and stores nothing, while the put naming
+/// that very type is served — so the request is held to its own asset type here and the form
+/// key is compared with it.
+///
+/// The sentence's one variable part is the form key, taken from the request's `Forms` map; the
+/// rest, the reserved namespace included, is fixed text.
+pub fn reserved_namespace_form_refusal(
+    asset_type_identifier: &str,
+    form_name: &str,
+) -> Option<String> {
+    (in_reserved_type_namespace(form_name) && form_name != asset_type_identifier).then(|| {
+        format!(
+            "forms in the reserved '{RESERVED_TYPE_NAMESPACE}' namespace are not allowed in \
+             PutAsset: {form_name}"
+        )
+    })
 }
 
 /// The message the catalog refuses an ATTACHMENT write whose form type this account has not

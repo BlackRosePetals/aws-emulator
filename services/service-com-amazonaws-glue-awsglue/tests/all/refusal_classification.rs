@@ -476,11 +476,14 @@ async fn a_form_type_name_outside_the_member_earns_the_surfaces_own_report() {
             vec![pattern_requirement()],
         ),
         (
+            // Two requirements at once, so this row is also where the ORDER the clauses about
+            // one member are stated in is visible: the expression first, then the bound on the
+            // value it describes (`crate::constraint_clause_order` is that rule's own suite).
             "the empty string",
             String::new(),
             vec![
-                "Member must have length greater than or equal to 1".to_string(),
                 pattern_requirement(),
+                "Member must have length greater than or equal to 1".to_string(),
             ],
         ),
         (
