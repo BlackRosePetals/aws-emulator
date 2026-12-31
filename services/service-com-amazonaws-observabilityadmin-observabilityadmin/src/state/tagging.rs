@@ -182,11 +182,7 @@ impl TaggedResourceKind {
                 resource_id: Some(arn.to_string()),
                 resource_type: Some(self.resource_type().to_string()),
             },
-            Self::ThirdPartyEnrichment => ResourceNotFoundException {
-                message: Some(ENRICHMENT_NOT_FOUND_MESSAGE.to_string()),
-                resource_id: Some(arn.to_string()),
-                resource_type: Some(self.resource_type().to_string()),
-            },
+            Self::ThirdPartyEnrichment => third_party_enrichment_not_found(arn.to_string()),
         }
     }
 }

@@ -1342,7 +1342,7 @@ async fn an_enrichment_start_or_stop_the_state_forbids_is_refused() {
             );
             assert_eq!(
                 member(&response, "Message"),
-                "Telemetry enrichment not found",
+                "The specified telemetry enrichment does not exist.",
                 "case {case:?} at {uri}: expected the fixed sentence, got {response:?}"
             );
             assert_eq!(
@@ -1965,5 +1965,183 @@ async fn a_create_the_model_admits_reaches_the_handler() {
         arn,
         "case {:?}: expected the stored connector, got {read:?}",
         "a create the model admits"
+    );
+}
+
+/// The sentence every surface words an absent third-party telemetry enrichment with, as
+/// AWS words that error class: fixed text naming the resource KIND, carrying no part of
+/// the request.
+const ENRICHMENT_NOT_FOUND_SENTENCE: &str = "The specified telemetry enrichment does not exist.";
+
+/// A well-formed enrichment ARN in `region` of `account` that no start of this test ever
+/// stored. The identifier satisfies `ThirdPartyTelemetryEnrichmentArn`'s own
+/// `telemetry-enrichments/[a-z][a-z0-9]{9,63}` tail.
+fn absent_enrichment_arn(partition: &str, region: &str, account: &str) -> String {
+    format!("arn:{partition}:observabilityadmin:{region}:{account}:telemetry-enrichments/e0123456789")
+}
+
+/// Every operation that addresses an enrichment by identifier and resolves NONE reports
+/// the one fixed sentence that resource kind's absence is worded with — the same text
+/// whichever operation asked and whichever form the identifier took — while the
+/// identifier the request carried travels in `ResourceId` and the resource's own API name
+/// in `ResourceType`.
+///
+/// `TelemetryEnrichmentIdentifier` is `@length 1..2048` and admits "the name of the
+/// enrichment" or "the Amazon Resource Name (ARN) of the enrichment"
+/// (`smithy_query(query="operation",operation="GetThirdPartyTelemetryEnrichment,StopThirdPartyTelemetryEnrichment")`),
+/// so the rows span both forms and both published length bounds; one character past the
+/// maximum is the model's own 400 instead.
+#[tokio::test]
+async fn an_enrichment_identifier_resolving_to_nothing_reports_one_fixed_sentence() {
+    let emulator = emulator();
+
+    // An enrichment that EXISTS at ANOTHER endpoint: its own name and its own ARN are
+    // identifiers that resolve to nothing for a caller signed for HOME_REGION, so the
+    // rows below are not all "nothing was ever started".
+    let (status, started) = call(
+        &emulator,
+        OTHER_REGION,
+        "/StartThirdPartyTelemetryEnrichment",
+        &json!({
+            "Name": "elsewhere-enrichment",
+            "TelemetrySourceConfiguration": {
+                "Azure": { "AwsConfigConnectorArn": CONFIG_CONNECTOR_ARN },
+            },
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 202,
+        "expected the start at the other endpoint to be served, got {status} {started:?}"
+    );
+    let elsewhere_arn = member(&started, "Arn");
+
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "a name nothing was started under",
+            "absent-enrichment".to_string(),
+        ),
+        (
+            "an identifier at the modelled minimum length",
+            "a".to_string(),
+        ),
+        (
+            "an identifier at the modelled maximum length",
+            "e".repeat(2048),
+        ),
+        (
+            "this service's own ARN for an enrichment no start stored",
+            absent_enrichment_arn("aws", HOME_REGION, ACCOUNT),
+        ),
+        (
+            "an enrichment ARN of another account",
+            absent_enrichment_arn("aws", HOME_REGION, "999999999999"),
+        ),
+        (
+            "an enrichment ARN of another partition",
+            absent_enrichment_arn("aws-us-gov", HOME_REGION, ACCOUNT),
+        ),
+        (
+            "the name of an enrichment started at another endpoint",
+            "elsewhere-enrichment".to_string(),
+        ),
+        (
+            "the ARN of an enrichment started at another endpoint",
+            elsewhere_arn,
+        ),
+        (
+            "an identifier that is no handle of this service at all",
+            format!("arn:aws:logs:{HOME_REGION}:{ACCOUNT}:log-group:/aws/telemetry"),
+        ),
+    ];
+
+    for (case, identifier) in rows {
+        for uri in [
+            "/GetThirdPartyTelemetryEnrichment",
+            "/StopThirdPartyTelemetryEnrichment",
+        ] {
+            let (status, response) = call(
+                &emulator,
+                HOME_REGION,
+                uri,
+                &json!({ "TelemetryEnrichmentIdentifier": identifier }),
+            )
+            .await;
+            assert_eq!(
+                status, 404,
+                "case {case:?} at {uri}: expected the modelled 404, got {status} {response:?}"
+            );
+            assert_eq!(
+                error_code(&response),
+                "ResourceNotFoundException",
+                "case {case:?} at {uri}: expected the modelled not-found shape, got {response:?}"
+            );
+            assert_eq!(
+                member(&response, "Message"),
+                ENRICHMENT_NOT_FOUND_SENTENCE,
+                "case {case:?} at {uri}: expected the sentence \
+                 {ENRICHMENT_NOT_FOUND_SENTENCE:?}, got {response:?}"
+            );
+            assert_eq!(
+                member(&response, "ResourceId"),
+                identifier,
+                "case {case:?} at {uri}: expected the identifier the request carried, got \
+                 {response:?}"
+            );
+            assert_eq!(
+                member(&response, "ResourceType"),
+                "TelemetryEnrichment",
+                "case {case:?} at {uri}: expected the resource's own API name, got {response:?}"
+            );
+        }
+    }
+
+    // The tagging surface addresses the same resource kind, by the ARN a start mints, and
+    // words its absence with the same sentence.
+    let absent = absent_enrichment_arn("aws", HOME_REGION, ACCOUNT);
+    let (status, response) = call(
+        &emulator,
+        HOME_REGION,
+        "/ListTagsForResource",
+        &json!({ "ResourceARN": absent }),
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "case {:?}: expected the modelled 404, got {status} {response:?}",
+        "a tag listing of an enrichment no start stored"
+    );
+    assert_eq!(
+        error_code(&response),
+        "ResourceNotFoundException",
+        "case {:?}: expected the modelled not-found shape, got {response:?}",
+        "a tag listing of an enrichment no start stored"
+    );
+    assert_eq!(
+        member(&response, "Message"),
+        ENRICHMENT_NOT_FOUND_SENTENCE,
+        "case {:?}: expected the sentence {ENRICHMENT_NOT_FOUND_SENTENCE:?}, got {response:?}",
+        "a tag listing of an enrichment no start stored"
+    );
+
+    // One character past the identifier's own modelled maximum is the model's refusal,
+    // not this one.
+    let (status, response) = call(
+        &emulator,
+        HOME_REGION,
+        "/GetThirdPartyTelemetryEnrichment",
+        &json!({ "TelemetryEnrichmentIdentifier": "e".repeat(2049) }),
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "case {:?}: expected the modelled 400, got {status} {response:?}",
+        "an identifier one past the modelled maximum length"
+    );
+    assert_eq!(
+        error_code(&response),
+        "ValidationException",
+        "case {:?}: expected the constraint refusal, got {response:?}",
+        "an identifier one past the modelled maximum length"
     );
 }

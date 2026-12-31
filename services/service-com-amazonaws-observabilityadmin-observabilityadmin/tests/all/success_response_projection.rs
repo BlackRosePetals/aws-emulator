@@ -2386,7 +2386,7 @@ async fn a_tag_listing_of_an_unheld_resource_is_the_modelled_not_found() {
         (
             "an enrichment no start stored",
             arn_of("telemetry-enrichments/e0123456"),
-            "Telemetry enrichment not found".to_string(),
+            "The specified telemetry enrichment does not exist.".to_string(),
             Some("TelemetryEnrichment"),
         ),
         (

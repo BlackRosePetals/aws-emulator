@@ -920,8 +920,8 @@ impl StatingEveryAbsence {
         Self::stating::<Op>(served, None)
     }
 
-    /// The wrapper for `Op`, with `further` answering what this walk finds beside the
-    /// absences.
+    /// The wrapper for the operation `reads` names, with `further` answering what this walk
+    /// finds beside the absences.
     #[must_use]
     fn stating<Op: Operation>(
         served: &dyn ErasedServiceDefinition,
