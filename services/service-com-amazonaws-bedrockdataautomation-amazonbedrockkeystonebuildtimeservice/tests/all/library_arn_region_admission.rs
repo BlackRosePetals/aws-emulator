@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Which `DataAutomationLibraryArn` this endpoint ADMITS, over every operation that
-//! resolves one.
+//! Which ARN of its own resources this endpoint ADMITS, over every operation that resolves
+//! one.
 //!
-//! THE RULE under test: a `libraryArn` addresses a library of the endpoint the request
-//! reached, so an ARN the modelled `DataAutomationLibraryArn` `@pattern` admits but whose
-//! Region field is not the Region the request was signed for addresses nothing this endpoint
-//! can serve — it is refused with the modelled `ValidationException` (HTTP 400) and the
-//! service's fixed sentence for it, DECIDED ON THE INPUT: the refusal is the same whether
-//! the store holds a library under that ARN or not, and it never arrives as the 404 a client
-//! reads as "create it, or treat it as deleted".
+//! THE RULE under test: an ARN addresses a resource of the endpoint the request reached, so
+//! an ARN the member's modelled `@pattern` admits but whose Region field is not the Region the
+//! request was signed for addresses nothing this endpoint can serve — it is refused with the
+//! modelled `ValidationException` (HTTP 400) and the service's fixed sentence for the resource
+//! FAMILY it names, DECIDED ON THE INPUT: the refusal is the same whether the store holds a
+//! resource under that ARN or not, and it never arrives as the 404 a client reads as "create
+//! it, or treat it as deleted".
 //!
-//! The suites are TABLE-driven along what the rule generalises over: the OPERATION handed
-//! the ARN (the library's own read, update and delete, the three ingestion-job operations
-//! bound under it, and the operations that take one in their request BODY — the project
-//! listing's `libraryFilter`, and the `dataAutomationLibraryConfiguration` a project create
-//! or update would persist a reference through), the ARN's Region (a short one, a long one,
-//! another partition's), the Region the request is signed for, and whether the library the
-//! ARN names exists at all.
+//! The suites are TABLE-driven along what the rule generalises over: the MEMBER the ARN is
+//! carried in (`libraryArn`, `projectArn`, `jobArn`), the OPERATION handed it (the library's
+//! own read, update and delete, the three ingestion-job operations bound under it, the
+//! project's own read, update and delete, and the operations that take one in their request
+//! BODY — the project listing's `libraryFilter`, the blueprint listing's `projectFilter`, and
+//! the `dataAutomationLibraryConfiguration` a project create or update would persist a
+//! reference through), the ARN's Region (a short one, a long one, another partition's), the
+//! Region the request is signed for, and whether the resource the ARN names exists at all.
 
 use std::sync::Arc;
 
@@ -97,7 +98,12 @@ fn job_arn(region: &str) -> String {
 /// A well-formed `DataAutomationProjectArn` in `REGION`, naming a project no create minted:
 /// what `UpdateDataAutomationProject` binds to its URI, so the call reaches the handler.
 fn project_arn() -> String {
-    format!("arn:aws:bedrock:{REGION}:000000000000:data-automation-project/abcdefabcdef")
+    project_arn_in(REGION)
+}
+
+/// A well-formed `DataAutomationProjectArn` in `region`, for the same reason.
+fn project_arn_in(region: &str) -> String {
+    format!("arn:aws:bedrock:{region}:000000000000:data-automation-project/abcdefabcdef")
 }
 
 /// A `dataAutomationLibraryConfiguration` naming one library — the member a project write
@@ -261,6 +267,140 @@ async fn a_library_arn_of_another_region_is_refused_on_the_input() {
             );
         }
     }
+}
+
+/// Every operation that resolves a `projectArn`, addressed at `arn`: the project's own read,
+/// update and delete (`/data-automation-projects/{projectArn}/`), and the blueprint listing,
+/// which resolves the same member out of a FILTER
+/// (`smithy_query(query="shape",shape="DataAutomationProjectFilter")`).
+fn project_addressed_operations(arn: &str) -> Vec<Addressed> {
+    let project = format!("/data-automation-projects/{}/", encode_label(arn));
+    vec![
+        Addressed {
+            operation: "GetDataAutomationProject",
+            method: "POST",
+            uri: project.clone(),
+            body: json!({}),
+        },
+        Addressed {
+            operation: "UpdateDataAutomationProject",
+            method: "PUT",
+            uri: project.clone(),
+            body: json!({ "standardOutputConfiguration": {} }),
+        },
+        Addressed {
+            operation: "DeleteDataAutomationProject",
+            method: "DELETE",
+            uri: project,
+            body: json!({}),
+        },
+        Addressed {
+            operation: "ListBlueprints",
+            method: "POST",
+            uri: "/blueprints/".to_string(),
+            body: json!({ "projectFilter": { "projectArn": arn } }),
+        },
+    ]
+}
+
+/// RULE: every operation handed a `projectArn` of another Region refuses it 400
+/// `ValidationException` with the same fixed sentence the library family states — the
+/// sentence names neither the member nor the family — whatever that Region is, and whether
+/// the ARN is bound to the URI or carried in a filter.
+#[tokio::test]
+async fn a_project_arn_of_another_region_is_refused_on_the_input() {
+    let router = emulator();
+
+    // The same Region spread as the library rows: a short label, a long one, another
+    // partition's, and one of no AWS Region at all. None is the Region the request is signed
+    // for.
+    for region in ["eu-west-1", "ap-southeast-2", "us-gov-west-1", "us-east-10"] {
+        let arn = project_arn_in(region);
+        for call_spec in project_addressed_operations(&arn) {
+            let case = format!("{} in {region}", call_spec.operation);
+            let (status, payload) = call(
+                &router,
+                REGION,
+                call_spec.method,
+                &call_spec.uri,
+                &call_spec.body,
+            )
+            .await;
+            assert_eq!(
+                status, 400,
+                "case {case:?}: expected HTTP 400, got {status} with {payload:?}"
+            );
+            assert_eq!(
+                error_code(&payload),
+                "ValidationException",
+                "case {case:?}: expected a ValidationException, got {payload:?}"
+            );
+            assert_eq!(
+                payload.get("message").and_then(Value::as_str),
+                Some(state::library_arn::WRONG_REGION_MESSAGE),
+                "case {case:?}: expected {:?}, got {payload:?}",
+                state::library_arn::WRONG_REGION_MESSAGE
+            );
+        }
+    }
+}
+
+/// RULE: the ingestion job's own read admits its `jobArn` by the same rule, and words it the
+/// way this service words an ingestion-job ARN it cannot admit — a sentence of that FAMILY's
+/// own, distinct from the one the library and project families state.
+///
+/// The rows span the same Regions, with the `libraryArn` the job is addressed through always
+/// the endpoint's own, so the refusal under test is the one about the `jobArn`.
+#[tokio::test]
+async fn a_job_arn_of_another_region_is_refused_on_the_input() {
+    let router = emulator();
+    let library = library_arn(REGION);
+
+    for region in ["eu-west-1", "ap-southeast-2", "us-gov-west-1", "us-east-10"] {
+        let case = format!("GetDataAutomationLibraryIngestionJob in {region}");
+        let uri = format!(
+            "/data-automation-libraries/{}/library-ingestion-jobs/{}",
+            encode_label(&library),
+            encode_label(&job_arn(region))
+        );
+        let (status, payload) = call(&router, REGION, "POST", &uri, &json!({})).await;
+        assert_eq!(
+            status, 400,
+            "case {case:?}: expected HTTP 400, got {status} with {payload:?}"
+        );
+        assert_eq!(
+            error_code(&payload),
+            "ValidationException",
+            "case {case:?}: expected a ValidationException, got {payload:?}"
+        );
+        assert_eq!(
+            payload.get("message").and_then(Value::as_str),
+            Some(state::library_arn::INVALID_INGESTION_JOB_ARN_MESSAGE),
+            "case {case:?}: expected {:?}, got {payload:?}",
+            state::library_arn::INVALID_INGESTION_JOB_ARN_MESSAGE
+        );
+    }
+
+    // A `jobArn` of the endpoint's OWN Region is admitted and then resolved by the store's
+    // own question, which for a job no submission minted is the modelled 404 with this
+    // family's own not-found sentence — so the refusal above is about the Region and not
+    // about the member.
+    let uri = format!(
+        "/data-automation-libraries/{}/library-ingestion-jobs/{}",
+        encode_label(&library),
+        encode_label(&job_arn(REGION))
+    );
+    let (status, payload) = call(&router, REGION, "POST", &uri, &json!({})).await;
+    assert_eq!(
+        status, 404,
+        "case \"an admitted jobArn\": expected HTTP 404, got {status} with {payload:?}"
+    );
+    assert_eq!(
+        payload.get("message").and_then(Value::as_str),
+        Some(state::LIBRARY_ARN_NOT_FOUND_MESSAGE),
+        "case \"an admitted jobArn\": the library it is addressed through is the first thing \
+         that resolves, got {payload:?}"
+    );
 }
 
 /// RULE: the refusal is about the INPUT, not about the store — an ARN of another Region is
