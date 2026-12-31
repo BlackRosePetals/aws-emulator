@@ -896,48 +896,140 @@ fn stated_refusal<O: Operation>(
     protocol: &dyn ServerHttpProtocol,
     req: &RtRequest,
 ) -> Option<(Vec<Violation>, Refused)> {
-    let (walked, mut collections) =
-        service_common::validation::refusing_violations_with_lists_withholding_sensitive_quoting_up_to::<O>(
-            protocol,
-            req,
-            LARGEST_QUOTED_VALUE_BYTES,
-        );
-    let unapplied =
-        service_common::unapplied_patterns::unapplied_violations_over_whole_values_under::<O>(
-            protocol,
-            req,
-            // The structures this model's writes NEST, which no input schema names
-            // ([`validation::NESTED_BODY_SHAPES`]): a member of one carries its modelled
-            // expression exactly as a top-level member does.
-            validation::NESTED_BODY_SHAPES,
-            // The one expression of this model a LAYER of this service judges end to end,
-            // because that layer reaches a member of a nested structure and this walk reaches
-            // only what an input schema names (see [`crate::state::arn_member_form`]).
-            |pattern| pattern == crate::state::ARN_OR_EMPTY_PATTERN,
-        );
+    stated_refusal_reading(
+        &RefusalReads {
+            name: O::NAME,
+            schema: O::INPUT_SCHEMA,
+            walked: walked_violations::<O>,
+            unapplied: unapplied_violations::<O>,
+            unaccounted: unaccounted_violations::<O>,
+            lists: service_common::validation::submitted_request_lists::<O>,
+            quoting: submitted_collections::quoting_the_submitted_lists::<O>,
+        },
+        protocol,
+        req,
+    )
+}
+
+/// The collections one refusal of this service may quote, keyed by the member path the clause
+/// about each is stated at: a list or a map the request carried, rendered as the value AWS
+/// states at that member.
+type RenderedCollections = ::std::collections::HashMap<String, String>;
+
+/// The shared collecting walk for ONE operation, with the lists it rebuilt beside the
+/// violations ([`RefusalReads::walked`]).
+type WalkedViolations =
+    fn(&dyn ServerHttpProtocol, &RtRequest) -> (Vec<Violation>, RenderedCollections);
+
+/// A walk of ONE operation's request that answers violations alone
+/// ([`RefusalReads::unapplied`], [`RefusalReads::unaccounted`]).
+type ViolationsOf = fn(&dyn ServerHttpProtocol, &RtRequest) -> Vec<Violation>;
+
+/// The read of ONE operation's own collections ([`RefusalReads::lists`]).
+type CollectionsOf = fn(&dyn ServerHttpProtocol, &RtRequest) -> RenderedCollections;
+
+/// The restoration of the lists ONE operation's clauses quote ([`RefusalReads::quoting`]).
+type QuotingLists = fn(&dyn ServerHttpProtocol, &RtRequest, Vec<Violation>) -> Vec<Violation>;
+
+/// What reading a refusal of ONE operation's input needs off that operation's own TYPE, taken
+/// as plain values: the operation's name and input schema, and the four walks for it as
+/// function pointers.
+///
+/// Why: the ORDER those reads are taken in, and everything decided about what they return, is
+/// the same for every operation of this service, while a body compiled per operation is paid
+/// once per operation in every binary this service is linked into — and a binary linking every
+/// service of this workspace has to stay small enough to link. The walks themselves already
+/// keep one body each for the whole workspace (`service_common::validation::read_of`); this
+/// keeps the deciding around them one body too.
+struct RefusalReads {
+    /// The operation, as the model names it ([`Operation::NAME`]).
+    name: &'static str,
+    /// Its input schema ([`Operation::INPUT_SCHEMA`]).
+    schema: &'static ::aws_smithy_schema::Schema,
+    /// The shared collecting walk for it, with the lists it rebuilt beside the violations.
+    walked: WalkedViolations,
+    /// The modelled expressions neither engine applied, judged over whole values.
+    unapplied: ViolationsOf,
+    /// The values outside the class this service's validator holds an OPEN expression to.
+    unaccounted: ViolationsOf,
+    /// The request's own lists of scalars, keyed by the member path a clause is stated at.
+    lists: CollectionsOf,
+    /// The clauses about a list of STRUCTURES, with that list quoted into them.
+    quoting: QuotingLists,
+}
+
+/// The shared collecting walk for `O`, quoting up to this service's own ceiling.
+fn walked_violations<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> (Vec<Violation>, RenderedCollections) {
+    service_common::validation::refusing_violations_with_lists_withholding_sensitive_quoting_up_to::<O>(
+        protocol,
+        req,
+        LARGEST_QUOTED_VALUE_BYTES,
+    )
+}
+
+/// The modelled expressions neither engine applied to `O`'s request, judged over whole values.
+fn unapplied_violations<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> Vec<Violation> {
+    service_common::unapplied_patterns::unapplied_violations_over_whole_values_under::<O>(
+        protocol,
+        req,
+        // The structures this model's writes NEST, which no input schema names
+        // ([`validation::NESTED_BODY_SHAPES`]): a member of one carries its modelled
+        // expression exactly as a top-level member does.
+        validation::NESTED_BODY_SHAPES,
+        // The one expression of this model a LAYER of this service judges end to end,
+        // because that layer reaches a member of a nested structure and this walk reaches
+        // only what an input schema names (see [`crate::state::arn_member_form`]).
+        |pattern| pattern == crate::state::ARN_OR_EMPTY_PATTERN,
+    )
+}
+
+/// The values of `O`'s request outside the class this service's validator holds a member with
+/// an OPEN expression to, which neither engine applies: such a member is one of a single line
+/// ([`applied_patterns`]). The violation quotes the member's DECLARED expression, so a clause
+/// reads exactly like one the walk itself stated, and the echo collected beside it is dropped
+/// here — every clause of this service quotes the value the violation already carries.
+fn unaccounted_violations<O: Operation>(
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> Vec<Violation> {
+    service_common::unapplied_patterns::violations_outside_the_applied_class::<O>(
+        protocol,
+        req,
+        applied_patterns::applied_class,
+        validation::NESTED_BODY_SHAPES,
+    )
+    .into_iter()
+    .map(|(violation, _echo)| violation)
+    .collect()
+}
+
+/// [`stated_refusal`] for a caller holding those reads as VALUES, and the one body of that
+/// reading: the same walks in the same order, with nothing in this body about the operation's
+/// own type.
+fn stated_refusal_reading(
+    reads: &RefusalReads,
+    protocol: &dyn ServerHttpProtocol,
+    req: &RtRequest,
+) -> Option<(Vec<Violation>, Refused)> {
+    let (walked, mut collections) = (reads.walked)(protocol, req);
+    let unapplied = (reads.unapplied)(protocol, req);
     let violations = service_common::unapplied_patterns::stated_together_keeping_clause_order(
-        O::INPUT_SCHEMA,
+        reads.schema,
         walked,
         unapplied,
     );
-    // And the CLASS this service's validator holds a member with an OPEN expression to, which
-    // neither engine applies: such a member is one of a single line ([`applied_patterns`]). The
-    // violation it reports quotes the member's DECLARED expression, so a clause reads exactly
-    // like one the walk itself stated, and the echo collected beside it is not read again —
-    // every clause of this service quotes the value the violation already carries.
-    let unaccounted: Vec<Violation> =
-        service_common::unapplied_patterns::violations_outside_the_applied_class::<O>(
-            protocol,
-            req,
-            applied_patterns::applied_class,
-            validation::NESTED_BODY_SHAPES,
-        )
-        .into_iter()
-        .map(|(violation, _echo)| violation)
-        .collect();
+    // And the CLASS this service's validator holds a member with an OPEN expression to
+    // ([`unaccounted_violations`]).
+    let unaccounted = (reads.unaccounted)(protocol, req);
     let stated_a_class = !unaccounted.is_empty();
     let violations = service_common::unapplied_patterns::stated_together_keeping_clause_order(
-        O::INPUT_SCHEMA,
+        reads.schema,
         violations,
         unaccounted,
     );
@@ -949,9 +1041,7 @@ fn stated_refusal<O: Operation>(
     // when such a clause is in the refusal at all, so a request refused by the walk alone pays
     // for no second reading, and the walk's own renderings stand wherever it has one.
     if stated_a_class {
-        for (member, rendered) in
-            service_common::validation::submitted_request_lists::<O>(protocol, req)
-        {
+        for (member, rendered) in (reads.lists)(protocol, req) {
             collections.entry(member).or_insert(rendered);
         }
     }
@@ -959,14 +1049,13 @@ fn stated_refusal<O: Operation>(
     // above rebuilds only from a list of SCALARS: a list of STRUCTURES is rendered here, so
     // one clause does not state the member and the bound with no value at all
     // ([`submitted_collections`]).
-    let violations =
-        submitted_collections::quoting_the_submitted_lists::<O>(protocol, req, violations);
+    let violations = (reads.quoting)(protocol, req, violations);
     // And a clause about a MAP member's own `@length` quotes the map the request carried,
     // which the walk has no text rendering for and reports its own `<n> entries` summary of
     // ([`validation::quoting_the_submitted_maps`]).
     let violations = validation::quoting_the_submitted_maps(req, violations);
     collections.extend(validation::submitted_maps(req, &violations));
-    let stated = stated_violations(Some(O::NAME), &violations, &collections)?;
+    let stated = stated_violations(Some(reads.name), &violations, &collections)?;
     Some((violations, stated))
 }
 
