@@ -335,6 +335,20 @@ pub const RECEIVE_ATTEMPT_NOT_RETRYABLE: &str = "The receiveRequestAttemptId is 
                                                  anymore since the receive call is not \
                                                  retryable.";
 
+/// The parameter a refusal of a receive-attempt token names, as Amazon SQS names it: the
+/// receive request's own deduplication id, which is what the token IS — "it is possible to
+/// retry the same action with an identical ReceiveRequestAttemptId", so the token
+/// deduplicates the receive request.
+pub const RECEIVE_REQUEST_DEDUPLICATION_ID_PARAMETER: &str = "receiveRequestDeduplicationId";
+
+/// Why a `ReceiveRequestAttemptId` is no longer a value a receive can act on, as the reason
+/// of the refusal that turns the retry away: the token named a receive this call is not a
+/// retry of ([`receive_attempt_retry_refused`]), so there is nothing about the token itself to
+/// repair and the caller has to receive afresh.
+pub fn receive_attempt_id_invalid_reason() -> String {
+    format!("{RECEIVE_REQUEST_DEDUPLICATION_ID_PARAMETER} is invalid.")
+}
+
 /// The modelled refusal for an attribute value the call does not accept: it names the
 /// attribute whose value was refused, which is all this refusal states.
 pub fn invalid_attribute_value(attribute: &str) -> InvalidAttributeValue {
@@ -673,6 +687,14 @@ pub fn stored_attribute(name: &str, value: &str) -> Option<String> {
     if name == POLICY {
         return Some(authorization::normalised_policy(value));
     }
+    // A value whose value set is the boolean itself is stored in the boolean's own
+    // spelling, so every later read reports one word for it whatever case the call wrote.
+    if let Some(canonical) = settable_attribute(name)
+        .filter(|spec| matches!(spec.kind, AttributeKind::Boolean | AttributeKind::Designator(_)))
+        .and_then(|_| canonical_boolean(value))
+    {
+        return Some(canonical);
+    }
     if let Some((_, numeric_members)) = CANONICAL_JSON_ATTRIBUTES
         .iter()
         .find(|(attribute, _)| *attribute == name)
@@ -681,6 +703,37 @@ pub fn stored_attribute(name: &str, value: &str) -> Option<String> {
     }
     Some(value.to_string())
 }
+
+/// The two words a boolean attribute value is written with, as Amazon SQS reports them.
+///
+/// The value set of such an attribute is the boolean itself, so the two words are what a read
+/// reports for it and a caller may write either in any case ([`canonical_boolean`]).
+pub(super) const BOOLEAN_VALUES: [&str; 2] = ["true", "false"];
+
+/// `value` as the boolean it writes, in the spelling a read reports — or `None` for text that
+/// writes neither boolean, which that attribute's own value rule refuses
+/// ([`check_attribute_value`]).
+fn canonical_boolean(value: &str) -> Option<String> {
+    BOOLEAN_VALUES
+        .iter()
+        .find(|written| value.eq_ignore_ascii_case(written))
+        .map(|written| (*written).to_string())
+}
+
+/// Whether `value` writes the boolean `true`.
+///
+/// The ONE reading of a boolean an attribute map carries, for the callers that read a value
+/// a request SUPPLIED rather than the canonical spelling it is stored in
+/// ([`stored_attribute`]): the value set of such an attribute is the boolean itself, so the
+/// case the caller wrote says nothing about it.
+#[must_use]
+pub fn reads_as_true(value: &str) -> bool {
+    value.eq_ignore_ascii_case(TRUE_VALUE)
+}
+
+/// The word a boolean attribute carries for `true`, and the one value the FIFO designator
+/// takes ([`DESIGNATES_FIFO_QUEUE`]).
+pub(super) const TRUE_VALUE: &str = BOOLEAN_VALUES[0];
 
 /// Why the attribute set a call would LEAVE a queue carrying cannot hold together, or
 /// `None` when it can.
@@ -747,7 +800,13 @@ fn check_attribute_value(
             Ok(parsed) => (min..=max).contains(&parsed),
             Err(_) => false,
         },
-        AttributeKind::Boolean => value == "true" || value == "false",
+        // A boolean attribute's value is one of the two words a boolean is written with,
+        // read WITHOUT regard to case: the value set is the boolean itself, and `TRUE` says
+        // what `true` says about the queue, so the spelling a templating layer happens to
+        // emit is not a different value ([`canonical_boolean`]).
+        AttributeKind::Boolean => BOOLEAN_VALUES
+            .iter()
+            .any(|written| value.eq_ignore_ascii_case(written)),
         AttributeKind::OneOf(allowed) => allowed.contains(&value),
         // A document attribute whose own documentation defines its value MEMBER BY MEMBER takes
         // the JSON MAP those members belong to and nothing else: a document that reads as some
@@ -760,7 +819,7 @@ fn check_attribute_value(
             Err(_) => false,
         },
         AttributeKind::Text => true,
-        AttributeKind::Designator(designating) => value == designating,
+        AttributeKind::Designator(designating) => value.eq_ignore_ascii_case(designating),
     };
     if accepted {
         return None;
