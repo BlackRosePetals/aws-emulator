@@ -242,6 +242,10 @@ fn unappliable_step(path: &str, input: &Value, context: &Value) -> Option<String
 /// of a value that is not an object or that does not carry it, an index of a value that is
 /// not an array or that the array does not reach.
 ///
+/// Whichever step that is, the document the diagnosis names is the one the path was
+/// APPLIED TO — `root`, whole — rather than the value the traversal had reached when the
+/// step failed ([`unable_to_apply_step`]).
+///
 /// The walk is bounded by the path's own segments ([`MAX_PATH_SEGMENTS`], which
 /// [`reference_segments`] holds every path to) and reads the document without copying any
 /// of it.
@@ -253,11 +257,11 @@ fn conflicted_step(expression: &str, root: &Value) -> Option<String> {
             Segment::Key(key) => match cursor.as_object().and_then(|members| members.get(key)) {
                 // The step applies: the value it named is where the next one is applied.
                 Some(held) => held,
-                None => return Some(unable_to_apply_step(key, cursor)),
+                None => return Some(unable_to_apply_step(key, root)),
             },
             Segment::Index(index) => match cursor.as_array().and_then(|items| items.get(*index)) {
                 Some(held) => held,
-                None => return Some(unable_to_apply_step(&index.to_string(), cursor)),
+                None => return Some(unable_to_apply_step(&index.to_string(), root)),
             },
             // A reference path carries no selector over the members of a value, so none of
             // these is a segment of one ([`reference_segments`], which refuses each).
@@ -1029,7 +1033,7 @@ fn written_literal(value: &Value) -> String {
 pub(super) fn set_at_reference_path(raw: &Value, path: &str, result: Value) -> Result<Value, Failure> {
     let segments = reference_segments(path).map_err(|why| named(RESULT_PATH_ERROR, why))?;
     let mut target = raw.clone();
-    assign(&mut target, &segments, result)
+    assign(&mut target, &segments, result, raw)
         .map_err(|why| named(REFERENCE_PATH_CONFLICT_ERROR, why))?;
     Ok(target)
 }
@@ -1037,8 +1041,9 @@ pub(super) fn set_at_reference_path(raw: &Value, path: &str, result: Value) -> R
 /// Place `result` at `segments` within `target`, creating the objects it names.
 ///
 /// A segment that names no place in the document it is applied to is the conflict the
-/// language reports ([`unable_to_apply_step`]): the step itself, and the document it
-/// could not be applied to.
+/// language reports ([`unable_to_apply_step`]): the step itself, and `applied_to` — the
+/// document the path as a whole was applied to, which the caller holds before anything of
+/// it is walked, rather than the value the descent had reached when the step failed.
 ///
 /// Every segment names ONE place, because a result is placed through a REFERENCE path
 /// ([`set_at_reference_path`]) — the only caller, whose parse refuses a selector over the
@@ -1053,22 +1058,23 @@ pub(super) fn assign(
     target: &mut Value,
     segments: &[Segment],
     result: Value,
+    applied_to: &Value,
 ) -> Result<(), String> {
     let mut cursor = target;
     for segment in segments {
         cursor = match segment {
-            Segment::Wildcard => return Err(unable_to_apply_step(WILDCARD, cursor)),
-            Segment::Descendant => return Err(unable_to_apply_step(DESCENDANT, cursor)),
-            Segment::Filter(_) => return Err(unable_to_apply_step(FILTER, cursor)),
+            Segment::Wildcard => return Err(unable_to_apply_step(WILDCARD, applied_to)),
+            Segment::Descendant => return Err(unable_to_apply_step(DESCENDANT, applied_to)),
+            Segment::Filter(_) => return Err(unable_to_apply_step(FILTER, applied_to)),
             Segment::Key(key) => {
                 if cursor.is_null() {
                     *cursor = Value::Object(Map::new());
                 }
                 if !cursor.is_object() {
-                    return Err(unable_to_apply_step(key, cursor));
+                    return Err(unable_to_apply_step(key, applied_to));
                 }
                 let Some(object) = cursor.as_object_mut() else {
-                    return Err(unable_to_apply_step(key, &Value::Null));
+                    return Err(unable_to_apply_step(key, applied_to));
                 };
                 object.entry(key.clone()).or_insert(Value::Null)
             }
@@ -1078,7 +1084,7 @@ pub(super) fn assign(
                 // array, and one the array does not carry, each name no place in it.
                 let conflicted = match cursor.as_array() {
                     Some(items) if *index < items.len() => None,
-                    _ => Some(unable_to_apply_step(&index.to_string(), cursor)),
+                    _ => Some(unable_to_apply_step(&index.to_string(), applied_to)),
                 };
                 if let Some(conflict) = conflicted {
                     return Err(conflict);
@@ -1087,7 +1093,7 @@ pub(super) fn assign(
                     .as_array_mut()
                     .and_then(|items| items.get_mut(*index))
                 else {
-                    return Err(unable_to_apply_step(&index.to_string(), &Value::Null));
+                    return Err(unable_to_apply_step(&index.to_string(), applied_to));
                 };
                 slot
             }
@@ -1104,6 +1110,13 @@ pub(super) fn assign(
 /// It is what a `ResultPath` the state's result cannot be placed through reports
 /// ([`REFERENCE_PATH_CONFLICT_ERROR`]): a member of a value that is not an object, an
 /// index of a value that is not an array.
+///
+/// `applied_to` is the WHOLE document the path expression was applied to — the state's
+/// input for the paths read out of it, the document a result is placed into for a
+/// `ResultPath` — and never the sub-document the descent had narrowed to when the step
+/// failed: what the diagnosis is for is telling the author which document lacked the
+/// step, so a path that is legal against the document's own shape must not be shown as
+/// having been applied to a value nested inside it.
 fn unable_to_apply_step(step: &str, applied_to: &Value) -> String {
     format!(
         "Unable to apply step \"{step}\" to input {}",
