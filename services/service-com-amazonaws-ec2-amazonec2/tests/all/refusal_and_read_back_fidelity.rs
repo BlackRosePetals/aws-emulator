@@ -482,8 +482,9 @@ async fn an_address_assignment_states_its_one_of_rule_whole() {
                 p("SecondaryPrivateIpAddressCount", "1"),
             ],
             "InvalidParameterCombination",
-            "Only one of privateIpAddressSet or privateIpAddressCount or ipv4PrefixSet or \
-             ipv4PrefixCount can be specified."
+            "You may specify one and only one of privateIpAddressSet or \
+             secondaryPrivateIpAddressCount or ipv4Prefixes or ipv4PrefixCount, but not more \
+             than one of them."
                 .to_string(),
         ),
         (
