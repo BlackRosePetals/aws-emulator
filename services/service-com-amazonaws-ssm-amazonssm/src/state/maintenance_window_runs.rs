@@ -37,7 +37,11 @@
 //! of the work the window was created for, so that first occurrence opens its run as soon as the
 //! window has work to run, at the instant it really started ([`first_run_owed_at`]), however far
 //! ahead the schedule named it — a client that creates a window, registers a task and then waits
-//! for its first run cannot wait out a daily or weekly body. Every occurrence AFTER the first is
+//! for its first run cannot wait out a daily or weekly body. That same first occurrence is the one
+//! a window whose schedule names a single instant ALREADY BEHIND the clock is owed its run for
+//! ([`super::maintenance_windows::MaintenanceWindowRecord::missed_first_occurrence`]): a one-time
+//! `at(...)` names no later occurrence to wait for, so reading that series forward alone would
+//! leave such a window never running at all. Every occurrence AFTER the first is
 //! waited out exactly as the schedule states it, and the occurrences still ahead of the clock are
 //! read where a client reads what it is waiting for: the window's upcoming executions
 //! ([`crate::ops::describe_maintenance_window_schedule`]). A window with nothing registered to
@@ -871,19 +875,34 @@ impl ComAmazonawsSsmAmazonssmState {
                 // to that span rather than to nothing — recorded against the occurrence it was
                 // brought forward from, so that occurrence opens no second run and the window's
                 // upcoming executions start past it. Until that span has passed the window has no
-                // run at all, so a client reading one it has just created is told what is true.
+                // run at all, so a client reading one it has just created is told what is true. A
+                // first occurrence already BEHIND the clock opens its run the same way: the window
+                // had nothing to run at it, so the run it owes for it starts where that work did.
                 if occurrences.is_empty() && last_opened.is_none() {
                     let work_from = tasks
                         .iter()
                         .map(|task| task.registered_at)
                         .min()
                         .unwrap_or(created_date);
-                    if let Some((occurrence, opened_at)) = scheduled.first().copied().and_then(
-                        |at| {
-                            first_run_owed_at(window, work_from, now)
-                                .map(|opened_at| (at, opened_at))
-                        },
-                    ) {
+                    // WHICH occurrence that run is owed for: the first one the window's series
+                    // names, or — for a series naming none ahead of this search — the one the
+                    // window MISSED
+                    // ([`super::maintenance_windows::MaintenanceWindowRecord::missed_first_occurrence`]).
+                    // A one-time schedule names a single occurrence, so a window whose work arrives
+                    // once that instant has passed has no later occurrence to wait for, and reading
+                    // its series forward alone would skip the only occurrence it ever named. A run
+                    // exists to run the window's TASKS, so an occurrence already behind the window
+                    // owes one only once something is registered to run at it — while one still
+                    // ahead is brought forward whatever is registered, what is registered deciding
+                    // what the run dispatches rather than whether it opens.
+                    let first_occurrence = match scheduled.first().copied() {
+                        Some(occurrence) => Some(occurrence),
+                        None if tasks.is_empty() => None,
+                        None => window.missed_first_occurrence(searches_after),
+                    };
+                    if let Some((occurrence, opened_at)) =
+                        first_occurrence.zip(first_run_owed_at(window, work_from, now))
+                    {
                         occurrences.push((occurrence, opened_at));
                     }
                 }
