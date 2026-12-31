@@ -1679,8 +1679,17 @@ pub const CLUSTER_IN_USE: &str = "Can't perform operation on cluster as it's in 
 /// clock settles it, and the settled statuses that are not the available one
 /// ([`STATUS_STOPPED`]) name a cluster that is not running at all: a call arriving in any
 /// of them is the access conflict `ConflictException` (HTTP 409) reports, not a write.
-/// That is what makes the outcome of two overlapping calls decided rather than a race:
-/// exactly one is accepted.
+/// That is what decides, rather than races, a call arriving at a cluster that is already
+/// carrying a change: the call that started the change was accepted, and this one is
+/// refused for as long as that change is in flight.
+///
+/// Passing this gate is NOT mutual exclusion between the calls that pass it. Only a caller
+/// that goes on to move the cluster into a transient status for the in-flight span
+/// ([`ClusterRecord::begin_transition`], which `UpdateCluster` is the operation that calls)
+/// closes the gate behind itself; the other two leave the cluster in the available status
+/// they were served from — an opt-in is recorded on a pending action of the cluster and a
+/// snapshot is minted beside it — so a second such call meets the same open gate and is
+/// accepted too.
 ///
 /// Call [`SettlingRecord::settle_unless_in_flight`] first, so a cluster whose change is no
 /// longer in flight is judged by the status it is owed and not by the one it was left in.
