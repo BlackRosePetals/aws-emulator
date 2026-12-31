@@ -248,51 +248,57 @@ async fn an_empty_entity_name_is_refused_with_the_entity_rule() {
     }
 }
 
-/// The boundary: every OTHER way an entity name can fail keeps the constraint document this
-/// service answers an invalid input value with, naming the member and the requirement.
+/// The boundary: an entity name left out of the payload altogether keeps the constraint
+/// document this service answers an invalid input value with, naming the member and the
+/// requirement — while a name merely PAST the published maximum is served, because this
+/// endpoint does not hold a request to the `@length` its model declares
+/// (`unapplied_value_bounds.rs` holds that half end to end).
 ///
-/// The rows differ along the class the name broke (a `@length` maximum, an absent
-/// `@required` member) and the entity kind that carried it.
+/// The rows differ along the entity kind that carried the name.
 #[tokio::test]
 async fn another_name_failure_keeps_the_constraint_document() {
     let router = emulator();
-    let too_long = "n".repeat(NAME_MAX_LENGTH + 1);
+    // Past the published maximum, with an upper-case initial so the row is about the length
+    // alone: the kinds whose generated source declares a React component refuse a name no
+    // component can be declared under whatever its length.
+    let too_long = format!("N{}", "n".repeat(NAME_MAX_LENGTH));
 
-    // (case, the collection, the payload, the member path the clause names)
-    let rows: Vec<(String, &str, Value, String)> = KINDS
-        .iter()
-        .flat_map(|collection| {
-            let payload = create_data(collection, &too_long);
-            let member = match *collection {
-                "components" => "componentToCreate.name",
-                "forms" => "formToCreate.name",
-                _ => "themeToCreate.name",
-            };
-            let mut absent = create_data(collection, "");
-            absent
-                .as_object_mut()
-                .expect("an object")
-                .remove("name")
-                .expect("the name member");
-            vec![
-                (
-                    format!("a {collection} name past the published maximum"),
-                    *collection,
-                    payload,
-                    member.to_string(),
-                ),
-                (
-                    format!("a {collection} create carrying no name at all"),
-                    *collection,
-                    absent,
-                    member.to_string(),
-                ),
-            ]
-        })
-        .collect();
+    for collection in KINDS {
+        let case = format!("a {collection} name past the published maximum");
+        let served = call(
+            &router,
+            "POST",
+            &collection_uri(collection),
+            Some(create_data(collection, &too_long)),
+        )
+        .await;
+        assert_eq!(
+            served.status, 200,
+            "case {case:?}: a name past the published maximum must be served, got {} with {:?}",
+            served.status, served.body
+        );
+        assert_eq!(
+            served.body["name"].as_str(),
+            Some(too_long.as_str()),
+            "case {case:?}: the created entity must echo the submitted name, got {:?}",
+            served.body["name"]
+        );
+    }
 
-    for (case, collection, payload, member) in rows {
-        let answer = call(&router, "POST", &collection_uri(collection), Some(payload)).await;
+    for collection in KINDS {
+        let case = format!("a {collection} create carrying no name at all");
+        let member = match collection {
+            "components" => "componentToCreate.name",
+            "forms" => "formToCreate.name",
+            _ => "themeToCreate.name",
+        };
+        let mut absent = create_data(collection, "");
+        absent
+            .as_object_mut()
+            .expect("an object")
+            .remove("name")
+            .expect("the name member");
+        let answer = call(&router, "POST", &collection_uri(collection), Some(absent)).await;
         assert_eq!(
             answer.status, 400,
             "case {case:?}: this class is HTTP 400, got {} with {:?}",

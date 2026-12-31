@@ -64,6 +64,22 @@ fn is_an_empty_entity_name(
     echo: &SubmittedEcho,
     input_schema: &Schema,
 ) -> bool {
+    names_the_entity(violation, input_schema)
+        && matches!(violation.kind, ViolationKind::MinLength(_))
+        && matches!(echo, SubmittedEcho::Rendered(sent) if sent.is_empty())
+}
+
+/// Whether `violation` sits on the member that NAMES the entity: the `name` member of the
+/// payload the request's BODY is bound to, and nothing else.
+///
+/// `input_schema` decides which member the payload is, so the model places it rather than a
+/// list of member names: a `name` nested deeper inside the payload is some other shape's
+/// member, and a `name` the request carries outside its body is not the entity's name at all.
+///
+/// Read by the rule above and by the layer that serves a request past the bounds this endpoint
+/// does not apply ([`super::unapplied_value_bounds`]), which leaves this member's minimum
+/// applied so that an empty name keeps the sentence above.
+pub(super) fn names_the_entity(violation: &Violation, input_schema: &Schema) -> bool {
     let mut segments = violation.path.split('.');
     let Some(bound) = segments.next() else {
         return false;
@@ -71,11 +87,7 @@ fn is_an_empty_entity_name(
     if segments.next() != Some(NAME_MEMBER) || segments.next().is_some() {
         return false;
     }
-    if !super::request_validation::is_the_whole_body(input_schema, bound) {
-        return false;
-    }
-    matches!(violation.kind, ViolationKind::MinLength(_))
-        && matches!(echo, SubmittedEcho::Rendered(sent) if sent.is_empty())
+    super::request_validation::is_the_whole_body(input_schema, bound)
 }
 
 #[cfg(test)]

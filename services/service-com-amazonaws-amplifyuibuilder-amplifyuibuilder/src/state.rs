@@ -2448,16 +2448,15 @@ impl UnknownPageToken {
 /// for the codegen-job list — which is the maximum of the `@range` the member's
 /// target shape is modelled with.
 ///
-/// The boundary validator refused anything outside that range before a handler
-/// ran, so the `clamp` states that invariant rather than correcting a caller: a
-/// value arriving here outside `1..=limit` is a validator bug, which the debug
-/// assertion surfaces.
+/// A page size OUTSIDE that range reaches here: this endpoint does not hold a
+/// request to the `@range` its model declares for the member
+/// ([`crate::service::unapplied_value_bounds`]), so such a request is served
+/// rather than refused. The page it is served is the one the operation's own
+/// published ceiling allows, which is what the `clamp` holds the requested size
+/// to — a size above the ceiling serves the ceiling, and one below the smallest
+/// page serves one record.
 pub fn page_bound(max_results: Option<i32>, limit: i32) -> usize {
     let requested = max_results.unwrap_or(limit);
-    debug_assert!(
-        (1..=limit).contains(&requested),
-        "maxResults {requested} should have been refused at the boundary"
-    );
     usize::try_from(requested.clamp(1, limit))
         .expect("a page size clamped into 1..=limit fits in usize")
 }

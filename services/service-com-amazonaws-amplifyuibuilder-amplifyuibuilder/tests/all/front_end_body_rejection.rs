@@ -103,11 +103,6 @@ const FIELD_DATA_TYPES: &[&str] = &[
 ];
 const TOKEN_PROVIDERS: &[&str] = &["figma"];
 
-/// The published maximum length of `FormName` / `ComponentName`
-/// (`smithy_query(query="shape",shape="FormName")`), for the boundary row that steps
-/// outside a `@length` bound instead of a value set.
-const NAME_MAX_LENGTH: usize = 255;
-
 /// One emulator: a router carrying only this service, over one shared engine.
 fn emulator() -> MultiServiceRouter {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
@@ -767,23 +762,15 @@ async fn every_value_the_model_declares_is_accepted_and_nothing_refused_is_store
     );
 }
 
-/// The refusal classes this front end does NOT word: a value outside a `@length` or
-/// `@pattern` bound, and an enum bound to the URI rather than to the body. Each keeps the
-/// wording this service answers every other invalid input value with — a message naming the
-/// member and the requirement, and no `errors` envelope.
+/// The refusal classes this front end does NOT word: a required member absent from the body,
+/// a value outside a `@pattern` bound, and an enum bound to the URI rather than to the body.
+/// Each keeps the wording this service answers every other invalid input value with — a
+/// message naming the member and the requirement, and no `errors` envelope.
 #[tokio::test]
 async fn another_refusal_class_keeps_the_invalid_parameter_wording() {
     let router = emulator();
 
-    let long_name = "n".repeat(NAME_MAX_LENGTH + 1);
     let rows: Vec<(&str, &str, String, Option<Value>, String)> = vec![
-        (
-            "a name past the @length max inside the body",
-            "POST",
-            collection_uri("forms"),
-            Some(form_data(&long_name)),
-            "formToCreate.name".to_string(),
-        ),
         (
             "a required member absent from the body",
             "POST",

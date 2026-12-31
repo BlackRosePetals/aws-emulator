@@ -106,6 +106,8 @@ use aws_smithy_types::body::SdkBody;
 use serde_json::{Map, Value};
 use smithy_server_runtime::{Operation, OperationRoutingTable};
 
+use super::unapplied_value_bounds::past_the_value_bounds;
+
 /// The member the rejected fields hang under, and the members inside it.
 const ERRORS_MEMBER: &str = "errors";
 const FIELDS_MEMBER: &str = "fields";
@@ -443,69 +445,88 @@ pub fn answer(
 /// * `TagResource` and `UntagResource` are served by the resource-tagging layer, which
 ///   weighs its own tag parameters and reports them under its own names
 ///   ([`super::tagging_layer_bounds`]).
+///
+/// Every operation is served BEHIND its door through the layer that admits the modelled
+/// `@length` and `@range` bounds of a value this endpoint does not apply
+/// ([`super::unapplied_value_bounds`]), so a request the door itself refuses is still answered
+/// by the door, ahead of it.
 pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingTable {
     let mut door = FrontDoorTable::answering(answer);
-    door.serve(crate::ops::create_component::CreateComponent::new(
-        Arc::clone(engine),
+    door.serve(past_the_value_bounds(
+        crate::ops::create_component::CreateComponent::new(Arc::clone(engine)),
     ))
-    .serve(crate::ops::create_form::CreateForm::new(Arc::clone(engine)))
-    .serve(crate::ops::create_theme::CreateTheme::new(Arc::clone(
-        engine,
-    )))
-    .serve(crate::ops::delete_component::DeleteComponent::new(
+    .serve(past_the_value_bounds(crate::ops::create_form::CreateForm::new(
         Arc::clone(engine),
-    ))
-    .serve(crate::ops::delete_form::DeleteForm::new(Arc::clone(engine)))
-    .serve(crate::ops::delete_theme::DeleteTheme::new(Arc::clone(
-        engine,
     )))
-    .serve(
+    .serve(past_the_value_bounds(
+        crate::ops::create_theme::CreateTheme::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::delete_component::DeleteComponent::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(crate::ops::delete_form::DeleteForm::new(
+        Arc::clone(engine),
+    )))
+    .serve(past_the_value_bounds(
+        crate::ops::delete_theme::DeleteTheme::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
         crate::ops::exchange_code_for_token::ExchangeCodeForToken::new(Arc::clone(engine)),
-    )
-    .serve(crate::ops::export_components::ExportComponents::new(
-        Arc::clone(engine),
     ))
-    .serve(crate::ops::export_forms::ExportForms::new(Arc::clone(
-        engine,
+    .serve(past_the_value_bounds(
+        crate::ops::export_components::ExportComponents::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::export_forms::ExportForms::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::export_themes::ExportThemes::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::get_component::GetComponent::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(crate::ops::get_form::GetForm::new(
+        Arc::clone(engine),
     )))
-    .serve(crate::ops::export_themes::ExportThemes::new(Arc::clone(
-        engine,
+    .serve(past_the_value_bounds(
+        crate::ops::get_metadata::GetMetadata::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(crate::ops::get_theme::GetTheme::new(
+        Arc::clone(engine),
     )))
-    .serve(crate::ops::get_component::GetComponent::new(Arc::clone(
-        engine,
+    .serve(past_the_value_bounds(
+        crate::ops::list_codegen_jobs::ListCodegenJobs::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::list_components::ListComponents::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(crate::ops::list_forms::ListForms::new(
+        Arc::clone(engine),
     )))
-    .serve(crate::ops::get_form::GetForm::new(Arc::clone(engine)))
-    .serve(crate::ops::get_metadata::GetMetadata::new(Arc::clone(
-        engine,
+    .serve(past_the_value_bounds(
+        crate::ops::list_tags_for_resource::ListTagsForResource::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::list_themes::ListThemes::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::put_metadata_flag::PutMetadataFlag::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::refresh_token::RefreshToken::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::start_codegen_job::StartCodegenJob::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(
+        crate::ops::update_component::UpdateComponent::new(Arc::clone(engine)),
+    ))
+    .serve(past_the_value_bounds(crate::ops::update_form::UpdateForm::new(
+        Arc::clone(engine),
     )))
-    .serve(crate::ops::get_theme::GetTheme::new(Arc::clone(engine)))
-    .serve(crate::ops::list_codegen_jobs::ListCodegenJobs::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::list_components::ListComponents::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::list_forms::ListForms::new(Arc::clone(engine)))
-    .serve(crate::ops::list_tags_for_resource::ListTagsForResource::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::list_themes::ListThemes::new(Arc::clone(engine)))
-    .serve(crate::ops::put_metadata_flag::PutMetadataFlag::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::refresh_token::RefreshToken::new(Arc::clone(
-        engine,
-    )))
-    .serve(crate::ops::start_codegen_job::StartCodegenJob::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::update_component::UpdateComponent::new(
-        Arc::clone(engine),
-    ))
-    .serve(crate::ops::update_form::UpdateForm::new(Arc::clone(engine)))
-    .serve(crate::ops::update_theme::UpdateTheme::new(Arc::clone(
-        engine,
-    )));
+    .serve(past_the_value_bounds(
+        crate::ops::update_theme::UpdateTheme::new(Arc::clone(engine)),
+    ));
     let mut table = door.finish();
     // The three doors that carry a choice of their own, keyed by the same modelled name the
     // shared table keys an operation by, so a wrapped operation cannot land under a key the
@@ -514,7 +535,9 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
         <crate::ops::get_codegen_job::GetCodegenJob<Eng> as Operation>::NAME,
         Box::new(
             FrontDoor::answering(
-                crate::ops::get_codegen_job::GetCodegenJob::new(Arc::clone(engine)),
+                past_the_value_bounds(crate::ops::get_codegen_job::GetCodegenJob::new(Arc::clone(
+                    engine,
+                ))),
                 answer,
             )
             .answering_uri(super::app_resolution::invalid_app_id),
@@ -523,7 +546,7 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
     table.add_operation(
         <crate::ops::tag_resource::TagResource<Eng> as Operation>::NAME,
         Box::new(FrontDoor::reporting(
-            crate::ops::tag_resource::TagResource::new(Arc::clone(engine)),
+            past_the_value_bounds(crate::ops::tag_resource::TagResource::new(Arc::clone(engine))),
             super::tagging_layer_bounds::added_tags_report,
         )),
     );
@@ -531,7 +554,9 @@ pub fn table<Eng: Send + Sync + 'static>(engine: &Arc<Eng>) -> OperationRoutingT
         <crate::ops::untag_resource::UntagResource<Eng> as Operation>::NAME,
         Box::new(
             FrontDoor::answering(
-                crate::ops::untag_resource::UntagResource::new(Arc::clone(engine)),
+                past_the_value_bounds(crate::ops::untag_resource::UntagResource::new(Arc::clone(
+                    engine,
+                ))),
                 answer,
             )
             .wording_uri(super::tagging_layer_bounds::removed_tag_keys_wording),

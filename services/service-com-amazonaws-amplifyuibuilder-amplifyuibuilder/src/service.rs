@@ -42,7 +42,9 @@
 //!   outside the value set the model declares for one of its members, an entity name
 //!   submitted empty ([`entity_names`]), the tag parameters the resource-tagging layer
 //!   weighs ([`tagging_layer_bounds`]) and the `appId` a codegen-job read resolves to an
-//!   app ([`app_resolution`]). See the inline note on that method.
+//!   app ([`app_resolution`]) — and except for the `@length` and `@range` bounds of a
+//!   value this endpoint does not apply at all ([`unapplied_value_bounds`]), which are
+//!   served rather than refused. See the inline note on that method.
 //! - `override_routing_error` — how this service words a request that reached it
 //!   but named no modeled operation. THIS SERVICE keeps the framework's own rendering
 //!   of that failure — the protocol-correct default, which for restJson1 is a 501 —
@@ -74,6 +76,7 @@ pub mod entity_names;
 pub mod front_door;
 pub mod request_validation;
 pub mod tagging_layer_bounds;
+pub mod unapplied_value_bounds;
 pub mod untyped_errors;
 
 /// The exception this service's model declares for an input value its own rules refuse:
@@ -232,6 +235,12 @@ impl<Eng: Send + Sync + 'static> Service for EmulatedService<Eng> {
         // the only place those rules can live: this seam is handed the violations alone,
         // with no operation, so it cannot tell a body member from one bound to the URI, nor
         // which operation carried it.
+        //
+        // And one class never reaches this seam at all: a value outside the `@length` or
+        // `@range` bound the model declares for it is ADMITTED by this endpoint, so such a
+        // request is served rather than refused ([`unapplied_value_bounds`]). What reaches
+        // here is the rest — an absent required member, a `@pattern`, a value set, a
+        // repeated element — worded as above.
         match refusal {
             Refusal::Invalid(violations) => Some(Refused {
                 code: INVALID_PARAMETER_EXCEPTION.to_string(),
