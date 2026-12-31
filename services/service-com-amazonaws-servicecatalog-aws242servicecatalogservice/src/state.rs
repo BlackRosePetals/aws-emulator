@@ -72,6 +72,12 @@ mod artifact_template;
 
 pub use artifact_template::*;
 
+/// RESOLVING the template a request NAMES before the version it describes is stored: its own
+/// concern, in its own file, shared by every operation that takes a template source.
+mod staged_template;
+
+pub use staged_template::*;
+
 /// What a constraint's `Parameters` document has to SAY for this service to act on it: its own
 /// concern, in its own file, shared by the create and the update that both take one.
 mod constraint_parameters;
