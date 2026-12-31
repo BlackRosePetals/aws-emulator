@@ -9,11 +9,19 @@
 //! > member for, the FORM of the three SSE-C members, and the integrity check a STATED key digest
 //! > asks for — is answered BEFORE the address is resolved, so the answer is the same whether
 //! > that address holds an object, an object sealed under a key of its own, or nothing at all —
-//! > and whether the BUCKET it names is there either.
+//! > and whether the BUCKET it names is there either. The METADATA read is the one exception,
+//! > and it is an exception about the ADDRESS rather than about the parameters: that response
+//! > carries no document at all, so a `HEAD` of an address holding nothing is the 404 it would
+//! > be with no parameter at all, whatever the request carried (`HeadObject`'s own
+//! > documentation: "if the object you request doesn't exist, the error that Amazon S3 returns"
+//! > is the one about the OBJECT), which is what keeps a probe for existence readable.
 //! > Everything they say against a STORED VERSION — whether they apply to it, whether it needs a
 //! > digest, whether the key is the one it was sealed with — is answered only once that version
 //! > has been read, so usable parameters against an address holding nothing are answered about
-//! > the absent object.
+//! > the absent object. A METADATA read of a version those parameters do not DESCRIBE — one
+//! > sealed under a key it presents none for, or one sealed under none that it presents a key
+//! > for — is answered as a read of something that is not there, its response carrying no
+//! > document to say which description was asked for.
 //!
 //! Sources: the three SSE-C members are `@httpHeader` members of `GetObject`, `HeadObject` and
 //! `GetObjectAttributes` (`smithy_query(query="operation",operation="GetObject")` reports
@@ -86,6 +94,27 @@ struct Refused {
     message: String,
     argument: Option<&'static str>,
     value: Option<String>,
+}
+
+impl Refused {
+    /// This refusal as `read` answers it at an address that HOLDS NOTHING (`absent`): the same
+    /// answer, except that a METADATA read of such an address is the status that says so. That
+    /// response carries no document, so the only thing it could state about the request's
+    /// parameters is a status, and the one it states is the one S3 answers a `HEAD` of a target
+    /// it will not describe with — which is what keeps a probe for existence readable
+    /// (`HeadObject`'s own documentation).
+    fn against(&self, read: Read, absent: bool) -> Self {
+        Self {
+            status: match matches!(read, Read::Metadata) && absent {
+                true => 404,
+                false => self.status,
+            },
+            code: self.code,
+            message: self.message.clone(),
+            argument: self.argument,
+            value: self.value.clone(),
+        }
+    }
 }
 
 /// Assert `answer` is `expected`, as `read` words it.
@@ -258,11 +287,16 @@ async fn a_read_answers_its_own_encryption_parameters_before_the_address_it_name
 
     for row in request_faults() {
         let headers = borrowed(&row.headers);
-        for address in ["never-written.bin", "clear.bin", "sealed.bin"] {
+        // (the address the read names, whether it holds nothing)
+        for (address, absent) in [
+            ("never-written.bin", true),
+            ("clear.bin", false),
+            ("sealed.bin", false),
+        ] {
             for read in READS {
                 let case = format!("{}, addressing {address:?}", row.case);
                 let answer = drive(&router, read, name, address, &headers).await;
-                assert_refused(&case, read, &answer, &row.refused);
+                assert_refused(&case, read, &answer, &row.refused.against(read, absent));
             }
         }
     }
@@ -270,9 +304,10 @@ async fn a_read_answers_its_own_encryption_parameters_before_the_address_it_name
 
 /// One row of the stored-version table: the case, the address it reads, the key it presents
 /// (`None` for a read presenting none), the document the two reads that HAVE one carry, and the
-/// status the metadata read answers — the same status, since what a `HEAD` drops is the document
-/// and not the status ([`super::customer_key_metadata_read`] pins the one condition where the
-/// two differ: a PART-scoped read of a sealed version presenting no key).
+/// status the metadata read answers — which is the document's own status except where the
+/// parameters do not DESCRIBE the version the address holds, since a `HEAD` has no document to
+/// say which description was asked for ([`super::customer_key_metadata_read`] and
+/// [`super::access_checks_before_encryption_keys`] pin that rule over its own table).
 struct AgainstTheVersion {
     case: &'static str,
     address: &'static str,
@@ -335,7 +370,9 @@ async fn usable_encryption_parameters_are_answered_against_the_version_the_addre
                 argument: None,
                 value: None,
             },
-            metadata_status: 400,
+            // Parameters that do not apply to the version describe no object this address
+            // holds, and a metadata read says so with its status alone (recorded behaviour).
+            metadata_status: 404,
         },
         AgainstTheVersion {
             case: "no key at all for a version sealed with one",
@@ -348,7 +385,10 @@ async fn usable_encryption_parameters_are_answered_against_the_version_the_addre
                 argument: None,
                 value: None,
             },
-            metadata_status: 400,
+            // The plaintext of a sealed version comes of its key, so a read presenting none
+            // describes nothing of it — the same status its PARTS are read with (recorded
+            // behaviour).
+            metadata_status: 404,
         },
     ];
 
@@ -439,13 +479,14 @@ async fn a_read_naming_a_bucket_that_is_not_there_is_answered_about_its_own_para
     }
 
     // And every set that is NOT: the answer is about the members, the same one the three
-    // addresses of the first table earn.
+    // addresses of the first table earn — except for the metadata read, whose answer about an
+    // address that is not there is the status that says so.
     for row in request_faults() {
         let headers = borrowed(&row.headers);
         for read in READS {
             let case = format!("{}, naming a bucket that is not there", row.case);
             let answer = drive(&router, read, absent, "any.bin", &headers).await;
-            assert_refused(&case, read, &answer, &row.refused);
+            assert_refused(&case, read, &answer, &row.refused.against(read, true));
         }
     }
 }
