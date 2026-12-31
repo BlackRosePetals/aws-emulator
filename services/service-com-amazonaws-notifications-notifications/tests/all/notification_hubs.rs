@@ -31,20 +31,21 @@ use crate::harness::{encode_path_label, error_code, is_an_instant, Emulator};
 /// certainly fallen due, without depending on how slow the machine is.
 const PAST_THE_TRANSITION: Duration = HUB_TRANSITION_SPAN.saturating_add(Duration::from_millis(400));
 
-/// Regions to register hubs in. Catalog source: the `Region` shape the model
-/// declares for `notificationHubRegion` — `@length(2..25)` and
-/// `@pattern("^([a-z]{1,4})-([a-z]{1,15}-)+([0-9])$")` — so the rows differ in
-/// prefix length, middle-segment length, segment count and total length, and
-/// include Regions no issue cited.
+/// Regions to register hubs in. Catalog source: `state::REGION_CATALOG`, the one
+/// catalog of Regions that EXIST a `notificationHubRegion` is held to — every one
+/// of them also satisfying the `Region` shape the model declares for that member
+/// (`@length(2..25)`, `@pattern("^([a-z]{1,4})-([a-z]{1,15}-)+([0-9])$")`) — so
+/// the rows differ in prefix length, middle-segment length, segment count and
+/// total length, and include Regions no issue cited.
 const REGIONS: &[(&str, &str)] = &[
     ("a commonplace three-segment Region", "us-east-1"),
     ("a longer middle segment", "ap-southeast-2"),
     ("four segments", "us-gov-east-1"),
     (
-        "the longest prefix and middle segment the pattern allows",
-        "asia-northeasternmid-1",
+        "the longest Region code the catalog holds",
+        "us-isof-south-1",
     ),
-    ("the shortest Region the pattern and length allow", "a-b-1"),
+    ("the shortest Region code the catalog holds", "sa-east-1"),
 ];
 
 /// The hub-specific helpers this suite adds to the shared harness.

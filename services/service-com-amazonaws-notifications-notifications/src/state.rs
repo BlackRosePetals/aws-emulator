@@ -8,6 +8,13 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
+/// The checks this service makes about a request's VALUES before it consults the
+/// store — a Region that names no Region, a pagination token this service did not
+/// issue — and the refusals they answer with. Re-exported, so a handler reaches
+/// them as `crate::state::<item>` like every other primitive here.
+mod input_validation;
+pub use input_validation::*;
+
 /// `ACTIVE`, the `NotificationConfigurationStatus` of a configuration every one
 /// of whose `EventRule`s is `ACTIVE`: "All of the EventRules are in ACTIVE
 /// Status."
