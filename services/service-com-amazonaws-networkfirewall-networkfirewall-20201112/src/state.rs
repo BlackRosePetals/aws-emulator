@@ -21,6 +21,7 @@ use crate::ops::types::{
 
 pub mod application_criteria;
 pub mod certificate_consumers;
+pub mod container_associations;
 pub mod dns_firewall_rule_groups;
 pub mod firewall_endpoints;
 pub mod firewall_policies_v2;
@@ -3409,6 +3410,14 @@ pub struct ComAmazonawsNetworkfirewallNetworkfirewall20201112State {
         HashMap<String, tls_inspection_configurations::TLSInspectionConfigurationRecord>,
     /// `TLSInspectionConfigurationArn` -> `TLSInspectionConfigurationName`.
     pub tls_inspection_configuration_arn_index: HashMap<String, String>,
+    /// Every created-and-not-deleted container association, keyed by
+    /// `ContainerAssociationName`. Its own name space: the resource carries its
+    /// own ARN resource type (see
+    /// [`container_associations`](crate::state::container_associations)).
+    pub container_associations:
+        HashMap<String, container_associations::ContainerAssociationRecord>,
+    /// `ContainerAssociationArn` -> `ContainerAssociationName`.
+    pub container_association_arn_index: HashMap<String, String>,
 }
 
 impl ComAmazonawsNetworkfirewallNetworkfirewall20201112State {
