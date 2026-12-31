@@ -206,6 +206,26 @@ impl ComAmazonawsEc2Amazonec2State {
         identifier <= u128::from(self.allotted_long_identifier_reach())
     }
 
+    /// Whether `identifier` lies INSIDE the run this store's long resource-id mint allots from:
+    /// at or above the block its first allotment sits in, and at or below the top of the run it
+    /// has reached ([`Self::allotted_long_identifier_was_issued`]).
+    ///
+    /// The same question that reader asks with the run's FLOOR added. A value BELOW the run —
+    /// the `0…01` and `0…0f` shapes a hand-written probe reaches for — is one no allotment of
+    /// this mint produced, exactly as a value above the run is: the mint starts high in the
+    /// space and climbs, so the identifiers it can have spent are the ones between. Asked by the
+    /// id readers whose own recorded refusals tell a value the service never issued from a
+    /// resource that is absent in BOTH directions
+    /// ([`ComAmazonawsEc2Amazonec2State::image_identifier_was_never_allotted`]); the readers
+    /// that ask only about the ceiling keep
+    /// [`Self::allotted_long_identifier_was_issued`], which is the conservative direction for a
+    /// kind with no such recording.
+    #[must_use]
+    pub fn allotted_long_identifier_is_in_the_run(&self, identifier: u128) -> bool {
+        identifier >= u128::from(ALLOTTED_ID_FIRST_BLOCK)
+            && self.allotted_long_identifier_was_issued(identifier)
+    }
+
     /// Whether `identifier` is one this store's long resource-id mint ALLOTTED to a resource
     /// — the question "did this service spend this identifier" rather than "could it have".
     ///

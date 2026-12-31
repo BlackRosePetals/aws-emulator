@@ -1095,6 +1095,18 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .iter()
                     .chain(data_block_devices.iter().map(|(_, ebs)| ebs)),
             )?;
+            // And the ROOT device has to be a volume an instance can BOOT from: "Throughput
+            // Optimized HDD (st1) and Cold HDD (sc1) volumes can't be used as boot volumes"
+            // (`CreateVolumeRequest$VolumeType`), so a launch whose root device would be one
+            // of those names an instance that could never come up
+            // ([`crate::state::refuse_unbootable_root_volume_type`], the one reading of that
+            // sentence). Asked of the RESOLVED root device, so a type that reached the launch
+            // from the AMI's own mapping or from a launch template version is held to it
+            // exactly as one the request spelled out is, and asked HERE, before the DryRun
+            // arm: a probe of such a launch is answered that rather than told it would have
+            // succeeded. The DATA devices are not asked — a volume nothing boots from may be
+            // of any type.
+            crate::state::refuse_unbootable_root_volume_type(root_block_device.as_ref())?;
             (image_id, root_block_device, data_block_devices)
         };
 

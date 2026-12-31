@@ -132,10 +132,12 @@ pub mod dry_run;
 /// what [`Ec2QueryEnvelope`] routes and reads a request by.
 pub mod request_parameters;
 
-/// The answer this front door gives a request that presents NO credential at all: the
-/// missing-parameter refusal EC2 states for one, at the status and in the envelope EC2 answers
-/// it with, which is the one framework response [`Service::override_refusal`] cannot state
-/// because the status is part of it.
+/// The answers this front door gives a request the authentication layer refused, and the one
+/// refusal it makes for itself — a request dated too far from the service clock: the
+/// missing-parameter refusal EC2 states for a call that presented no access key id, and the
+/// credential refusal it states for every other one, each at the status and in the envelope EC2
+/// answers it with, which is the one framework response [`Service::override_refusal`] cannot
+/// state because the status is part of it.
 pub mod unsigned_request;
 
 /// The AWS Query wire form every query API shares, which [`Service::can_handle`] claims so a
@@ -1361,6 +1363,20 @@ impl<Eng: Send + Sync + 'static> FinishedEnvelope<Eng> {
         let served_window = modeled_operation_key(svc, req)
             .and_then(|operation| page_size_window::held_to_the_served_window(operation, req));
         let req = served_window.as_ref().unwrap_or(req);
+        // The CLOCK gate, ahead of every other: a request states the instant it was signed at,
+        // and one dated further from this service's clock than a SigV4 request may be is refused
+        // for its credentials rather than served ([`unsigned_request::stale_request_refusal`]).
+        // It belongs here rather than in any handler because it is a fact of the REQUEST's own
+        // presentation and not of the operation it named — and here rather than with the
+        // authentication layer's own verdicts because the signature over such a request VERIFIES:
+        // it was signed for the instant it states, so only the service that reads the request can
+        // tell that the instant is stale. The response is already finished with this service's
+        // envelope.
+        if let Some(response) =
+            unsigned_request::stale_request_refusal(req, ::std::time::SystemTime::now())
+        {
+            return response;
+        }
         // The Region gate, ahead of every operation: EC2 is reached through a REGIONAL
         // endpoint, and a Region the account has not enabled serves it nothing at all —
         // every request to that endpoint is refused `AuthFailure` rather than answered

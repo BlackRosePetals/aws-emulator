@@ -330,6 +330,76 @@ pub const PROVISIONED_IOPS_VOLUME_TYPES: [&str; 3] = ["io1", "io2", "io2a"];
 /// `Iops` a request may omit for the documented default ([`DEFAULT_GP3_IOPS`]).
 pub const THROUGHPUT_VOLUME_TYPES: [&str; 2] = ["gp3", "gp3a"];
 
+/// The volume types a BOOT volume may be of, in the order EC2 lists them when it refuses one
+/// that may not.
+///
+/// "Throughput Optimized HDD (st1) and Cold HDD (sc1) volumes can't be used as boot volumes"
+/// (`CreateVolumeRequest$VolumeType`): the two HDD types are the ones a root device cannot
+/// carry, so this catalog is the modelled `VolumeType` enum
+/// ([`crate::ops::types::VOLUME_TYPE_VALUES`]) less those two. The ORDER is EC2's own, the one
+/// its refusal sentence lists them in ([`boot_volume_type_unsupported_message`]) rather than
+/// the catalog's alphabetical one.
+pub const BOOT_VOLUME_TYPES: [&str; 7] =
+    ["standard", "io1", "gp2", "io2", "gp3", "gp3a", "io2a"];
+
+/// Whether a ROOT device may be a volume of `volume_type`: the ONE reading of
+/// [`BOOT_VOLUME_TYPES`], so every launch path that resolves a root device asks the same
+/// question.
+pub fn volume_type_can_boot(volume_type: &str) -> bool {
+    BOOT_VOLUME_TYPES.contains(&volume_type)
+}
+
+/// EC2's code for a root device whose volume type cannot be a boot volume. The model declares
+/// no error shapes for any operation of this service, so what a caller branches on is this
+/// code.
+pub const BOOT_FOR_VOLUME_TYPE_UNSUPPORTED: &str = "BootForVolumeTypeUnsupported";
+
+/// How EC2 states that refusal: the type the request asked for and the catalog of the types a
+/// boot volume may be of, in the one order EC2 lists them
+/// ([`BOOT_VOLUME_TYPES`], comma-separated with no spaces), around fixed text.
+pub fn boot_volume_type_unsupported_message(volume_type: &str) -> String {
+    format!(
+        "The {volume_type} volume type cannot be used for boot volumes. \
+         Please use a supported boot volume type: {}.",
+        BOOT_VOLUME_TYPES.join(",")
+    )
+}
+
+/// Refuse the root device `root_device` — the Amazon EBS device ONE LAUNCH would create for
+/// the instance's ROOT device, as that launch resolved it — when its volume type is not one a
+/// boot volume may be of; `Ok(())` for every other launch, the one that creates no root volume
+/// at all included.
+///
+/// "When you launch an instance, the root device volume […] contains the image used to boot
+/// the instance", and "Throughput Optimized HDD (st1) and Cold HDD (sc1) volumes can't be used
+/// as boot volumes" (`CreateVolumeRequest$VolumeType`): a launch whose ROOT device would be
+/// one of those types names an instance that could never boot, so it is refused with
+/// [`BOOT_FOR_VOLUME_TYPE_UNSUPPORTED`] before anything is created — and the DATA devices
+/// beside it are not asked, a volume that is not booted from being free to be of any type.
+///
+/// The device judged is the one the launch would really create, which is why this is asked of
+/// the RESOLVED root device
+/// ([`ComAmazonawsEc2Amazonec2State::launch_root_block_device`]): a type that reached the
+/// launch from the AMI's own mapping or from a launch template version is held to this rule
+/// exactly as one the request spelled out is, and a device naming no type at all is the
+/// documented default ([`DEFAULT_VOLUME_TYPE`]), which boots.
+pub fn refuse_unbootable_root_volume_type<E>(
+    root_device: Option<&EbsBlockDevice>,
+) -> Result<(), Scaffolded<E>> {
+    let Some(ebs) = root_device else {
+        return Ok(());
+    };
+    let volume_type = ebs.volume_type.as_deref().unwrap_or(DEFAULT_VOLUME_TYPE);
+    if volume_type_can_boot(volume_type) {
+        return Ok(());
+    }
+    Err(Scaffolded::service_error(
+        BOOT_FOR_VOLUME_TYPE_UNSUPPORTED,
+        400,
+        boot_volume_type_unsupported_message(volume_type),
+    ))
+}
+
 /// Whether a volume of `volume_type` provisions throughput: the ONE reading of
 /// [`THROUGHPUT_VOLUME_TYPES`], so the create, the copy, the modify and the launch path
 /// cannot each decide the question for themselves.
