@@ -29,8 +29,10 @@
 //!   with no values, the connector's own pair relayed and this service's own note about the
 //!   status it translated that error into ([`translation_note`]);
 //! * anything else, including a handler that raised — a failure of this one result, reported as
-//!   the modelled `InternalError` status with no values and the fixed account of a function that
-//!   returned no data ([`LAMBDA_ERROR_MESSAGE`]).
+//!   the modelled `InternalError` status with no values and the account the invocation's own error
+//!   document gives ([`failure_message`]): an answer past the response size one invocation carries
+//!   says so ([`RESPONSE_TOO_LARGE_MESSAGE`]), and every other failure the fixed account of a
+//!   function that returned no data ([`LAMBDA_ERROR_MESSAGE`]).
 //!
 //! The invocation is bounded by the INTEGRATION's own time limit ([`INTEGRATION_DEADLINE`]),
 //! which is shorter than the timeout the connector's own function carries: a connector that has
@@ -121,6 +123,22 @@ const INTEGRATION_TIMED_OUT_MESSAGE: &str = "The integration with Lambda timed o
 /// same fixed sentence for each, because what the caller is told is the same thing — the function
 /// returned no data — and the handler's own account of WHY is in its log rather than here.
 const LAMBDA_ERROR_MESSAGE: &str = "The Lambda function returned an error";
+
+/// What a result SAYS when the connector's answer was LARGER than one invocation may answer with.
+///
+/// A fixed sentence of its own, because it is a different repair: a caller whose connector
+/// answered past the response size an invocation carries ("The maximum payload size is 6 MB for
+/// synchronous invocations", `Invoke`) returns less data, where a caller whose connector failed
+/// for any other reason debugs the function — and the two cannot be told apart from the generic
+/// account of a function that returned no data ([`LAMBDA_ERROR_MESSAGE`]). It names neither the
+/// function nor the size: the function is already in the expression the caller sent, and the
+/// limit is the invocation's own.
+const RESPONSE_TOO_LARGE_MESSAGE: &str = "The Lambda function returned a response that is too large";
+
+/// The CLASS AWS Lambda reports an invocation whose answer was past that size under, which is how
+/// this service tells such a failure from any other the function error reports: the error document
+/// of a run the platform stopped names the bound it stopped at.
+const RESPONSE_TOO_LARGE_CLASS: &str = "Function.ResponseSizeTooLarge";
 
 /// What the answer says when the connector returned points that are not datapoints of the
 /// series this query asked for.
@@ -269,9 +287,14 @@ pub async fn answer(
     };
     // "FunctionError — If present, indicates that an error occurred in the function"
     // (`Invoke`) — a handler that raised produced no data, which is this result's own failure
-    // rather than a refusal of the request.
+    // rather than a refusal of the request. WHAT that failure was is read off the error document
+    // the invocation answered with ([`failure_message`]): a connector whose answer was past the
+    // response size an invocation carries is reported as that, because what a caller repairs for
+    // it is the SIZE of what its function returns.
     if answered.function_error().is_some() {
-        return failed();
+        return failed_with(failure_message(
+            answered.payload().map(|payload| payload.as_ref()),
+        ));
     }
     let Some(document) = answered
         .payload()
@@ -726,15 +749,46 @@ where
 /// status, no series at all, and the fixed account of a function that returned no data
 /// ([`LAMBDA_ERROR_MESSAGE`]) — so a client reading the result can tell a failed integration
 /// from a series that genuinely holds no datapoint.
-fn failed() -> DataSourceOutcome {    DataSourceOutcome::Answered(DataSourceAnswer {
+fn failed() -> DataSourceOutcome {
+    failed_with(LAMBDA_ERROR_MESSAGE)
+}
+
+/// The same outcome, SAYING `message`: the account of a failure the invocation itself explained
+/// ([`failure_message`]) rather than the fixed one above.
+fn failed_with(message: &str) -> DataSourceOutcome {
+    DataSourceOutcome::Answered(DataSourceAnswer {
         series: Vec::new(),
         status: Some(INTERNAL_ERROR_STATUS.to_string()),
         messages: vec![(
             TRANSLATION_NOTE_CODE.to_string(),
-            LAMBDA_ERROR_MESSAGE.to_string(),
+            message.to_string(),
         )],
         uninvoked: false,
     })
+}
+
+/// What a result SAYS about an invocation the function itself failed: the account of an answer
+/// past the response size an invocation carries, for a document naming that class
+/// ([`RESPONSE_TOO_LARGE_CLASS`]), and the fixed account of a function that returned no data for
+/// every other failure.
+///
+/// The class is read off the error document the invocation answered with, which is what AWS Lambda
+/// states a failed run's own class in ("If present, indicates that an error occurred in the
+/// function", `Invoke`), so WHICH failure a result reports follows from what the invocation
+/// answered rather than from anything this request carried.
+fn failure_message(payload: Option<&[u8]>) -> &'static str {
+    let class = payload
+        .and_then(|bytes| ::serde_json::from_slice::<Value>(bytes).ok())
+        .as_ref()
+        .and_then(|document| document.get("errorType"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if class == RESPONSE_TOO_LARGE_CLASS {
+        RESPONSE_TOO_LARGE_MESSAGE
+    } else {
+        LAMBDA_ERROR_MESSAGE
+    }
 }
 
 /// The outcome of a connector this service stopped waiting for ([`INTEGRATION_DEADLINE`]): the
