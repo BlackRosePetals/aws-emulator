@@ -455,17 +455,15 @@ const SWITCHING_OVER_INSTANCE_STATUS: &str = crate::state::DB_INSTANCE_STATUS_MO
 
 /// Put the tag set `production` carries on the database that is taking production's name over.
 ///
-/// "The green environment is the staging environment, and it stays in sync with the current
-/// production environment" (`CreateBlueGreenDeployment`): the tags are part of that, which is
-/// why the create copies the blue database's onto the green one
-/// ([`crate::ops::create_blue_green_deployment`]) and a tag written on production afterwards is
-/// written on the green database too
-/// ([`crate::state::ComAmazonawsRdsAmazonrdsv19State::green_environment_of`]). The switchover
-/// re-asserts that set on the database that becomes production, so a tag staged on the green
-/// environment ALONE — one the environment carried while it was being tested — stops being
-/// carried, and a tag-scoped grant or a cost allocation written about production's tags reaches
-/// the database serving production from here on. The database renamed out of the way keeps the
-/// tags it has always carried: nothing is taken off it.
+/// A deployment's two databases carry INDEPENDENT tag sets while it stands: the create copies the
+/// blue database's set onto the green one it clones
+/// ([`crate::ops::create_blue_green_deployment`]) and a later tag write against either ARN is a
+/// write about that database alone. The switchover is where production's set moves: it is
+/// asserted on the database that becomes production, so a tag staged on the green environment
+/// ALONE — one the environment carried while it was being tested — stops being carried, and a
+/// tag-scoped grant or a cost allocation written about production's tags reaches the database
+/// serving production from here on. The database renamed out of the way keeps the tags it has
+/// always carried: nothing is taken off it.
 fn take_over_the_production_tags(taking_over: &mut Vec<Tag>, production: Vec<Tag>) {
     *taking_over = production;
 }

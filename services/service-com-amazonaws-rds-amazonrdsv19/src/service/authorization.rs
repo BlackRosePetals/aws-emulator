@@ -45,9 +45,10 @@
 //! covers every operation of it and nothing outside it.
 //!
 //! The resource is the one the REQUEST ADDRESSES ([`addressed_resource`]): the ARN of the
-//! resource a request names at the member the model binds that resource's identifier to
+//! resource a request names at the member the model binds that resource to
 //! ([`ADDRESSED_MEMBERS`]), which this Query wire carries as either "the user-supplied
-//! identifier or the Amazon Resource Name (ARN)" of it. Taking it from the request rather than
+//! identifier or the Amazon Resource Name (ARN)" of it, or — where the member is documented as
+//! the resource's ARN itself — as that ARN. Taking it from the request rather than
 //! from a stored record is
 //! what lets the decision be taken BEFORE the resource is resolved, which is the order AWS
 //! takes it in: a caller no statement allows over that ARN is refused whether or not the
@@ -423,8 +424,46 @@ fn may_allow(
 /// [`crate::state::db_cluster_arn`], [`crate::state::blue_green_deployment_arn`]).
 type ArnSpelling = fn(&str, &str) -> String;
 
-/// The members a request of this front door names the resource it addresses by, each with
-/// this crate's own spelling of that resource's ARN.
+/// What the value a member carries says about the resource the request addresses.
+///
+/// The model binds a resource to a member in one of two ways, and they read differently: a
+/// member documented as "the user-supplied identifier or the Amazon Resource Name (ARN)" names
+/// ONE kind of resource, so an identifier arriving on it is spelled into that kind's ARN, while a
+/// member documented as the resource's ARN itself carries the resource TYPE inside the value, so
+/// there is no kind to spell an identifier into.
+#[derive(Clone, Copy, Debug)]
+enum Addressed {
+    /// The member carries either form, with this crate's spelling of the kind it names.
+    IdentifierOrArn(ArnSpelling),
+    /// The member carries the ARN itself ("This value is an Amazon Resource Name (ARN)"): a
+    /// value that is no Amazon RDS ARN addresses no resource of this service, so the request is
+    /// judged over every resource and the operation refuses the value.
+    Arn,
+}
+
+impl Addressed {
+    /// The ARN the value `named` addresses, for a request signed for `region`, or `None` when
+    /// the value addresses no resource of this service.
+    ///
+    /// A value that is already an ARN of this service is judged as the ARN it is, so a request
+    /// naming a resource of another region or account is judged over THAT resource rather than
+    /// over one of this region's. Either way the identifier is folded to the case Amazon RDS
+    /// stores it in — identifiers are "stored as lowercase strings", and every other field of an
+    /// RDS ARN is already lowercase, so folding the whole value folds the identifier alone.
+    fn resource_arn(self, region: &str, named: &str) -> Option<String> {
+        let folded = named.to_ascii_lowercase();
+        if crate::state::parse_rds_resource_arn(&folded).is_some() {
+            return Some(folded);
+        }
+        match self {
+            Self::IdentifierOrArn(arn_of) => Some(arn_of(region, &folded)),
+            Self::Arn => None,
+        }
+    }
+}
+
+/// The members a request of this front door names the resource it addresses by, each with how
+/// the value arriving on it names that resource ([`Addressed`]).
 ///
 /// Source: the inputs of this model (`smithy_query(query="doc",
 /// shape="DescribeDBInstancesMessage",member="DBInstanceIdentifier")` reports "the
@@ -436,20 +475,49 @@ type ArnSpelling = fn(&str, &str) -> String;
 /// form is read wherever any of these members appears, because a value that IS an ARN of this
 /// service names the resource it points at whichever operation carried it, and judging it as
 /// an identifier would judge the call over a resource of this region that no request named.
+///
+/// The last three carry the resource's ARN ITSELF, whichever family the resource belongs to:
+/// `ListTagsForResourceMessage$ResourceName` ("The Amazon RDS resource with tags to be listed.
+/// This value is an Amazon Resource Name (ARN)", the member its two sibling tag operations take
+/// their resource at), `StartActivityStreamRequest$ResourceArn` ("The Amazon Resource Name (ARN)
+/// of the DB cluster") and `ApplyPendingMaintenanceActionMessage$ResourceIdentifier` ("The RDS
+/// Amazon Resource Name (ARN) of the resource that the pending maintenance action applies to").
+/// A request addressing its resource that way is judged over that resource and with that
+/// resource's tags, exactly as one naming an identifier is: the member it arrived on does not
+/// change which resource the call is about.
+///
 /// The members are read in this order because a request carrying both database members (a DB
 /// instance created into a cluster) acts on the INSTANCE it names, which is the resource IAM
 /// judges such a call over.
-const ADDRESSED_MEMBERS: [(&str, ArnSpelling); 3] = [
-    (DB_INSTANCE_IDENTIFIER_MEMBER, crate::state::db_instance_arn),
+const ADDRESSED_MEMBERS: [(&str, Addressed); 6] = [
+    (
+        DB_INSTANCE_IDENTIFIER_MEMBER,
+        Addressed::IdentifierOrArn(crate::state::db_instance_arn),
+    ),
     (
         crate::state::DB_CLUSTER_IDENTIFIER_MEMBER,
-        crate::state::db_cluster_arn,
+        Addressed::IdentifierOrArn(crate::state::db_cluster_arn),
     ),
     (
         BLUE_GREEN_DEPLOYMENT_IDENTIFIER_MEMBER,
-        crate::state::blue_green_deployment_arn,
+        Addressed::IdentifierOrArn(crate::state::blue_green_deployment_arn),
     ),
+    (RESOURCE_NAME_MEMBER, Addressed::Arn),
+    (RESOURCE_ARN_MEMBER, Addressed::Arn),
+    (RESOURCE_IDENTIFIER_MEMBER, Addressed::Arn),
 ];
+
+/// The member the tag operations name the resource they act on by, as this model spells it on
+/// the wire (`smithy_query(query="operation", operation="ListTagsForResource")`).
+const RESOURCE_NAME_MEMBER: &str = "ResourceName";
+
+/// The member the activity-stream operations name theirs by
+/// (`smithy_query(query="operation", operation="StartActivityStream")`).
+const RESOURCE_ARN_MEMBER: &str = "ResourceArn";
+
+/// The member the pending-maintenance operations name theirs by
+/// (`smithy_query(query="operation", operation="ApplyPendingMaintenanceAction")`).
+const RESOURCE_IDENTIFIER_MEMBER: &str = "ResourceIdentifier";
 
 /// The member a request names the blue/green deployment it addresses by, as this model spells
 /// it on the wire (`smithy_query(query="operation",
@@ -486,28 +554,12 @@ fn addressed_resource(
 /// `region` — the whole of the reading above, over the bytes alone.
 fn addressed_in(region: &str, body: &[u8]) -> Option<String> {
     let pairs = ::aws_smithy_schema_server::parse_form_urlencoded(body);
-    ADDRESSED_MEMBERS.iter().find_map(|(member, arn_of)| {
-        pairs
+    ADDRESSED_MEMBERS.iter().find_map(|(member, addressed)| {
+        let (_, named) = pairs
             .iter()
-            .find(|(name, value)| name == member && !value.is_empty())
-            .map(|(_, named)| resource_arn(region, *arn_of, named))
+            .find(|(name, value)| name == member && !value.is_empty())?;
+        addressed.resource_arn(region, named)
     })
-}
-
-/// The ARN the value `named` addresses, where `arn_of` is the ARN spelling of the kind of
-/// resource the member it arrived on names.
-///
-/// A value that is already an ARN of this service is judged as the ARN it is, so a request
-/// naming a resource of another region or account is judged over THAT resource rather than
-/// over one of this region's. Either way the identifier is folded to the case Amazon RDS
-/// stores it in — identifiers are "stored as lowercase strings", and every other field of an
-/// RDS ARN is already lowercase, so folding the whole value folds the identifier alone.
-fn resource_arn(region: &str, arn_of: ArnSpelling, named: &str) -> String {
-    let folded = named.to_ascii_lowercase();
-    match crate::state::parse_rds_resource_arn(&folded) {
-        Some(_) => folded,
-        None => arn_of(region, &folded),
-    }
 }
 
 /// The principal a request speaks for, and everything the decision is made from.
@@ -1008,8 +1060,9 @@ mod tests {
     }
 
     /// RULE: the resource a request is judged over is the one its input names at the member
-    /// the model binds a resource identifier to, in either of the forms that member accepts —
-    /// the identifier or the ARN — and nothing at all for a request that names none.
+    /// the model binds a resource to, in either of the forms that member accepts — the
+    /// identifier or the ARN, or the ARN alone where that is what the member carries — and
+    /// nothing at all for a request that names none.
     #[test]
     fn the_addressed_resource_is_the_one_the_request_names() {
         let account = ::engine::emulator_account_id();
@@ -1066,6 +1119,38 @@ mod tests {
                 "Action=CreateDBInstance&Version=2014-10-31&DBInstanceIdentifier=orders\
                  &DBClusterIdentifier=fleet&Engine=aurora-mysql&DBInstanceClass=db.r6g.large",
                 Some(format!("arn:aws:rds:{region}:{account}:db:orders")),
+            ),
+            (
+                "a tag report, which names its resource by ARN",
+                "Action=ListTagsForResource&Version=2014-10-31&ResourceName=\
+                 arn%3Aaws%3Ards%3Aus-east-1%3A000000000000%3Adb%3Aorders-green-ab12cd",
+                Some("arn:aws:rds:us-east-1:000000000000:db:orders-green-ab12cd".to_string()),
+            ),
+            (
+                "a tag write against a parameter group",
+                "Action=AddTagsToResource&Version=2014-10-31&ResourceName=\
+                 arn%3Aaws%3Ards%3Aus-east-1%3A000000000000%3Apg%3Afleet-params\
+                 &Tags.Tag.1.Key=owner&Tags.Tag.1.Value=platform",
+                Some("arn:aws:rds:us-east-1:000000000000:pg:fleet-params".to_string()),
+            ),
+            (
+                "an activity stream, which names its cluster by ARN",
+                "Action=StartActivityStream&Version=2014-10-31&ResourceArn=\
+                 arn%3Aaws%3Ards%3Aus-east-1%3A000000000000%3Acluster%3Afleet&Mode=async\
+                 &KmsKeyId=alias%2Faws%2Frds",
+                Some("arn:aws:rds:us-east-1:000000000000:cluster:fleet".to_string()),
+            ),
+            (
+                "a pending maintenance action, which names its resource by ARN",
+                "Action=ApplyPendingMaintenanceAction&Version=2014-10-31&ResourceIdentifier=\
+                 arn%3Aaws%3Ards%3Aus-east-1%3A000000000000%3Adb%3Aorders\
+                 &ApplyAction=system-update&OptInType=immediate",
+                Some("arn:aws:rds:us-east-1:000000000000:db:orders".to_string()),
+            ),
+            (
+                "a tag report whose ResourceName is no ARN at all",
+                "Action=ListTagsForResource&Version=2014-10-31&ResourceName=orders",
+                None,
             ),
             (
                 "a report over every instance",

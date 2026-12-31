@@ -7,14 +7,19 @@
 //! The rules under test:
 //!
 //! * a blue/green deployment keeps the production tag set on production: creating the deployment
-//!   copies the blue database's tags onto the green database it clones, the `Tags` the create
-//!   carries go on the DEPLOYMENT, and the switchover exchanges the two databases' tag sets with
-//!   their names — so the database reached by the production name carries the tags production
-//!   carried, and the one renamed out of the way carries the set staged on the green environment;
+//!   copies the blue database's tags onto the green database it clones and adds the service tag
+//!   naming the deployment, the `Tags` the create carries go on the DEPLOYMENT, the two databases
+//!   carry INDEPENDENT tag sets from then on — a tag written on or taken off one of them is a
+//!   write about that database alone — and the switchover exchanges the two databases' tag sets
+//!   with their names, so the database reached by the production name carries the tags production
+//!   carried and the one renamed out of the way keeps the set it has always carried;
 //! * a request that names a blue/green deployment is authorized over that deployment's ARN with
 //!   the tags the deployment holds answered as `aws:ResourceTag/<key>`, so a grant conditioned on
 //!   a tag the deployment does not carry does not permit the switchover, and nothing is switched
-//!   over for a refused call.
+//!   over for a refused call;
+//! * a request that addresses its resource by ARN — `ListTagsForResource$ResourceName` here — is
+//!   authorized over THAT resource with THAT resource's own tags, so a grant conditioned on a tag
+//!   only one of the two environments carries reaches that one and is refused on the other.
 //!
 //! The tables span what the rules generalise over: both kinds of database a deployment pairs (DB
 //! instances and DB clusters), tag sets differing in count, order and value form (an empty value,
@@ -25,7 +30,8 @@
 use smithy_server_runtime::MultiServiceRouter;
 
 use service_com_amazonaws_rds_amazonrdsv19::state::{
-    BLUE_GREEN_STATUS_AVAILABLE, BLUE_GREEN_STATUS_SWITCHOVER_COMPLETED,
+    BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY, BLUE_GREEN_STATUS_AVAILABLE,
+    BLUE_GREEN_STATUS_SWITCHOVER_COMPLETED,
 };
 
 use crate::db_instance_engine_endpoint::{
@@ -234,6 +240,29 @@ fn expected_tags(tags: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Assert that each of the two databases of a standing deployment reports exactly the tag set it
+/// is expected to carry, after the write `wrote` names.
+///
+/// Both are read after every write, because the rule under test is that a write against one ARN
+/// is a write about that database ALONE: a leak shows as the other database's set having changed.
+async fn assert_tag_sets(
+    router: &MultiServiceRouter,
+    case: &str,
+    wrote: &str,
+    blue: (&str, &[(String, String)]),
+    green: (&str, &[(String, String)]),
+) {
+    for (what, (arn, expected)) in [("blue", blue), ("green", green)] {
+        let listed = listed_tags(router, case, arn).await;
+        assert_eq!(
+            listed,
+            expected.to_vec(),
+            "case {case:?}: after {wrote}, the {what} database must carry {expected:?}, got \
+             {listed:?}"
+        );
+    }
+}
+
 /// `CreateBlueGreenDeployment` over `source_arn` carrying `tags`, answering the identifier the
 /// service assigned the deployment and the identifier of the green database it cloned.
 async fn create_deployment(
@@ -322,14 +351,19 @@ async fn the_production_tag_set_follows_the_name_production_is_reached_by() {
         poll_database_until(&router, case, *kind, &green, "available").await;
         poll_deployment_until(&router, case, &identifier, BLUE_GREEN_STATUS_AVAILABLE).await;
 
-        // The green database was cloned from the blue one, tags included, and the `Tags` the
-        // create carried are the DEPLOYMENT's.
+        // The green database was cloned from the blue one, tags included, and carries the
+        // service tag naming the deployment that provisioned it; the `Tags` the create carried
+        // are the DEPLOYMENT's.
+        let mut green_now = expected_tags(blue);
+        green_now.push((
+            BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY.to_string(),
+            identifier.clone(),
+        ));
         let on_green = listed_tags(&router, case, &green_arn).await;
         assert_eq!(
-            on_green,
-            expected_tags(blue),
-            "case {case:?}: the green database must carry the blue database's tags, got \
-             {on_green:?}"
+            on_green, green_now,
+            "case {case:?}: the green database must carry the blue database's tags and the \
+             deployment's own service tag, got {on_green:?}"
         );
         let on_deployment = listed_tags(&router, case, &deployment_arn(&identifier)).await;
         assert_eq!(
@@ -345,50 +379,58 @@ async fn the_production_tag_set_follows_the_name_production_is_reached_by() {
             "case {case:?}: the blue database keeps its own tags, got {on_blue:?}"
         );
 
-        // The green environment stays in sync with production while the deployment stands: a
-        // tag written on the blue database after the deployment was created is written on the
-        // green one too, and one taken off the blue database is taken off there too.
-        let synced = ("sync", "written-after-the-create");
-        add_tags(&router, case, &source_arn, &[synced]).await;
-        let mut synced_set = expected_tags(blue);
-        synced_set.push((synced.0.to_string(), synced.1.to_string()));
-        for (what, arn) in [("blue", &source_arn), ("green", &green_arn)] {
-            let listed = listed_tags(&router, case, arn).await;
-            assert_eq!(
-                listed, synced_set,
-                "case {case:?}: the {what} database must carry the tag written on production, \
-                 got {listed:?}"
-            );
-        }
-        remove_tags(&router, case, &source_arn, &[synced.0]).await;
-        for (what, arn) in [("blue", &source_arn), ("green", &green_arn)] {
-            let listed = listed_tags(&router, case, arn).await;
-            assert_eq!(
-                listed,
-                expected_tags(blue),
-                "case {case:?}: the {what} database must have stopped carrying the tag taken \
-                 off production, got {listed:?}"
-            );
-        }
+        // The two databases carry independent tag sets from the moment the green one was
+        // created: a tag written on the blue database after that, a tag taken off it again, and
+        // a tag of its CREATION set taken off it are each a write about the blue database
+        // alone, and the green database keeps the set it was created with.
+        let mut blue_now = expected_tags(blue);
+        let blue_only = ("release", "written-after-the-create");
+        add_tags(&router, case, &source_arn, &[blue_only]).await;
+        blue_now.push((blue_only.0.to_string(), blue_only.1.to_string()));
+        assert_tag_sets(
+            &router,
+            case,
+            "a tag written on the blue database alone",
+            (&source_arn, &blue_now),
+            (&green_arn, &green_now),
+        )
+        .await;
+
+        remove_tags(&router, case, &source_arn, &[blue_only.0]).await;
+        blue_now.retain(|(key, _)| key != blue_only.0);
+        assert_tag_sets(
+            &router,
+            case,
+            "that tag taken off the blue database again",
+            (&source_arn, &blue_now),
+            (&green_arn, &green_now),
+        )
+        .await;
+
+        let shared = blue[0].0;
+        remove_tags(&router, case, &source_arn, &[shared]).await;
+        blue_now.retain(|(key, _)| key != shared);
+        assert_tag_sets(
+            &router,
+            case,
+            "a creation tag taken off the blue database",
+            (&source_arn, &blue_now),
+            (&green_arn, &green_now),
+        )
+        .await;
 
         // A tag staged on the green environment while it is being tested is the green
         // environment's own.
         add_tags(&router, case, &green_arn, &[*staged]).await;
-        let mut staged_set = expected_tags(blue);
-        staged_set.push((staged.0.to_string(), staged.1.to_string()));
-        let on_green = listed_tags(&router, case, &green_arn).await;
-        assert_eq!(
-            on_green,
-            staged_set,
-            "case {case:?}: the staged tag must be on the green database, got {on_green:?}"
-        );
-        let on_blue = listed_tags(&router, case, &source_arn).await;
-        assert_eq!(
-            on_blue,
-            expected_tags(blue),
-            "case {case:?}: a tag staged on the green environment is not written on \
-             production, got {on_blue:?}"
-        );
+        green_now.push((staged.0.to_string(), staged.1.to_string()));
+        assert_tag_sets(
+            &router,
+            case,
+            "a tag staged on the green database alone",
+            (&source_arn, &blue_now),
+            (&green_arn, &green_now),
+        )
+        .await;
 
         expect_ok(
             case,
@@ -410,13 +452,12 @@ async fn the_production_tag_set_follows_the_name_production_is_reached_by() {
         poll_database_until(&router, case, *kind, &retired, "available").await;
 
         // Production is reached by the name it has always been reached by, and carries the tag
-        // set production carried: the switchover re-asserted it on the database that took
-        // production over, so the tag staged on the green environment alone stops being
-        // carried.
+        // set production carried at the switchover: that set was asserted on the database that
+        // took production over, so the tag staged on the green environment alone — and the
+        // service tag the green database was provisioned with — stop being carried there.
         let on_production = listed_tags(&router, case, &source_arn).await;
         assert_eq!(
-            on_production,
-            expected_tags(blue),
+            on_production, blue_now,
             "case {case:?}: production must carry the production tag set after the switchover, \
              got {on_production:?}"
         );
@@ -424,8 +465,7 @@ async fn the_production_tag_set_follows_the_name_production_is_reached_by() {
         // nothing was taken off it.
         let on_retired = listed_tags(&router, case, &kind.arn(&retired)).await;
         assert_eq!(
-            on_retired,
-            expected_tags(blue),
+            on_retired, blue_now,
             "case {case:?}: the retired database must keep the tags it has always carried, got \
              {on_retired:?}"
         );
@@ -595,13 +635,18 @@ fn grant_cases() -> Vec<GrantCase> {
 }
 
 /// Stand the blue instance and a deployment of it up as the account's own credential, answering
-/// the deployment's identifier once it is `AVAILABLE`.
+/// the deployment's identifier and the ARN of the green database it cloned, once the deployment
+/// is `AVAILABLE`.
+///
+/// `blue_tags` go on the BLUE instance before the deployment is created, so they are part of the
+/// set the green database is cloned with; `tags` are the deployment's own.
 async fn deployment_ready_for(
     router: &MultiServiceRouter,
     case: &str,
     blue_name: &str,
+    blue_tags: &[(&str, &str)],
     tags: &[(&str, &str)],
-) -> String {
+) -> (String, String) {
     let source_arn = Databases::Instances.arn(blue_name);
     expect_ok(
         case,
@@ -633,12 +678,28 @@ async fn deployment_ready_for(
     )
     .await;
 
+    // The tags the BLUE instance carries when the deployment is created, written through the
+    // account's own credential so the write itself is never the thing under test.
+    if !blue_tags.is_empty() {
+        let mut request: Vec<(String, String)> =
+            vec![("ResourceName".to_string(), source_arn.clone())];
+        request.extend(tag_params("Tags.Tag", blue_tags));
+        let sent: Vec<(&str, &str)> = request
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        expect_ok(
+            case,
+            rds_as(router, ACCOUNT_KEY_ID, "AddTagsToResource", &sent).await,
+        );
+    }
+
     let mut request: Vec<(String, String)> = vec![
         (
             "BlueGreenDeploymentName".to_string(),
             format!("emu{}", blue_name.replace('-', "")),
         ),
-        ("Source".to_string(), source_arn),
+        ("Source".to_string(), source_arn.clone()),
     ];
     request.extend(tag_params("Tags.Tag", tags));
     let sent: Vec<(&str, &str)> = request
@@ -693,7 +754,7 @@ async fn deployment_ready_for(
         |status, body| status == 200 && text(body, "Status") == BLUE_GREEN_STATUS_AVAILABLE,
     )
     .await;
-    identifier
+    (identifier, Databases::Instances.arn(&green))
 }
 
 #[tokio::test]
@@ -702,7 +763,9 @@ async fn a_switchover_is_decided_by_the_deployments_own_resource_tags() {
     for (index, row) in grant_cases().into_iter().enumerate() {
         let case = row.case;
         let blue_name = format!("emu-bgd-grant-{index}");
-        let identifier = deployment_ready_for(&router, case, &blue_name, row.tags).await;
+        let identifier = deployment_ready_for(&router, case, &blue_name, &[], row.tags)
+            .await
+            .0;
         let role = format!("rds-bgd-grant-{index}");
         let (akid, principal) =
             session_of(&router, case, &role, &(row.documents)()).await;
@@ -778,5 +841,173 @@ async fn a_switchover_is_decided_by_the_deployments_own_resource_tags() {
             "case {case:?}: the refused switchover must have renamed nothing, got {status} \
              {retired}"
         );
+    }
+}
+
+// A tag REPORT over each environment's own ARN, decided by the tags that database itself carries
+
+/// The action the tag-scoped grants below cover.
+const LIST_TAGS_ACTION: &str = "rds:ListTagsForResource";
+
+/// A one-statement document allowing the tag report over every resource, under `condition`.
+fn may_list_tags_under(condition: &str) -> String {
+    format!(
+        r#"{{"Version":"2012-10-17","Statement":[{{"Effect":"Allow","Action":"{LIST_TAGS_ACTION}","Resource":"*","Condition":{condition}}}]}}"#
+    )
+}
+
+/// The clause a tag report's refusal closes with when no readable statement allows it.
+fn no_list_tags_allow_reason() -> String {
+    format!("because no identity-based policy allows the {LIST_TAGS_ACTION} action")
+}
+
+/// The tag the BLUE database of the table below carries from before the deployment existed, which
+/// the green database is therefore cloned with.
+const CLONED_TAG: (&str, &str) = ("owner", "platform");
+
+/// The tag written on the BLUE database AFTER the deployment exists: the green database does not
+/// carry it.
+const BLUE_ONLY_TAG: (&str, &str) = ("release", "r-7");
+
+/// The tag staged on the GREEN database alone while it is being tested.
+const GREEN_ONLY_TAG: (&str, &str) = ("green-note", "staged");
+
+/// One row of the tag-scoped read table: the clause the role's one grant is conditioned on —
+/// built from the deployment's identifier, which is what a clause about the service tag names —
+/// and whether the read of each environment's ARN is served.
+struct ScopedReadCase {
+    case: &'static str,
+    condition: fn(&str) -> String,
+    blue_served: bool,
+    green_served: bool,
+}
+
+/// The rows: every way a grant conditioned on one database's tags decides the report of each
+/// database's, spanning a key only blue carries, a key only green carries, a key both carry, a
+/// value neither carries, the ABSENCE of a key, the service tag the green database alone carries,
+/// and this service's own resource-tag key family beside the global one.
+const SCOPED_READ_CASES: &[ScopedReadCase] = &[
+    ScopedReadCase {
+        case: "the tag written on blue after the deployment existed",
+        condition: |_| r#"{"StringEquals":{"aws:ResourceTag/release":"r-7"}}"#.to_string(),
+        blue_served: true,
+        green_served: false,
+    },
+    ScopedReadCase {
+        case: "the tag staged on green alone",
+        condition: |_| r#"{"StringEquals":{"aws:ResourceTag/green-note":"staged"}}"#.to_string(),
+        blue_served: false,
+        green_served: true,
+    },
+    ScopedReadCase {
+        case: "a tag both databases carry from the clone",
+        condition: |_| r#"{"StringEquals":{"aws:ResourceTag/owner":"platform"}}"#.to_string(),
+        blue_served: true,
+        green_served: true,
+    },
+    ScopedReadCase {
+        case: "that key required with a value neither carries",
+        condition: |_| r#"{"StringEquals":{"aws:ResourceTag/owner":"finance"}}"#.to_string(),
+        blue_served: false,
+        green_served: false,
+    },
+    ScopedReadCase {
+        case: "the absence of the blue-only key",
+        condition: |_| r#"{"Null":{"aws:ResourceTag/release":"true"}}"#.to_string(),
+        blue_served: false,
+        green_served: true,
+    },
+    ScopedReadCase {
+        case: "the service tag naming the deployment",
+        condition: |identifier| {
+            format!(
+                r#"{{"StringEquals":{{"aws:ResourceTag/{BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY}":"{identifier}"}}}}"#
+            )
+        },
+        blue_served: false,
+        green_served: true,
+    },
+    ScopedReadCase {
+        case: "the green-only key under this service's own key family",
+        condition: |_| r#"{"StringEquals":{"rds:db-tag/green-note":"staged"}}"#.to_string(),
+        blue_served: false,
+        green_served: true,
+    },
+];
+
+#[tokio::test]
+async fn a_tag_report_is_decided_by_the_tags_the_addressed_database_carries() {
+    let router = iam_emulator();
+    let setup = "the deployment the rows read over";
+    let blue_name = "emu-bgd-scoped-read";
+    let (identifier, green_arn) = deployment_ready_for(
+        &router,
+        setup,
+        blue_name,
+        &[CLONED_TAG],
+        &[("change", "CHG-9")],
+    )
+    .await;
+    let blue_arn = Databases::Instances.arn(blue_name);
+    // One tag on each database AFTER the deployment exists, so the two sets differ: the rows
+    // below are about which database a grant conditioned on one of them reaches.
+    for (arn, tag) in [(&blue_arn, BLUE_ONLY_TAG), (&green_arn, GREEN_ONLY_TAG)] {
+        let request = [
+            ("ResourceName", arn.as_str()),
+            ("Tags.Tag.1.Key", tag.0),
+            ("Tags.Tag.1.Value", tag.1),
+        ];
+        expect_ok(
+            setup,
+            rds_as(&router, ACCOUNT_KEY_ID, "AddTagsToResource", &request).await,
+        );
+    }
+
+    for (index, row) in SCOPED_READ_CASES.iter().enumerate() {
+        let case = row.case;
+        let document = may_list_tags_under(&(row.condition)(&identifier));
+        let role = format!("rds-tag-read-{index}");
+        let (akid, principal) =
+            session_of(&router, case, &role, &[("allow-tag-read", document)]).await;
+
+        for (what, arn, served) in [
+            ("blue", &blue_arn, row.blue_served),
+            ("green", &green_arn, row.green_served),
+        ] {
+            let (status, body) = rds_as(
+                &router,
+                &akid,
+                "ListTagsForResource",
+                &[("ResourceName", arn.as_str())],
+            )
+            .await;
+            if served {
+                assert_eq!(
+                    status, 200,
+                    "case {case:?}: the report of the {what} database's tags must be served, got \
+                     {status} {body}"
+                );
+                continue;
+            }
+            assert_eq!(
+                status, DENIED_STATUS,
+                "case {case:?}: the report of the {what} database's tags must be refused with \
+                 HTTP {DENIED_STATUS}, got {status} {body}"
+            );
+            assert_eq!(
+                member(&body, "Code"),
+                ACCESS_DENIED,
+                "case {case:?}: expected {ACCESS_DENIED} on the {what} database, got {body}"
+            );
+            assert_eq!(
+                member(&body, "Message"),
+                format!(
+                    "User: {principal} is not authorized to perform: {LIST_TAGS_ACTION} on \
+                     resource: {arn} {}",
+                    no_list_tags_allow_reason()
+                ),
+                "case {case:?}: expected IAM's refusal naming the {what} database, got {body}"
+            );
+        }
     }
 }

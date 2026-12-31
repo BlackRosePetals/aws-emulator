@@ -169,6 +169,25 @@ pub fn blue_green_deployment_not_found_message(named: &str) -> String {
     )
 }
 
+/// The key of the tag Amazon RDS puts on the database it provisions in a deployment's GREEN
+/// environment, naming the deployment that provisioned it.
+///
+/// The key is fixed text in the `aws:` namespace that `Tag$Key` reserves for the tags AWS
+/// assigns itself ([`super::RESERVED_TAG_PREFIXES`]), so no caller can write or shadow it, and
+/// its value is the deployment's own identifier — which is what lets a client tell a staging
+/// database apart from an ordinary one, and a tag-filter query or a tag-conditioned grant select
+/// a deployment's members.
+pub const BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY: &str = "aws:rds:BlueGreenDeploymentId";
+
+/// That service tag for the deployment `identifier` names
+/// ([`BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY`]).
+pub fn blue_green_deployment_id_tag(identifier: &str) -> Tag {
+    Tag {
+        key: Some(BLUE_GREEN_DEPLOYMENT_ID_TAG_KEY.to_string()),
+        value: Some(identifier.to_string()),
+    }
+}
+
 /// The identifier of the database this service creates in the GREEN environment for a
 /// deployment whose source is `source_identifier`.
 ///
