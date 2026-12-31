@@ -358,6 +358,27 @@ const PARALLEL_BRANCHES_MEMBER: &str = "Branches";
 const MOCK_RESULT_PARALLEL_BRANCH_ARITY: &str =
     "Mocked result must contain the same number of items as number of Parallel branches.";
 
+/// What this operation answers a mocked result standing in for a `Task` state's
+/// invocation that is no JSON object.
+///
+/// RECORDED text, and a FIXED sentence worded as the sentences for the other two state
+/// types a mock stands in for are ([`MOCK_RESULT_NOT_AN_ARRAY`],
+/// [`MOCK_RESULT_PARALLEL_BRANCH_ARITY`]): a `Task` state's own work is ONE API call and
+/// its result is that call's answer DOCUMENT, so a mocked result of any other JSON type
+/// stands in for no answer the invocation could have produced — and the sentence states
+/// that rule, carrying neither the document the mock held nor the integration it was for.
+const MOCK_RESULT_NOT_AN_OBJECT: &str = "Mocked result must be a valid JSON object.";
+
+/// What this operation answers a `mock.result` that is not a JSON document at all.
+///
+/// RECORDED text: the member carries "a mocked result" as a JSON string, so text no JSON
+/// reader can read is not a result of anything — and the sentence states THAT, in the same
+/// words the sentences above state their rule in, carrying nothing of the text it could
+/// not read and no reader's diagnostic. It is told from the sentence about a document that
+/// WAS read and is no object ([`MOCK_RESULT_NOT_AN_OBJECT`]): this one is about the
+/// document being JSON at all.
+const MOCK_RESULT_NOT_JSON: &str = "Mocked result must be valid JSON";
+
 /// Whether the mocked `result` standing in for a `Parallel` state's branches carries
 /// another number of items than that state declares branches.
 ///
@@ -448,10 +469,7 @@ fn read_mock(mock: &MockInput) -> Result<asl::Mock, TestStateError> {
         (Some(_), Some(_)) => Err(refuse(MOCK_NAMES_BOTH_OUTCOMES.to_string())),
         (Some(result), None) => match serde_json::from_str::<Value>(result) {
             Ok(value) => Ok(asl::Mock::Result(value)),
-            Err(error) => Err(refuse(format!(
-                "mock.result must be a JSON string containing the mocked result of the state \
-                 invocation: {error}"
-            ))),
+            Err(_) => Err(refuse(MOCK_RESULT_NOT_JSON.to_string())),
         },
         (None, Some(error_output)) => Ok(asl::Mock::Error(asl::Failure {
             error: error_output.error.clone(),
@@ -829,6 +847,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     // trial weighs once it has derived them.
                     if state_type == MAP_STATE_TYPE && !result.is_array() {
                         return Err(refuse(MOCK_RESULT_NOT_AN_ARRAY.to_string()));
+                    }
+                    // And a `Task` state's invocation is ONE call, whose result is that
+                    // call's answer document: a mocked result that is no JSON object
+                    // stands in for no such answer, which is judged before the members of
+                    // that answer are judged against the invoked operation's own schema —
+                    // a document that is not one carries no member to judge.
+                    if state_type == TASK_STATE_TYPE && !result.is_object() {
+                        return Err(refuse(MOCK_RESULT_NOT_AN_OBJECT.to_string()));
                     }
                     if let Some(refusal) = mock_result_refusal(state, mock, result) {
                         return Err(refuse(refusal));

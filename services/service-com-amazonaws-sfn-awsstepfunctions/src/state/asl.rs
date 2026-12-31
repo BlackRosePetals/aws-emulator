@@ -2951,7 +2951,7 @@ pub fn validate_single_state_with(
     // one name: the order its members are written in is read off that document at the
     // position the walk judges it at, so what is reported about it follows the request
     // rather than the parse's sorting of the names.
-    let mut found = Diagnosis::until_first_error()
+    let mut found = Diagnosis::errors_only()
         .with_variables(given)
         .ordered_by(MemberOrder::within(&inside_the_single_state(), definition));
     diagnose_machine(
@@ -2965,14 +2965,23 @@ pub fn validate_single_state_with(
         Outer::Nothing,
         &mut found,
     );
-    match found.diagnostics.iter().find(|found| found.is_error()) {
-        // The diagnostic AS THE WALK WORDED IT: the code, the detail and the position
-        // inside the machine the state was declared in ([`Diagnostic::stated`]) — the
-        // same subject a definition carrying that state under that name is refused
-        // with, so a client parses a refusal of one state and a refusal of a whole
-        // definition the same way, down to the `/States/<name>` position.
-        Some(found) => Err(SingleStateRejection::Diagnostic(found.stated())),
-        None => Ok(()),
+    // EVERY error the state carries, each as the walk worded it: the code, the detail
+    // and the position inside the machine the state was declared in
+    // ([`Diagnostic::stated`]), joined exactly as a refusal of a whole definition joins
+    // its subjects — so a client fixing a state under test is told all of them rather
+    // than one per attempt, and a refusal of one state and a refusal of a definition
+    // carrying that state read the same, down to the `/States/<name>` position.
+    let stated: Vec<String> = found
+        .diagnostics
+        .iter()
+        .filter(|found| found.is_error())
+        .map(Diagnostic::stated)
+        .collect();
+    match stated.is_empty() {
+        true => Ok(()),
+        false => Err(SingleStateRejection::Diagnostic(
+            stated.join(SUBJECT_SEPARATOR),
+        )),
     }
 }
 

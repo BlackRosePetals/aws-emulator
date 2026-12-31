@@ -878,7 +878,10 @@ async fn an_advertised_enum_value_set_is_listed_in_the_order_the_service_states_
         (
             "another enum of the same operation, listed by the same walk",
             "ListExecutions",
-            json!({ "stateMachineArn": machine.clone(), "redriveFilter": "NOT_A_FILTER" }),
+            // Beside the Map Run selector, which is the one this filter holds together
+            // with: carried beside a state machine, the request is refused for the
+            // combination rather than for the value (`crate::write_path_refusal_order`).
+            json!({ "mapRunArn": format!("{machine}/0:abcdef"), "redriveFilter": "NOT_A_FILTER" }),
             "redriveFilter",
             "NOT_A_FILTER",
             &redrive_filters,
@@ -886,13 +889,13 @@ async fn an_advertised_enum_value_set_is_listed_in_the_order_the_service_states_
         (
             "that same enum, differing from a permitted value only in case",
             "ListExecutions",
-            json!({ "stateMachineArn": machine.clone(), "redriveFilter": "not_redriven" }),
+            json!({ "mapRunArn": format!("{machine}/0:abcdef"), "redriveFilter": "not_redriven" }),
             "redriveFilter",
             "not_redriven",
             &redrive_filters,
         ),
         (
-            "that same enum, carried beside the other selector a listing takes",
+            "that same enum, left empty",
             "ListExecutions",
             json!({ "mapRunArn": format!("{machine}/0:abcdef"), "redriveFilter": "" }),
             "redriveFilter",

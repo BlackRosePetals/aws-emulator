@@ -2311,9 +2311,6 @@ pub struct Diagnosis {
     /// [`validate_single_state`]) refuses a definition for its ERRORS, so a warning
     /// would be built only to be discarded.
     errors_only: bool,
-    /// Whether this walk reads the FIRST error and nothing else, so there is no reason
-    /// to keep walking past that error.
-    first_error_only: bool,
     /// What is LEFT of this diagnosis's variable-scope budget
     /// ([`MAX_SCOPE_VISITS`]), spent by every state that analysis visits, in this
     /// definition and in every machine nested in it.
@@ -2368,7 +2365,6 @@ impl Default for Diagnosis {
             errors: 0,
             warnings: 0,
             errors_only: false,
-            first_error_only: false,
             scope_visits: MAX_SCOPE_VISITS,
             parses: MAX_PARSED_EXPRESSIONS,
             order: MemberOrder::none(),
@@ -2381,18 +2377,6 @@ impl Default for Diagnosis {
 }
 
 impl Diagnosis {
-    /// A walk that stops at the first ERROR, for [`validate_single_state`]: no warning
-    /// is built and nothing past that error is looked at. What it reports about a
-    /// definition is the same verdict a full walk reports, because an error is an error
-    /// wherever in the definition it was found.
-    pub(super) fn until_first_error() -> Self {
-        Self {
-            errors_only: true,
-            first_error_only: true,
-            ..Self::default()
-        }
-    }
-
     /// A walk that reports every ERROR and no warning, for [`validate`]: the refusal it
     /// words states one subject per error the definition carries, and a warning is not
     /// one of them.
@@ -2559,12 +2543,11 @@ impl Diagnosis {
         }
     }
 
-    /// Whether the walk keeps looking: it stops once it can report no further ERROR
-    /// — its error budget spent, or, for a [`validate_single_state`], the one error it
-    /// reads already found. Every error past that point would change neither the result
-    /// nor the reported list.
+    /// Whether the walk keeps looking: it stops once it can report no further ERROR —
+    /// its error budget spent. Every error past that point would change neither the
+    /// result nor the reported list.
     pub(super) fn looking(&self) -> bool {
-        !(self.errors_dropped || (self.first_error_only && self.errors > 0))
+        !self.errors_dropped
     }
 }
 
@@ -4003,8 +3986,11 @@ fn unrecognized_resource_message(resource: &str) -> String {
 ///
 /// Reported under the code every defect of the language's SCHEMA is reported under
 /// ([`SCHEMA_VALIDATION_FAILED`]), ONE diagnostic per member the request owes
-/// ([`missing_parameter_message`]) in the order the invoked model declares them, each
-/// located at the template node that owes it.
+/// ([`missing_parameter_message`]) in the order that integration's refusal lists them,
+/// each located at the template node that owes it — and a template that owes one is
+/// reported for THAT alone, the fields it may not carry at all
+/// ([`diagnose_unsupported_parameters`]) being judged only once the request carries every
+/// member its call needs.
 ///
 /// A state that declares NO template at all, where the call its `Resource` names cannot
 /// be made without members, owes the TEMPLATE rather than any one member of it: nothing
@@ -4047,23 +4033,38 @@ fn diagnose_task_parameters(
         }
         return;
     };
-    diagnose_unsupported_parameters(template, resource, member, here, into);
-    let Some((required, spelling)) = crate::state::integration::required_parameters(resource)
-    else {
-        return;
-    };
-    for owed in required.members {
-        if crate::state::integration::RequiredParameters::carried(template, owed, spelling) {
-            continue;
+    // The members the request OWES are reported FIRST, and a request that does not carry
+    // one of them is reported for THAT and nothing else: a template missing what the call
+    // cannot be made without describes no request to judge the rest of, which is why a
+    // member written in another case earns the missing-member subject rather than both.
+    // Only a request carrying every one of them is judged on the fields it may not carry
+    // at all ([`diagnose_unsupported_parameters`]).
+    if let Some((required, spelling)) = crate::state::integration::required_parameters(resource) {
+        // The fields are stated in the order the entry records for that integration,
+        // which is the order its refusal states them in
+        // ([`crate::state::integration::RequiredParameters::members`]).
+        let owed: Vec<String> = required
+            .members
+            .iter()
+            .filter(|member| {
+                !crate::state::integration::RequiredParameters::carried(
+                    template, member, spelling,
+                )
+            })
+            .map(|member| crate::state::integration::RequiredParameters::field(member))
+            .collect();
+        if !owed.is_empty() {
+            for field in owed {
+                into.push(error(
+                    SCHEMA_VALIDATION_FAILED,
+                    at(here, &format!("/{member}")),
+                    missing_parameter_message(&field),
+                ));
+            }
+            return;
         }
-        into.push(error(
-            SCHEMA_VALIDATION_FAILED,
-            at(here, &format!("/{member}")),
-            missing_parameter_message(
-                &crate::state::integration::RequiredParameters::field(owed),
-            ),
-        ));
     }
+    diagnose_unsupported_parameters(template, resource, member, here, into);
 }
 
 /// The CONNECTION-REFERENCE rule of one HTTP Task: the request its payload template

@@ -111,8 +111,8 @@ fn subject(field: &str, location: &str) -> String {
     format!("{SCHEMA_VALIDATION_FAILED}: {} at {location}", detail(field))
 }
 
-/// The whole refusal message for a definition owing exactly `fields`, in the order the
-/// invoked model declares them.
+/// The whole refusal message for a definition owing exactly `fields`, in the order that
+/// integration's refusal lists them.
 fn refusal(fields: &[&str], location: &str) -> String {
     let subjects: Vec<String> = fields
         .iter()
@@ -145,8 +145,9 @@ struct Owed {
     member: &'static str,
     language: Option<&'static str>,
     template: fn() -> Value,
-    /// The fields the refusal names, in the order the invoked model declares the members
-    /// they are — the order the subjects appear in the message.
+    /// The fields the refusal names, in the order it states them — the order the
+    /// required-member table records for that integration, which is neither the invoked
+    /// model's declaration order nor the fields' own name order.
     owed: &'static [&'static str],
 }
 
@@ -165,7 +166,8 @@ fn rows() -> Vec<Owed> {
         },
         Owed {
             // BOTH members of the same operation, so the order the subjects are stated
-            // in is the order the invoked model declares them in.
+            // in is the order the send's own refusal lists them — the queue it addresses
+            // before the body it sends, which is not those fields' name order.
             case: "a queue send that names neither the queue nor the body",
             resource: "arn:aws:states:::sqs:sendMessage",
             member: "Parameters",

@@ -841,7 +841,14 @@ async fn a_task_state_whose_call_is_made_is_tested_only_as_a_role() {
                 .remove("roleArn");
         }
         if mocked {
-            request["mock"] = json!({ "result": "[1]", "fieldValidationMode": "NONE" });
+            // A mock stands in for the state's own invocation, so the document it
+            // carries is the one that invocation produces: a `Task` state's answer
+            // document, an array of what a `Map` state's iterations produced.
+            let result = match definition == task {
+                true => "{}",
+                false => "[1]",
+            };
+            request["mock"] = json!({ "result": result, "fieldValidationMode": "NONE" });
         }
         let (status, body) = emulator.call("TestState", &request).await;
         if !refused {

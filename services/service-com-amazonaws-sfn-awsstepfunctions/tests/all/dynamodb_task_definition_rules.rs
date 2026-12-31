@@ -108,7 +108,8 @@ async fn is_created(emulator: &Emulator, name: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// One row: the case, the `Resource`, the member the request is built in, the template,
-/// and the members the refusal must name, in the order the invoked model declares them.
+/// and the members the refusal must name, in the order it states them — the order the
+/// required-member table records for that integration.
 struct Missing {
     case: &'static str,
     resource: &'static str,
@@ -160,11 +161,13 @@ async fn a_task_without_a_member_its_api_requires_is_refused_at_create() {
             named: &["TableName"],
         },
         Missing {
+            // BOTH members at once, which the refusal states in the order the write's own
+            // entry records for it.
             case: "a putItem carrying neither of its required members",
             resource: "arn:aws:states:::dynamodb:putItem",
             member: "Parameters",
             template: json!({ "ReturnValues": "ALL_OLD" }),
-            named: &["TableName", "Item"],
+            named: &["Item", "TableName"],
         },
         Missing {
             // The AWS SDK family names the same operation, so its request owes the same

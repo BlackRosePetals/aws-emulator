@@ -4385,18 +4385,30 @@ pub fn invalid_encryption_reason(configuration: &EncryptionConfiguration) -> Opt
         return None;
     }
     if configuration.kms_key_id.is_some() {
-        return Some(format!(
-            "Invalid Encryption Configuration: Custom kmsKeyId is not allowed when selecting \
-             {ENCRYPTION_TYPE_AWS_OWNED_KEY}."
-        ));
+        return Some(customer_key_member_not_allowed("kmsKeyId"));
     }
     if configuration.kms_data_key_reuse_period_seconds.is_some() {
-        return Some(format!(
-            "Invalid Encryption Configuration: kmsDataKeyReusePeriodSeconds is not allowed when \
-             selecting {ENCRYPTION_TYPE_AWS_OWNED_KEY}."
+        return Some(customer_key_member_not_allowed(
+            "kmsDataKeyReusePeriodSeconds",
         ));
     }
     None
+}
+
+/// What the modelled `InvalidEncryptionConfiguration` says about a member of the
+/// CUSTOMER-managed key that a configuration selecting the AWS owned key still carried.
+///
+/// RECORDED text, and ONE sentence for every such member: the service states that a
+/// CUSTOM setting of the member is not allowed under the key type the request selected,
+/// and the only parts that vary are the member's own name and that key type — both read
+/// off the request rather than written per member. `kmsKeyId` names the customer key and
+/// `kmsDataKeyReusePeriodSeconds` "only applies to customer managed keys", so a
+/// configuration on the AWS owned key is refused the same way for either of them.
+fn customer_key_member_not_allowed(member: &str) -> String {
+    format!(
+        "Invalid Encryption Configuration: Custom {member} is not allowed when selecting \
+         {ENCRYPTION_TYPE_AWS_OWNED_KEY}."
+    )
 }
 
 /// Whether `value` names a KMS key the way `kmsKeyId` documents: "an alias, alias
