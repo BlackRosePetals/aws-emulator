@@ -62,6 +62,9 @@ pub mod role_templates;
 /// What this account knows about a role having been USED, which is the detail a reader of a
 /// role reports as its `RoleLastUsed`: recorded by the service that acted as the role.
 pub mod role_use;
+/// What a SAML provider's PRIVATE KEY has to BE: the `.pem` form the member takes, read before
+/// either write of a provider stores anything.
+pub mod saml_private_key;
 pub mod saml_provider_arn_identity;
 /// The trust-policy document a service-linked role carries: the text the linked service
 /// publishes for its own role, which is not uniform across services.
@@ -132,6 +135,7 @@ pub use policy_statement_grammar::*;
 pub use reported_entities::*;
 pub use reported_services::*;
 pub use role_templates::*;
+pub use saml_private_key::*;
 pub use saml_provider_arn_identity::*;
 pub use service_linked_role_trust_documents::*;
 pub use service_specific_credential_mint::*;

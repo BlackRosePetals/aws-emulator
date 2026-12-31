@@ -185,8 +185,9 @@ const WALK_TAKEN_MEMBERS: &[&str] = &[
     // printable-text class a certificate body and a policy document declare: a
     // `CreateSAMLProvider` whose `AddPrivateKey` carries a character outside that class is
     // recorded refused inside the model-level walk's envelope, quoting the class AWS publishes
-    // for that member, where the certificate's own `PrivateKey` — the same shape, another
-    // member — is recorded refused with the sentence above. The member is what splits them.
+    // for that member ([`PUBLISHED_MEMBER_CLASSES`]), where the certificate's own `PrivateKey` —
+    // the same shape, another member — is recorded refused with the sentence above. The member
+    // is what splits them.
     "addPrivateKey",
     // The resource-based policy either SIMULATION is given, which targets the policy-document
     // class every policy member of this model declares: a `SimulatePrincipalPolicy` whose
