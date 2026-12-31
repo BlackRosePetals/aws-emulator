@@ -5,8 +5,8 @@
 //! receipt handles a queue can act on — a value it holds no record under resolves on NO path,
 //! whatever it is written like, and the entry carrying it is reported in the sentence its batch
 //! family words that fault with: the visibility updates and the restore in the one the FORM of the
-//! value selects ([`unresolvable_receipt_handle_message`]), the two acknowledgements in the one
-//! that form and the record path they address select
+//! value selects ([`unresolvable_receipt_handle_message`]), the two acknowledgements in the ONE
+//! fixed sentence that whole class earns from them
 //! ([`acknowledgement_entry_failure_message`]), while a handle this queue
 //! DID issue whose record has left flight earns the other sentence a visibility update states
 //! ([`RECORD_NOT_AVAILABLE_FOR_VISIBILITY_MESSAGE`]). The same
@@ -189,7 +189,7 @@ fn a_handle_addresses_its_record_through_the_path_that_record_is_on() {
         // included: the other-path sentence belongs to the entry and not to the operation, and
         // neither the value's form nor the path the operation addresses reaches it.
         assert_eq!(
-            acknowledgement_entry_failure_message(refused, "YSB0b2tlbg==", other),
+            acknowledgement_entry_failure_message(refused),
             format!(
                 "The receipt handle was returned by {}.",
                 expected.receive_operation()
@@ -434,12 +434,11 @@ fn delivery_begins_at_the_configured_position_raised_to_the_trim_horizon() {
 
 /// RULE: a receipt handle a queue holds no record under resolves on NEITHER record path, however
 /// the value is written — so the entry carrying it fails — and the sentence it is reported in is
-/// selected by the FORM of the value first: a value written as one of the tokens a receive hands a
-/// handle out as is quoted back by every batch of the surface, on either record path. Any other
-/// value earns a fixed sentence, which is where the two families differ as their own recorded
-/// answers do: a visibility update and the restore state the invalid-input one whichever path they
-/// address, while an acknowledgement states it on the queue's own live records and the
-/// handle-is-not-valid one on its dead-letter records.
+/// the one its batch FAMILY words that whole class with: an acknowledgement states ONE fixed
+/// sentence for it, whatever the value looks like and whichever record path it addresses, while a
+/// visibility update and the restore select between two sentences of their own on the FORM of the
+/// value — a value written as one of the tokens a receive hands a handle out as quoted back, and
+/// the fixed invalid-input one for any other value — whichever path they address.
 #[test]
 fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_sentence() {
     // The three sentences, spelled out rather than borrowed: the text is what a client matches on.
@@ -447,7 +446,7 @@ fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_se
     let quoted =
         |value: &str| format!("The input receipt handle \"{value}\" is not a valid receipt handle.");
     let not_a_token = "The input receipt handle is invalid.".to_string();
-    let dead_letter_acknowledged = "The receipt handle is not valid.".to_string();
+    let acknowledged = "The receipt handle is not valid.".to_string();
 
     let now = anchor() + Duration::from_secs(10);
     let lapsed = now - Duration::from_secs(1);
@@ -548,16 +547,10 @@ fn a_handle_the_queue_holds_no_record_under_resolves_on_no_path_and_earns_its_se
                 stated, expected,
                 "case {case:?}: expected the entry to state {expected:?}, got {stated:?}"
             );
-            // An acknowledgement reads the same form first, and the path it addresses after it.
-            let expected = if written_as_a_token {
-                quoted(&value)
-            } else if path == QueueRecordPath::Queue {
-                not_a_token.clone()
-            } else {
-                dead_letter_acknowledged.clone()
-            };
-            let stated =
-                acknowledgement_entry_failure_message(RecordEntry::HandleNotValid, &value, path);
+            // An acknowledgement states one fixed sentence for the whole class, so neither the
+            // form of the value nor the path it addresses changes what this entry reads.
+            let expected = acknowledged.clone();
+            let stated = acknowledgement_entry_failure_message(RecordEntry::HandleNotValid);
             assert_eq!(
                 stated, expected,
                 "case {case:?}: expected an acknowledgement to state {expected:?}, got {stated:?}"

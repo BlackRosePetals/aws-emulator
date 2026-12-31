@@ -3,15 +3,14 @@
 //! Which sentence a batch entry of the queue record surface carries for a receipt handle the
 //! addressed queue holds no record under, read over the ALPHABET the choice is made on.
 //!
-//! RULE: every batch of this surface reads the FORM of the value the entry carried first — a
-//! non-empty value drawn entirely from the alphabet a receive hands a handle out in
+//! RULE: the two visibility updates and the restore read the FORM of the value the entry carried —
+//! a non-empty value drawn entirely from the alphabet a receive hands a handle out in
 //! (`QueueRecord$ReceiptHandle` is handed out as one opaque base64 token, so the ASCII
-//! alphanumerics plus `+`, `/` and `=`) is quoted back inside the message, whichever operation
-//! reported it. A value carrying any character outside that alphabet earns a fixed sentence with no
-//! variable part, and that is where the two families differ: the two visibility updates and the
-//! restore state the invalid-input one whichever record path they address, while an acknowledgement
-//! states it on the queue's own live records and its own sentence on the dead-letter ones. Which of
-//! the three choosing operations it is, and how many entries the batch carried, select nothing.
+//! alphanumerics plus `+`, `/` and `=`) is quoted back inside the message, whichever of those three
+//! reported it, and a value carrying any character outside that alphabet earns their fixed
+//! invalid-input sentence, with no variable part. The two acknowledgements read no form at all:
+//! they word the whole class in ONE fixed sentence, whichever record path they address. How many
+//! entries the batch carried selects nothing either way.
 //!
 //! The rows span what the rule generalises over: each boundary character of that alphabet (`0`,
 //! `9`, `A`, `Z`, `a`, `z`, `+`, `/`, `=`), values one character outside it on each side of those
@@ -45,7 +44,7 @@ const CHOOSING_BATCHES: [&str; 3] = [
     "RestoreDeadLetterQueueRecords",
 ];
 
-/// The two acknowledgements, which read the same form and then the record path they address.
+/// The two acknowledgements, which read no form: one fixed sentence for the whole class.
 const ACKNOWLEDGEMENTS: [&str; 2] = ["AcknowledgeQueueRecords", "AcknowledgeDeadLetterQueueRecords"];
 
 /// One entry of `operation`'s batch carrying `handle`.
@@ -127,12 +126,11 @@ fn rows() -> Vec<(String, String)> {
     rows
 }
 
-/// RULE: every batch quotes a token-form value back; for every other value a visibility update and
-/// the restore state the fixed invalid-input sentence, an acknowledgement of the queue's own live
-/// records the same one and an acknowledgement of its dead-letter records its own — over the
-/// alphabet's own boundaries and one character past them.
+/// RULE: a visibility update and the restore quote a token-form value back and state their fixed
+/// invalid-input sentence for every other value, while an acknowledgement states its one fixed
+/// sentence for both — over the alphabet's own boundaries and one character past them.
 #[tokio::test]
-async fn the_form_of_the_value_selects_the_sentence_on_every_batch_of_the_surface() {
+async fn the_family_and_then_the_form_of_the_value_select_the_sentence() {
     let emulator = Emulator::new();
     let stream = on_demand_stream(&emulator, "setup", "handle-form-wording").await;
     // A queue holding no record at all, so every value below is one this queue never issued rather
@@ -150,18 +148,13 @@ async fn the_form_of_the_value_selects_the_sentence_on_every_batch_of_the_surfac
         for (operation, expected) in CHOOSING_BATCHES
             .iter()
             .map(|operation| (*operation, chosen.clone()))
-            .chain(ACKNOWLEDGEMENTS.iter().map(|operation| {
-                // An acknowledgement reads the same form first and the record path it addresses
-                // after it, so only a value that is no token tells the pair apart.
-                let expected = if written_as_a_token(&handle) {
-                    quoted_handle_message(&handle)
-                } else if operation.contains("DeadLetter") {
-                    UNISSUED_HANDLE_MESSAGE.to_string()
-                } else {
-                    INPUT_HANDLE_INVALID_MESSAGE.to_string()
-                };
-                (*operation, expected)
-            }))
+            .chain(
+                // An acknowledgement reads neither the form of the value nor the record path it
+                // addresses into its sentence, so every row earns the same one from both.
+                ACKNOWLEDGEMENTS
+                    .iter()
+                    .map(|operation| (*operation, UNISSUED_HANDLE_MESSAGE.to_string())),
+            )
         {
             let case = format!("{row} on {operation}");
             let answered = emulator
