@@ -908,6 +908,53 @@ pub fn field_validation(member: &str, message: impl Into<String>) -> ValidationE
     }
 }
 
+/// The form every member of this service that names a resource by ARN declares its value must
+/// take: `ResourceArn`'s own `@pattern`
+/// (`smithy_query(query="shape",shape="ResourceArn")`), as the model writes it.
+///
+/// Stated once here because it is read as a FACT ABOUT A MEMBER rather than as a check: the
+/// framework's walk runs the model's own pattern, and this is what tells a refusal of that walk
+/// that the member it names is one carrying an ARN ([`crate::service`]'s field validation).
+pub const RESOURCE_ARN_PATTERN: &str =
+    "^arn:[-.a-z0-9]{1,63}:[-.a-z0-9]{1,63}:[-.a-z0-9]{0,63}:[-.a-z0-9]{0,63}:[^/].{0,1023}$";
+
+/// The member naming the HOSTED ZONE a hosted-zone association ties a Global Resolver to, as a
+/// constraint clause spells a member.
+///
+/// The other resource this service's own field validation answers for, beside a value carrying
+/// an ARN: the hosted zone is a Route 53 resource the caller names by id, and the two operations
+/// of this model whose INPUT declares it — `AssociateHostedZone` and `DisassociateHostedZone`
+/// (`smithy_query(query="operation",operation="AssociateHostedZone,DisassociateHostedZone")`) —
+/// both target `HostedZoneId`, so the member name identifies that target exactly. Every other
+/// resource a request names by id is one of this service's OWN, which keeps the constraint
+/// report naming it.
+pub const HOSTED_ZONE_ID_MEMBER: &str = "hostedZoneId";
+
+/// The one sentence this service states for a request whose resource it cannot use, and the
+/// modelled 400 carrying it: `reason` `FIELD_VALIDATION_FAILED` and one `fieldList` entry per
+/// member the value arrived on, each repeating that same sentence.
+///
+/// Wholly FIXED text: it names neither the value the request supplied nor the form it had to
+/// take, so a refusal of this class tells a caller which member to look at and nothing about
+/// what was sent. `members` are the members the request broke, as a clause spells them.
+pub fn unusable_resource_reference(members: &[String]) -> ValidationException {
+    const UNUSABLE_RESOURCE: &str = "[GR-ERR03001] Unable to process request. Please verify the \
+                                     resource ARN and your permissions.";
+    ValidationException {
+        message: UNUSABLE_RESOURCE.to_string(),
+        reason: "FIELD_VALIDATION_FAILED".to_string(),
+        field_list: Some(
+            members
+                .iter()
+                .map(|member| ValidationExceptionField {
+                    name: member.clone(),
+                    message: UNUSABLE_RESOURCE.to_string(),
+                })
+                .collect(),
+        ),
+    }
+}
+
 /// Whether an item a `@paginated` list reports satisfies every filter the request named:
 /// a key selects the items whose value for that member is one of the key's values, and a
 /// key with no value selects every item, so several keys narrow the page while several

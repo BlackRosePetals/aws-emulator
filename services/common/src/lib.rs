@@ -515,6 +515,10 @@ pub mod code_signing_signature;
 /// for every service whose operations require a usable Connect instance, so two of them
 /// cannot disagree about a request they both refuse.
 pub mod connect_instance_registry;
+/// Which CORE NETWORKS the account holds, asked of the service that OWNS them by every
+/// service that merely takes a core network's ARN as an input — so a reference is resolved
+/// against the owner's live store rather than against a second copy of it.
+pub mod core_networks;
 /// The DB SESSION ACTIVITY the engines this emulator runs have had — one sample per unit of
 /// work a session did, written by the database DATA plane as each statement finishes and read
 /// by the services that report on database load, which measure none of it themselves and

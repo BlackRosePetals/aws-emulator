@@ -23549,6 +23549,7 @@ dependencies = [
  "http",
  "ipnet",
  "serde_json",
+ "service-com-amazonaws-networkmanager-networkmanager",
  "service-common",
  "sha2 0.10.9",
  "tokio",

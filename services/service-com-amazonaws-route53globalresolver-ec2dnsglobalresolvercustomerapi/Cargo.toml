@@ -35,6 +35,11 @@ emulator-core-build-support = { workspace = true }
 [dev-dependencies]
 sha2 = { workspace = true }
 hex = { workspace = true }
+# The Cloud WAN core network a core network endpoint attaches to is the Network Manager
+# service's resource: the reference suite drives that service's real operations to create the
+# core network an endpoint names, mounted beside this one on a single engine exactly as the
+# assembled emulator does.
+service-com-amazonaws-networkmanager-networkmanager = { workspace = true }
 
 [lints]
 workspace = true
