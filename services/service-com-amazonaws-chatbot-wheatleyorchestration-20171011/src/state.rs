@@ -390,6 +390,25 @@ impl ComAmazonawsChatbotWheatleyorchestration20171011State {
             .map(|record| &mut record.tags)
     }
 
+    /// The tags the chatbot resource `arn` names HOLDS, or `None` when this store holds no
+    /// resource under that ARN.
+    ///
+    /// The ARN names the resource and its type, so the type decides which map the tags are
+    /// read from ([`chatbot_resource_kind`], the same reading the ARN-addressed tagging
+    /// operations take). It is the ONE place a caller that does not care which kind of
+    /// chatbot resource it addressed reads tags from — the authorization gate
+    /// ([`crate::service::authorization`]), which answers them as `aws:ResourceTag/<key>`.
+    pub fn resource_tags(&self, arn: &str) -> Option<&BTreeMap<String, String>> {
+        match chatbot_resource_kind(arn) {
+            ChatbotResourceKind::CustomAction => {
+                self.custom_actions.get(arn).map(|record| &record.tags)
+            }
+            ChatbotResourceKind::ChatConfiguration | ChatbotResourceKind::Other => {
+                self.chat_configuration_tags(arn)
+            }
+        }
+    }
+
     /// The authorized workspace `slack_team_id` names, or `None` when no workspace with
     /// that id is authorized with this account.
     ///
@@ -1075,6 +1094,39 @@ pub fn slack_channel_configuration_arn_prefix() -> String {
 /// token this service issued from a string a caller made up.
 pub fn custom_action_arn_prefix() -> String {
     custom_action_arn("")
+}
+
+/// The ARN naming EVERY custom action of this account in `region`:
+/// `arn:aws:chatbot:{region}:{account}:custom-action/*`.
+///
+/// NOT the ARN of a stored action, and deliberately a different shape from one: an action's
+/// own ARN is account-scoped and carries an EMPTY Region ([`custom_action_arn`]), because
+/// that is the ARN AWS Chatbot answers a create with and the one every read addresses. This
+/// is the RESOURCE the authorization decision of a call that names no single action is taken
+/// against — the listing of them — and AWS's own recorded refusal of that call is what fixes
+/// its shape: the refusal of `chatbot:ListCustomActions` made outside a Region-conditioned
+/// grant names `custom-action/*` under the Region the call was MADE in, so that is what this
+/// mints. Every other shape was checked against that recording and is not what AWS states:
+/// the Region-less `custom-action/*`, the collection prefix `custom-action/`, the bare `*`
+/// and a sentence closing after the action with no resource clause at all.
+///
+/// The two shapes cannot be reconciled into one without contradicting a recording: an action
+/// the account HOLDS is addressed Region-lessly, and the listing's refusal names a Region. An
+/// action of this API that takes no resource of its own supports no resource-level permission
+/// ("Actions defined by AWS Chatbot", IAM Service Authorization Reference, which binds
+/// `ListCustomActions` to no resource type), so what grants it is a statement whose resource
+/// element covers everything — which covers this ARN as it covers any other — and region
+/// fencing itself is decided by `aws:RequestedRegion` in the condition context rather than by
+/// this ARN ([`crate::service::authorization`]).
+///
+/// `*` is IAM's any-run wildcard, and the ARN is minted through the same builder as every
+/// other ARN of this service rather than assembled here.
+pub fn custom_actions_arn(region: &str) -> String {
+    ::emulator_server::emulator_arn(
+        ARN_SERVICE,
+        region,
+        &format!("{CUSTOM_ACTION_RESOURCE_TYPE}/*"),
+    )
 }
 
 /// The prefix every Amazon Chime webhook configuration ARN of this account starts with:
