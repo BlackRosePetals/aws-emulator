@@ -95,6 +95,9 @@
 /// What WAF's API SECURITY analysis makes of the traffic a web ACL inspected: the
 /// events and the event actors its own reports answer with.
 pub mod api_security;
+/// The class WAF's request validator holds a free-text member to, which the `@pattern` the
+/// model publishes for it merely generalises.
+mod applied_patterns;
 /// The base64 TEXT a blob member carries in a JSON body, read the way WAF reads it rather
 /// than the way a strict codec does.
 mod blob_text;

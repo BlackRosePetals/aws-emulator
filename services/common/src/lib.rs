@@ -1180,6 +1180,9 @@ pub mod mime_parse_bounds;
 /// are answered with — the one reading every resolver this emulator serves answers such a name
 /// from.
 pub mod public_dns_standard;
+/// The PUBLIC SUFFIX LIST — which names registries delegate registrations under — read ONCE
+/// here for every service that has to decide what a domain name a caller sent is.
+pub mod public_suffix;
 /// The WORDS a stream of this emulator's own speech carries, written into the samples the
 /// speaking service emits and read back out of them by the service that TRANSCRIBES a
 /// stored recording — the one place that frame is laid out, since the two services meet in

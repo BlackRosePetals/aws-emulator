@@ -262,16 +262,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             };
         let page = &remaining[..remaining.len().min(page_size)];
 
-        // A page answers a `NextMarker` only while the ladder holds versions AFTER it:
-        // "if the number of objects that are still available for retrieval exceeds the
-        // limit, WAF returns a `NextMarker` value in the response. To retrieve the next
-        // batch of objects, provide the marker from the prior call in your next request"
-        // (`NextMarker`'s own doc) — so the marker is the name of this page's LAST
-        // version, and the page that exhausts the ladder carries none, which is what
-        // ends a paging loop at the last page rather than one call later.
-        let next_marker = (remaining.len() > page.len())
-            .then(|| page.last().map(|release| release.name.to_string()))
-            .flatten();
+        // WAF answers every non-empty page with a `NextMarker`: the name of the LAST
+        // version on the page even when nothing follows it, so a client resumes from it
+        // and learns it reached the end from the empty page that follows — which is what
+        // every other listing of this service answers too. `NextMarker` is
+        // `length 1..256`, so a page with no last version — an empty one — carries no
+        // marker, which is also what ends the paginator's loop.
+        let next_marker = page.last().map(|release| release.name.to_string());
         let versions = page
             .iter()
             .map(|release| ManagedRuleGroupVersion {

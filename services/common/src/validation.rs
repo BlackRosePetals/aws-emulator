@@ -3981,6 +3981,68 @@ pub fn submitted_rendered_collections(
     ))
 }
 
+/// One value of a request at a position whose model declares a `@pattern`: where the
+/// validating walk reports that position, the value the request carried there, the
+/// expression as the model wrote it, and whether a clause about it may quote the value.
+///
+/// What it is for: the positions an operation's input SCHEMA can name are its own members and
+/// the elements of a collection on one — a member schema carries its member's name and type
+/// rather than its target shape's members — so a requirement a service has to apply ITSELF at a
+/// member of a structure the body nests is out of reach of a walk over the schema. A walk of
+/// the BUILT VALUE reaches every one of them, however deep it sits, because the schema a codec
+/// writes each leaf against is that member's own
+/// ([`submitted_leaves_declaring_patterns`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatternedLeaf {
+    /// The dotted member path the validating walk reports a violation at this position on.
+    pub path: String,
+    /// The value the request carried there, as the caller submitted it.
+    pub value: String,
+    /// The expression the model declares for the position, as the model wrote it.
+    pub pattern: &'static str,
+    /// Whether the model marks the position `@sensitive`, so a clause about it quotes no
+    /// value.
+    pub sensitive: bool,
+}
+
+/// Every string-rendered leaf of `input` whose position declares a `@pattern`, in walk order
+/// — the input's own members, the elements of a collection on one, and the members of every
+/// structure the body nests, at any depth.
+///
+/// The SIBLING of [`submitted_leaves`], over the SAME walk and so the same path spelling, with
+/// the expression the model declares at each position read off the schema that leaf was
+/// written against. For a service that has to apply a member's expression itself — because the
+/// reading its own validator applies is not the one the framework's boundary applies
+/// ([`crate::unapplied_patterns`]) — and whose model declares such a member below its inputs'
+/// own members.
+///
+/// The bounds [`submitted_leaves`] states apply unchanged: a leaf that walk does not collect
+/// is not reported here either.
+#[must_use]
+pub fn submitted_leaves_declaring_patterns(
+    input: &dyn SerializableStruct,
+    schema: &Schema,
+) -> Vec<PatternedLeaf> {
+    let mut walk = SubmittedValues {
+        max_value: Some(MAX_RESTORED_ECHO),
+        patterns: true,
+        ..SubmittedValues::default()
+    };
+    let _ = walk.write_struct(schema, input);
+    walk.patterned
+        .iter()
+        .filter_map(|&(at, pattern, sensitive)| {
+            let (path, value) = walk.leaves.get(at)?;
+            Some(PatternedLeaf {
+                path: path.clone(),
+                value: value.clone(),
+                pattern,
+                sensitive,
+            })
+        })
+        .collect()
+}
+
 /// Every string-rendered leaf of `input` this walk is allowed to collect, in walk order,
 /// paired with the dotted member path the validating walk reports a violation on it at.
 ///
