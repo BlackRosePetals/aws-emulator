@@ -686,7 +686,7 @@ fn an_announced_http_address_is_answered_and_what_it_answered_is_metered() {
                 .enable_all()
                 .build()
                 .expect("build a current-thread runtime");
-            runtime.block_on(async {
+            crate::sized_thread::driving(&runtime, async {
                 let router = emulator();
                 let (issuer, audience) = pool_issuer(&router, "the pool a gated row names").await;
                 for (index, row) in http_rows().iter().enumerate() {
@@ -837,7 +837,7 @@ fn an_announced_websocket_socket_upgrades_the_handshake_and_meters_the_connectio
                 .enable_all()
                 .build()
                 .expect("build a current-thread runtime");
-            runtime.block_on(async {
+            crate::sized_thread::driving(&runtime, async {
                 let case = "one WebSocket api, two deployed stages and one stage with no \
                             deployment released to it";
                 let router = emulator();

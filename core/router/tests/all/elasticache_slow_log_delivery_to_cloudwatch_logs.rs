@@ -942,7 +942,7 @@ fn each_cache_records_the_commands_its_threshold_makes_slow_and_delivers_them_wh
                 .enable_all()
                 .build()
                 .expect("a current-thread runtime");
-            runtime.block_on(async {
+            crate::sized_thread::driving(&runtime, async {
                 for row in ROWS {
                     // The depth every row but the depth test's own runs under: the engine's
                     // own default for `slowlog-max-len`, which is what the published catalog
@@ -1098,7 +1098,7 @@ fn the_depth_parameter_bounds_what_the_slow_log_keeps_and_not_what_was_delivered
                 .enable_all()
                 .build()
                 .expect("a current-thread runtime");
-            runtime.block_on(async {
+            crate::sized_thread::driving(&runtime, async {
                 const ROW: Row = Row {
                     case: "a log two entries deep",
                     id: "slowlog-cluster-depth",
@@ -1264,7 +1264,7 @@ fn a_command_an_ordinary_client_issues_at_the_published_endpoint_is_delivered_wh
                 .enable_all()
                 .build()
                 .expect("a current-thread runtime");
-            runtime.block_on(async {
+            crate::sized_thread::driving(&runtime, async {
                 let row = &HOST_SOCKET_ROW;
                 let case = row.case;
                 logs(
