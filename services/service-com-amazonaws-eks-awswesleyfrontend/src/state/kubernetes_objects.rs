@@ -270,6 +270,10 @@ pub struct NamespaceObject {
     /// — keyed by resource and name ([`super::kubernetes_workloads`]). Bounded by
     /// [`super::kubernetes_workloads::MAX_WORKLOADS_PER_NAMESPACE`] per resource.
     pub workloads: WorkloadScope,
+    /// The `batch/v1` Jobs of this namespace, by name — the work it runs to
+    /// completion ([`super::kubernetes_jobs`]). Bounded by
+    /// [`super::kubernetes_jobs::MAX_JOBS_PER_NAMESPACE`].
+    pub jobs: super::kubernetes_jobs::JobScope,
     /// The ResourceQuotas of this namespace, by name — the limits the namespace is
     /// held to ([`super::kubernetes_resource_quotas`]). Bounded by
     /// [`super::kubernetes_resource_quotas::MAX_RESOURCE_QUOTAS_PER_NAMESPACE`].
@@ -336,6 +340,7 @@ impl NamespaceObject {
             events: BTreeMap::new(),
             rbac: RbacScope::new(),
             workloads: WorkloadScope::new(),
+            jobs: super::kubernetes_jobs::JobScope::new(),
             resource_quotas: BTreeMap::new(),
             autoscalers: AutoscalerScope::new(),
             persistent_volume_claims: BTreeMap::new(),
@@ -614,8 +619,8 @@ impl PodObject {
             self.unschedulable = None;
             return;
         }
-        let tolerations = super::kubernetes_nodes::PodTolerations::of(&self.spec);
-        self.unschedulable = Some(capacity.unschedulable_sentence(&tolerations));
+        let placement = super::kubernetes_nodes::PodPlacement::of(&self.spec);
+        self.unschedulable = Some(capacity.unschedulable_sentence(&placement));
     }
 
     /// The node the pod's spec NAMES, which is how a client bypasses the cluster's
@@ -1153,10 +1158,10 @@ impl ClusterObjects {
                                 provisioned.push(node);
                             }
                             None => {
-                                let tolerations =
-                                    super::kubernetes_nodes::PodTolerations::of(&pod.spec);
+                                let placement =
+                                    super::kubernetes_nodes::PodPlacement::of(&pod.spec);
                                 if let Some(node) =
-                                    capacity.node_for(named.as_deref(), &tolerations)
+                                    capacity.node_for(named.as_deref(), &placement)
                                 {
                                     pod.bind_to(node);
                                 }
@@ -1714,8 +1719,8 @@ impl ClusterObjects {
         }
         if provisioned.is_none() {
             let bound = held.pods.get(&name).and_then(|pod| {
-                let tolerations = super::kubernetes_nodes::PodTolerations::of(&pod.spec);
-                capacity.node_for(requested_node.as_deref(), &tolerations)
+                let placement = super::kubernetes_nodes::PodPlacement::of(&pod.spec);
+                capacity.node_for(requested_node.as_deref(), &placement)
             });
             if let (Some(node), Some(pod)) = (bound, held.pods.get_mut(&name)) {
                 pod.bind_to(node);
@@ -1769,10 +1774,13 @@ impl ClusterObjects {
         );
         // The workload this pod BELONGS to, as Kubernetes reports it: the object
         // whose convergence created the pod and whose delete takes it away
-        // ([`super::kubernetes_workloads::ClusterObjects::pod_owner_reference`]).
+        // ([`super::kubernetes_workloads::ClusterObjects::pod_owner_reference`]) —
+        // for a pod of a Job, that object is the JOB
+        // ([`super::kubernetes_jobs::ClusterObjects::job_pod_owner_reference`]).
         if let (Some(rendered), Some(owner)) = (
             metadata.as_object_mut(),
-            self.pod_owner_reference(namespace, name),
+            self.pod_owner_reference(namespace, name)
+                .or_else(|| self.job_pod_owner_reference(namespace, name)),
         ) {
             rendered.insert("ownerReferences".to_string(), ::serde_json::json!([owner]));
         }

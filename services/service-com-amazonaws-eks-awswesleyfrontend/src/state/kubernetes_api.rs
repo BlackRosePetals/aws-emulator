@@ -105,6 +105,7 @@ use super::kubernetes_endpoints::ENDPOINTS_RESOURCE;
 use super::kubernetes_events::{self as events, EVENT_FIELD_SELECTORS};
 use super::kubernetes_image_pull;
 use super::kubernetes_impersonation as impersonation;
+use super::kubernetes_jobs::{self as jobs, JOBS_RESOURCE};
 use super::kubernetes_lists::ListRequest;
 use super::kubernetes_metrics as metrics;
 use super::kubernetes_objects::{
@@ -1820,6 +1821,7 @@ fn route_addressed(
                     version,
                     &[
                         workloads::api_resource_list_document(),
+                        jobs::api_resource_list_document(),
                         autoscaling::api_resource_list_document(),
                         endpoint_slices::api_resource_list_document(),
                         events::api_resource_list_document(),
@@ -1844,6 +1846,7 @@ fn route_addressed(
                     "apiVersion": super::kubernetes_objects::CORE_API_VERSION,
                     "groups": [
                         workloads::api_group_entry(),
+                        jobs::api_group_entry(),
                         autoscaling::api_group_entry(),
                         endpoint_slices::api_group_entry(),
                         events::api_group_entry(),
@@ -1913,6 +1916,21 @@ fn route_addressed(
                 && *version == workloads::APPS_GROUP_VERSION =>
         {
             return route_apps(state, key, request, rest, now);
+        }
+        // The JOBS a client — or a service of this account that submits work to the
+        // cluster — runs to completion in a namespace ([`super::kubernetes_jobs`]).
+        ["apis", group] if *group == jobs::BATCH_API_GROUP => {
+            return Ok((200, jobs::api_group_document()));
+        }
+        ["apis", group, version]
+            if *group == jobs::BATCH_API_GROUP && *version == jobs::BATCH_GROUP_VERSION =>
+        {
+            return Ok((200, jobs::api_resource_list_document()));
+        }
+        ["apis", group, version, rest @ ..]
+            if *group == jobs::BATCH_API_GROUP && *version == jobs::BATCH_GROUP_VERSION =>
+        {
+            return route_batch(state, key, request, rest, now);
         }
         // The autoscalers a client hands a workload's replica count to
         // ([`super::kubernetes_autoscaling`]).
@@ -2975,6 +2993,54 @@ fn route_apps(
             200,
             objects.delete_workload(resource, namespace, name, &capacity)?,
         )),
+        (method, _) => Err(ApiRefusal::method_not_allowed(method, path)),
+    }
+}
+
+/// Route one request to `batch/v1`: the Jobs the group serves, each of them in a
+/// namespace.
+///
+/// `rest` is the path under the group version, so a Job is addressed as
+/// `["namespaces", ns, "jobs"]` or `["namespaces", ns, "jobs", name]`. A Job addressed
+/// outside a namespace is a path the group does not serve, because its one resource is
+/// namespaced.
+fn route_batch(
+    state: &::engine::ServiceState<ServiceStore>,
+    key: &(String, String),
+    request: &ApiRequest<'_>,
+    rest: &[&str],
+    now: SystemTime,
+) -> Result<(u16, ::serde_json::Value), ApiRefusal> {
+    let (method, path, body) = (request.method, request.path, request.body);
+    let (namespace, name) = match rest {
+        ["namespaces", namespace, resource] if *resource == JOBS_RESOURCE => (*namespace, None),
+        ["namespaces", namespace, resource, name] if *resource == JOBS_RESOURCE => {
+            (*namespace, Some(*name))
+        }
+        _ => return Err(ApiRefusal::no_such_path(path)),
+    };
+    let mut store = state.lock();
+    let capacity = settled(&mut store, key, now)?;
+    let list_request = ListRequest::from_query(request.query);
+    let objects = &mut plane_mut(&mut store, key)?.objects;
+    match (method, name) {
+        (method, None) if method == ::http::Method::POST.as_str() => {
+            let manifest = read_manifest(request.content_type, body)?;
+            Ok((201, objects.create_job(namespace, &manifest, now, &capacity)?))
+        }
+        (method, None) if method == ::http::Method::GET.as_str() => Ok((
+            200,
+            objects.job_list_json(
+                namespace,
+                &selected(list_request?, &NAMESPACED_FIELD_SELECTORS)?,
+            )?,
+        )),
+        (method, Some(name)) if method == ::http::Method::GET.as_str() => {
+            Ok((200, objects.job_json(namespace, name)?))
+        }
+        (method, Some(name)) if method == ::http::Method::DELETE.as_str() => {
+            Ok((200, objects.delete_job(namespace, name)?))
+        }
         (method, _) => Err(ApiRefusal::method_not_allowed(method, path)),
     }
 }

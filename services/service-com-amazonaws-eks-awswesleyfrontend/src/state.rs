@@ -4740,6 +4740,7 @@ pub mod kubernetes_fargate;
 pub mod kubernetes_fargate_logging;
 pub mod kubernetes_image_pull;
 pub mod kubernetes_impersonation;
+pub mod kubernetes_jobs;
 pub mod kubernetes_lists;
 pub mod kubernetes_metadata;
 pub mod kubernetes_metrics;
