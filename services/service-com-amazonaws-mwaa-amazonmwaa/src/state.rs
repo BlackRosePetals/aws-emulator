@@ -33,9 +33,13 @@ pub mod log_groups;
 pub mod webserver_address;
 
 /// The resources an environment's configuration POINTS AT in other services — its execution
-/// role, its DAG source bucket and its security groups — resolved against the services that
-/// own them before a create or an update stores that configuration.
+/// role, its DAG source bucket, its subnets and its security groups — resolved against the
+/// services that own them before a create or an update stores that configuration.
 pub mod configuration_dependencies;
+
+/// What the KEYS of this model's map members have to satisfy — the one constrained leaf of an
+/// input no walk ahead of a handler reports, because that walk reads a key as a path segment.
+pub mod map_key_constraints;
 
 /// The Apache Airflow CLI of an environment: the tokens `CreateCliToken` mints for it, and
 /// what a command run through the web server's `aws_mwaa/cli` endpoint answers.

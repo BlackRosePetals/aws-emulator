@@ -332,6 +332,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             &region,
             crate::state::configuration_dependencies::RequestedDependencies {
                 execution_role_arn: input.execution_role_arn.as_deref(),
+                // An update's `UpdateNetworkConfigurationInput` carries SECURITY GROUPS only:
+                // the model declares no `SubnetIds` on it, so a patch never repoints the
+                // environment's subnets and there is nothing to resolve for them.
+                subnet_ids: None,
                 security_group_ids: input
                     .network_configuration
                     .as_ref()

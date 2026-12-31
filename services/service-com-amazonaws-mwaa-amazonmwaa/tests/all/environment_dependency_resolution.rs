@@ -5,13 +5,14 @@
 //! same engine.
 //!
 //! RULE: a configuration member that NAMES a resource of another service (`ExecutionRoleArn`
-//! in IAM, `SourceBucketArn` in Amazon S3, `NetworkConfiguration.SecurityGroupIds` in Amazon
-//! EC2) is resolved against that service before a create or an update stores it: a reference
-//! the owning service ANSWERS is unusable is refused with HTTP 400 `ValidationException`,
-//! naming the member at fault, and leaves the stored record exactly as it was; a reference it
-//! resolves is stored and reads back. A reference nothing answered about — no such service
-//! mounted to ask, or an execution role this account's IAM holds nothing under — is refused
-//! for nothing: a refusal has to be grounded in what the owning service said.
+//! in IAM, `SourceBucketArn` in Amazon S3, `NetworkConfiguration.SubnetIds` and
+//! `NetworkConfiguration.SecurityGroupIds` in Amazon EC2) is resolved against that service
+//! before a create or an update stores it: a reference the owning service ANSWERS is unusable
+//! is refused with HTTP 400 `ValidationException`, stating what could not be resolved, and
+//! leaves the stored record exactly as it was; a reference it resolves is stored and reads
+//! back. A reference nothing answered about — no such service mounted to ask, or an execution
+//! role this account's IAM holds nothing under — is refused for nothing: a refusal has to be
+//! grounded in what the owning service said.
 //!
 //! The rows differ along what the rule generalises over: WHICH member carries the reference,
 //! which owning service answers for it, what that service answered (a resource it holds, one
@@ -33,6 +34,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
+
+/// The sentence Amazon MWAA refuses a configuration whose subnets it cannot verify with,
+/// quoted here as AWS words it so a reworded constant cannot keep this suite green. The whole
+/// sentence is fixed text: it names neither the member nor any identifier the request carried.
+const UNVERIFIABLE_SUBNET_IDS: &str = "Provided subnet IDs could not be verified. Please check \
+     if the subnet IDs are correct and you have the required permissions to read their details.";
 
 /// The Region every request below is signed for.
 const REGION: &str = "us-east-1";
@@ -311,6 +318,23 @@ impl Harness {
             panic!("case {case:?}: CreateSecurityGroup answered no groupId: {created}")
         })
     }
+
+    /// The subnets this account holds in the Region, read through Amazon EC2's own
+    /// `DescribeSubnets`: the two a create places an environment in. The Region's default VPC
+    /// carries a default subnet per Availability Zone, so the ids are ones EC2 itself minted
+    /// rather than ones this suite invented.
+    async fn held_subnets(&self, case: &str) -> Vec<String> {
+        let described = self
+            .query_ok(case, "ec2", EC2_VERSION, "DescribeSubnets", &[])
+            .await;
+        let held = xml_elements(&described, "subnetId");
+        assert!(
+            held.len() >= 2,
+            "case {case:?}: expected Amazon EC2 to hold at least two subnets, got {held:?} from \
+             {described}"
+        );
+        held[..2].to_vec()
+    }
 }
 
 /// A SigV4 `Authorization` header whose credential scope names `signing_name`, which is what
@@ -350,6 +374,23 @@ fn xml_element(body: &str, name: &str) -> Option<String> {
     Some(body[start..end].to_string())
 }
 
+/// The text of EVERY `<name>…</name>` element of a query response, in document order.
+fn xml_elements(body: &str, name: &str) -> Vec<String> {
+    let open = format!("<{name}>");
+    let close = format!("</{name}>");
+    let mut found = Vec::new();
+    let mut rest = body;
+    while let Some(at) = rest.find(&open) {
+        let start = at + open.len();
+        let Some(end) = rest[start..].find(&close) else {
+            break;
+        };
+        found.push(rest[start..start + end].to_string());
+        rest = &rest[start + end + close.len()..];
+    }
+    found
+}
+
 /// What a row expects of the request it drives.
 #[derive(Debug, Clone)]
 enum Expected {
@@ -367,15 +408,15 @@ struct Row {
 }
 
 /// The references a configuration carries, as the members a create states them in.
-fn create_body(role_arn: &str, bucket_arn: &str, group_id: &str) -> Value {
+fn create_body(role_arn: &str, bucket_arn: &str, group_id: &str, subnet_ids: &[String]) -> Value {
     json!({
         "ExecutionRoleArn": role_arn,
         "SourceBucketArn": bucket_arn,
         "DagS3Path": "dags",
         "NetworkConfiguration": {
-            // Subnet ids are not references this service resolves — an update cannot even
-            // replace them — so a row's placement is stated and never created.
-            "SubnetIds": ["subnet-aaa111", "subnet-bbb222"],
+            // A subnet is Amazon EC2's resource, so a create's placement names subnets EC2
+            // holds — the Region's own default subnets, read back from it.
+            "SubnetIds": subnet_ids,
             "SecurityGroupIds": [group_id],
         },
         "EnvironmentClass": "mw1.micro",
@@ -499,6 +540,8 @@ struct Fixtures {
     /// A security group Amazon EC2 holds, and a second one of it.
     group_id: String,
     other_group_id: String,
+    /// The two subnets Amazon EC2 holds that a create places the environment in.
+    subnet_ids: Vec<String>,
 }
 
 impl Fixtures {
@@ -514,6 +557,7 @@ impl Fixtures {
                 other_bucket_arn: "arn:aws:s3:::mwaa-dags-second".to_string(),
                 group_id: "sg-aaa111".to_string(),
                 other_group_id: "sg-bbb222".to_string(),
+                subnet_ids: vec!["subnet-aaa111".to_string(), "subnet-bbb222".to_string()],
             };
         }
         let case = "the fixtures";
@@ -532,12 +576,18 @@ impl Fixtures {
             other_bucket_arn: harness.bucket(case, "mwaa-dags-second").await,
             group_id: harness.security_group(case, "mwaa-first").await,
             other_group_id: harness.security_group(case, "mwaa-second").await,
+            subnet_ids: harness.held_subnets(case).await,
         }
     }
 
     /// A create whose every reference resolves.
     fn create_body(&self) -> Value {
-        create_body(&self.assumable_role_arn, &self.bucket_arn, &self.group_id)
+        create_body(
+            &self.assumable_role_arn,
+            &self.bucket_arn,
+            &self.group_id,
+            &self.subnet_ids,
+        )
     }
 }
 
@@ -678,21 +728,18 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
     let harness = Harness::new(Peers::Mounted);
     let fixtures = Fixtures::provision(&harness, "CreRef", Peers::Mounted).await;
 
-    // (case, the create body, the member a refusal names — `None` for a create that is
+    // (case, the create body, the text a refusal must carry — `None` for a create that is
     // served). The rows differ along which reference is unresolvable and which service
     // answers for it.
     let rows: Vec<(&str, Value, Option<&str>)> = vec![
-        (
-            "every reference resolves",
-            fixtures.create_body(),
-            None,
-        ),
+        ("every reference resolves", fixtures.create_body(), None),
         (
             "a source bucket Amazon S3 holds nothing under",
             create_body(
                 &fixtures.assumable_role_arn,
                 "arn:aws:s3:::mwaa-dags-never-created",
                 &fixtures.group_id,
+                &fixtures.subnet_ids,
             ),
             Some("SourceBucketArn"),
         ),
@@ -702,6 +749,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 &fixtures.untrusting_role_arn,
                 &fixtures.bucket_arn,
                 &fixtures.group_id,
+                &fixtures.subnet_ids,
             ),
             Some("ExecutionRoleArn"),
         ),
@@ -711,15 +759,42 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 &fixtures.assumable_role_arn,
                 &fixtures.bucket_arn,
                 "sg-never-created",
+                &fixtures.subnet_ids,
             ),
             Some("SecurityGroupIds"),
         ),
+        (
+            "a subnet Amazon EC2 has none of",
+            create_body(
+                &fixtures.assumable_role_arn,
+                &fixtures.bucket_arn,
+                &fixtures.group_id,
+                &[
+                    "subnet-0aaaaaaaaaaaaaaa1".to_string(),
+                    "subnet-0aaaaaaaaaaaaaaa2".to_string(),
+                ],
+            ),
+            Some(UNVERIFIABLE_SUBNET_IDS),
+        ),
+        (
+            "a subnet Amazon EC2 holds beside one it has none of",
+            create_body(
+                &fixtures.assumable_role_arn,
+                &fixtures.bucket_arn,
+                &fixtures.group_id,
+                &[
+                    fixtures.subnet_ids[0].clone(),
+                    "subnet-0aaaaaaaaaaaaaaa1".to_string(),
+                ],
+            ),
+            Some(UNVERIFIABLE_SUBNET_IDS),
+        ),
     ];
 
-    for (index, (case, body, refused_member)) in rows.iter().enumerate() {
+    for (index, (case, body, refused_text)) in rows.iter().enumerate() {
         let name = env_name("CreRef", index);
         let answer = harness.create(&name, body).await;
-        match refused_member {
+        match refused_text {
             None => {
                 assert_eq!(
                     answer.status, 200,
@@ -734,7 +809,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                      created with, got {stored}"
                 );
             }
-            Some(member) => {
+            Some(stated) => {
                 assert_eq!(
                     answer.status, 400,
                     "case {case:?}: expected HTTP 400, got {} {}",
@@ -748,8 +823,8 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 );
                 let message = answer.message();
                 assert!(
-                    message.contains(member),
-                    "case {case:?}: expected the refusal to name {member:?}, got {message:?}"
+                    message.contains(stated),
+                    "case {case:?}: expected the refusal to carry {stated:?}, got {message:?}"
                 );
                 let read = harness.get(&name).await;
                 assert_eq!(
@@ -802,6 +877,7 @@ async fn an_update_moves_the_apache_airflow_version_in_either_direction() {
             &format!("arn:aws:iam::{ACCOUNT}:role/{name}-execution"),
             "arn:aws:s3:::mwaa-dags-first",
             "sg-aaa111",
+            &["subnet-aaa111".to_string(), "subnet-bbb222".to_string()],
         );
         body.as_object_mut()
             .expect("an object body")

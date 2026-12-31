@@ -3,15 +3,15 @@
 //! The resources an environment's configuration POINTS AT in other services, resolved
 //! against the services that own them before the configuration is stored.
 //!
-//! Three members of an environment's configuration are references to resources Amazon MWAA
+//! Four members of an environment's configuration are references to resources Amazon MWAA
 //! does not own: `ExecutionRoleArn` is "the Amazon Resource Name (ARN) of the execution role
 //! in IAM that allows MWAA to access Amazon Web Services resources in your environment",
 //! `SourceBucketArn` is "the ARN of the Amazon S3 bucket where your DAG code and supporting
-//! files are stored", and `NetworkConfiguration.SecurityGroupIds` is "a list of security
-//! group IDs" of the account's VPC. Each member's modelled `@pattern` settles only the SHAPE
-//! of such a value — whether the resource it names exists, and whether it can be used the
-//! way the configuration asks, is the OWNING service's to answer — so the question is put to
-//! that service before an environment is left pointing at it:
+//! files are stored", and `NetworkConfiguration.SubnetIds` / `.SecurityGroupIds` are the
+//! subnets and security group IDs of the account's VPC. Each member's modelled `@pattern`
+//! settles only the SHAPE of such a value — whether the resource it names exists, and whether
+//! it can be used the way the configuration asks, is the OWNING service's to answer — so the
+//! question is put to that service before an environment is left pointing at it:
 //!
 //! * the execution role is resolved against this account's IAM through the tree's one
 //!   reading of a caller-supplied role
@@ -23,9 +23,11 @@
 //!   answers both halves of the question in one call: whether the store holds a bucket of
 //!   that name at all, and which Region it is in — "the bucket must be in the same Region as
 //!   the environment";
-//! * the security groups are resolved against Amazon EC2 with `DescribeSecurityGroups`,
-//!   selected by the `group-id` filter, so an identifier the account has no group for is an
-//!   absent row rather than a failure of the whole read.
+//! * the subnets are resolved against Amazon EC2 with `DescribeSubnets` and the security
+//!   groups with `DescribeSecurityGroups`, each selected by an id filter, so an identifier
+//!   the account has no resource for is an absent row rather than a failure of the whole
+//!   read. A subnet is EC2's resource, and the tree's one answer to "which subnets does this
+//!   account have" is EC2's own ([`service_common::network`]).
 //!
 //! Every call is made over the in-process callback
 //! ([`smithy_server_runtime::OperationContext::callback`]), which dispatches to a service
@@ -43,9 +45,9 @@
 //! reference states ([`service_common::network`]).
 //!
 //! The question is stated ONCE here for every operation that stores a configuration, so
-//! `CreateEnvironment` and `UpdateEnvironment` resolve the three references the same way,
-//! with the same grounds and the same refusals. A refused request writes nothing, so the
-//! environment is left exactly as it was.
+//! `CreateEnvironment` and `UpdateEnvironment` resolve the references the same way, with the
+//! same grounds and the same refusals. A refused request writes nothing, so the environment
+//! is left exactly as it was.
 
 use ::smithy_server_runtime::OperationContext;
 
@@ -80,6 +82,12 @@ const UNCONSTRAINED_BUCKET_REGION: &str = "us-east-1";
 /// request named is still resolved against what EC2 does hold.
 const GROUP_ID_FILTER: &str = "group-id";
 
+/// The `DescribeSubnets` filter that selects subnets BY ID (`subnet-id`, listed by that
+/// operation's own `Filters` documentation), read for the same reason [`GROUP_ID_FILTER`] is:
+/// an identifier the account has no subnet for is an absent row in an answer rather than a
+/// failure of the whole read.
+const SUBNET_ID_FILTER: &str = "subnet-id";
+
 /// The members of a configuration that name a resource of another service, exactly as ONE
 /// request carried them.
 ///
@@ -90,6 +98,9 @@ const GROUP_ID_FILTER: &str = "group-id";
 pub struct RequestedDependencies<'a> {
     /// `ExecutionRoleArn`, the IAM role the environment runs as.
     pub execution_role_arn: Option<&'a str>,
+    /// `NetworkConfiguration.SubnetIds`, the EC2 subnets the environment's network interfaces
+    /// are placed in.
+    pub subnet_ids: Option<&'a [String]>,
     /// `NetworkConfiguration.SecurityGroupIds`, the EC2 security groups that guard the
     /// environment's network interfaces.
     pub security_group_ids: Option<&'a [String]>,
@@ -121,6 +132,11 @@ pub async fn unmet_dependency(
         .await
         {
             return Some(unassumable_execution_role_message(role_arn));
+        }
+    }
+    if let Some(subnet_ids) = requested.subnet_ids {
+        if unverifiable_subnets(ctx, region, subnet_ids).await {
+            return Some(UNVERIFIABLE_SUBNET_IDS_MESSAGE.to_string());
         }
     }
     if let Some(group_ids) = requested.security_group_ids {
@@ -188,6 +204,54 @@ async fn source_bucket_refusal(
                 "an environment's source bucket could not be resolved against Amazon S3"
             );
             None
+        }
+    }
+}
+
+/// Whether Amazon EC2 reports NO subnet for one of `subnet_ids` — `false` when EC2 reports a
+/// subnet for every identifier the request listed, and whenever EC2 answered nothing at all.
+///
+/// A subnet is EC2's resource, so this asks EC2 and reads its answer, keeping nothing of the
+/// subnet: this service reports no VPC and no Availability Zone of its own, so it GATES on
+/// existence and refuses nothing on silence — the reading the tree's contract states for a
+/// gating service ([`service_common::network`]).
+async fn unverifiable_subnets(
+    ctx: &OperationContext<'_>,
+    region: &str,
+    subnet_ids: &[String],
+) -> bool {
+    if subnet_ids.is_empty() {
+        return false;
+    }
+    // `SubnetList` is `@length(2, 2)`, so the selection one request asks about is bounded by
+    // the boundary validator rather than by what the caller sends.
+    let filter = ::aws_sdk_ec2::types::Filter::builder()
+        .name(SUBNET_ID_FILTER)
+        .set_values(Some(subnet_ids.to_vec()))
+        .build();
+    let Some(client) = ec2_client(ctx, region) else {
+        return false;
+    };
+    let answer = client.describe_subnets().filters(filter).send().await;
+    match answer {
+        Ok(reported) => {
+            let held: Vec<&str> = reported
+                .subnets()
+                .iter()
+                .filter_map(::aws_sdk_ec2::types::Subnet::subnet_id)
+                .collect();
+            subnet_ids
+                .iter()
+                .any(|subnet_id| !held.contains(&subnet_id.as_str()))
+        }
+        // No answer, so nothing about the account's subnets was established — see
+        // [`source_bucket_refusal`] for why that refuses nothing.
+        Err(error) => {
+            ::tracing::warn!(
+                error = %::aws_smithy_types::error::display::DisplayErrorContext(&error),
+                "the subnets a request named could not be resolved against Amazon EC2"
+            );
+            false
         }
     }
 }
@@ -289,6 +353,15 @@ pub fn cross_region_source_bucket_message(
          bucket must be in the same Region as the environment, {environment_region}."
     )
 }
+
+/// How this service words a configuration whose subnets Amazon EC2 reports none of.
+///
+/// The whole sentence is fixed text: it names neither the member nor any identifier the
+/// request carried, and states both halves of why a subnet may not resolve — that the
+/// identifiers may be wrong, and that the caller may not be allowed to read them.
+pub const UNVERIFIABLE_SUBNET_IDS_MESSAGE: &str =
+    "Provided subnet IDs could not be verified. Please check if the subnet IDs are correct \
+     and you have the required permissions to read their details.";
 
 /// How this service words a configuration naming a security group Amazon EC2 has none of.
 #[must_use]

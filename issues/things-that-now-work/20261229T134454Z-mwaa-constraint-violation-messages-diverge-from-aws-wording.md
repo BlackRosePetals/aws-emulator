@@ -57,3 +57,23 @@ Cause 2:
   Replay fixture mwaa-update-environment-maintenance-window-off-half-hour-rejected, step task#2 — UpdateEnvironment with WeeklyMaintenanceWindowStart="SUN:23:45". Assert HTTP 400 / ValidationException (already correct) AND that the quoted pattern in Error.Message reads ".*(MON|TUE|WED|THU|FRI|SAT|SUN):([01]\d|2[0-3]):(00|30).*", i.e. the model's unanchored @pattern wrapped in .* on both sides. Repeat for task#3 of that fixture and for mwaa-update-environment-member-constraints-checked-before-lookup#task#1 and mwaa-update-environment-worker-replacement-strategy-unlisted-rejected#task#2.
   Legal neighbour: WeeklyMaintenanceWindowStart="SUN:23:30" passes validation and reaches the environment lookup.
 Or re-replay the whole simparity-wire-aws-v1 mwaa corpus and confirm all 22 previously mismatched steps pass.
+
+## Resolution
+
+Both numbered causes are fixed, and so are three further causes the same `Issue-Key` covers that
+surfaced only once they were: the enum value set was listed in the model's declaration order
+rather than in the order AWS's own value table is walked; `NetworkConfiguration.SubnetIds` was
+never resolved against the account's Amazon EC2 inventory, so a create whose subnets cannot be
+verified was refused about a security group instead; and a map's KEYS were held to nothing, so a
+key outside its key shape's declared set reached the handler. Six of the nine replayed fixtures
+pass.
+
+What remains under `mwaa|CreateEnvironment|4xx->4xx|$.message` is ONE cause, and it is the one the
+open issue
+`20261229T121359Z-mwaa-s3-mwaa-updateenvironment-the-pattern-constraint-message-renders-the.md`
+owns (named in the "Related open issues" paragraph above as "a different defect in the same
+renderer"): AWS advertises a DIFFERENT expression from the one this model's snapshot declares for
+an ARN-shaped member — `(((arn:aws(-[a-z]+)*:kms:[a-z]{2}(-[a…` where the model writes
+`(((arn:aws(-[a-z]+)?:kms:[a-z]{2}-[a…`. That report carries the recording the published
+expression can be read off; this one does not, so the cause stays with it and that issue stays
+open.
