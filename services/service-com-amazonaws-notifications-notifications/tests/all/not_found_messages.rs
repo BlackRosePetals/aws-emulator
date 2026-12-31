@@ -8,8 +8,9 @@
 //! request — the kind of resource that was looked up, the member that identified it, and
 //! the value the request carried there — as
 //! `<resource> with <identifier> <value> not found`. One template for every not-found
-//! path of the service, so only the RESOURCE each path names varies — the service names
-//! an `EventRule` one way when a read looks it up and another when a mutation does.
+//! path of the service, so only the RESOURCE each path names varies — and that resource
+//! is the KIND of resource, in the lower-case prose noun for it rather than the shape
+//! that models it, whichever operation looked it up.
 //!
 //! The TAG operations are the exception, and the second rule this suite pins: AWS fronts
 //! `TagResource`, `UntagResource` and `ListTagsForResource` with its shared
@@ -62,12 +63,9 @@ const UNREGISTERED_REGIONS: &[&str] = &["eu-west-1", "us-gov-east-1", "a-b-1"];
 const HUB: &str = "notification hub";
 /// `notification configuration`, how the same family names a NotificationConfiguration.
 const CONFIGURATION: &str = "notification configuration";
-/// `EventRule`, how the refusal of a MUTATION of an EventRule names the
-/// resource: not every path of this family names a resource the same way (see
-/// [`EVENT_RULE`]).
-const EVENT_RULE_MUTATED: &str = "EventRule";
-
-/// `event rule`, how the refusal of a READ of an EventRule names the resource.
+/// `event rule`, how the refusal of a lookup of an EventRule names the resource
+/// — the kind of resource, not the shape that models it, and the same label
+/// whether a read or a mutation did the lookup.
 const EVENT_RULE: &str = "event rule";
 
 /// The wire code and the whole message the shared resource-tagging plane refuses an ARN
@@ -265,14 +263,14 @@ fn lookups() -> Vec<Lookup> {
         plane: Plane::Service,
     });
 
-    // The mutations of the same resource, which name it the way the service's
-    // own refusal of a mutation names it.
+    // The mutations of the same resource, which name it exactly as the read of it
+    // does: the label is the resource kind and not the path that looked it up.
     rows.push(Lookup {
         case: "DeleteEventRule on an unminted rule arn",
         method: "DELETE",
         uri: format!("/event-rules/{}", encode_path_label(UNMINTED_EVENT_RULE_ARN)),
         body: None,
-        resource: EVENT_RULE_MUTATED,
+        resource: EVENT_RULE,
         identifier: "arn",
         value: UNMINTED_EVENT_RULE_ARN,
         plane: Plane::Service,
@@ -282,7 +280,7 @@ fn lookups() -> Vec<Lookup> {
         method: "PUT",
         uri: format!("/event-rules/{}", encode_path_label(UNMINTED_EVENT_RULE_ARN)),
         body: Some(json!({ "regions": ["us-east-1"] })),
-        resource: EVENT_RULE_MUTATED,
+        resource: EVENT_RULE,
         identifier: "arn",
         value: UNMINTED_EVENT_RULE_ARN,
         plane: Plane::Service,
