@@ -48,6 +48,15 @@
 //! holds more instances than its desired capacity
 //! ([`StoredInstanceRefresh::replacement_window`]).
 //!
+//! Whichever way round the two moves are made, the group never has fewer members ATTACHED
+//! to it — in service, or taken out of service and still draining — than the floor keeps:
+//! the member an in-place replacement takes out stays attached, reported `Terminating`,
+//! until the replacement launched for it is in service ([`Drain`]), so the capacity the
+//! floor is read against is met by the draining member and its replacement together rather
+//! than by neither of them. That is what `MinHealthyPercentage` buys a caller: the count of
+//! the group's attached members never falls below that percentage of its desired capacity,
+//! rounded up, at any instant of the refresh.
+//!
 //! # One replacement, two moves and the span between them
 //!
 //! A replacement is a COMPOSITE of two moves the service owes an instance, and neither is
@@ -63,7 +72,7 @@
 //! puts each checkpoint it reaches ([`super::refresh_checkpoint_events`]) inside the window a
 //! client that waits for one allows.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::ops::types::DesiredConfiguration;
 
@@ -101,6 +110,47 @@ pub enum ReplacementWindow {
 /// So the steps a refresh of a group holding `n` instances owes are `n` times this, plus
 /// the one that brings the refresh itself to a terminal status.
 pub const STEPS_PER_REPLACEMENT: u32 = 2;
+
+/// How long a member a refresh takes OUT of service stays attached to its group — reported
+/// `Terminating`, draining, and so still counted among the members the group keeps — before
+/// it leaves.
+///
+/// Which of the two a take-out gets follows from the move that was made BEFORE it: the
+/// member a refresh takes out once its replacement is already serving is one the group no
+/// longer needs, while the member it takes out before that replacement exists is the only
+/// thing standing in for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drain {
+    /// The replacement that stands in for the member is ALREADY in service, so it leaves
+    /// over the span every member a group takes out of service leaves over
+    /// ([`MEMBER_TERMINATION`]).
+    ReplacementIsInService,
+    /// The replacement has NOT been launched yet, so the member leaves no earlier than the
+    /// instant that replacement is in service: the refresh's own step from this move to the
+    /// launch ([`INSTANCE_REFRESH_REPLACEMENT`]) plus the span that launch takes to come into
+    /// service ([`LAUNCH_TRANSITION`]). Until then the group counts it among its attached
+    /// members, which is what holds the group at the floor its refresh runs under (see the
+    /// module docs).
+    UntilReplacementIsInService,
+}
+
+impl Drain {
+    /// The span the member stays attached for.
+    ///
+    /// Never shorter than the span every member a group takes out of service leaves over
+    /// ([`MEMBER_TERMINATION`], which is itself held above the span Amazon EC2 takes to end
+    /// the instance), so a member a refresh replaces leaves the group on the same terms as
+    /// any other and the floor above is a span this service holds rather than one two
+    /// independently chosen constants happen to agree on.
+    fn span(self) -> Duration {
+        match self {
+            Self::ReplacementIsInService => MEMBER_TERMINATION,
+            Self::UntilReplacementIsInService => (INSTANCE_REFRESH_REPLACEMENT
+                + LAUNCH_TRANSITION)
+                .max(MEMBER_TERMINATION),
+        }
+    }
+}
 
 /// The replacement of ONE instance, while the refresh is part way through it.
 #[derive(Debug, Clone)]
@@ -351,6 +401,10 @@ impl AutoScalingState {
                             &instance_id,
                             &cause,
                             due,
+                            // Nothing stands in for this member yet, so it keeps standing in
+                            // for itself: it drains until the replacement this refresh
+                            // launches for it is in service.
+                            Drain::UntilReplacementIsInService,
                         );
                         None
                     }
@@ -466,6 +520,10 @@ impl AutoScalingState {
                     &replaced_instance_id,
                     second.cause,
                     second.at,
+                    // The replacement this surge launched came into service over the span
+                    // before this move, so the member it stands in for is one the group no
+                    // longer needs.
+                    Drain::ReplacementIsInService,
                 );
             }
             ReplacementWindow::InPlace => {
@@ -661,7 +719,11 @@ impl AutoScalingState {
     /// The instance leaves through the one path a member of a group leaves it by: it is
     /// reported `Terminating` until its span is due, the Amazon EC2 instance is shut down
     /// where it lives, and a termination hook of the group holds it exactly as it holds
-    /// every other termination ([`AutoScalingState::terminate_group_instances`]).
+    /// every other termination ([`AutoScalingState::terminate_group_instances`]). HOW LONG
+    /// that span is, and so how long the group keeps counting the member among the ones it
+    /// has attached, is what `drain` says ([`Drain`]) — the Amazon EC2 instance is shut down
+    /// at `now` either way, so a refresh that takes a member out before launching its
+    /// replacement still dips the account's running instances below the group's capacity.
     pub(super) fn take_refresh_instance_out<Eng: Send + Sync + 'static>(
         &mut self,
         engine: &Eng,
@@ -669,11 +731,12 @@ impl AutoScalingState {
         instance_id: &str,
         cause: &str,
         now: SystemTime,
+        drain: Drain,
     ) {
         let Some(arn) = self.groups.get(group_name).map(|group| group.arn.clone()) else {
             return;
         };
-        let due = now + MEMBER_TERMINATION;
+        let due = now + drain.span();
         let replaced = [instance_id.to_string()];
         self.terminate_group_instances(engine, group_name, &replaced, now, due);
         self.record_instance_lifecycle_change(
@@ -823,7 +886,16 @@ impl AutoScalingState {
                         .replaced_instance_ids
                         .retain(|instance_id| *instance_id != launched);
                 }
-                self.take_refresh_instance_out(engine, &group_name, &launched, &cause, now);
+                self.take_refresh_instance_out(
+                    engine,
+                    &group_name,
+                    &launched,
+                    &cause,
+                    now,
+                    // The member this surge stood in for is staying, so the surge is capacity
+                    // the group no longer needs.
+                    Drain::ReplacementIsInService,
+                );
                 return;
             }
             // The gap the replacement left is filled from the group's own launch source —
