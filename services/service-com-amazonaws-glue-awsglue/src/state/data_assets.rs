@@ -1060,7 +1060,7 @@ pub struct AssetAttachment {
     /// of the asset reports the DOCUMENT that text carries ([`compact_json_content`]).
     pub content: String,
     /// The `ClientToken` of the write that last stored this attachment, when it carried one,
-    /// so a retry of that very write is answered with this record rather than rewriting it.
+    /// so a read of the record says which request's content the slot is holding.
     pub client_token: Option<String>,
 }
 
