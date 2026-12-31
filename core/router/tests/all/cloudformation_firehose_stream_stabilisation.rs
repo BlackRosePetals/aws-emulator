@@ -145,27 +145,42 @@ async fn firehose(router: &MultiServiceRouter, operation: &str, request: &Value)
 
 /// The `(PhysicalResourceId, ResourceStatus)` the stack reports for ONE of its resources,
 /// read through `DescribeStackResource` so the answer carries that resource alone.
+///
+/// A stack installs the record of a resource as its operation reaches that resource, so a read
+/// made before the operation got there reports no such resource at all — which is a statement
+/// about how far the operation has gone, not about the rule this suite pins. So the record is
+/// waited FOR: the first observation the rule is stated about is the first read that HAS the
+/// resource, looked for again until it does or [`SETTLE_DEADLINE`] passes. The deadline is
+/// generous beside the spans the services behind a stack choose, and nothing here asserts on
+/// how long the wait took — a case that assumed the very first read already had the record
+/// would pass or fail on how fast the host serves a create.
 async fn stack_resource(
     router: &MultiServiceRouter,
     stack: &str,
     logical_id: &str,
 ) -> (Option<String>, Option<String>, String) {
-    let (status, body) = cloudformation(
-        router,
-        "DescribeStackResource",
-        &[("StackName", stack), ("LogicalResourceId", logical_id)],
-    )
-    .await;
-    assert_eq!(
-        status, 200,
-        "DescribeStackResource {stack:?}/{logical_id:?}: expected HTTP 200, got {status} with \
-         body {body}"
-    );
-    (
-        opt_element(&body, "PhysicalResourceId"),
-        opt_element(&body, "ResourceStatus"),
-        body,
-    )
+    let giving_up_at = Instant::now() + SETTLE_DEADLINE;
+    loop {
+        let (status, body) = cloudformation(
+            router,
+            "DescribeStackResource",
+            &[("StackName", stack), ("LogicalResourceId", logical_id)],
+        )
+        .await;
+        if status == 200 {
+            return (
+                opt_element(&body, "PhysicalResourceId"),
+                opt_element(&body, "ResourceStatus"),
+                body,
+            );
+        }
+        assert!(
+            Instant::now() < giving_up_at,
+            "DescribeStackResource {stack:?}/{logical_id:?}: expected the stack to report the \
+             resource, got {status} with body {body}"
+        );
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
 }
 
 /// The `StackStatus` the stack reports right now, with the answer it was read from.
