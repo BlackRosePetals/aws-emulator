@@ -192,9 +192,17 @@ pub fn fleet_template_pools<E>(
                 }
                 id.to_string()
             }
+            // A NAME has no shape to be wrong — the modelled `LaunchTemplateName` of this
+            // specification publishes the bounds and the character set a name is held to
+            // (`smithy_query(query="shape",shape="FleetLaunchTemplateSpecificationRequest")`),
+            // and a value outside them is refused as no name at all before this resolution is
+            // reached ([`invalid_launch_template_name_malformed`]) — so a readable name this
+            // account holds no template under is a LOOKUP failure, and this surface's member
+            // names exactly ONE template, which is the template the refusal names
+            // ([`specified_launch_template_name_not_found`]).
             (None, Some(name)) => store
                 .launch_template_id_for_name(name)
-                .ok_or_else(invalid_launch_template_name_not_found)?,
+                .ok_or_else(|| specified_launch_template_name_not_found(name))?,
         };
         let Some(record) = store.launch_templates.get(&template_id) else {
             return Err(specified_launch_template_id_is_malformed(&template_id));
