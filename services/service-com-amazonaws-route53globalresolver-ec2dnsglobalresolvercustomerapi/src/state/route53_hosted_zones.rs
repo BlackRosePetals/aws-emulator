@@ -54,7 +54,11 @@ pub fn account_hosted_zone<Eng: Send + Sync + 'static>(
 
 /// The bare id in `value`: the last segment of a `/hostedzone/<id>` resource form, and the whole
 /// value for an id that carries none.
-fn bare_hosted_zone_id(value: &str) -> &str {
+///
+/// The one reading of a caller-supplied hosted-zone id this service has, so the operations that
+/// take one — the association's create and its delete — resolve the same zone from the same
+/// value, whichever of the two forms Route 53 names a zone in it arrived as.
+pub fn bare_hosted_zone_id(value: &str) -> &str {
     value.rsplit('/').next().unwrap_or(value)
 }
 

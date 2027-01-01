@@ -63,6 +63,9 @@ pub enum HostedZoneAssociationStatus {
     Creating,
     /// Ready: the zone's names are answered by the resource the association names.
     Operational,
+    /// Being torn down: the status a disassociation answers with, once the record is out of
+    /// this store and no reader reports the association any more.
+    Deleting,
 }
 
 impl HostedZoneAssociationStatus {
@@ -71,6 +74,7 @@ impl HostedZoneAssociationStatus {
         match self {
             Self::Creating => "CREATING",
             Self::Operational => "OPERATIONAL",
+            Self::Deleting => "DELETING",
         }
     }
 }
@@ -137,6 +141,23 @@ pub fn associated_resource(resource_arn: &str) -> Option<TaggedResource<'_>> {
     .then_some(addressed)
 }
 
+/// The DNS View a DISASSOCIATION's `resourceArn` addresses, or `None` when the value addresses
+/// anything else — the one answer that refuses the request naming it with this service's generic
+/// unusable-resource-reference sentence ([`super::unusable_resource_reference`]) rather than with
+/// the disassociation's own.
+///
+/// A disassociation names the resolution scope the zone's association is held ON, and that scope
+/// is a DNS View: an ARN of any other resource — a Global Resolver, a firewall domain list, an
+/// access source, another vendor's resource, or an ARN carrying no resource id — names nothing
+/// this call can take an association off, so it is refused as a resource reference this service
+/// cannot use at all, ahead of any question about which association the request addressed. The
+/// narrower reading is this operation's own: the create admits the scopes [`associated_resource`]
+/// names, and the two refusal classes are what tell a caller which of the two it broke.
+pub fn disassociated_view(resource_arn: &str) -> Option<TaggedResource<'_>> {
+    let addressed = super::tagged_resource(resource_arn)?;
+    matches!(addressed.kind, TaggedResourceKind::DnsView).then_some(addressed)
+}
+
 /// The modelled 404 for a `hostedZoneId` naming a hosted zone the account does not hold,
 /// stating the id the REQUEST named, verbatim.
 ///
@@ -162,12 +183,40 @@ pub fn hosted_zone_not_found(hosted_zone_id: &str) -> ResourceNotFoundException 
 pub fn unassociable_resource() -> ValidationException {
     const UNABLE_TO_ASSOCIATE: &str = "[GR-ERR03102] Unable to associate hosted zone. Please \
                                        verify the resource ARN and your permissions.";
+    stated_of_the_resource_arn(UNABLE_TO_ASSOCIATE)
+}
+
+/// The one sentence this service refuses a DISASSOCIATION that addresses no association it
+/// holds with, and the modelled 400 carrying it.
+///
+/// A disassociation addresses its association by the PAIR alone — the hosted zone and the DNS
+/// View the association is held on — so every way that pair can address no association of this
+/// store is one refusal: a view the store does not hold, a zone the account does not hold, and a
+/// zone and a view that exist but were never associated. Like the create's own refusal it names
+/// neither which of those it was nor what the request supplied: the caller is told to check the
+/// ARN and the permissions it holds, and nothing about whether either half exists. The class
+/// carries its own `[GR-ERRnnnnn]` code, the disassociation's rather than the association's. A
+/// `resourceArn` that addresses no DNS View at all is a different class, settled ahead of this
+/// one ([`disassociated_view`]).
+pub fn unable_to_disassociate() -> ValidationException {
+    const UNABLE_TO_DISASSOCIATE: &str = "[GR-ERR03400] Unable to disassociate hosted zone. \
+                                          Please verify the resource ARN and your permissions.";
+    stated_of_the_resource_arn(UNABLE_TO_DISASSOCIATE)
+}
+
+/// The modelled 400 both of this resource's own refusals of a `resourceArn` take: the whole
+/// body is `message`, with the `reason` that carries a `fieldList` and one entry naming the
+/// member the value arrived on and repeating the sentence.
+///
+/// Stated once so the create's refusal and the delete's cannot drift apart in anything but the
+/// sentence itself, which is what differs between them.
+fn stated_of_the_resource_arn(message: &str) -> ValidationException {
     ValidationException {
-        message: UNABLE_TO_ASSOCIATE.to_string(),
+        message: message.to_string(),
         reason: "FIELD_VALIDATION_FAILED".to_string(),
         field_list: Some(vec![ValidationExceptionField {
             name: super::RESOURCE_ARN_MEMBER.to_string(),
-            message: UNABLE_TO_ASSOCIATE.to_string(),
+            message: message.to_string(),
         }]),
     }
 }
@@ -227,17 +276,40 @@ impl super::ComAmazonawsRoute53globalresolverEc2dnsglobalresolvercustomerapiStat
     ///
     /// The resource is compared as the resource it ADDRESSES rather than as the ARN text, so an
     /// ARN differing only in its Region or account — fields no resource of this service is held
-    /// under ([`super::tagged_resource`]) — names the association it already made.
+    /// under ([`super::tagged_resource`]) — names the association it already made. The zone is
+    /// compared as the bare id it is held under ([`super::bare_hosted_zone_id`]), so either of
+    /// the two forms Route 53 names a zone in addresses the same association.
     pub fn hosted_zone_association_of(
         &self,
         hosted_zone_id: &str,
         addressed: TaggedResource<'_>,
     ) -> Option<&HostedZoneAssociation> {
+        let hosted_zone_id = super::bare_hosted_zone_id(hosted_zone_id);
         self.hosted_zone_associations.values().find(|association| {
             association.hosted_zone_id == hosted_zone_id
                 && associated_resource(&association.resource_arn)
                     .is_some_and(|held| held == addressed)
         })
+    }
+
+    /// Take the association for the hosted zone `hosted_zone_id` on the resource `addressed` out
+    /// of this store, or `None` when it holds none — the one write a disassociation makes.
+    ///
+    /// The pair is resolved through [`Self::hosted_zone_association_of`], so the record a
+    /// disassociation removes is exactly the one the create answered with and a read reports,
+    /// and the record is GONE rather than left behind in a terminal status: the next reader of
+    /// that id, and the next listing of the resource, report no association, and a replay of the
+    /// disassociation addresses none.
+    pub fn take_hosted_zone_association(
+        &mut self,
+        hosted_zone_id: &str,
+        addressed: TaggedResource<'_>,
+    ) -> Option<HostedZoneAssociation> {
+        let id = self
+            .hosted_zone_association_of(hosted_zone_id, addressed)?
+            .id
+            .clone();
+        self.hosted_zone_associations.remove(&id)
     }
 
     /// How many hosted-zone associations this store holds on the resource `addressed` — the
@@ -328,32 +400,183 @@ mod tests {
     /// RULE: the refusal of a resource a hosted zone cannot be associated to is one FIXED
     /// sentence that names neither the value supplied nor which way it was unusable, attributed
     /// to the member the value arrived on.
+    ///
+    /// The rows are the two refusals of this class this resource states — the association's and
+    /// the disassociation's — each with the sentence its own operation is refused with, so the
+    /// shared envelope is asserted on both rather than on one.
     #[test]
     fn the_unusable_resource_refusal_states_one_sentence_and_the_member() {
-        let refusal = unassociable_resource();
-        assert_eq!(
-            refusal.message,
-            "[GR-ERR03102] Unable to associate hosted zone. Please verify the resource ARN and \
-             your permissions.",
-            "expected the one sentence, got {:?}",
-            refusal.message
-        );
-        assert_eq!(
-            refusal.reason, "FIELD_VALIDATION_FAILED",
-            "expected the reason that carries a field list, got {:?}",
-            refusal.reason
-        );
-        let named: Vec<String> = refusal
-            .field_list
-            .unwrap_or_default()
-            .into_iter()
-            .map(|field| field.name)
-            .collect();
-        assert_eq!(
-            named,
-            vec![super::super::RESOURCE_ARN_MEMBER.to_string()],
-            "expected the field list to name the member, got {named:?}"
-        );
+        let rows = [
+            (
+                "an association's",
+                unassociable_resource(),
+                "[GR-ERR03102] Unable to associate hosted zone. Please verify the resource ARN \
+                 and your permissions.",
+            ),
+            (
+                "a disassociation's",
+                unable_to_disassociate(),
+                "[GR-ERR03400] Unable to disassociate hosted zone. Please verify the resource \
+                 ARN and your permissions.",
+            ),
+        ];
+        for (case, refusal, sentence) in rows {
+            assert_eq!(
+                refusal.message, sentence,
+                "case {case:?}: expected the one sentence, got {:?}",
+                refusal.message
+            );
+            assert_eq!(
+                refusal.reason, "FIELD_VALIDATION_FAILED",
+                "case {case:?}: expected the reason that carries a field list, got {:?}",
+                refusal.reason
+            );
+            let named: Vec<(String, String)> = refusal
+                .field_list
+                .unwrap_or_default()
+                .into_iter()
+                .map(|field| (field.name, field.message))
+                .collect();
+            assert_eq!(
+                named,
+                vec![(
+                    super::super::RESOURCE_ARN_MEMBER.to_string(),
+                    sentence.to_string()
+                )],
+                "case {case:?}: expected the field list to name the member and repeat the \
+                 sentence, got {named:?}"
+            );
+        }
+    }
+
+    /// An association of `hosted_zone_id` to `resource_arn`, held as a store holds one.
+    fn held(hosted_zone_id: &str, resource_arn: &str) -> HostedZoneAssociation {
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        HostedZoneAssociation {
+            id: hosted_zone_association_id(1),
+            resource_arn: resource_arn.to_string(),
+            hosted_zone_id: hosted_zone_id.to_string(),
+            hosted_zone_name: "example.com.".to_string(),
+            name: "zone-association".to_string(),
+            status: HostedZoneAssociationStatus::Operational,
+            created_at: at,
+            updated_at: at,
+            operational_at: at,
+        }
+    }
+
+    /// RULE: a disassociation addresses its association by the PAIR — the zone, read down to the
+    /// bare form it is held under, and the DNS View the ARN addresses rather than the ARN's text
+    /// — and takes it out of the store, so a second call for the same pair addresses none.
+    ///
+    /// The rows span what the reading generalises over: the two forms Route 53 names a zone in,
+    /// an ARN of the same view differing in the fields no resource is held under (the partition,
+    /// the Region and the account), another zone, and another view.
+    #[test]
+    fn a_disassociation_addresses_its_association_by_the_pair() {
+        const HELD_ZONE: &str = "Z00000000A1627F7161AB";
+        const HELD_ARN: &str =
+            "arn:aws:route53globalresolver:us-east-2:000000000000:dns-view/dnsv-1";
+        let rows = [
+            ("the pair as it was associated", HELD_ZONE, HELD_ARN, true),
+            (
+                "the zone in its resource form",
+                "/hostedzone/Z00000000A1627F7161AB",
+                HELD_ARN,
+                true,
+            ),
+            (
+                "the view in another partition, Region and account",
+                HELD_ZONE,
+                "arn:aws-us-gov:route53globalresolver:us-gov-west-1:111111111111:dns-view/dnsv-1",
+                true,
+            ),
+            ("another zone", "Z1", HELD_ARN, false),
+            (
+                "another view",
+                HELD_ZONE,
+                "arn:aws:route53globalresolver:us-east-2:000000000000:dns-view/dnsv-2",
+                false,
+            ),
+        ];
+        for (case, zone_id, resource_arn, addresses) in rows {
+            let mut state =
+                super::super::ComAmazonawsRoute53globalresolverEc2dnsglobalresolvercustomerapiState::default();
+            let association = held(HELD_ZONE, HELD_ARN);
+            state
+                .hosted_zone_associations
+                .insert(association.id.clone(), association);
+            let addressed = disassociated_view(resource_arn)
+                .unwrap_or_else(|| panic!("case {case:?}: expected the ARN to address a view"));
+            let taken = state.take_hosted_zone_association(zone_id, addressed);
+            assert_eq!(
+                taken.is_some(),
+                addresses,
+                "case {case:?}: expected addressing {addresses}, got {:?}",
+                taken.as_ref().map(|held| held.id.clone())
+            );
+            assert_eq!(
+                state.hosted_zone_associations.len(),
+                usize::from(!addresses),
+                "case {case:?}: expected the store to hold {} association(s), got {}",
+                usize::from(!addresses),
+                state.hosted_zone_associations.len()
+            );
+            // The second call for the same pair addresses nothing: the record is gone rather
+            // than left behind in a terminal status.
+            let again = state.take_hosted_zone_association(zone_id, addressed);
+            assert!(
+                again.is_none(),
+                "case {case:?}: expected no association left for the pair, got {:?}",
+                again.map(|held| held.id)
+            );
+        }
+    }
+
+    /// RULE: a disassociation's `resourceArn` addresses the DNS View the association is held on,
+    /// and nothing else — the narrower reading of the two this resource has.
+    ///
+    /// The rows span what it generalises over: a view, the other scope the CREATE admits, the two
+    /// kinds of this service no association is ever made on, another vendor's resource, an ARN of
+    /// an admitted kind carrying no id, and a value that is no ARN.
+    #[test]
+    fn a_disassociation_addresses_a_dns_view_and_nothing_else() {
+        let rows: [ArnRow; 7] = [
+            (
+                "a DNS View",
+                "arn:aws:route53globalresolver:us-east-2:000000000000:dns-view/dnsv-2",
+                Some((TaggedResourceKind::DnsView, "dnsv-2")),
+            ),
+            (
+                "a Global Resolver",
+                "arn:aws:route53globalresolver:us-east-2:000000000000:global-resolver/gr-1",
+                None,
+            ),
+            (
+                "a firewall domain list",
+                "arn:aws:route53globalresolver:us-east-2:000000000000:firewall-domain-list/fdl-3",
+                None,
+            ),
+            (
+                "an access source",
+                "arn:aws:route53globalresolver:us-east-2:000000000000:access-source/as-4",
+                None,
+            ),
+            ("another vendor's resource", "arn:aws:s3:::a-bucket", None),
+            (
+                "a DNS View with no id",
+                "arn:aws:route53globalresolver:us-east-2:000000000000:dns-view/",
+                None,
+            ),
+            ("not an ARN at all", "not-an-arn", None),
+        ];
+        for (case, arn, expected) in rows {
+            let actual = disassociated_view(arn).map(|addressed| (addressed.kind, addressed.id));
+            assert_eq!(
+                actual, expected,
+                "case {case:?}: expected {expected:?}, got {actual:?}"
+            );
+        }
     }
 
     /// RULE: a freshly minted association reports `CREATING` until the instant stored on the

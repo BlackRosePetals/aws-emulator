@@ -25,6 +25,14 @@
 //!    second association of the same pair conflicts.
 //! 5. The association's terminal status is owed by the CLOCK, as every other resource of this
 //!    service's is.
+//! 6. A disassociation names the DNS View the association is held on, addresses its association
+//!    by the PAIR that view and the zone make, takes it out of the store — so the read that
+//!    answered it answers nothing afterwards — and reports the record it removed in its terminal
+//!    status.
+//! 7. A `resourceArn` that addresses no DNS View is refused as a resource reference this service
+//!    cannot use, ahead of any question about the association; every pair that addresses no
+//!    association it holds is refused the disassociation's OWN sentence, whichever half of the
+//!    pair it could not be served for and whatever the request supplied.
 //!
 //! Both services are mounted on ONE shared engine, exactly as `router/src/lib.rs` mounts them,
 //! so the hosted zone this suite creates through Route 53's own `CreateHostedZone` is the record
@@ -231,6 +239,53 @@ async fn associate(
 async fn get_association(router: &MultiServiceRouter, id: &str) -> Answer {
     call(router, "GET", &format!("/hosted-zone-associations/{id}"), None).await
 }
+
+/// One `DisassociateHostedZone` call, which addresses its association by the pair alone: the
+/// zone and the DNS View the association is held on, both carried in the path.
+async fn disassociate(
+    router: &MultiServiceRouter,
+    hosted_zone_id: &str,
+    resource_arn: &str,
+) -> Answer {
+    call(
+        router,
+        "DELETE",
+        &format!(
+            "/hosted-zone-associations/hosted-zone/{hosted_zone_id}/resource-arn/{resource_arn}"
+        ),
+        None,
+    )
+    .await
+}
+
+/// Another DNS View under the resolver `resolver_arn` names, answered as its own ARN.
+async fn created_view(router: &MultiServiceRouter, resolver_arn: &str, name: &str) -> String {
+    let resolver_id = resolver_arn.rsplit('/').next().unwrap_or_default();
+    let view = call(
+        router,
+        "POST",
+        &format!("/dns-views/{resolver_id}"),
+        Some(json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(
+        view.status, 200,
+        "setup: CreateDNSView expected 200, got {} with {}",
+        view.status, view.body
+    );
+    view.text("arn")
+}
+
+/// The one sentence a disassociation that addresses no association is refused with, whichever
+/// half of the pair it could not be served for.
+const UNABLE_TO_DISASSOCIATE: &str = "[GR-ERR03400] Unable to disassociate hosted zone. Please \
+                                      verify the resource ARN and your permissions.";
+
+/// The sentence this service states for a resource reference it cannot use at all — the refusal
+/// of a `resourceArn` that addresses no DNS View, settled ahead of which association the pair
+/// addressed.
+const UNUSABLE_RESOURCE: &str = "[GR-ERR03001] Unable to process request. Please verify the \
+                                 resource ARN and your permissions.";
 
 /// The ids no zone of the account is held under, built from the id of one it IS held under so
 /// the rows differ along the FORM of the id rather than along one recorded value: the recorded
@@ -494,5 +549,256 @@ async fn the_clock_alone_turns_a_creating_association_operational() {
         "case {:?}: expected the settled record to keep its zone, got {}",
         "get after the span",
         settled.body
+    );
+}
+
+#[tokio::test]
+async fn a_disassociation_removes_the_association_the_pair_addresses() {
+    let router = emulator_with_route53();
+    let (held_zone, zone_name) =
+        created_hosted_zone(&router, "away.example.com", "assoc-suite-4").await;
+    let (resolver_arn, view_arn) = created_scopes(&router).await;
+    let second_view = created_view(&router, &resolver_arn, "another-associated-view").await;
+
+    // Rule 6, over the DNS Views a disassociation names: the call answers the record it removed,
+    // and the read that answered that record answers nothing afterwards.
+    for (case, resource_arn) in [
+        ("the view the zone was associated to", view_arn.as_str()),
+        ("another view of the same resolver", second_view.as_str()),
+    ] {
+        let name = format!("away-from-{}", case.replace(' ', "-"));
+        let created = associate(&router, &held_zone, resource_arn, &name).await;
+        assert_eq!(
+            created.status, 200,
+            "case {case:?}: setup expected the association to be minted, got {} with {}",
+            created.status, created.body
+        );
+        let id = created.text("id");
+
+        let removed = disassociate(&router, &held_zone, resource_arn).await;
+        assert_eq!(
+            removed.status, 200,
+            "case {case:?}: expected the disassociation to be served, got {} with {}",
+            removed.status, removed.body
+        );
+        // The record it answers is the one the store held: every member off that record, with
+        // the status the disassociation leaves it in.
+        for (member, expected) in [
+            ("id", id.clone()),
+            ("hostedZoneId", held_zone.clone()),
+            ("hostedZoneName", zone_name.clone()),
+            ("resourceArn", resource_arn.to_string()),
+            ("name", name.clone()),
+            ("status", "DELETING".to_string()),
+            ("createdAt", created.text("createdAt")),
+        ] {
+            assert_eq!(
+                removed.text(member),
+                expected,
+                "case {case:?}: expected {member} {expected:?}, got {:?}",
+                removed.text(member)
+            );
+        }
+
+        // The association is GONE: the read that answered it answers the association's own miss.
+        let fetched = get_association(&router, &id).await;
+        assert_eq!(
+            fetched.status, 404,
+            "case {case:?}: expected the removed association to read back as missing, got {} \
+             with {}",
+            fetched.status, fetched.body
+        );
+        assert_eq!(
+            fetched.text("message"),
+            not_found_by_id("HostedZoneAssociation", &id),
+            "case {case:?}: expected the association's own miss, got {}",
+            fetched.body
+        );
+
+        // Rule 7 for the replay: the pair addresses no association any more, so the second call
+        // is this operation's own refusal rather than a second success.
+        let replayed = disassociate(&router, &held_zone, resource_arn).await;
+        assert_eq!(
+            replayed.status, 400,
+            "case {case:?}: expected the replay to address no association, got {} with {}",
+            replayed.status, replayed.body
+        );
+        assert_eq!(
+            replayed.text("message"),
+            UNABLE_TO_DISASSOCIATE,
+            "case {case:?}: expected the disassociation's own sentence, got {}",
+            replayed.body
+        );
+
+        // And the pair is free again: the zone associates to the same view anew.
+        let remade = associate(&router, &held_zone, resource_arn, &name).await;
+        assert_eq!(
+            remade.status, 200,
+            "case {case:?}: expected the pair to associate again, got {} with {}",
+            remade.status, remade.body
+        );
+        assert_ne!(
+            remade.text("id"),
+            id,
+            "case {case:?}: expected a new association rather than the removed one, got {}",
+            remade.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pair_that_addresses_no_association_is_refused_one_sentence() {
+    let router = emulator_with_route53();
+    let (held_zone, _) = created_hosted_zone(&router, "kept.example.com", "assoc-suite-5").await;
+    let (resolver_arn, view_arn) = created_scopes(&router).await;
+    let unassociated_view = created_view(&router, &resolver_arn, "never-associated-view").await;
+    let associated = associate(&router, &held_zone, &view_arn, "kept-association").await;
+    assert_eq!(
+        associated.status, 200,
+        "setup: expected the association to be minted, got {} with {}",
+        associated.status, associated.body
+    );
+    let kept = associated.text("id");
+
+    // Rule 7 and the class settled ahead of it: an ARN that addresses no DNS View is refused as
+    // a resource reference this service cannot use, and a pair that addresses no association is
+    // refused the disassociation's own sentence. The rows span every way of each: the zone
+    // unheld in each form an id arrives in, a view the store does not hold, a view the zone was
+    // never associated to, the other scope the CREATE admits, the two kinds of this service no
+    // association is made on, and another vendor's resource.
+    let rows: Vec<(String, String, String, &str)> = unheld_zone_ids(&held_zone)
+        .into_iter()
+        .map(|(case, zone_id)| {
+            (
+                format!("{case}, with the view it was associated to"),
+                zone_id,
+                view_arn.clone(),
+                UNABLE_TO_DISASSOCIATE,
+            )
+        })
+        .chain(
+            [
+                (
+                    "a DNS View the store does not hold".to_string(),
+                    format!("arn:aws:route53globalresolver:{REGION}:000000000000:dns-view/dnsv-not-held"),
+                    UNABLE_TO_DISASSOCIATE,
+                ),
+                (
+                    "a DNS View the zone was never associated to".to_string(),
+                    unassociated_view.clone(),
+                    UNABLE_TO_DISASSOCIATE,
+                ),
+                (
+                    "the Global Resolver of the view it was associated to".to_string(),
+                    resolver_arn.clone(),
+                    UNUSABLE_RESOURCE,
+                ),
+                (
+                    "a Global Resolver the store does not hold".to_string(),
+                    format!(
+                        "arn:aws:route53globalresolver:{REGION}:000000000000:global-resolver/gr-not-held"
+                    ),
+                    UNUSABLE_RESOURCE,
+                ),
+                (
+                    "a firewall domain list of this service".to_string(),
+                    format!(
+                        "arn:aws:route53globalresolver:{REGION}:000000000000:firewall-domain-list/fdl-1"
+                    ),
+                    UNUSABLE_RESOURCE,
+                ),
+                (
+                    "an access source of this service".to_string(),
+                    format!("arn:aws:route53globalresolver:{REGION}:000000000000:access-source/as-1"),
+                    UNUSABLE_RESOURCE,
+                ),
+                (
+                    "another vendor's resource".to_string(),
+                    "arn:aws:s3:::a-bucket".to_string(),
+                    UNUSABLE_RESOURCE,
+                ),
+            ]
+            .into_iter()
+            .map(|(case, resource_arn, sentence)| {
+                (
+                    format!("{case}, with the zone the account holds"),
+                    held_zone.clone(),
+                    resource_arn,
+                    sentence,
+                )
+            }),
+        )
+        .collect();
+
+    for (case, zone_id, resource_arn, sentence) in rows {
+        let refused = disassociate(&router, &zone_id, &resource_arn).await;
+        assert_eq!(
+            refused.status, 400,
+            "case {case:?}: expected 400, got {} with {}",
+            refused.status, refused.body
+        );
+        assert!(
+            refused.error_type.contains("ValidationException"),
+            "case {case:?}: expected a ValidationException, got {:?} with {}",
+            refused.error_type,
+            refused.body
+        );
+        assert_eq!(
+            refused.text("message"),
+            sentence,
+            "case {case:?}: expected {sentence:?}, got {}",
+            refused.body
+        );
+        assert!(
+            !refused.text("message").contains(&resource_arn)
+                && !refused.text("message").contains(&zone_id),
+            "case {case:?}: expected the sentence to state no value, got {}",
+            refused.body
+        );
+        // Both refusals attribute themselves to the member the ARN arrived on, through the
+        // reason that carries a field list.
+        assert_eq!(
+            refused.text("reason"),
+            "FIELD_VALIDATION_FAILED",
+            "case {case:?}: expected the reason that carries a field list, got {}",
+            refused.body
+        );
+        let named: Vec<String> = refused
+            .member("fieldList")
+            .as_array()
+            .map(|fields| {
+                fields
+                    .iter()
+                    .map(|field| {
+                        field
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            named,
+            vec!["resourceArn".to_string()],
+            "case {case:?}: expected the field list to name the member, got {}",
+            refused.body
+        );
+    }
+
+    // A refused disassociation changed nothing: the association the store held is still there.
+    let still = get_association(&router, &kept).await;
+    assert_eq!(
+        still.status, 200,
+        "case {:?}: expected the held association to survive every refusal, got {} with {}",
+        "the association nothing addressed", still.status, still.body
+    );
+    assert_eq!(
+        still.text("resourceArn"),
+        view_arn,
+        "case {:?}: expected the held association to keep its view, got {}",
+        "the association nothing addressed",
+        still.body
     );
 }
