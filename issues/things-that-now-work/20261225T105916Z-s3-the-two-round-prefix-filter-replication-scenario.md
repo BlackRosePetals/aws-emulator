@@ -38,3 +38,34 @@ Actual: 'AssertionError: 45s left cannot hold the 10s absence window' raised in 
 3. PutObject 'east/first.txt' and 'west/first.txt'; poll HeadObject for ReplicationStatus COMPLETED on the source and for the replica in its destination; then hold a short absence window over the other destination.
 4. Repeat with the Priority values swapped.
 Observed: step 3's confirmations leave too little of the check budget for the absence window, so the check aborts before grading either round.
+
+## Resolution
+
+The one cause is DECLINED as a per-run wall clock: no response value the check reads differs
+from the recording, and no member of the model governs how many seconds the sequence takes.
+Every copy a configuration calls for is made BY the write that records the version
+(`state::ComAmazonawsS3Amazons3State::replicate_write`, called from `ops::put_object`), so both
+replicas are readable at their own destination on the first look and neither is ever at the
+other's; the only wall clock this emulator owes in the whole trajectory is the sub-second span
+a settling `ReplicationStatus` has (`state::object::REPLICATION_SETTLES_AFTER`, 500 ms), which
+is the transient `PENDING` that `s3#ReplicationStatus` models and which the crate keeps
+non-zero and sub-second. The check's guard compares its REMAINING budget against a window of
+its own, and the client pays one 2 s poll interval per transition it starts because its first
+look lands inside that span — exactly as it would against AWS, where the copy takes seconds.
+Deleting the span was measured (in the earlier report of the same check,
+`20261213T135053Z-s3-the-two-rule-replication-prefix-routing-check.md`) to move the check from
+"45s left" to "49s left" and still raise, so no change under `services/` satisfies the guard,
+and it would delete the transient state the model publishes.
+
+What the contract itself owes is pinned, and this report adds the leg it names — the absence at
+the destination a key's rule does NOT name, held as a CONDITION rather than as a span:
+`services/service-com-amazonaws-s3-amazons3/tests/all/replication_stray_copy_absence.rs` writes
+keys under each of two disjoint prefixes, a deeper key under one of them and a key under
+neither, and asserts at every look taken while the source version is still settling, at the
+look that first reports the settled outcome and after it, that the other rule's destination
+holds nothing for that key, that the covering rule's destination holds the byte-identical
+replica already on the FIRST read after the write, and that those reads change nothing (one
+version at the destination, the settled status still reported). The routing, the priority
+read-back and the fan-out stay pinned by `replication_prefix_routing`, `replication_fan_out`,
+`replication_rule_priorities` and
+`core/router/tests/all/s3_replication_prefix_rules_route_each_object_by_its_filter.rs`.
