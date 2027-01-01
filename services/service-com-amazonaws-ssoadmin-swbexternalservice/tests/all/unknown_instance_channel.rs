@@ -7,10 +7,10 @@
 //! to no instance of this account is never a syntax error, so no operation refuses it on
 //! the client-input `ValidationException` channel, whose modelled meaning is "the request
 //! failed because it contains a syntax error". WHICH channel carries it is the operation's
-//! own modelled business: the permission-set / account-assignment surface authorizes the
-//! call against the instance first, so there the condition is the modelled
-//! `AccessDeniedException`; every other operation reports a MISSING RESOURCE, on its own
-//! `ResourceNotFoundException` where it declares one and otherwise on the
+//! own modelled business: the permission-set / account-assignment surface, and the instance
+//! UPDATE, authorize the call against the instance first, so there the condition is the
+//! modelled `AccessDeniedException`; every other operation reports a MISSING RESOURCE, on its
+//! own `ResourceNotFoundException` where it declares one and otherwise on the
 //! `AccessDeniedException` this service declares for every operation. Each condition
 //! therefore earns ONE status and ONE error code from every enumeration, read and write
 //! that resolves an instance, so a client branching on the error code (credential handling
@@ -74,10 +74,12 @@ struct Row {
 /// it is the instance it names. The expected channel of each row is read off that
 /// operation's modelled error set, never off what its handler happens to answer.
 fn rows(instance_arn: &str) -> Vec<Row> {
-    // Operations whose modelled errors are the service's common set ALONE — no
-    // `ResourceNotFoundException` — so the rule leaves them `AccessDeniedException`: two
-    // single-resource reads, three enumerations (one of them filtered and paged), a write
-    // that mints a child, a write that changes the instance's Regions and a delete.
+    // The rows refused on `AccessDeniedException`: the operations whose modelled errors are
+    // the service's common set ALONE — no `ResourceNotFoundException`, so that is the one
+    // channel left for a resource the caller may not act on — plus the instance UPDATE, which
+    // declares one and authorizes the call against the instance before it resolves one. Two
+    // single-resource reads, three enumerations (one of them filtered and paged), a write that
+    // mints a child, a write that changes the instance's Regions, a delete and that update.
     let without_not_found: Vec<(&'static str, Value)> = vec![
         ("DescribeInstance", json!({"InstanceArn": instance_arn})),
         ("ListRegions", json!({"InstanceArn": instance_arn})),
@@ -131,6 +133,14 @@ fn rows(instance_arn: &str) -> Vec<Row> {
             }),
         ),
         ("DeleteInstance", json!({"InstanceArn": instance_arn})),
+        // The instance UPDATE declares `ResourceNotFoundException` and does NOT report a
+        // missing instance on it: the call is authorized against the instance it would write
+        // before one is resolved, so an ARN nothing answers for is the authorization outcome
+        // (`state::instance_access_denied_message`), as it is on the permission-set surface.
+        (
+            "UpdateInstance",
+            json!({"InstanceArn": instance_arn, "Name": "Renamed"}),
+        ),
     ];
 
     // Operations that declare `ResourceNotFoundException` on top of the common set AND
@@ -140,10 +150,6 @@ fn rows(instance_arn: &str) -> Vec<Row> {
     // surface above declare it too, and keep it for the permission set they name; what they
     // answer for the INSTANCE is the authorization decision taken before that lookup.
     let with_not_found: Vec<(&'static str, Value)> = vec![
-        (
-            "UpdateInstance",
-            json!({"InstanceArn": instance_arn, "Name": "Renamed"}),
-        ),
         (
             "DescribeRegion",
             json!({"InstanceArn": instance_arn, "RegionName": "us-east-1"}),

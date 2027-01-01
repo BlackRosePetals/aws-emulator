@@ -331,7 +331,8 @@ pub const CLIENT_TOKEN_MISMATCH_MESSAGE: &str =
 /// shapes carry — sees the same sentence for one ARN whichever of them it called. The
 /// permission-set / account-assignment surface answers the same ARN as an AUTHORIZATION
 /// refusal instead ([`instance_access_denied_message`]), which is a different condition
-/// with a different code and its own wording.
+/// with a different code and its own wording — and so does `UpdateInstance`, which
+/// authorizes the call against the instance it would write before it resolves one.
 ///
 /// Built from the request: it names the ARN that resolved to nothing.
 pub fn instance_not_found_message(instance_arn: &str) -> String {

@@ -17,6 +17,8 @@ Issue-Commit: 978edf67db42a95c75accdb9cdd6561e4a5029c2
 
 > _Note: this issue was identified against the code base at commit `978edf67db42a95c75accdb9cdd6561e4a5029c2`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+> _Resolution: all five causes are implemented and the six recorded checks replay green. Causes 2 and 5 landed with this record: CreatePermissionSet/UpdatePermissionSet now hold `SessionDuration` to the ISO-8601 expression its member declares — which the framework's validating walk cannot apply, its engine having no look-around — and state the service's own constraint clause for it ahead of every semantic rule (`src/service/declared_patterns.rs`); `UpdateInstance` now answers an `InstanceArn` this account holds no instance under with the modelled `AccessDeniedException` and the shared authorization sentence (`crate::state::instance_access_denied_message`) instead of reporting a missing resource. Causes 1, 3 and 4 had already been settled by earlier landings and were left untouched: the principal of an application assignment is resolved in the identity store of the application's instance (`src/ops/create_application_assignment.rs`), a member past its `@length` maximum states that bound alone (`src/service/refusal.rs`), and a constraint an element of a collection broke is stated at the collection member over the element shape's whole set (`src/service/refusal/element_sets.rs`)._
+
 ## Operation
 CreateApplicationAssignment
 

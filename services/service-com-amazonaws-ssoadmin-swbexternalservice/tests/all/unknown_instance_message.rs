@@ -7,16 +7,18 @@
 //! ONE condition per surface, so every operation of a surface states it with that surface's
 //! single detail text, whichever operation a client called.
 //!
-//! * The INSTANCE's own surface — the instance, Region, application, trusted-token-issuer
-//!   and tag operations — reports a MISSING RESOURCE, with the text naming the ARN the
-//!   request sent. WHICH error shape carries it is each operation's own modelled business
+//! * The INSTANCE's own surface — the instance read and delete, and the Region, application,
+//!   trusted-token-issuer and tag operations — reports a MISSING RESOURCE, with the text
+//!   naming the ARN the request sent. WHICH error shape carries it is each operation's own
+//!   modelled business
 //!   (`ResourceNotFoundException` where the operation declares one, otherwise the
 //!   `AccessDeniedException` every operation of this service declares, which
 //!   `smithy_query(query="operation",operation="DescribeInstance,AddRegion,ListRegions,ListApplications,ListTrustedTokenIssuers,CreateTrustedTokenIssuer")`
 //!   shows for those, and which `unknown_instance_channel.rs` asserts row by row); the TEXT
 //!   is one.
-//! * The permission-set / account-assignment / ABAC surface authorizes the call against the
-//!   instance before it looks anything up, so an ARN nothing answers for is refused as an
+//! * The permission-set / account-assignment / ABAC surface, and the instance UPDATE,
+//!   authorize the call against the
+//!   instance before they look anything up, so an ARN nothing answers for is refused as an
 //!   AUTHORIZATION outcome: `AccessDeniedException` naming the caller's principal and the
 //!   `sso:` action, with the resource clause for the actions AWS evaluates against a
 //!   resource. `permission_set_surface_resolution.rs` drives that half across the whole
@@ -87,10 +89,6 @@ fn instance_arn_calls(instance_arn: &str) -> Vec<Call> {
     let rows: Vec<(&'static str, Value)> = vec![
         ("DescribeInstance", json!({"InstanceArn": instance_arn})),
         ("DeleteInstance", json!({"InstanceArn": instance_arn})),
-        (
-            "UpdateInstance",
-            json!({"InstanceArn": instance_arn, "Name": "Renamed"}),
-        ),
         (
             "AddRegion",
             json!({"InstanceArn": instance_arn, "RegionName": "us-west-2"}),
@@ -223,8 +221,10 @@ fn provisioning_surface_calls(instance_arn: &str) -> Vec<Call> {
         .collect()
 }
 
-/// Every call of the permission-set / account-assignment / ABAC surface: the one
-/// `account_instance_restriction.rs` tabulates, plus the rows above.
+/// Every call authorized against the instance before anything is looked up: the
+/// permission-set / account-assignment / ABAC surface
+/// `account_instance_restriction.rs` tabulates, the rows above, and the instance UPDATE,
+/// which authorizes the call against the instance it would write.
 ///
 /// One variant of that table is enough here: the rule is about the INSTANCE, and that suite
 /// already crosses the surface with every other input. `VARIANTS` is never empty.
@@ -239,6 +239,11 @@ fn authorized_surface_calls(instance_arn: &str) -> Vec<Call> {
         })
         .collect();
     calls.extend(provisioning_surface_calls(instance_arn));
+    calls.push(Call {
+        label: format!("UpdateInstance on {instance_arn}"),
+        operation: "UpdateInstance",
+        body: json!({"InstanceArn": instance_arn, "Name": "Renamed"}),
+    });
     calls
 }
 
@@ -293,7 +298,7 @@ async fn refusal_text(router: &MultiServiceRouter, case: &Call) -> String {
 /// SOURCE: this service's recorded refusals of an unresolvable `InstanceArn` — the long
 /// form carries ", on resource: <arn> because …" and the short form names the caller and the
 /// action alone. Every other action of the surface takes the short form.
-const ACTIONS_REFUSED_ON_THE_RESOURCE: [&str; 7] = [
+const ACTIONS_REFUSED_ON_THE_RESOURCE: [&str; 8] = [
     "AttachManagedPolicyToPermissionSet",
     "CreateAccountAssignment",
     "DeleteInlinePolicyFromPermissionSet",
@@ -301,6 +306,7 @@ const ACTIONS_REFUSED_ON_THE_RESOURCE: [&str; 7] = [
     "DetachManagedPolicyFromPermissionSet",
     "ListAccountsForProvisionedPermissionSet",
     "ListManagedPoliciesInPermissionSet",
+    "UpdateInstance",
 ];
 
 /// The sentence AWS refuses `operation` with for an `InstanceArn` nothing answers for,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! What an `InstanceArn` that resolves to no instance of this account earns on the
-//! permission-set / account-assignment / ABAC surface: an AUTHORIZATION refusal.
+//! permission-set / account-assignment / ABAC surface, and on the instance update: an
+//! AUTHORIZATION refusal.
 //!
 //! IAM Identity Center authorizes a call against the instance its `InstanceArn` names
 //! before it looks up anything else the request names, and an ARN this account holds no
@@ -43,6 +44,7 @@ const ACTIONS_DENIED_ON_THE_RESOURCE: &[&str] = &[
     "DetachManagedPolicyFromPermissionSet",
     "ListAccountsForProvisionedPermissionSet",
     "ListManagedPoliciesInPermissionSet",
+    "UpdateInstance",
 ];
 
 /// The refusal `operation` answers an `InstanceArn` this account holds no instance for
@@ -88,6 +90,7 @@ mod tests {
         ("DescribePermissionSet", true),
         ("ListManagedPoliciesInPermissionSet", true),
         ("ListAccountsForProvisionedPermissionSet", true),
+        ("UpdateInstance", true),
         ("AttachCustomerManagedPolicyReferenceToPermissionSet", false),
         ("PutPermissionsBoundaryToPermissionSet", false),
         ("ListAccountAssignmentDeletionStatus", false),
