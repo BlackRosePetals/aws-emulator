@@ -79,7 +79,12 @@ const DEFAULT_POLICY: &str = "Warn";
 
 /// CloudFormation, which plans and deploys, and the two services that OWN the declared types — on
 /// ONE engine.
-fn emulator() -> MultiServiceRouter {
+///
+/// Shared with [`crate::code_signing_publisher_resolution`], which asks what the deployment does
+/// with the EXPRESSION a publisher is written as: both suites need the same three services on one
+/// engine and the same reads of what AWS Lambda ended up holding, so the mount and those reads live
+/// here once and cannot drift apart.
+pub(crate) fn emulator() -> MultiServiceRouter {
     let engine: Arc<engine::InMemoryEngine> = Arc::new(engine::InMemoryEngine::new());
     let mut router = MultiServiceRouter::new();
     router.register_service(
@@ -97,7 +102,11 @@ fn emulator() -> MultiServiceRouter {
 }
 
 /// One `restJson1` GET on the front door of `signing_name`, signed for this suite's Region.
-async fn get(router: &MultiServiceRouter, signing_name: &str, uri: &str) -> (u16, Value) {
+pub(crate) async fn get(
+    router: &MultiServiceRouter,
+    signing_name: &str,
+    uri: &str,
+) -> (u16, Value) {
     let request = http::Request::builder()
         .method("GET")
         .uri(uri)
@@ -129,7 +138,11 @@ async fn signing_profile(case: &str, router: &MultiServiceRouter, name: &str) ->
 }
 
 /// `GetCodeSigningConfig` for `arn`, asserted to resolve, answered with the configuration itself.
-async fn code_signing_config(case: &str, router: &MultiServiceRouter, arn: &str) -> Value {
+pub(crate) async fn code_signing_config(
+    case: &str,
+    router: &MultiServiceRouter,
+    arn: &str,
+) -> Value {
     let (status, answered) = get(
         router,
         "lambda",
@@ -145,7 +158,7 @@ async fn code_signing_config(case: &str, router: &MultiServiceRouter, arn: &str)
 }
 
 /// Every code signing configuration AWS Lambda holds, by ARN.
-async fn listed_configurations(case: &str, router: &MultiServiceRouter) -> Vec<String> {
+pub(crate) async fn listed_configurations(case: &str, router: &MultiServiceRouter) -> Vec<String> {
     let (status, answered) = get(router, "lambda", "/2020-04-22/code-signing-configs").await;
     assert_eq!(
         status, 200,
