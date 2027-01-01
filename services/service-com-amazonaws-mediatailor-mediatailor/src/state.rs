@@ -76,6 +76,12 @@ mod channel_listing_over_the_wire;
 #[path = "state/source_create_over_the_wire.rs"]
 mod source_create_over_the_wire;
 
+/// How a request that addresses a playback configuration the account does not
+/// hold is refused, driven through the router with this service mounted on it.
+#[cfg(test)]
+#[path = "state/playback_configuration_miss_over_the_wire.rs"]
+mod playback_configuration_miss_over_the_wire;
+
 /// The number of playback configurations this emulator will hold at once.
 ///
 /// A real account's playback configurations are limited per Region through
