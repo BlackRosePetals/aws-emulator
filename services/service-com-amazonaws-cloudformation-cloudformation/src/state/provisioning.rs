@@ -1365,6 +1365,23 @@ pub struct Materialised {
     /// CloudFormation itself refused — cannot be part-changed and is not here: there is
     /// nothing in any service to put back for it.
     pub part_changed: BTreeSet<String>,
+    /// The resources the owning service does not HOLD: the logical ids whose configuration
+    /// change it refused in the not-found class ([`HANDLER_ERROR_NOT_FOUND`]) and whose own read
+    /// then answered that it no longer holds the resource ([`ActualConfiguration::Gone`]).
+    ///
+    /// There is no resource under that identifier for any call of the change to have altered, so
+    /// the resource is not part-changed, and no call in the other direction can alter one either:
+    /// the ROLLBACK of this deployment asks that service for nothing about it and re-declares
+    /// nothing there — the record already states the configuration in force before the deployment
+    /// ([`carry_forward`]) — and reports the resource back the way it was, under the identity it
+    /// still carries
+    /// ([`super::outstanding_revert::OwedRollback::absent_from_owning_service`] carries them to
+    /// the rollback that reports it).
+    ///
+    /// A resource that service DOES hold is not here however its change was refused: whatever
+    /// that refusal was about, the resource is there to be put back, and the rollback declares
+    /// its previous configuration again like any other.
+    pub absent_from_owning_service: BTreeSet<String>,
     /// The resources whose REPLACEMENT the owning service refused: the logical ids whose create
     /// this walk issued for a resource the stack already had and that service would not make.
     ///

@@ -3816,7 +3816,10 @@ pub(super) const HANDLER_ERROR_CLASSES: &[(&str, &[&str])] = &[
             "ResourceExists",
         ],
     ),
-    ("NotFound", &["NotFound", "NoSuch", "DoesNotExist"]),
+    (
+        HANDLER_ERROR_NOT_FOUND,
+        &["NotFound", "NoSuch", "DoesNotExist"],
+    ),
     (
         "ResourceConflict",
         &["Conflict", "InUse", "InvalidState", "Concurrent"],
@@ -3859,6 +3862,15 @@ pub(crate) const HANDLER_ERROR_INVALID_REQUEST: &str = "InvalidRequest";
 /// class a provider that maps its owning service's own CONFLICT exception onto this one
 /// reports a name collision under.
 pub(in crate::state) const HANDLER_ERROR_ALREADY_EXISTS: &str = "AlreadyExists";
+
+/// The class a refusal that says the owning service holds NO SUCH RESOURCE falls in — the one
+/// class that is evidence about the resource rather than about the request: the service answers
+/// it because there is nothing under that identifier for a call to act on.
+///
+/// Read by the WALK too ([`crate::state::provisioning::Materialised::absent_from_owning_service`]):
+/// a change refused under this class reached no resource, so neither it nor its revert altered
+/// anything in that service.
+pub(crate) const HANDLER_ERROR_NOT_FOUND: &str = "NotFound";
 
 /// The resource-provider plugin's own INTERNAL-FAILURE class.
 ///
