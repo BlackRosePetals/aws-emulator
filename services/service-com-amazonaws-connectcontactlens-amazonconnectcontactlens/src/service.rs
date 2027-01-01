@@ -72,8 +72,10 @@ mod error_envelope;
 mod front_door;
 /// How a request refused for a modelled input constraint is stated.
 mod invalid_request;
-/// Resolving the request's `InstanceId` to an Amazon Connect instance.
-mod instance_id;
+/// Resolving the request's `InstanceId` to an Amazon Connect instance. Visible to the crate
+/// because the instance an identifier addresses ([`instance_id::addressed_instance`]) is what
+/// this service's stored state is keyed by as well as what the judged resource names.
+pub(crate) mod instance_id;
 /// What a not-found answer of this service carries beside the sentence.
 mod not_found_envelope;
 /// The one modelled requirement this service does not apply on the wire.

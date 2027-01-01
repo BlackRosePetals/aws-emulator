@@ -373,6 +373,14 @@ fn allow_all_but(denied: &str) -> String {
     )
 }
 
+/// A policy document allowing `action` on exactly `resource` and on nothing else.
+fn allow_on(action: &str, resource: &str) -> String {
+    format!(
+        "{{\"Version\":\"2012-10-17\",\"Statement\":[{{\"Effect\":\"Allow\",\
+         \"Action\":\"{action}\",\"Resource\":\"{resource}\"}}]}}"
+    )
+}
+
 /// A policy document allowing `action` on every resource.
 fn allow(action: &str) -> String {
     format!(
@@ -1104,6 +1112,122 @@ async fn the_refusal_does_not_report_whether_the_session_exists() {
     }
 }
 
+/// The forms one Amazon Connect instance is addressed by, for the instance `instance`: the
+/// identifier it is known by, and that identifier as the resource of the instance's ARN in
+/// either partition, whatever Region and account that ARN carries (Amazon Connect's own
+/// `InstanceId` expression, run in `src/service/instance_id.rs`).
+///
+/// The ONE table of those forms for this crate's suites: the sibling suite over the reported
+/// page reads it from here, so the two cannot come to span different forms.
+pub(crate) fn instance_addresses(instance: &str) -> [(&'static str, String); 5] {
+    [
+        ("the identifier itself", instance.to_string()),
+        (
+            "the instance's own arn",
+            format!(
+                "arn:aws:connect:{REGION}:{}:instance/{instance}",
+                ::engine::emulator_account_id()
+            ),
+        ),
+        (
+            "an arn naming another account",
+            format!("arn:aws:connect:{REGION}:000000000000:instance/{instance}"),
+        ),
+        (
+            "an arn naming another region",
+            format!(
+                "arn:aws:connect:eu-west-1:{}:instance/{instance}",
+                ::engine::emulator_account_id()
+            ),
+        ),
+        (
+            "a govcloud instance arn",
+            format!("arn:aws-us-gov:connect:us-gov-1:000000000000:instance/{instance}"),
+        ),
+    ]
+}
+
+/// RULE: the resource IAM is asked about is the contact ARN Amazon Connect gives a contact —
+/// `instance/<instance>/contact/<contact>` under this service's namespace, the Region the
+/// caller signed for and this account — built from the INSTANCE the request's `InstanceId`
+/// addresses, so every form that identifier takes for one instance is judged as one resource
+/// and a statement scoped to that contact's ARN covers them all.
+///
+/// The rows span what the rule generalises over: the form of the identifier, and the
+/// partition, Region and account an ARN form carries — none of which is part of the instance
+/// it addresses.
+#[tokio::test]
+async fn the_judged_resource_names_the_contact_under_the_instance_addressed() {
+    let emulator = Emulator::new();
+    emulator.seed(INSTANCE, CONTACT);
+    let contact_arn = judged_resource(INSTANCE, CONTACT);
+    // One principal scoped to exactly that contact's ARN, one scoped to another contact of the
+    // same instance, and one an explicit deny covers — which is what quotes the judged
+    // resource back.
+    let scoped = emulator
+        .user("scoped_reader", Some(&allow_on(ACTION, &contact_arn)))
+        .await;
+    let other_contact = "0d1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d";
+    let elsewhere = emulator
+        .user(
+            "elsewhere_reader",
+            Some(&allow_on(ACTION, &judged_resource(INSTANCE, other_contact))),
+        )
+        .await;
+    let denied = emulator
+        .user("denied_reader", Some(&allow_all_but(ACTION)))
+        .await;
+
+    for (case, instance) in instance_addresses(INSTANCE) {
+        // The statement scoped to the contact's own ARN covers the request, whichever form it
+        // addressed the instance by.
+        let served = emulator
+            .list(&scoped.access_key_id, &request(&instance, Some(CONTACT), None))
+            .await;
+        assert_eq!(
+            served.status, 200,
+            "case {case:?}: expected the statement scoped to {contact_arn} to cover the \
+             request, got {} {:?} with {:?}",
+            served.status, served.error_code, served.body
+        );
+
+        // And it covers that contact ALONE: the same policy scoped to another contact of the
+        // instance grants nothing here.
+        let refused = emulator
+            .list(
+                &elsewhere.access_key_id,
+                &request(&instance, Some(CONTACT), None),
+            )
+            .await;
+        assert_eq!(
+            (refused.status, refused.error_code.as_str()),
+            (403, "AccessDeniedException"),
+            "case {case:?}: expected a statement scoped to another contact to grant nothing, \
+             got {} {:?} with {:?}",
+            refused.status,
+            refused.error_code,
+            refused.body
+        );
+
+        // The refusal names the resource that was judged, so it states the contact's ARN
+        // itself — with no instance ARN nested inside it.
+        let blamed = emulator
+            .list(&denied.access_key_id, &request(&instance, Some(CONTACT), None))
+            .await;
+        assert_eq!(
+            blamed.message(),
+            format!(
+                "User: {} is not authorized to perform: {ACTION} on resource: {contact_arn} \
+                 with an explicit deny in an identity-based policy",
+                denied.arn
+            ),
+            "case {case:?}: expected the judged resource to be {contact_arn}, got {:?}",
+            blamed.message()
+        );
+        assert_no_segments(case, &blamed);
+    }
+}
+
 /// A `TagCondition` naming `key` with `value`, as a request carries one.
 fn tag_condition(key: &str, value: &str) -> Value {
     json!({ "TagKey": key, "TagValue": value })
@@ -1162,12 +1286,15 @@ async fn a_not_found_answer_states_the_services_whole_error_envelope() {
             "0d1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d".to_string(),
         ),
         (
+            // The instance's own ARN addresses the SAME instance as the identifier above, so
+            // this row names a contact of it that has no session — the instance's one session
+            // is read under either form (`realtime_contact_analysis_segments.rs` pins that).
             "the instance's own arn",
             format!(
                 "arn:aws:connect:{REGION}:{}:instance/{INSTANCE}",
                 ::engine::emulator_account_id()
             ),
-            CONTACT.to_string(),
+            "1e2d3c4b-5a69-4788-9900-a1b2c3d4e5f6".to_string(),
         ),
         (
             "a one-character contact id",

@@ -543,7 +543,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let now = ::std::time::SystemTime::now();
         state.purge_expired(now);
 
-        let key: crate::state::SessionKey = (input.instance_id.clone(), input.contact_id.clone());
+        let key = crate::state::session_key(&input.instance_id, &input.contact_id);
 
         let Some(session) = state.session(&key) else {
             return Err(
@@ -600,7 +600,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             condition,
             rules: Rules {
                 state: &state,
-                instance_id: &input.instance_id,
+                // The instance the request's `InstanceId` addresses, as the key above resolved
+                // it: a rule belongs to the instance, not to the spelling that named it.
+                instance_id: &key.0,
             },
             verdicts: ::std::collections::HashMap::new(),
             without_a_rule: None,

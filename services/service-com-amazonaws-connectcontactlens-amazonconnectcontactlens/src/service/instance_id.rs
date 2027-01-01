@@ -28,6 +28,11 @@
 //! instance: a well-formed identifier the account never created clears this stage and is
 //! answered by the stage behind it, which is what keeps this refusal from reporting whether
 //! an instance exists.
+//!
+//! Both forms address the SAME instance, so what the rest of this service derives from the
+//! identifier is derived from the instance itself ([`addressed_instance`]) rather than from the
+//! spelling the request used: otherwise one instance would be two resources to ask IAM about
+//! and two namespaces to hold its state under.
 
 use ::regex::Regex;
 
@@ -65,6 +70,29 @@ const CONNECT_INSTANCE_ID_PATTERN: &str = concat!(
     r"^(arn:(aws|aws-us-gov):connect:[a-z]{2}-[a-z]+-[0-9]{1}:[0-9]{1,20}:instance/)?",
     r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
 );
+
+/// The Amazon Connect instance `id` addresses, as that instance's OWN identifier: the GUID,
+/// whichever of the two forms above the request spelled it in.
+///
+/// This is what every value this service builds from a request's `InstanceId` is built from —
+/// the contact ARN IAM is asked about and the key the instance's stored state is held under —
+/// so the two forms the front door resolves to one instance address one resource and one
+/// namespace (see the module docs).
+///
+/// An identifier no instance can be addressed by (the form this stage refuses) addresses no
+/// instance to resolve, so it is answered as given.
+#[must_use]
+pub(crate) fn addressed_instance(id: &str) -> &str {
+    let Some(captures) = CONNECT_INSTANCE_ID.captures(id) else {
+        return id;
+    };
+    // Group 1 of the expression above is its optional ARN prefix, so what follows that prefix
+    // is the instance's own identifier; a bare GUID matched without it and is already that.
+    match captures.get(1) {
+        Some(prefix) => &id[prefix.end()..],
+        None => id,
+    }
+}
 
 /// That expression, compiled once for the whole process.
 static CONNECT_INSTANCE_ID: ::std::sync::LazyLock<Regex> = ::std::sync::LazyLock::new(|| {
@@ -146,6 +174,65 @@ mod tests {
                 resolved, expected,
                 "case {case:?}: expected resolves_to_instance({id:?}) to be {expected}, got \
                  {resolved}"
+            );
+        }
+    }
+
+    /// RULE: an identifier that addresses an instance addresses it by the instance's own
+    /// identifier — the GUID — whichever of the forms it is spelled in, and nothing of the
+    /// spelling (the partition, the Region or the account the ARN carries) is part of it.
+    ///
+    /// The rows span what the rule generalises over: the form of the identifier, and the
+    /// partition, Region and account of the ARN form.
+    #[test]
+    fn an_identifier_addresses_the_instance_by_its_own_identifier() {
+        let guid = "4cd1aa0d-1f2e-4b3c-8d4e-5f60718293a4";
+        // (case, identifier, the instance it addresses)
+        let rows: [(&str, String, &str); 7] = [
+            ("a bare guid", guid.to_string(), guid),
+            (
+                "the instance's own arn",
+                format!("arn:aws:connect:us-east-1:000000000000:instance/{guid}"),
+                guid,
+            ),
+            (
+                "an arn in another region",
+                format!("arn:aws:connect:eu-west-1:000000000000:instance/{guid}"),
+                guid,
+            ),
+            (
+                "an arn of another account",
+                format!("arn:aws:connect:us-east-1:123456789012:instance/{guid}"),
+                guid,
+            ),
+            (
+                "a govcloud instance arn",
+                format!("arn:aws-us-gov:connect:us-gov-1:000000000000:instance/{guid}"),
+                guid,
+            ),
+            // An identifier no instance can be addressed by resolves to no instance, so there
+            // is nothing to take from it: it is answered as given.
+            ("a non-guid name", "inst-1".to_string(), "inst-1"),
+            (
+                "another service's instance arn",
+                format!("arn:aws:connectcases:us-east-1:000000000000:instance/{guid}"),
+                "arn:aws:connectcases:us-east-1:000000000000:instance/4cd1aa0d-1f2e-4b3c-8d4e-5f60718293a4",
+            ),
+        ];
+
+        for (case, id, expected) in rows {
+            let addressed = addressed_instance(&id);
+            assert_eq!(
+                addressed, expected,
+                "case {case:?}: expected addressed_instance({id:?}) to be {expected:?}, got \
+                 {addressed:?}"
+            );
+            // Taking the instance of an identifier already reduced to it changes nothing.
+            assert_eq!(
+                addressed_instance(addressed),
+                addressed,
+                "case {case:?}: expected addressing the instance to be idempotent, got {:?}",
+                addressed_instance(addressed)
             );
         }
     }
