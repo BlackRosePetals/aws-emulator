@@ -10,6 +10,43 @@ Issue-Commit: 0f8be64b33af91a1b4565a871c71c81fc0ff7b51
 
 # ecs: 2 net-new causes — a CFN/ASG-backed capacity provider never becomes usable for RunTask, and the UpdateTaskProtection re-grant/GetTaskProtection expiration path never settles
 
+## Resolution
+
+Cause 1 is ALREADY SERVED by the code base this issue was re-read against: the check
+`ecs.deploy-ecs-capacity-provider-cfn-usable-for-run-task` replays PASSED, so a stack holding an
+ASG-backed capacity provider and its cluster association does yield an `ACTIVE`, agent-connected
+container instance and `RunTask` with that `capacityProviderStrategy` places an `EC2` task on it
+that reaches `RUNNING`. The path stays pinned by
+`core/router/tests/all/ecs_capacity_provider_stack_is_usable_for_run_task.rs`,
+`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/ecs_capacity_provider_stack_registers_its_container_instance.rs`
+and
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/asg_backed_provider_capacity_runs_a_task.rs`.
+
+Cause 2 is DECLINED, as it was each time it was filed before
+(`issues/things-that-now-work/20261215T172912Z-ecs-the-updatetaskprotection-re-extension-lifecycle-reaches-no.md`
+and the issues it names): the rule it asks for is the one the emulator already implements, and
+what the check runs out of is its own clock. Every `UpdateTaskProtection` that turns protection on
+stores the instant THAT call was made plus the period it named (120 minutes when it names none)
+for every task it names, replacing any window those tasks held; the reports answer that one stored
+instant for as long as the protection is held; so a later call naming the same period answers a
+window further on by the time between the two calls. The check's own replay key is a `Timeout` at
+its `time.sleep(2)` hold: it spends some 70 seconds of wall clock between its two
+`UpdateTaskProtection` calls under a 60 second budget, while the emulator settles the whole estate
+(cluster, `FARGATE`/`awsvpc` revision, service, running tasks) in about a second and answers each
+protection call in milliseconds. No emulator change shortens a client-side hold.
+
+The rule is pinned over the tasks ONE call names, both forms of the report and the periods
+`expiresInMinutes` publishes by
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/task_protection_grant_instant_per_call.rs`
+(added with this resolution, 3.2 s for both suites), beside the existing
+`tests/all/task_protection_window_holds.rs`, `tests/all/task_protection_scale_in.rs`,
+`tests/all/task_protection_window_follows_each_call.rs` and
+`tests/all/exec_session_task_protection.rs`.
+
+The third trace listed here, `ecs.e2e-daemon-instance-join-schedules-task-consequence`, carries no
+replay key of this issue and ends the same way, at its own 60 second budget; its path is pinned by
+`services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/tests/all/launched_host_join_schedules_its_daemon_task.rs`.
+
 > _Note: this issue was identified against the code base at commit `0f8be64b33af91a1b4565a871c71c81fc0ff7b51`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
 ## Operation
