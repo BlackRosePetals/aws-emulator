@@ -85,3 +85,55 @@ Replay of simparity-wire-aws-v1 against the emulator (service=monitoring), all s
 2. Cause 1/2/3: replay cloudwatch-alarm-firing-describe-filter-mistakes - create a metric alarm on a p90 extended statistic with missing data treated as Breaching, let it transition to ALARM, then call DescribeAlarms (task#5), DescribeAlarmHistory (task#6) and DescribeAlarmsForMetric (task#9) and parse StateReasonData / HistoryData.
 3. Cause 4/5: replay cw-anomaly-detector-adaptation-speed-out-of-enum-refused#task#1 (PutAnomalyDetector) and cwa-range-operator-threshold-metric-id#task#7 (DescribeAnomalyDetectors) and inspect AnomalyDetectorId against ^[A-Za-z0-9_./:%()+-]+$ / its derivation from the detector.
 4. Cause 6: replay monitoring-dashboard-tags-and-not-found-boundary#task#2 - PutDashboard a body, then ListDashboards and compare DashboardEntries[0].Size with the byte length of the body that was stored.
+
+## Disposition
+
+Causes 1-3 FIXED as stated; causes 4, 5 and 6 DECLINED.
+
+* Causes 1, 2 and 3 — the one difference against AWS these causes state is the member the
+  decision record names the statistic under, and that rule is now implemented once, in the
+  composer the three read paths share (`src/state/alarm_evaluation.rs`,
+  `AlarmStatistic::document_member`): a document that reports WHICH statistic an evaluation
+  folded its windows by states it under the member the MODEL declares that kind of statistic on
+  — one of the five names `MetricAlarm$Statistic` declares under `statistic`, a percentile
+  (`MetricAlarm$ExtendedStatistic`) under `extendedStatistic` — and states the other not at all.
+  The report's second observation, that each evaluated datapoint carries only a timestamp, is
+  the record of a look-back the series held NOTHING over (the step's own `StateReason`, which
+  matches, says no datapoint was received for any of the three periods): the composer already
+  states `sampleCount` and `value` on every period a datapoint WAS measured over, and stating
+  either for a period a missing-data arm stood in for would report a measurement nothing made.
+* The shape CLASS the corpus asserts for `StateReasonData` and `HistoryData` is withheld from
+  the replay report (`<shaped-not-asserted>`, "recorded values withheld") and the model fixes
+  neither document's members, so the residual mismatch cannot be read off either. Four
+  renderings of this one unit have now been replayed against it and all four failed the same
+  assertion: `statistic` with the deciding periods newest first (20261125T182241Z,
+  20261202T144014Z), `statistic` with a `unit` null placeholder (20261206T084107Z,
+  20261211T010943Z), `extendedStatistic` with the periods newest first (20261214T080230Z) and,
+  now, `extendedStatistic` with them oldest first. The member set, the member order and the
+  per-entry composition the reports themselves state for AWS are what the document now carries.
+* Causes 4 and 5 — a per-run, server-generated identifier, declined as
+  20261226T095925Z-monitoring-cloudwatch-response-identifiers-and-sizes-are-generated-instead.md
+  declined it: `AnomalyDetectorId` is minted by the SERVICE, the model fixes only its length
+  (1..128) and character set, and the value this emulator reports has that type and format and
+  keeps the identifier's invariants — one per model, the same bytes on the write and on both
+  read surfaces, accepted back by `DescribeAnomalyDetectors$AnomalyDetectorIds` and by
+  `DeleteAnomalyDetector`, and stable across a re-put of one identity, because which model a
+  write acts on is decided by what the model WATCHES (`AnomalyDetectorForm::detector_key`).
+  Five renderings satisfying the model have been replayed against the withheld shape, including
+  the identity of the series joined with `:` under this report's own hypothesis, and each failed.
+* Cause 6 — not a defect, declined as the four earlier reports of this one unit declined it
+  (20261118T152357Z, 20261119T041656Z, 20261130T092756Z, 20261204T134413Z and again
+  20261226T095925Z). `DashboardEntry$Size` ("The size of the dashboard, in bytes.") is the byte
+  length of the document the service HOLDS — the submitted text byte for byte, completed with
+  the top-level members of the dashboard body structure the body left to the service
+  (`src/state/dashboard_document.rs`, counted by `src/ops/put_dashboard.rs`, projected by
+  `src/ops/list_dashboards.rs`). That rule states four of this corpus's five recorded dashboard
+  sizes exactly, and those units replay clean; this fixture's 106-byte body is recorded at 323,
+  217 bytes beyond its own text, where the other four exceed theirs by the 24 bytes of the one
+  member the service fills in. The earlier reports measured the compact rendering, per-widget
+  completion, the dashboard's name, its ARN, its tags in five spellings and a per-tag cost, and
+  none is 217 bytes, while `GetDashboard` answers the submitted text byte for byte across these
+  fixtures. The report's own statement of the rule, `Size == len(DashboardBody)`, would move the
+  four clean units off their recorded sizes.
+* Consequence: the six replay keys still mismatch on those withheld expectations. No status,
+  error code, error message or other member diverges in any of the steps.
