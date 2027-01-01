@@ -954,6 +954,19 @@ impl Provisioner {
                 ))
                 .await
             }
+            // `CreateDocumentClassifier` answers a classifier that is still being trained — "if
+            // the status is `TRAINED` the classifier is ready to use" — so its creation is
+            // finished once Amazon Comprehend reports the model trained
+            // ([`super::comprehend_document_classifier`]). Boxed, as the arms that reach a
+            // service through another of this emulator's own are.
+            Self::ComprehendDocumentClassifier => {
+                Box::pin(comprehend_document_classifier_readiness(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // `CreateIndex` answers the index `CREATING` — "Resource Explorer is creating the
             // index" — and a promotion to `AGGREGATOR` answers it `UPDATING`, so the resource is
             // held open until that service reports it `ACTIVE`
@@ -2032,6 +2045,18 @@ impl Provisioner {
             // when they answer, so both answer `Gone` through the fallback below.)
             Self::DevOpsAgentPrivateConnection => {
                 Box::pin(devops_agent_private_connection_removal(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
+            // `DeleteDocumentClassifier` "is an asynchronous action that puts the classifier into
+            // a DELETING state, and it is then removed by a background job", so the classifier is
+            // still there when the delete answers and the deletion is finished once Amazon
+            // Comprehend no longer holds it ([`super::comprehend_document_classifier`]).
+            Self::ComprehendDocumentClassifier => {
+                Box::pin(comprehend_document_classifier_removal(
                     ctx,
                     region,
                     physical_resource_id,

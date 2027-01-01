@@ -2103,6 +2103,17 @@ impl Provisioner {
                 ))
                 .await
             }
+            // `DeleteDocumentClassifier` addresses the classifier by the ARN it is held under,
+            // which is this resource's physical id. Boxed, as the arms that reach a service
+            // through another of this emulator's own are.
+            Self::ComprehendDocumentClassifier => {
+                Box::pin(delete_comprehend_document_classifier(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // Each AWS Glue DataBrew delete addresses its resource by the NAME it was created
             // under, which is the one this resource's physical id carries. Boxed, as the arms
             // that reach a service through another of this emulator's own are.

@@ -2547,6 +2547,17 @@ impl Provisioner {
                 ))
                 .await
             }
+            // The classifier publishes `Tags`, and `CreateDocumentClassifier` takes the
+            // `[{Key, Value}]` list that model's own `Tag` shape spells, so a classifier a stack
+            // trains carries the tags CloudFormation gives it beside the ones its declaration
+            // asks for. Boxed, as the arms that reach a service through another of this
+            // emulator's own are.
+            Self::ComprehendDocumentClassifier => {
+                Box::pin(create_comprehend_document_classifier(
+                    ctx, region, resource, propagated,
+                ))
+                .await
+            }
             // The index and the view each publish `Tags`, and `CreateIndex` and `CreateView`
             // each take the `TagMap` that model's own `TagMap` shape spells, so a resource a
             // stack creates there carries the tags CloudFormation gives it beside the ones its
@@ -2784,6 +2795,12 @@ impl Provisioner {
                 // snapshot each carry the stack's own tags without the three.
                 | Self::NeptuneGraphGraph
                 | Self::NeptuneGraphGraphSnapshot
+                // Amazon Comprehend refuses a tag key in the reserved namespace on every call
+                // that takes tags — `CreateDocumentClassifier`'s own `Tags` list and
+                // `TagResource` alike, in the one check its own crate's tag validation makes
+                // ("System tag found in the request") — so a document classifier carries the
+                // stack's own tags without the three.
+                | Self::ComprehendDocumentClassifier
                 // Backup Gateway refuses a tag key in the reserved namespace on every call that
                 // takes tags — `ImportHypervisorConfiguration`'s own `Tags` list and
                 // `TagResource` alike, in the one check its own crate's tag validation makes

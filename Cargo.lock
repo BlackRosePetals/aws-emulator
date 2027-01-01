@@ -14327,6 +14327,7 @@ dependencies = [
  "service-com-amazonaws-codepipeline-codepipeline-20150709",
  "service-com-amazonaws-cognitoidentity-awscognitoidentityservice",
  "service-com-amazonaws-cognitoidentityprovider-awscognitoidentityproviderservice",
+ "service-com-amazonaws-comprehend-comprehend-20171127",
  "service-com-amazonaws-customerprofiles-customerprofiles-20200815",
  "service-com-amazonaws-datazone-datazone",
  "service-com-amazonaws-devopsagent-devopsagent",

@@ -731,6 +731,11 @@ pub(in crate::state) fn provisioner_for(resource_type: &str) -> Option<Provision
         service_catalog_service_actions::SERVICECATALOG_SERVICE_ACTION_ASSOCIATION => {
             Some(Provisioner::ServiceCatalogServiceActionAssociation)
         }
+        // The Amazon Comprehend custom DOCUMENT CLASSIFIER, trained in that service itself
+        // ([`comprehend_document_classifier`]).
+        comprehend_document_classifier::COMPREHEND_DOCUMENT_CLASSIFIER => {
+            Some(Provisioner::ComprehendDocumentClassifier)
+        }
         // The Amazon Bedrock AgentCore family's entries are catalogued beside that family's
         // own type names and arms ([`type_registry`]), so adding one of its types is a change
         // to that file alone; the Amazon VPC Lattice family's are catalogued beside its own

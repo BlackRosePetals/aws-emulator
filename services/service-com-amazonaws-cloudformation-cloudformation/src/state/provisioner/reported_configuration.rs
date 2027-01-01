@@ -2135,6 +2135,18 @@ impl Provisioner {
                 ))
                 .await
             }
+            // Amazon Comprehend's own `DescribeDocumentClassifier` of the classifier this
+            // physical id names, which reports the configuration the model was trained from.
+            // Boxed, as the arms that reach a service through another of this emulator's own
+            // are.
+            Self::ComprehendDocumentClassifier => {
+                Box::pin(describe_comprehend_document_classifier(
+                    ctx,
+                    region,
+                    physical_resource_id,
+                ))
+                .await
+            }
             // AWS Glue DataBrew's own `Describe…` of ONE resource, by the name it was created
             // under — its own read of the kind the declaration is. Boxed, as the arms that reach
             // a service through another of this emulator's own are.

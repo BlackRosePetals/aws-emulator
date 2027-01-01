@@ -774,6 +774,17 @@ pub fn replacement_properties(resource_type: &str) -> &'static [&'static str] {
         crate::state::provisioner::transcribe_resources::TRANSCRIBE_VOCABULARY_FILTER => {
             &["LanguageCode"]
         }
+        // A trained DOCUMENT CLASSIFIER keeps everything its training was fitted from: Amazon
+        // Comprehend publishes no update of a classifier at all — the calls on one after its
+        // create are its read, its delete, the resource-policy calls and the tagging calls — so a
+        // declaration restating the data it was trained from, the role that read it, the language
+        // or the mode asks for a DIFFERENT classifier, which CloudFormation replaces. (Its own
+        // name and its `VersionName` are in that position through [`name_is_create_only`] and the
+        // identity those two build, and its `Tags` are reconciled through that service's own
+        // tagging calls.)
+        crate::state::provisioner::comprehend_document_classifier::COMPREHEND_DOCUMENT_CLASSIFIER => {
+            crate::state::provisioner::comprehend_document_classifier::DOCUMENT_CLASSIFIER_REPLACEMENT_PROPERTIES
+        }
         // An Amazon Managed Service for Prometheus WORKSPACE keeps the customer managed key its
         // data is encrypted with: `CreateWorkspace` takes the `kmsKeyArn` and no call of that
         // service re-keys a workspace that exists, so a declaration naming another key asks for

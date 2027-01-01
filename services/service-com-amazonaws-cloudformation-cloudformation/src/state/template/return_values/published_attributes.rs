@@ -76,6 +76,11 @@ pub fn published_attribute_names(resource_type: &str) -> &'static [&'static str]
         return names;
     }
     match resource_type {
+        // Amazon Comprehend's custom document classifier publishes the ARN its `Ref` returns —
+        // the handle every call of that service on the trained model takes — and nothing else.
+        crate::state::provisioner::comprehend_document_classifier::COMPREHEND_DOCUMENT_CLASSIFIER => {
+            crate::state::provisioner::comprehend_document_classifier::DOCUMENT_CLASSIFIER_ATTRIBUTES
+        }
         // The newer Lake Formation permission type publishes the two halves of its composite
         // primary identifier, and nothing else: the principal the grant was made to and the
         // Data Catalog resource it is on.

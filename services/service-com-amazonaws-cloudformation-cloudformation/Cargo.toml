@@ -207,6 +207,12 @@ service-com-amazonaws-licensemanager-awslicensemanager = { workspace = true }
 # wire beside the AWS Lambda code signing configuration that trusts its versions — deliberately
 # NOT by the shared harness, which no other suite needs it in.
 service-com-amazonaws-signer-wallabyservice = { workspace = true }
+# Amazon Comprehend, which OWNS the `AWS::Comprehend::DocumentClassifier` a stack really trains
+# there (`state::provisioner::comprehend_document_classifier`). It is mounted by ONE suite's own
+# router (`comprehend_document_classifier_provisioning`), which reads the trained classifier back
+# through that service's own wire — deliberately NOT by the shared harness, which no other suite
+# needs it in.
+service-com-amazonaws-comprehend-comprehend-20171127 = { workspace = true }
 # Declares one module per `tests/all/<name>.rs` from the single `all` test target's root
 # (`tests/all/main.rs`), so a new suite is a new file and nothing lists it.
 automod = { workspace = true }

@@ -3068,6 +3068,15 @@ pub(super) enum Provisioner {
     /// reports for it. Which of the two the declaration is travels with the variant, the two
     /// sharing one set of arms ([`translate_resources::Resource`]).
     TranslateResource(translate_resources::Resource),
+    /// `AWS::Comprehend::DocumentClassifier`: the custom document classifier
+    /// [`comprehend_document_classifier`] trains in Amazon Comprehend itself, made by that
+    /// service's own `CreateDocumentClassifier`, read back by `DescribeDocumentClassifier` and
+    /// removed by `DeleteDocumentClassifier`. That service mints no identifier for one — the
+    /// create takes the NAME, and the version name, the declaration states — so what the stack
+    /// publishes for one is the ARN that create answered, which every later call on the
+    /// classifier takes. Its creation is held open until that service reports the model trained,
+    /// and its deletion until that service no longer holds it.
+    ComprehendDocumentClassifier,
     /// One of the three `AWS::ResourceExplorer2::*` types [`resource_explorer`] creates in
     /// Amazon Web Services Resource Explorer: the Region's INDEX, which `CreateIndex` turns the
     /// service on with and `UpdateIndexType` promotes, one VIEW of that index, which
@@ -4351,6 +4360,20 @@ pub(in crate::state) mod transcribe_resources;
 use transcribe_resources::{
     create_transcribe_resource, delete_transcribe_resource, describe_transcribe_resource,
     transcribe_ready_attributes, transcribe_resource_readiness, update_transcribe_resource,
+};
+
+/// The Amazon Comprehend custom DOCUMENT CLASSIFIER — the model an
+/// `AWS::Comprehend::DocumentClassifier` declares — whose arms are
+/// [`comprehend_document_classifier`]'s. Visible to the rest of this service's state because the
+/// type's own NAME, the ARN form of a classifier and the attribute it publishes live there,
+/// beside the arms that provision it, and the catalogue of declarable types, the return-value
+/// catalogue, the identity catalogue and the replacement catalogue key their entries for it by
+/// those names.
+pub(in crate::state) mod comprehend_document_classifier;
+use comprehend_document_classifier::{
+    comprehend_document_classifier_readiness, comprehend_document_classifier_removal,
+    create_comprehend_document_classifier, delete_comprehend_document_classifier,
+    describe_comprehend_document_classifier,
 };
 
 /// The Amazon Translate family — the parallel data resource and the custom terminology a

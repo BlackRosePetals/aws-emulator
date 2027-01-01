@@ -713,6 +713,9 @@ pub const IMPLEMENTED_RESOURCE_TYPES: &[&str] = &[
     // beside it, and the import's own status for the parallel data resource.
     crate::state::provisioner::translate_resources::TRANSLATE_PARALLEL_DATA,
     crate::state::provisioner::translate_resources::TRANSLATE_TERMINOLOGY,
+    // Amazon Comprehend's custom document classifier, publishing the ARN its `Ref` returns —
+    // the one that service answered for the model it trained.
+    crate::state::provisioner::comprehend_document_classifier::COMPREHEND_DOCUMENT_CLASSIFIER,
     // Amazon Web Services Resource Explorer's three resources: the Region's index, publishing
     // the ARN that service minted and the state it reports the index in, one view of it,
     // publishing the `ViewArn` that service minted, and the Region's default-view association,

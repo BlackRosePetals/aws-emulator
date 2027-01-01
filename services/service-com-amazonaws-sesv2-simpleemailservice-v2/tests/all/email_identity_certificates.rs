@@ -2643,7 +2643,10 @@ fn next_year() -> i32 {
 /// preparation FAILED states none, there being no prepared certificate behind it.
 ///
 /// The rows span certificates whose validity ends at different instants, so the value
-/// reported tracks the certificate rather than being any one constant.
+/// reported tracks the certificate rather than being any one constant. The "next year" row
+/// reads that year off the CLOCK ([`next_year`]) rather than naming one: a certificate can
+/// only be imported during its validity period, so a literal year becomes the past and the
+/// row would then be asserting the refusal instead of the rule.
 #[tokio::test]
 async fn an_association_reports_the_validity_of_the_certificate_it_names() {
     // (the case, the year the certificate's validity ends in)

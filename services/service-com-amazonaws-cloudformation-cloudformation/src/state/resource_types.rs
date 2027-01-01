@@ -847,6 +847,11 @@ pub const AWS_RESOURCE_TYPES: &[&str] = &[
     "AWS::Cognito::UserPoolUICustomizationAttachment", // SetUICustomization
     "AWS::Cognito::UserPoolUser",   // AdminCreateUser
     "AWS::Cognito::UserPoolUserToGroupAttachment", // AdminAddUserToGroup
+    // Amazon Comprehend. The custom document classifier is trained in the owning service
+    // (`super::provisioner::comprehend_document_classifier`), through that service's own
+    // `CreateDocumentClassifier`, and removed by its `DeleteDocumentClassifier`; the type name
+    // lives beside those arms.
+    crate::state::provisioner::comprehend_document_classifier::COMPREHEND_DOCUMENT_CLASSIFIER,
     // Amazon Connect
     "AWS::Connect::ContactFlow",
     "AWS::Connect::HoursOfOperation",
