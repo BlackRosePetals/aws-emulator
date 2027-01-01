@@ -1339,8 +1339,9 @@ pub fn without_service_env(
     }
 }
 
-/// The member path a refusal of the `ExpiresAt` rule names, spelled the way the boundary
-/// validator spells a member path for this service ([`START_TIME_MEMBER_PATH`]).
+/// The WIRE name of the expiry member, which every refusal of its rules names: lower camel
+/// case, the spelling a member path carries for this service ([`START_TIME_MEMBER_PATH`]) and
+/// the one each sentence below opens with.
 pub(super) const EXPIRES_AT_MEMBER_PATH: &str = "expiresAt";
 
 /// The `ExpiresAt` a create stores for an `InstrumentationType`, or `Err` with the refusal
@@ -1355,11 +1356,13 @@ pub(super) const EXPIRES_AT_MEMBER_PATH: &str = "expiresAt";
 /// The window is measured from the instant the create is served, which is what makes the
 /// stored expiry a lifetime rather than a wall-clock instant the caller may pick freely.
 ///
-/// Every refusal is worded through the service's one constraint-violation builder
-/// ([`constraint_clause`], under [`validation_envelope`]), like the conditional requirement on
-/// the location this same create enforces beside it: a constraint the model cannot express
-/// names its member path and its requirement exactly as a modelled one refused at the
-/// boundary does.
+/// Each refusal states the RULE, as a plain sentence naming the wire member, the bound in the
+/// units the rule publishes and the instrumentation type the rule is keyed to — the whole of it
+/// fixed text, with no value of the request in it. The aggregated constraint-violation envelope
+/// ([`constraint_clause`], under [`validation_envelope`]) is what a violation of a constraint
+/// the MODEL declares is reported in; these two are rules of the operation that no member
+/// constraint can express, so reporting them as member constraints would frame an API rule as
+/// one, and a client that routes the two apart would take the wrong branch.
 pub fn requested_expiry(
     instrumentation_type: &str,
     requested: Option<&DateTime>,
@@ -1367,15 +1370,9 @@ pub fn requested_expiry(
 ) -> Result<Option<DateTime>, String> {
     if instrumentation_type != INSTRUMENTATION_TYPE_BREAKPOINT {
         return match requested {
-            // The type is taken from the REQUEST rather than from the constant, so the clause
-            // states the type the rule fired on whichever type it fires for.
-            Some(_) => Err(validation_envelope(&[constraint_clause(
-                EXPIRES_AT_MEMBER_PATH,
-                &format!(
-                    "Member must be null for a {instrumentation_type} instrumentation \
-                     configuration"
-                ),
-            )])),
+            // The type is taken from the REQUEST rather than from the constant, so the sentence
+            // names the type the rule fired on whichever type it fires for.
+            Some(_) => Err(expiry_unsupported_refusal(instrumentation_type)),
             None => Ok(None),
         };
     }
@@ -1385,34 +1382,70 @@ pub fn requested_expiry(
     };
 
     let lifetime = instant_nanos(requested).saturating_sub(instant_nanos(now));
-    // The two ends of the window are stated separately, each as the bound it violated, the
-    // way the boundary validator states a minimum and a maximum.
+    // The two ends of the window are stated separately, each as the bound it violated, in the
+    // units the rule publishes it in.
     if lifetime < duration_nanos(BREAKPOINT_MIN_EXPIRY) {
         return Err(expiry_window_refusal(
-            "greater than or equal to",
-            BREAKPOINT_MIN_EXPIRY.as_secs(),
+            EXPIRY_AT_LEAST,
+            BREAKPOINT_MIN_EXPIRY,
         ));
     }
     if lifetime > duration_nanos(BREAKPOINT_MAX_EXPIRY) {
-        return Err(expiry_window_refusal(
-            "less than or equal to",
-            BREAKPOINT_MAX_EXPIRY.as_secs(),
-        ));
+        return Err(expiry_window_refusal(EXPIRY_AT_MOST, BREAKPOINT_MAX_EXPIRY));
     }
     Ok(Some(*requested))
 }
 
-/// The refusal an `ExpiresAt` outside the documented lifetime window earns: the bound it
-/// violated, in seconds from the time of the request, worded through the service's one
-/// constraint-violation builder.
-pub(super) fn expiry_window_refusal(comparison: &str, bound_secs: u64) -> String {
-    validation_envelope(&[constraint_clause(
-        EXPIRES_AT_MEMBER_PATH,
-        &format!(
-            "Member must have value {comparison} {bound_secs} seconds after the time of the \
-             request"
-        ),
-    )])
+/// How a window refusal names the bound the request fell short of.
+pub(super) const EXPIRY_AT_LEAST: &str = "at least";
+
+/// [`EXPIRY_AT_LEAST`] for the bound a request overshot.
+pub(super) const EXPIRY_AT_MOST: &str = "at most";
+
+/// The sentence an `ExpiresAt` outside the lifetime window earns: the member, the side of the
+/// window it fell outside (`at least` / `at most`), the bound in the units the rule publishes,
+/// and the type the window belongs to.
+///
+/// Fixed text throughout: the submitted instant, the lifetime it works out to and the instant
+/// the request was served are all caller- or clock-derived values the sentence never carries,
+/// so one refusal of this rule reads exactly like every other.
+pub(super) fn expiry_window_refusal(side: &str, bound: Duration) -> String {
+    format!(
+        "{EXPIRES_AT_MEMBER_PATH} must be {side} {} in the future for \
+         {INSTRUMENTATION_TYPE_BREAKPOINT} type.",
+        published_duration(bound)
+    )
+}
+
+/// The sentence an `ExpiresAt` on a configuration type that never expires earns: the member and
+/// the type that does not support it, and nothing else.
+pub(super) fn expiry_unsupported_refusal(instrumentation_type: &str) -> String {
+    format!(
+        "{EXPIRES_AT_MEMBER_PATH} is not supported for {instrumentation_type} instrumentation \
+         type."
+    )
+}
+
+/// A window bound as the rule STATES it rather than as a count of seconds: `ExpiresAt`'s own
+/// doc publishes the window as "between 5 min and 24 hours", so a bound is rendered in whole
+/// hours when it divides into them and in whole minutes otherwise — the coarsest unit that
+/// states it exactly, which is the unit the rule is written in.
+///
+/// Both published bounds are whole minutes, so no finer unit is reachable from them; a bound
+/// that was not would be stated in seconds rather than rounded to a unit it does not fill.
+pub(super) fn published_duration(bound: Duration) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    let seconds = bound.as_secs();
+    let (count, unit) = if seconds >= HOUR && seconds.is_multiple_of(HOUR) {
+        (seconds / HOUR, "hour")
+    } else if seconds >= MINUTE && seconds.is_multiple_of(MINUTE) {
+        (seconds / MINUTE, "minute")
+    } else {
+        (seconds, "second")
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
 }
 
 /// The modelled `ConflictException` for a create that names a configuration already stored.
