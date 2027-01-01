@@ -18,6 +18,11 @@
 //! set, a `@length` bound), the shape of the position (a member of the request, a member inside
 //! nested lists, an element of a list), the position within a list (the first and a later one),
 //! and the operation stating it — with a row whose values the constraints admit, which is served.
+//!
+//! The requirement nested at a collection is the ELEMENT SHAPE's WHOLE declared set, not only the
+//! constraint the submitted element broke, and a value set is stated in the order this service
+//! states that set in — both of which the rows below pin, on collections of three different element
+//! shapes and on a member the walk reached itself.
 
 use std::sync::Arc;
 
@@ -107,6 +112,10 @@ fn message(body: &Value) -> String {
 fn one_validation_error(clause: &str) -> String {
     format!("1 validation error detected: {clause}")
 }
+
+/// The expression `Ipv6Cidr` declares, as a clause QUOTES it: the model writes it anchored
+/// (`smithy_query(query="shape", shape="Ipv6Cidr")`) and a clause states it without the anchors.
+const IPV6_CIDR_EXPRESSION: &str = "(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\\/(12[0-8]|1[0-1][0-9]|[1-9][0-9]|[0-9])";
 
 /// One rule action invoking a Lambda function, with `function_arn` as the function it names.
 fn invoke_lambda(function_arn: &str) -> Value {
@@ -234,8 +243,80 @@ async fn a_refused_constraint_names_the_position_and_the_requirement_alone() {
             }),
             one_validation_error(
                 "Value at 'tagKeys' failed to satisfy constraint: Member must satisfy constraint: \
-                 [Member must have length greater than or equal to 1]",
+                 [Member must have length less than or equal to 128, Member must have length \
+                 greater than or equal to 1]",
             ),
+        ),
+        (
+            "an IPv6 CIDR with no prefix length, an element of a traffic policy condition's values",
+            "CreateTrafficPolicy",
+            json!({
+                "TrafficPolicyName": "ipv6-without-a-prefix",
+                "DefaultAction": "ALLOW",
+                "PolicyStatements": [{
+                    "Action": "DENY",
+                    "Conditions": [{
+                        "Ipv6Expression": {
+                            "Evaluate": { "Attribute": "SENDER_IPV6" },
+                            "Operator": "CIDR_MATCHES",
+                            "Values": ["2001:db8::1"],
+                        }
+                    }],
+                }],
+            }),
+            one_validation_error(&format!(
+                "Value at 'policyStatements.1.member.conditions.1.member.ipv6Expression.values' \
+                 failed to satisfy constraint: Member must satisfy constraint: [Member must have \
+                 length less than or equal to 49, Member must have length greater than or equal \
+                 to 0, Member must satisfy regular expression pattern: {IPV6_CIDR_EXPRESSION}]"
+            )),
+        ),
+        (
+            "an IP type outside the set a public ingress endpoint's network admits",
+            "CreateIngressPoint",
+            json!({
+                "IngressPointName": "ip-type-outside-the-set",
+                "Type": "OPEN",
+                "RuleSetId": "rs-0",
+                "TrafficPolicyId": "tp-0",
+                "NetworkConfiguration": { "PublicNetworkConfiguration": { "IpType": "IPV6" } },
+            }),
+            one_validation_error(
+                "Value at 'networkConfiguration.publicNetworkConfiguration.ipType' failed to \
+                 satisfy constraint: Member must satisfy enum value set: [DUAL_STACK, IPV4]",
+            ),
+        ),
+        (
+            "a rule action's role outside the expression its member declares",
+            "CreateRuleSet",
+            json!({
+                "RuleSetName": "role-off-pattern",
+                "Rules": [{
+                    "Name": "invoke",
+                    "Actions": [{
+                        "InvokeLambda": {
+                            "FunctionArn": FUNCTION_ARN,
+                            "InvocationType": "EVENT",
+                            "RoleArn": format!("{ROLE_ARN}!"),
+                        }
+                    }],
+                }],
+            }),
+            one_validation_error(
+                "Value at 'rules.1.member.actions.1.member.invokeLambda.roleArn' failed to \
+                 satisfy constraint: Member must satisfy regular expression pattern: \
+                 [a-zA-Z0-9:_/+=,@.#-]+",
+            ),
+        ),
+        (
+            "an Add On instance id longer than its member admits, which breaks two constraints",
+            "DeleteAddonInstance",
+            json!({ "AddonInstanceId": format!("ai-{}", "a".repeat(65)) }),
+            "2 validation errors detected: Value at 'addonInstanceId' failed to satisfy \
+             constraint: Member must have length less than or equal to 67; Value at \
+             'addonInstanceId' failed to satisfy constraint: Member must satisfy regular \
+             expression pattern: ai-[a-zA-Z0-9]{1,64}"
+                .to_string(),
         ),
     ];
 

@@ -12,8 +12,10 @@
 //! * a `@pattern` is quoted as the regular expression without the anchors the model writes it
 //!   with (`::service_common::validation::unanchored`, the workspace's one such rendering);
 //! * a constraint reached through a COLLECTION's element is reported at the collection's own path,
-//!   with the element's requirement nested — `Member must satisfy constraint: [<requirement>]` —
-//!   because what failed is a member of the collection rather than the collection itself.
+//!   with every requirement the ELEMENT SHAPE declares nested — `Member must satisfy constraint:
+//!   [<requirement>, …]` — because what failed is a member of the collection rather than the
+//!   collection itself, and what such a clause states is what that member has to be rather than the
+//!   one constraint the submitted value happened to break.
 //!
 //! Every one of those is the WORKSPACE's own rendering
 //! (`::service_common::validation_message`), reached through the one entry point that takes the
@@ -27,12 +29,24 @@
 //! * WHICH members are collections of scalars. The shared body reads that off the operation input
 //!   shapes, and the collections of this service whose elements carry a constraint all sit INSIDE
 //!   structures the request nests (a rule's condition values, a policy statement's values), which
-//!   no top-level member path names — so the nested requirement is stated here, from the
-//!   constraint the violation carries, rather than looked up. Telling a list's position from a map
-//!   entry's key is still the model's answer and not the path's
+//!   no top-level member path names — so the nested set is read off this service's own model at
+//!   whatever depth the collection sits ([`super::element_constraint_sets`]). Telling a list's
+//!   position from a map entry's key is still the model's answer and not the path's
 //!   ([`::service_common::validation_message::declares_map_member`] over
 //!   [`MAP_DECLARING_INPUT_SHAPES`]).
-//! * the ORDER an enumerated type's value set is stated in ([`STATED_ENUM_VALUE_SETS`]).
+//! * the ORDER an enumerated type's value set is stated in, which holds wherever that set is
+//!   stated: at the member the walk reported and inside a collection's nested set alike. It is
+//!   DERIVED from the values themselves rather than recorded per type — the front door in front of
+//!   this service holds the admissible values in a hash table keyed on each value's own text and
+//!   enumerates that table, which
+//!   [`::service_common::validation_message::in_hashed_enum_order`] walks (ascending bucket, a
+//!   bucket holding two values read later-declared first). The recorded refusals of this service
+//!   are that walk: a public network's IP type outside the set is stated `[DUAL_STACK, IPV4]` and
+//!   a DMARC policy outside the set `[QUARANTINE, NONE, REJECT]`, both of which the walk produces
+//!   from the declarations `IPV4, DUAL_STACK` and `NONE, QUARANTINE, REJECT`, while the sets whose
+//!   recorded listing IS the declaration order (an archive's boolean operator, an ingress point's
+//!   status to update) are left where they are by that same walk. So every enumerated type of the
+//!   model is stated through it, and a type the model gains needs no row anywhere.
 //!
 //! The ENVELOPE is the framework's (the refusal keeps the member that layer writes its text in):
 //! only the words change here.
@@ -42,8 +56,8 @@ use ::aws_smithy_schema_server::constraints::{Violation, ViolationKind};
 use ::service_common::validation::{list_of_element, unanchored};
 use ::service_common::validation_message::{
     aws_validation_refusal_over_elements_quoting_withholding_violations_stating_clauses,
-    collection_clause, declares_map_member, element_set_requirement, in_stated_enum_order,
-    requirement, StatedEnumValueSets,
+    collection_clause, declares_map_member, element_set_requirement, in_hashed_enum_order,
+    requirement, valueless_clause,
 };
 use ::smithy_server_runtime::{Refusal, Refused};
 
@@ -58,23 +72,6 @@ use ::smithy_server_runtime::{Refusal, Refused};
 const MAP_DECLARING_INPUT_SHAPES: [&Schema; 1] =
     [crate::ops::types::LIST_RULE_SETS_INPUT_SCHEMA];
 
-/// The ORDER this service states an enumerated type's value set in, for the one set whose recorded
-/// refusal states it in an order other than the one the published model declares.
-///
-/// Each row is the set as the MODEL declares it against the set as the SERVICE states it, matched
-/// as a set ([`::service_common::validation_message::stated_enum_value_set`]). `RuleDmarcPolicy` is
-/// the one row: the published model declares it `NONE, QUARANTINE, REJECT`
-/// (`smithy_query(query="shape",shape="RuleDmarcPolicy")`) while the recorded refusal of a DMARC
-/// policy outside the set states `QUARANTINE, NONE, REJECT` (behavioral corpus
-/// `simparity-behavioral-aws-v1`, check `mailmanager.rule-set-dmarc-value-in-lower-case-rejected`)
-/// — a stable part of that message's fixed text, so it is recorded here rather than taken from the
-/// model. Every other value set is stated in the order the model declares it, which is the order
-/// the walk hands over.
-const STATED_ENUM_VALUE_SETS: &StatedEnumValueSets<'static> = &[(
-    &["NONE", "QUARANTINE", "REJECT"],
-    &["QUARANTINE", "NONE", "REJECT"],
-)];
-
 /// How this service states `refusal`, when it is a value outside a modelled constraint: the
 /// workspace's counted report over the clauses this module's rule words.
 ///
@@ -88,8 +85,36 @@ pub(super) fn restated(refusal: &Refusal) -> Option<Refused> {
         // A clause of this service quotes no collection: it states no value at all.
         |_| None,
         withholds_value,
-        element_clause,
+        stated_clause,
     )
+}
+
+/// The clause this service words itself for the violation `violation`, and `None` for every one it
+/// states exactly as the shared body states it.
+///
+/// Two classes are worded here: a constraint one of a COLLECTION's elements broke
+/// ([`element_clause`]), and a value outside an enumerated type whose value SET this service states
+/// in an order of its own ([`stated_enum_clause`]) — the same table answering both, so one
+/// enumerated type cannot be listed two ways by the same report.
+fn stated_clause(violation: &Violation) -> Option<String> {
+    element_clause(violation).or_else(|| stated_enum_clause(violation))
+}
+
+/// The clause a value outside an enumerated type's set earns, where stating that set in the order
+/// this service's front door holds it in moves the set at all
+/// ([`::service_common::validation_message::in_hashed_enum_order`]), and `None` for every other
+/// violation — one of another constraint class, and one whose set that walk hands back in the
+/// order it arrived — both of which keep the clause the shared body states.
+///
+/// Only what goes INTO the clause moves: the member path, the requirement's wording and the value
+/// half the clause withholds stay the shared body's ([`valueless_clause`], which drops that half
+/// exactly as [`withholds_value`] has it dropped for every other clause of this service).
+fn stated_enum_clause(violation: &Violation) -> Option<String> {
+    let stated = in_hashed_enum_order(violation);
+    if stated.kind == violation.kind {
+        return None;
+    }
+    valueless_clause(&stated)
 }
 
 /// Whether the clause `violation` earns states NO value: every clause of this service does, except
@@ -100,32 +125,35 @@ fn withholds_value(violation: &Violation) -> bool {
 }
 
 /// The clause a constraint broken by one of a COLLECTION's elements earns: the collection's own
-/// path, with the requirement the element failed nested inside the element set.
+/// path, with every requirement the element shape declares nested inside the element set.
 ///
 /// `None` for every violation that is not a scalar element's — a member of the request, a member
 /// inside a structure element, the collection's own `@length` or `@uniqueItems`, an entry of the
 /// one member this service's model declares a MAP — each of which keeps the clause the shared body
 /// states for it.
 ///
-/// The requirement is the one the VIOLATION carries, through the workspace's own sentence for that
-/// constraint ([`requirement`]) and its own nesting ([`element_set_requirement`]) and clause
-/// ([`collection_clause`]): the collections whose elements this service constrains are nested
-/// inside the structures a request carries (a rule's condition values, a policy statement's
+/// The SET is read off this service's own model at whatever depth the collection sits
+/// ([`super::element_constraint_sets`]): the collections whose elements this service constrains are
+/// nested inside the structures a request carries (a rule's condition values, a policy statement's
 /// values), which the element sets the shared body reads off the operation input shapes cannot be
-/// looked up by — those are read by TOP-LEVEL member path.
+/// looked up by — those are read by TOP-LEVEL member path. A collection that reading places no
+/// constrained element shape at falls back to the requirement the VIOLATION carries, which is what
+/// is known to be true of the request where a guessed set would not be; the sentence for that
+/// constraint ([`requirement`]), its nesting ([`element_set_requirement`]) and the clause around it
+/// ([`collection_clause`]) are the workspace's own either way.
 fn element_clause(violation: &Violation) -> Option<String> {
     let collection = list_of_element(&violation.path)?;
     if declares_map_member(&MAP_DECLARING_INPUT_SHAPES, collection) {
         return None;
     }
-    // The value set an element failed is stated in the order this service states that set in,
-    // before the sentence around it is built.
-    let stated = in_stated_enum_order(violation, STATED_ENUM_VALUE_SETS);
-    Some(collection_clause(
-        collection,
-        None,
-        &element_set_requirement(&[requirement(stated.kind)]),
-    ))
+    let set = super::element_constraint_sets::element_set(collection).unwrap_or_else(|| {
+        // A collection this service's model places no constrained element shape at: the
+        // requirement the VIOLATION carries is what is known to be true of the request, with the
+        // value set an element failed stated in the order this service states every value set in.
+        let stated = in_hashed_enum_order(violation);
+        element_set_requirement(&[requirement(stated.kind)])
+    });
+    Some(collection_clause(collection, None, &set))
 }
 
 #[cfg(test)]
@@ -148,10 +176,11 @@ mod tests {
     }
 
     /// RULE: the clause names the position and the requirement and never the submitted value; a
-    /// pattern is quoted unanchored; an element's constraint is reported at its collection, nested.
+    /// pattern is quoted unanchored; an element's constraint is reported at its collection, nested,
+    /// as the whole set the element shape declares.
     #[test]
     fn a_clause_states_the_position_and_the_requirement_alone() {
-        let rows: [(&str, Violation, &str); 6] = [
+        let rows: [(&str, Violation, &str); 7] = [
             (
                 "a pattern on a member inside two lists",
                 violation(
@@ -165,7 +194,7 @@ mod tests {
                  [a-zA-Z0-9:_/+=,@.#-]+",
             ),
             (
-                "an enum element of a list, stated in the order this service states that set in",
+                "an enum element of a list, stated in the order this service states every set in",
                 violation(
                     "rules.1.member.unless.1.member.dmarcExpression.values.1.member",
                     ViolationKind::EnumValue(
@@ -181,7 +210,8 @@ mod tests {
                  [QUARANTINE, NONE, REJECT]]",
             ),
             (
-                "an enum member the walk reached itself, in the order the model declares it",
+                "an enum member the walk reached itself, whose set the table's walk leaves as \
+                 declared",
                 violation(
                     "filters.include.1.member.booleanExpression.operator",
                     ViolationKind::EnumValue(["IS_TRUE", "IS_FALSE"].map(str::to_string).to_vec()),
@@ -190,6 +220,17 @@ mod tests {
                 "1 validation error detected: Value at \
                  'filters.include.1.member.booleanExpression.operator' failed to satisfy \
                  constraint: Member must satisfy enum value set: [IS_TRUE, IS_FALSE]",
+            ),
+            (
+                "an enum member whose set that walk states in an order other than the declared one",
+                violation(
+                    "networkConfiguration.publicNetworkConfiguration.ipType",
+                    ViolationKind::EnumValue(["IPV4", "DUAL_STACK"].map(str::to_string).to_vec()),
+                    Some("IPV6"),
+                ),
+                "1 validation error detected: Value at \
+                 'networkConfiguration.publicNetworkConfiguration.ipType' failed to satisfy \
+                 constraint: Member must satisfy enum value set: [DUAL_STACK, IPV4]",
             ),
             (
                 "a member the request carried no value for",
@@ -204,11 +245,13 @@ mod tests {
                  constraint: Member must have length greater than or equal to 3",
             ),
             (
+                // `TagKeyList$member` declares `@length(1, 128)`: a clause states both bounds,
+                // whichever of them the submitted element broke.
                 "a length bound on an element of a list",
                 violation("tagKeys.2.member", ViolationKind::MaxLength(128), Some("k")),
                 "1 validation error detected: Value at 'tagKeys' failed to satisfy constraint: \
                  Member must satisfy constraint: [Member must have length less than or equal to \
-                 128]",
+                 128, Member must have length greater than or equal to 1]",
             ),
         ];
 
@@ -254,8 +297,8 @@ mod tests {
             report(two_elements).as_deref(),
             Some(
                 "1 validation error detected: Value at 'tagKeys' failed to satisfy constraint: \
-                 Member must satisfy constraint: [Member must have length greater than or equal \
-                 to 1]"
+                 Member must satisfy constraint: [Member must have length less than or equal to \
+                 128, Member must have length greater than or equal to 1]"
             ),
             "the collection is named once however many of its elements failed"
         );

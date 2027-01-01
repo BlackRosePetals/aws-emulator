@@ -806,23 +806,23 @@ async fn a_public_authenticated_ingress_endpoint_takes_no_optional_tls_policy() 
 }
 
 /// RULE: a value that is not a well-formed Add On instance id is refused as an invalid resource
-/// id — this service reads the id itself, ahead of the member's modelled bounds — while a value
-/// of the form the model declares is not refused by that reading at all.
+/// id — this service reads the id itself, for every value the member's modelled MAXIMUM length
+/// admits — while a value of the form the model declares is not refused by that reading at all,
+/// and one past that maximum is refused by the request-validation layer before the reading.
 #[tokio::test]
 async fn an_addon_instance_id_that_is_not_one_is_refused_as_an_invalid_resource_id() {
     let harness = Harness::new();
 
-    // Rows: the ways `AddonInstanceId` (`@length 4..67`, `@pattern ^ai-[a-zA-Z0-9]{1,64}$`)
-    // fails to be an id — one character past each end of the length, a body carrying a
-    // character the pattern excludes, and a prefix that is not the Add On instance one.
-    let rows = [
-        "ai-".to_string(),
-        format!("ai-{}", "a".repeat(65)),
-        "ai-not_an_id".to_string(),
-        "as-0123456789".to_string(),
-    ];
+    // Rows: the ways a value within the member's maximum fails to be an id — `AddonInstanceId` is
+    // `@length 4..67` with `@pattern ^ai-[a-zA-Z0-9]{1,64}$` — one character short of the length,
+    // a body carrying a character the pattern excludes, and a prefix that is not the Add On
+    // instance one.
+    let rows = ["ai-", "ai-not_an_id", "as-0123456789"];
+    // A value PAST that maximum is not this reading's: the request-validation layer refuses it
+    // first, in the counted report naming every constraint the value broke.
+    let over_long = format!("ai-{}", "a".repeat(65));
     for operation in ["DeleteAddonInstance", "GetAddonInstance"] {
-        for candidate in &rows {
+        for candidate in rows {
             let (status, out) = harness
                 .call(operation, json!({ "AddonInstanceId": candidate }))
                 .await;
@@ -841,6 +841,23 @@ async fn an_addon_instance_id_that_is_not_one_is_refused_as_an_invalid_resource_
                 "case {candidate:?}: unexpected refusal sentence from {operation}, got {out:?}"
             );
         }
+
+        let (status, out) = harness
+            .call(operation, json!({ "AddonInstanceId": &over_long }))
+            .await;
+        assert_eq!(
+            status, 400,
+            "case {over_long:?}: expected {operation} to refuse the id, got {status} {out:?}"
+        );
+        assert_eq!(
+            layer_message(&out),
+            "2 validation errors detected: Value at 'addonInstanceId' failed to satisfy \
+             constraint: Member must have length less than or equal to 67; Value at \
+             'addonInstanceId' failed to satisfy constraint: Member must satisfy regular \
+             expression pattern: ai-[a-zA-Z0-9]{1,64}",
+            "case {over_long:?}: a value past the member's maximum must be refused in the counted \
+             report from {operation}, got {out:?}"
+        );
 
         // A value of the modelled form is not refused by this reading: these operations are
         // still scaffolded, so what answers it is the 501 that says so rather than a refusal of
