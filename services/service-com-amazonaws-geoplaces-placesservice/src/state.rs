@@ -102,20 +102,18 @@ pub const TYPE_PLACEMENT_AFTER: &str = "AfterBaseName";
 /// they fall in a different pricing bucket than the default `SingleUse`.
 pub const INTENDED_USE_STORAGE: &str = "Storage";
 
-/// The pricing TIER the catalog-search queries are charged in.
+/// The pricing TIER a Places query is charged in when it asks for nothing beyond
+/// the core result.
 ///
 /// `PricingBucket` is "the pricing bucket for which the query is charged at"
 /// (`GeocodeResponse$PricingBucket`), bound to `x-amz-geo-pricing-bucket` and
 /// `@required` on every Places response. The model enumerates no values; recorded
-/// behavior is that the tier is a property of the OPERATION the request was
-/// charged as — the catalog-search operations share this one — so the bucket names
-/// a TIER and never the operation.
+/// behavior is that the tier names WHAT the request asked for rather than which
+/// operation answered it, so every query answered from the core fields alone —
+/// the catalog searches and the type-ahead completions alike — is charged in this
+/// one, and only a declared storage use ([`PRICING_BUCKET_STORAGE`]) or a request
+/// for additional features ([`PRICING_BUCKET_ADVANCED`]) moves it out of it.
 pub const PRICING_BUCKET_CORE: &str = "Core";
-
-/// The tier a type-ahead query is charged in: the operations that complete what a
-/// user is typing — the completion operation and the suggestion operation — are
-/// priced together, apart from the catalog-search tier ([`PRICING_BUCKET_CORE`]).
-pub const PRICING_BUCKET_LABEL: &str = "Label";
 
 /// The tier a query that declares `IntendedUse: Storage` is charged in: the
 /// per-operation docs say such requests "will be charged at a higher rate", so
@@ -128,8 +126,7 @@ pub const PRICING_BUCKET_STORAGE: &str = "Storage";
 /// that can be requested for each result" (`GetPlaceRequest$AdditionalFeatures`):
 /// a request that asks for them is answered with data beyond the core fields, and
 /// recorded behavior is that it is charged in this higher tier rather than in the
-/// tier the same operation's core query falls in ([`PRICING_BUCKET_CORE`],
-/// [`PRICING_BUCKET_LABEL`]).
+/// tier the same operation's core query falls in ([`PRICING_BUCKET_CORE`]).
 pub const PRICING_BUCKET_ADVANCED: &str = "Advanced";
 
 /// `ParsedQueryComponent$QueryComponent` for a span of a FREE-FORM query: the text
@@ -4148,8 +4145,8 @@ pub struct ComAmazonawsGeoplacesPlacesserviceState {
     pub place_index: BTreeMap<String, PlaceHandle>,
     /// The `PricingBucket` each operation reports, keyed by operation name and —
     /// for the storage-priced variant — `"<operation>/Storage"`. The values are
-    /// pricing TIERS ([`PRICING_BUCKET_CORE`], [`PRICING_BUCKET_LABEL`],
-    /// [`PRICING_BUCKET_STORAGE`]), seeded from [`PRICED_OPERATIONS`].
+    /// pricing TIERS ([`PRICING_BUCKET_CORE`], [`PRICING_BUCKET_STORAGE`]),
+    /// seeded from [`PRICED_OPERATIONS`].
     pub pricing_buckets: BTreeMap<String, String>,
 }
 
@@ -4666,18 +4663,19 @@ pub fn service_state<Eng: Send + Sync + 'static>(
 
 /// The tier each operation's `PricingBucket` reports, keyed by operation name:
 /// every one of the service's modeled operations declares the member as
-/// `@required`, and the tier a request is charged in is a property of the
-/// operation that served it. The catalog-search operations share
-/// [`PRICING_BUCKET_CORE`]; the type-ahead operations, which complete what a user
-/// is typing rather than search the catalog, share [`PRICING_BUCKET_LABEL`].
+/// `@required`, and a query that asks for nothing beyond the core result is
+/// charged in [`PRICING_BUCKET_CORE`] whichever operation served it — the
+/// type-ahead completions included. The table stays keyed by operation because
+/// the storage-priced variants are seeded beside these rows, so an operation
+/// later recorded in a tier of its own is a row here.
 const PRICED_OPERATIONS: [(&str, &str); 7] = [
-    ("Autocomplete", PRICING_BUCKET_LABEL),
+    ("Autocomplete", PRICING_BUCKET_CORE),
     ("Geocode", PRICING_BUCKET_CORE),
     ("GetPlace", PRICING_BUCKET_CORE),
     ("ReverseGeocode", PRICING_BUCKET_CORE),
     ("SearchNearby", PRICING_BUCKET_CORE),
     ("SearchText", PRICING_BUCKET_CORE),
-    ("Suggest", PRICING_BUCKET_LABEL),
+    ("Suggest", PRICING_BUCKET_CORE),
 ];
 
 /// A time zone as `(name, seconds from UTC)`: the zone's name and how far it sits

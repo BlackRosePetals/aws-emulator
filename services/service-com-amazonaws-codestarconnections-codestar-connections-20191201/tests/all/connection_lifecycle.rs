@@ -198,12 +198,12 @@ pub(crate) fn error_message(response: &Value) -> String {
         .to_string()
 }
 
-/// The wording an ARN that resolves to no CONNECTION reads, as a LITERAL TEMPLATE: the point
-/// of asserting it is to pin what a client reads, so the two fixed halves are written out
-/// here rather than read back out of the formatter the handlers answer from. Its one variable
-/// part is the `ConnectionArn` the request supplied.
-pub(crate) fn connection_not_found_message(connection_arn: &str) -> String {
-    format!("Connection with ARN {connection_arn} was not found")
+/// The wording an ARN that resolves to no CONNECTION reads, as a LITERAL: the point of
+/// asserting it is to pin what a client reads, so it is written out here rather than read
+/// back out of the formatter the handlers answer from. It has NO variable part: the ARN the
+/// request supplied reaches no part of it.
+pub(crate) fn connection_not_found_message(_connection_arn: &str) -> String {
+    "No connection exists with the ARN".to_string()
 }
 
 /// The wording an ARN that resolves to no resource reads, worded for the KIND the ARN
