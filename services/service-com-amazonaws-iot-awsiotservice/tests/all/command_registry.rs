@@ -36,7 +36,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use service_com_amazonaws_iot_awsiotservice::state::{
     command_registry,
-    iot_commands::{CommandFacts, MAX_REGISTERED_COMMANDS},
+    iot_commands::{CommandFacts, CommandParameterValue, MAX_REGISTERED_COMMANDS},
 };
 use service_com_amazonaws_iot_awsiotservice::EmulatedService;
 use smithy_server_runtime::MultiServiceRouter;
@@ -168,6 +168,19 @@ impl Emulator {
             .expect("the shared IoT command index")
             .lock()
             .facts(command_arn)
+    }
+
+    /// The value each parameter of `command_arn` assumes when a start assigns it none,
+    /// as the SHARED command index holds them — what the IoT Jobs data plane
+    /// materialises into the execution a `StartCommandExecution` creates.
+    fn index_parameter_defaults(
+        &self,
+        command_arn: &str,
+    ) -> std::collections::BTreeMap<String, CommandParameterValue> {
+        command_registry(&*self.engine)
+            .expect("the shared IoT command index")
+            .lock()
+            .parameter_defaults(command_arn)
     }
 
     /// Whether the SHARED command index holds `command_arn` — the question
@@ -1252,6 +1265,191 @@ async fn an_update_writes_the_members_it_names_and_leaves_the_rest() {
         assert_eq!(
             read.status, 404,
             "case {command_id:?}: the refused update must have created nothing, got {read:?}"
+        );
+    }
+}
+
+/// A declared value that sets only `S`.
+fn declared_string(value: &str) -> CommandParameterValue {
+    CommandParameterValue {
+        s: Some(value.to_string()),
+        ..CommandParameterValue::default()
+    }
+}
+
+/// One row of the declared-value table: the case, the command id, the create body, and
+/// the values the shared index must then hold for it.
+type DeclaredRow = (
+    &'static str,
+    &'static str,
+    Value,
+    Vec<(&'static str, CommandParameterValue)>,
+);
+
+/// RULE: the shared index also records the VALUE each parameter a command declares
+/// assumes when a start assigns it none, because the plane that materialises those
+/// values into a command execution is the other one. `CommandParameter$defaultValue` is
+/// "the default value used to describe the command. This is the value assumed by the
+/// parameter if no other value is assigned to it" and `CommandParameter$value` is the
+/// "parameter value that overrides the default value, if set", so the recorded value is
+/// the declared `value` over the declared `defaultValue`; a parameter declaring neither
+/// records nothing, being one a start has to supply.
+///
+/// The rows span what the rule generalises over: which of the two members the parameter
+/// declares, which modelled `CommandParameterValue` member the declared value sets (`S`,
+/// `B`, `I`, `L`, `D`, `BIN`, `UL`), the form of the parameter NAME
+/// (`CommandParameterName`, `^[.$a-zA-Z0-9_-]+$`), how many parameters the command
+/// declares, and a command that declares none at all.
+#[tokio::test]
+async fn the_index_records_the_value_each_declared_parameter_assumes() {
+    let emulator = Emulator::new();
+
+    // (case, commandId, create body, the values the index must then hold)
+    let rows: Vec<DeclaredRow> = vec![
+        (
+            "a parameter with a defaultValue alone",
+            "declared-default",
+            json!({
+                "payloadTemplate": "{\"mode\":\"${mode}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                "mandatoryParameters": [
+                    { "name": "mode", "type": "STRING", "defaultValue": { "S": "eco" } },
+                ],
+            }),
+            vec![("mode", declared_string("eco"))],
+        ),
+        (
+            "a parameter whose value overrides its defaultValue",
+            "declared-override",
+            json!({
+                "payloadTemplate": "{\"mode\":\"${mode}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                "mandatoryParameters": [{
+                    "name": "mode",
+                    "type": "STRING",
+                    "value": { "S": "turbo" },
+                    "defaultValue": { "S": "eco" },
+                }],
+            }),
+            vec![("mode", declared_string("turbo"))],
+        ),
+        (
+            "a parameter with a value alone",
+            "declared-value",
+            json!({
+                "payloadTemplate": "{\"mode\":\"${mode}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                "mandatoryParameters": [
+                    { "name": "mode", "type": "STRING", "value": { "S": "turbo" } },
+                ],
+            }),
+            vec![("mode", declared_string("turbo"))],
+        ),
+        (
+            "a parameter declaring neither, which a start has to supply",
+            "declared-nothing",
+            json!({
+                "payloadTemplate": "{\"mode\":\"${mode}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                "mandatoryParameters": [{ "name": "mode", "type": "STRING" }],
+            }),
+            Vec::new(),
+        ),
+        (
+            "a parameter of every modelled type, with dotted and dollar-prefixed names",
+            "declared-every-type",
+            json!({
+                "payloadTemplate": "{\"all\":\"${s}\"}",
+                "preprocessor": { "awsJsonSubstitution": { "outputFormat": "JSON" } },
+                "mandatoryParameters": [
+                    { "name": "s", "type": "STRING", "defaultValue": { "S": "on" } },
+                    { "name": "b", "type": "BOOLEAN", "defaultValue": { "B": false } },
+                    { "name": "i", "type": "INTEGER", "defaultValue": { "I": 3 } },
+                    { "name": "l", "type": "LONG", "defaultValue": { "L": 9_000_000_000_i64 } },
+                    { "name": "d", "type": "DOUBLE", "defaultValue": { "D": 0.5 } },
+                    { "name": "$bin", "type": "BINARY", "defaultValue": { "BIN": "AAEC" } },
+                    {
+                        "name": "pump.rate_1-a",
+                        "type": "UNSIGNEDLONG",
+                        "defaultValue": { "UL": "18446744073709551615" },
+                    },
+                ],
+            }),
+            vec![
+                ("s", declared_string("on")),
+                (
+                    "b",
+                    CommandParameterValue {
+                        b: Some(false),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+                (
+                    "i",
+                    CommandParameterValue {
+                        i: Some(3),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+                (
+                    "l",
+                    CommandParameterValue {
+                        l: Some(9_000_000_000),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+                (
+                    "d",
+                    CommandParameterValue {
+                        d: Some(0.5),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+                (
+                    "$bin",
+                    CommandParameterValue {
+                        bin: Some(vec![0x00, 0x01, 0x02]),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+                (
+                    "pump.rate_1-a",
+                    CommandParameterValue {
+                        // The model carries an unsigned long as a DECIMAL STRING
+                        // (`UnsignedLongParameterValue`, len 1..20, `^[0-9]*$`), so the
+                        // recorded value is that string and not a number.
+                        ul: Some("18446744073709551615".to_string()),
+                        ..CommandParameterValue::default()
+                    },
+                ),
+            ],
+        ),
+        (
+            "a command that declares no parameter at all",
+            "declared-none",
+            json!({ "payload": { "content": "AAEC", "contentType": "application/octet-stream" } }),
+            Vec::new(),
+        ),
+    ];
+
+    for (case, command_id, body, declared) in rows {
+        let created = emulator.create_command(command_id, &body).await;
+        assert_eq!(
+            created.status, 200,
+            "case {case:?}: the create must answer 200, got {created:?}"
+        );
+        let command_arn = created
+            .text("commandArn")
+            .unwrap_or_else(|| panic!("case {case:?}: expected a commandArn, got {created:?}"));
+
+        let expected: std::collections::BTreeMap<String, CommandParameterValue> = declared
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect();
+        let actual = emulator.index_parameter_defaults(&command_arn);
+        assert_eq!(
+            actual, expected,
+            "case {case:?}: expected the index to hold {expected:?}, got {actual:?}"
         );
     }
 }

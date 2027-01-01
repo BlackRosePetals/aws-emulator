@@ -10,7 +10,9 @@
 //! The index entry carries the facts the data plane decides on as well
 //! ([`service_common::iot_commands::CommandFacts`]): whether this create made a
 //! STATIC-payload command, which is what says whether an execution of it may carry
-//! per-execution `parameters` at all.
+//! per-execution `parameters` at all. It also carries the VALUE each parameter this
+//! create declares assumes when a start assigns it none ([`parameter_defaults`]), which
+//! is what that start materialises into the execution it creates.
 //!
 //! ## Shape of an operation
 //!
@@ -105,7 +107,52 @@
 #[allow(unused_imports)]
 use super::types::*;
 
-use crate::state::iot_commands::{CommandFacts, CommandPayload as IndexedPayload};
+use std::collections::BTreeMap;
+
+use crate::state::iot_commands::{
+    CommandFacts, CommandParameterValue as IndexedParameterValue,
+    CommandPayload as IndexedPayload,
+};
+
+/// One declared parameter value as the shared index records it — the same seven members
+/// `CommandParameterValue` declares, in the one form both IoT planes carry a parameter
+/// value in.
+fn indexed_parameter_value(value: &CommandParameterValue) -> IndexedParameterValue {
+    IndexedParameterValue {
+        s: value.s.clone(),
+        b: value.b,
+        i: value.i,
+        l: value.l,
+        d: value.d,
+        bin: value.bin.clone(),
+        ul: value.ul.clone(),
+    }
+}
+
+/// The value each parameter this create DECLARES assumes when a start assigns it none,
+/// by parameter name, as the shared index records them.
+///
+/// `CommandParameter$defaultValue` is "the default value used to describe the command.
+/// This is the value assumed by the parameter if no other value is assigned to it", and
+/// `CommandParameter$value` is the "parameter value that overrides the default value, if
+/// set" — so the value a parameter is left with is the declared `value` over the declared
+/// `defaultValue`. A parameter the create declared with neither assumes nothing and is
+/// left out: it is a parameter a start has to supply, not one the command values.
+fn parameter_defaults(input: &CreateCommandInput) -> BTreeMap<String, IndexedParameterValue> {
+    input
+        .mandatory_parameters
+        .iter()
+        .flatten()
+        .filter_map(|parameter| {
+            let declared = [parameter.value.as_ref(), parameter.default_value.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(indexed_parameter_value)
+                .find(IndexedParameterValue::is_set)?;
+            Some((parameter.name.clone(), declared))
+        })
+        .collect()
+}
 
 /// The PAYLOAD this create hands the command's devices, as the shared index records it.
 ///
@@ -361,6 +408,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // own reserved request topic) is in another crate, so it reads the bytes from the
         // shared index rather than holding a copy of its own.
         index.set_payload(&command_arn, command_payload(&input));
+        // And the value each parameter this command DECLARES assumes when a start
+        // assigns it none: the start materialises those values into the execution it
+        // creates (`iot-jobs-data:StartCommandExecution`), so it reads them from the
+        // shared index for the same reason it reads the payload from it.
+        index.set_parameter_defaults(&command_arn, parameter_defaults(&input));
         // The response is built from the record that is about to be persisted, so what
         // this call reports and what the next `GetCommand` reads are one value, not two
         // that could drift.
