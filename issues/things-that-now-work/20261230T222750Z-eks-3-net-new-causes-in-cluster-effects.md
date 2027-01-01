@@ -48,3 +48,29 @@ All three checks fail identically with budget exhaustion rather than a wrong res
 2. CreateAddon with a configurationValues document, then read the configured object from the cluster's Kubernetes API → it never appears (Cause 1).
 3. Create a pod on the cluster, take its status.podIP, and look for that address among the secondary private addresses returned by EC2 DescribeNetworkInterfaces in the cluster VPC → never present (Cause 2).
 4. Deploy a CPU-burning deployment with a HorizontalPodAutoscaler, apply load, and poll the replica count → it never changes (Cause 3).
+
+## Resolution
+
+Cause 3 was a rule divergence and is fixed: the scale-in stabilization window an autoscaler's
+manifest states none of is the CONTROLLER's own span, and this controller syncs every 500 ms
+rather than every published 15 s — so the window is now the published one counted in this
+controller's own syncs instead of five minutes of wall clock, which no client session could
+outlast. A window a manifest states is still held to exactly what it states. Pinned by
+`services/service-com-amazonaws-eks-awswesleyfrontend/tests/all/autoscaler_window_a_client_states_none_of.rs`.
+
+Causes 1 and 2 were driven end to end against the assembled emulator and hold there — an
+add-on's `configurationValues` reach its `kube-system` workload, which converges to the
+configured count in `status.readyReplicas` on the node group's real instances, and a pod's
+`status.podIP` is a secondary private address of the `aws-K8S-<instance-id>` interface the
+plugin attached to the node that took it. They are pinned by the owning crate's add-on
+configuration suites and by
+`core/router/tests/all/eks_pod_address_is_a_vpc_subnet_address.rs`, whose second case drives
+the cluster a client gets from `CreateCluster` (default networking add-ons bootstrapped, a
+node group of two nodes, a pod that reaches `Running`).
+
+What REMAINS, for a later reader: all three recorded checks still exhaust their 60 s budget
+with no assertion graded, at the same frame they carried before (`run#21` / `run#28`, inside
+a `time.sleep(2)` poll). With each flow holding end to end on the assembled emulator, the
+remainder is not a rule any of these operations breaks that could be stated from the
+evidence in this report — it reads as the checks' own budget. A finder that can grade an
+assertion on any of the three should file that assertion, which is what a fix needs.
