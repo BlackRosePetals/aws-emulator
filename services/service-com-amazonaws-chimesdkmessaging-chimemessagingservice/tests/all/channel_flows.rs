@@ -176,6 +176,11 @@ impl Emulator {
         for app_instance in [APP_INSTANCE, OTHER_APP_INSTANCE] {
             crate::channel_messaging::publish_app_instance(&engine, app_instance);
         }
+        // The identity [`BEARER`] names EXISTS: a create records its caller as the channel's
+        // creator and as its first participant, so the bearer is registered the way Chime SDK
+        // Identity registers an identity it creates
+        // ([`crate::channel_membership::publish_identities`]).
+        crate::channel_membership::publish_identities(&engine, &[BEARER]);
         let mut router = MultiServiceRouter::new();
         // Signature verification is the emulator's own concern and is exercised
         // elsewhere; these cases are about the service's behaviour.

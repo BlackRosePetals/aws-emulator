@@ -29,7 +29,10 @@
 //! `AppInstanceUser` or `AppInstanceBot` the family holds is refused here exactly as it is
 //! refused when it is added later, rather than seeded into a roster every later read pages
 //! — and a `ModeratorArns` entry that names none is refused the same way, for the same
-//! reason `CreateChannelModerator` refuses it.
+//! reason `CreateChannelModerator` refuses it. The CALLER is written into those records too —
+//! as the channel's creator, and as the first entry of a set the request leaves unnamed — so
+//! the `x-amz-chime-bearer` header has to name a registered identity as well, worded for the
+//! header it arrived in ([`crate::state::unregistered_bearer_refusal`]).
 //!
 //! `ExpirationSettings` is persisted and reported by `DescribeChannel`, and the interval it
 //! configures is HONOURED: a channel whose interval has elapsed is deleted once the
@@ -236,11 +239,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 message: Some("the Chime tag directory is unavailable".to_string()),
             })
         })?;
-        // Whether a seeded `MemberArns` / `ModeratorArns` entry names an app instance
-        // identity that EXISTS is read from the family's shared identity directory, the
-        // record the identity service writes on every create and delete; resolved before the
-        // store is locked, so the lock order (this service's store first, the shared
-        // directory second) cannot invert.
+        // Whether the `x-amz-chime-bearer` and a seeded `MemberArns` / `ModeratorArns` entry
+        // name an app instance identity that EXISTS is read from the family's shared identity
+        // directory, the record the identity service writes on every create and delete;
+        // resolved before the store is locked, so the lock order (this service's store first,
+        // the shared directory second) cannot invert.
         let names = crate::state::identity_names(&*self.engine).ok_or_else(|| {
             CreateChannelErrorModeled::ServiceFailureException(ServiceFailureException {
                 code: Some("ServiceFailure".to_string()),
@@ -265,6 +268,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         );
         if let Some(refusal) = crate::state::input_arn_refusal(&members) {
             return Err(input_arn_refused(refusal));
+        }
+
+        // The CALLER is resolved against the identities that EXIST, not against its spelling
+        // alone: the create records it as the channel's creator and as the first entry of each
+        // participant set the request leaves unnamed, so an `x-amz-chime-bearer` the directory
+        // holds no entry for names no identity to create a channel for
+        // ([`crate::state::unregistered_bearer_refusal`]). Asked HERE, with the rest of the
+        // caller's resolution and before the request's own resources are resolved, so a create
+        // whose caller names no identity is answered as that identity problem rather than as a
+        // conflict with a channel of the same id, a quota of this store, or the result a
+        // replayed token remembers. The store is not locked yet, so the lock order above holds.
+        {
+            let names = names.lock();
+            if let Some(refusal) =
+                crate::state::unregistered_bearer_refusal(&names, &input.chime_bearer)
+            {
+                return Err(input_arn_refused(refusal));
+            }
         }
 
         // The channel's ARN is derived from the `AppInstanceArn` it is created under, so

@@ -3316,6 +3316,39 @@ pub fn unregistered_member_refusal(
     (!names.holds(member_arn)).then_some(MembershipRefusal::UnregisteredMember)
 }
 
+/// The refusal an `x-amz-chime-bearer` that names no identity this emulator holds owes, and
+/// `None` for a bearer the family's identity directory resolves.
+///
+/// The BEARER half of the question [`unregistered_member_refusal`] asks of a `MemberArn`.
+/// Resolving the header takes two steps, because an `AppInstanceUser` or an `AppInstanceBot`
+/// exists only once the service that owns identities created it and published it
+/// ([`IdentityNameDirectory`]): the ARN GRAMMAR ([`names_app_instance_identity`], read by
+/// [`input_arn_refusal`]) says the value COULD name an identity, and the registration says
+/// one is there. A header inside the grammar the directory holds no entry for names no
+/// identity either, so a request whose caller is that value carries no identity this service
+/// can act for — or record.
+///
+/// Read wherever the bearer is WRITTEN into a channel's own records instead of being resolved
+/// against records that were themselves held to [`unregistered_member_refusal`]: the create,
+/// which records its caller as the channel's creator and as the first entry of a participant
+/// set the request leaves unnamed. A membership, moderator or `CreatedBy` record nothing backs
+/// would be projected by every read of the channel exactly as a ghost member would be, and a
+/// moderator record is additionally what every rule that asks whether a caller moderates the
+/// channel is decided against.
+///
+/// The error CLASS and the sentence are the ones this service words for the member the value
+/// arrived in — the header's own ([`INVALID_BEARER_MESSAGE`], the modelled
+/// `UnauthorizedClientException`), the answer a bearer this service cannot resolve already
+/// earns — rather than the sentence an input PARAMETER naming an unheld identity takes
+/// ([`INVALID_APP_INSTANCE_USER_ARN_MESSAGE`]), which no member of this request carried.
+#[must_use]
+pub fn unregistered_bearer_refusal(
+    names: &IdentityNameDirectory,
+    bearer: &str,
+) -> Option<InputArnRefusal> {
+    (!names.holds(bearer)).then_some(InputArnRefusal::UnauthorizedClient(INVALID_BEARER_MESSAGE))
+}
+
 /// An elastic channel with nowhere left to place a member: every one of its
 /// `MaximumSubChannels` sub-channels is at its `TargetMembershipsPerSubChannel`
 /// ([`ChannelRecord::assign_sub_channel`]).
