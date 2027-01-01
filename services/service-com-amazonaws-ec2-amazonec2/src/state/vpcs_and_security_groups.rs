@@ -2729,7 +2729,9 @@ impl SecurityGroupRuleAtom {
     ///
     /// For ICMP the port range is a type and a code rather than ports — "this is the ICMP
     /// type" (`IpPermission$FromPort`) and "this is the ICMP code" (`$ToPort`) — and a rule
-    /// on a protocol that carries no port range is described without one.
+    /// on a protocol that carries no port range is described without one. A protocol the model
+    /// gives no name for ("or number (see Protocol Numbers)", `$IpProtocol`) is described by its
+    /// number under the label `protocol:`, where a named one is described by the name alone.
     pub fn descriptor(&self) -> String {
         let peer = match &self.source {
             SecurityGroupRuleSource::Ipv4(cidr) | SecurityGroupRuleSource::Ipv6(cidr) => cidr,
@@ -2737,10 +2739,14 @@ impl SecurityGroupRuleAtom {
             SecurityGroupRuleSource::ReferencedGroup(named) => named,
         };
         // "To specify all protocols, use -1" (`$IpProtocol`): the rule is on every protocol,
-        // which is what it is described as. A protocol NAME is the word for the protocol and
-        // a protocol NUMBER is the number itself.
+        // which is what it is described as. A protocol NAME is the word for the protocol,
+        // upper-cased; a protocol the model gives no name for is described by its NUMBER,
+        // labelled `protocol:` — the label is what tells a reader that the token is a protocol
+        // number and not one of the rule's other numbers.
         let protocol = if self.ip_protocol == ALL_IP_PROTOCOLS {
             "ALL".to_string()
+        } else if self.ip_protocol.parse::<i32>().is_ok() {
+            format!("protocol: {}", self.ip_protocol)
         } else {
             self.ip_protocol.to_ascii_uppercase()
         };

@@ -1077,6 +1077,29 @@ pub(super) fn permitted_numbers<E>(
     Ok(permitted)
 }
 
+/// The member an inside IPv4 block arrives under, as the refusal of one names it: the member as
+/// the API DECLARES it (`VpnTunnelOptionsSpecification$TunnelInsideCidr`), in upper camel, and
+/// not the lowerCamel spelling the wire carries it under.
+pub const TUNNEL_INSIDE_CIDR_PARAMETER: &str = "TunnelInsideCidr";
+
+/// The member an inside IPv6 block arrives under, named on the same terms as
+/// [`TUNNEL_INSIDE_CIDR_PARAMETER`].
+pub const TUNNEL_INSIDE_IPV6_CIDR_PARAMETER: &str = "TunnelInsideIpv6Cidr";
+
+/// Refuse an inside block a tunnel's own member does not admit: HTTP 400
+/// `InvalidParameterValue`, in EC2's request-PARAMETER sentence CLOSED after the value and the
+/// member ([`crate::state::invalid_value_for_parameter_sentence`]).
+///
+/// The refusal states the block the request sent and the member that carried it, and nothing of
+/// the constraint it failed — the size, the range and the reserved blocks are published on the
+/// member itself and are no part of the sentence. The ONE wording for every way a block can be
+/// one the member does not admit (not a CIDR block at all, the wrong size, outside the published
+/// range, or one the member publishes as reserved), for either address family and for the create
+/// and the modify alike, so one rule cannot be answered in two wordings.
+fn invalid_tunnel_inside_block<E>(parameter: &str, value: &str) -> Scaffolded<E> {
+    invalid_parameter_value(invalid_value_for_parameter_sentence(parameter, value))
+}
+
 /// A requested inside IPv4 block, held to what its member publishes: "a size /30 CIDR block
 /// from the `169.254.0.0/16` range", and none of the blocks that sentence lists as "reserved
 /// and cannot be used".
@@ -1085,12 +1108,11 @@ pub(super) fn permitted_numbers<E>(
 /// bits are set names no `/30` — so the canonical form of the request's value has to be the
 /// value, unlike the CIDR members of this service that AWS canonicalises for the caller.
 pub fn requested_tunnel_inside_cidr<E>(value: &str) -> Result<String, Scaffolded<E>> {
-    let expected = format!(
-        "a size /{TUNNEL_INSIDE_CIDR_PREFIX_LENGTH} CIDR block from the \
-         {TUNNEL_INSIDE_CIDR_RANGE} range that is not reserved"
-    );
     let Ok(canonical) = canonical_ipv4_cidr(value) else {
-        return Err(invalid_vpn_option_value("tunnelInsideCidr", &value, &expected));
+        return Err(invalid_tunnel_inside_block(
+            TUNNEL_INSIDE_CIDR_PARAMETER,
+            value,
+        ));
     };
     let sized = canonical
         .split_once('/')
@@ -1101,7 +1123,10 @@ pub fn requested_tunnel_inside_cidr<E>(value: &str) -> Result<String, Scaffolded
         || !ipv4_cidr_block_contains(TUNNEL_INSIDE_CIDR_RANGE, &canonical)
         || RESERVED_TUNNEL_INSIDE_CIDRS.contains(&canonical.as_str())
     {
-        return Err(invalid_vpn_option_value("tunnelInsideCidr", &value, &expected));
+        return Err(invalid_tunnel_inside_block(
+            TUNNEL_INSIDE_CIDR_PARAMETER,
+            value,
+        ));
     }
     Ok(canonical)
 }
@@ -1109,15 +1134,10 @@ pub fn requested_tunnel_inside_cidr<E>(value: &str) -> Result<String, Scaffolded
 /// A requested inside IPv6 block, held to what its member publishes: "a size /126 CIDR block
 /// from the local `fd00::/8` range", read the same way its IPv4 twin is.
 pub fn requested_tunnel_inside_ipv6_cidr<E>(value: &str) -> Result<String, Scaffolded<E>> {
-    let expected = format!(
-        "a size /{TUNNEL_INSIDE_IPV6_CIDR_PREFIX_LENGTH} CIDR block from the \
-         {TUNNEL_INSIDE_IPV6_CIDR_RANGE} range"
-    );
     let Ok(canonical) = canonical_ipv6_cidr(value) else {
-        return Err(invalid_vpn_option_value(
-            "tunnelInsideIpv6Cidr",
-            &value,
-            &expected,
+        return Err(invalid_tunnel_inside_block(
+            TUNNEL_INSIDE_IPV6_CIDR_PARAMETER,
+            value,
         ));
     };
     let sized = canonical
@@ -1125,10 +1145,9 @@ pub fn requested_tunnel_inside_ipv6_cidr<E>(value: &str) -> Result<String, Scaff
         .and_then(|(_, prefix_length)| prefix_length.parse::<u8>().ok())
         == Some(TUNNEL_INSIDE_IPV6_CIDR_PREFIX_LENGTH);
     if !sized || !ipv6_cidr_block_contains(TUNNEL_INSIDE_IPV6_CIDR_RANGE, &canonical) {
-        return Err(invalid_vpn_option_value(
-            "tunnelInsideIpv6Cidr",
-            &value,
-            &expected,
+        return Err(invalid_tunnel_inside_block(
+            TUNNEL_INSIDE_IPV6_CIDR_PARAMETER,
+            value,
         ));
     }
     Ok(canonical)
