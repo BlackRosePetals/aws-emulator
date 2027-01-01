@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! WHAT decides whether a gateway listing serves a `status` filter or refuses it: how many of the
-//! filter's entries name a status the listed resource can be in.
+//! WHICH entries of a gateway listing's `status` filter the listing reads, and what an entry it
+//! cannot read earns.
 //!
 //! The rule under test, for the listings of this surface whose `status` filter is a list of that
 //! listing's own status enum (`smithy_query(query="operation",operation="ListGateways,\
 //! ListGatewayRoutes,ListGatewayClusterAssociations")`):
 //!
-//! > **A `status` filter names the SET of statuses to report; an entry naming no status the
-//! > listed resource is ever in selects none of them, so the listing serves every filter that
-//! > names at least ONE status that resource can be in — HTTP 200 with its page member present,
-//! > empty where the statuses it read select nothing — and refuses only a filter in which no
-//! > entry names one, with `ClientException` (HTTP 400) and `Invalid status filter value: <the
-//! > first entry it could not read as one>`.**
+//! > **A `status` filter names the SET of statuses to report, so the member admits exactly as many
+//! > entries as the resource has statuses to be in (`GatewayStatusList` `@length max 5` over five
+//! > statuses, `GatewayRouteStatusList` 7 over seven, `GatewayClusterAssociationStatusList` 3 over
+//! > three, each `@uniqueItems`). EVERY entry the member admits has to name a status the resource
+//! > can be in: one that does not is refused with `ClientException` (HTTP 400) and `Invalid status
+//! > filter value: <the first such entry>`, whatever travels beside it. The entries PAST that many
+//! > are not read at all, so a filter whose admitted entries are all published is served — HTTP
+//! > 200 with its page member present, empty where the statuses it read select nothing — however
+//! > many further entries it carries and whatever they name.**
 //!
-//! The rows differ along what the rule generalises over: WHICH listing is filtered, HOW MANY of
-//! the filter's entries the listing can read (none, one, several, every one of them), how many it
-//! cannot, WHERE those sit, and how the filter's length compares with the maximum its own modelled
-//! list admits (`GatewayStatusList` `@length max 5`, `GatewayRouteStatusList` 7,
-//! `GatewayClusterAssociationStatusList` 3, each `@uniqueItems`) — below it, at it and past it.
+//! The rows differ along what the rule generalises over: WHICH listing is filtered, how many
+//! entries the filter carries (below the admitted count, at it and past it), WHERE an entry the
+//! listing cannot read sits (inside the admitted entries or only past them) and WHAT FORM it takes.
 //! The sibling suites span the other halves of the same rule: [`crate::list_status_filter_sets`]
-//! that the filter names a SET, [`crate::gateway_status_filter_foreign_enum_tokens`] WHICH tokens
-//! each listing's own enum publishes, [`crate::gateway_status_filter_entry_positions`] that the
-//! position of an entry outside the enum does not decide the answer, and
+//! that the filter names a SET (so repetition does not decide what it selects),
+//! [`crate::gateway_status_filter_foreign_enum_tokens`] WHICH tokens each listing's own enum
+//! publishes, [`crate::gateway_status_filter_entry_positions`] that the POSITION of an unreadable
+//! entry among the admitted ones does not decide the answer, and
 //! [`crate::gateway_status_filter_precedes_the_store`] WHEN the judgement happens.
 //!
 //! Every case goes through the shared wire harness in [`crate::ecs_wire`], the same front door a
@@ -81,66 +83,134 @@ const LISTINGS: [Listing; 3] = [
 const UNREADABLE: [&str; 3] = ["RETIRED", "active", "ACTIV"];
 
 #[tokio::test]
-async fn one_readable_entry_is_enough_for_a_gateway_listing_to_serve_its_status_filter() {
+async fn an_unreadable_entry_among_the_admitted_ones_is_refused_whatever_travels_beside_it() {
     let case = "filters carrying entries the listing cannot read";
     let router = gateway_environment(case).await;
 
     for listing in &LISTINGS {
         let held = listing.held;
-        // A published status the resource is NOT in: a readable entry that selects nothing, so a
-        // served row with it proves the page was filtered by what the listing read rather than
-        // simply unfiltered.
+        // A published status the resource is NOT in: a readable entry that selects nothing, used
+        // where a row needs a second readable entry beside the one it is in.
         let unheld = listing
             .published
             .iter()
             .copied()
             .find(|status| *status != held)
             .expect("every one of these enums publishes more than one status");
-        // Every published status with one entry the listing cannot read behind them: one entry
-        // past the maximum its own modelled list admits.
+
+        // (the shape, the filter, the entry the refusal names)
+        let refused: [(&str, Vec<&str>, &str); 6] = [
+            ("one entry it cannot read, alone", vec![UNREADABLE[0]], UNREADABLE[0]),
+            (
+                "one readable entry with one it cannot read behind it",
+                vec![held, UNREADABLE[0]],
+                UNREADABLE[0],
+            ),
+            (
+                "one entry it cannot read ahead of a readable one",
+                vec![UNREADABLE[1], held],
+                UNREADABLE[1],
+            ),
+            (
+                "two readable entries around one it cannot read",
+                vec![held, UNREADABLE[2], unheld],
+                UNREADABLE[2],
+            ),
+            (
+                "three entries it cannot read, the first of them named",
+                vec![UNREADABLE[1], UNREADABLE[0], UNREADABLE[2]],
+                UNREADABLE[1],
+            ),
+            (
+                "a readable entry behind two it cannot read",
+                vec![UNREADABLE[0], UNREADABLE[2], held],
+                UNREADABLE[0],
+            ),
+        ];
+
+        for (shape, statuses, named) in refused {
+            let row = format!("{}: {shape}", listing.operation);
+            // Every row stays within the entries the member admits, so the unreadable entry is one
+            // the listing reads.
+            assert!(
+                statuses.len() <= listing.published.len(),
+                "case {row:?}: expected the filter to stay within the {} entries the member \
+                 admits, got {statuses:?}",
+                listing.published.len()
+            );
+            let (code, message) = refusal(&router, listing.operation, filter(&statuses), &row).await;
+            assert_eq!(
+                (code.as_str(), message.as_str()),
+                (
+                    CLIENT_EXCEPTION,
+                    format!("Invalid status filter value: {named}").as_str()
+                ),
+                "case {row:?}: expected the filter {statuses:?} to be refused naming {named:?}, \
+                 got {code} with {message:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_filter_whose_admitted_entries_are_published_is_served_whatever_follows_them() {
+    let case = "filters whose admitted entries are all published";
+    let router = gateway_environment(case).await;
+
+    for listing in &LISTINGS {
+        let held = listing.held;
+        let unheld = listing
+            .published
+            .iter()
+            .copied()
+            .find(|status| *status != held)
+            .expect("every one of these enums publishes more than one status");
+        // Every published status with one entry the listing cannot read behind them: that entry
+        // sits one past the count the member admits, so it is not read.
         let past_the_ceiling: Vec<&str> = listing
             .published
             .iter()
             .copied()
             .chain([UNREADABLE[0]])
             .collect();
+        // And the same with every unreadable form behind the published set.
+        let well_past_the_ceiling: Vec<&str> = listing
+            .published
+            .iter()
+            .copied()
+            .chain(UNREADABLE)
+            .collect();
+        // The status the resource is in, repeated up to the admitted count, with an unreadable
+        // entry behind it — the repetition is what fills the admitted entries here.
+        let repeated_then_unreadable: Vec<&str> = std::iter::repeat_n(held, listing.published.len())
+            .chain([UNREADABLE[1]])
+            .collect();
 
         // (the shape, the filter, how many resources it selects)
-        let served: [(&str, Vec<&str>, usize); 6] = [
+        let served: [(&str, Vec<&str>, usize); 5] = [
             (
-                "one readable entry, one it cannot read",
-                vec![held, UNREADABLE[0]],
+                "the status the resource is in, alone",
+                vec![held],
                 listing.held_count,
             ),
             (
-                "one readable entry behind three it cannot read",
-                vec![UNREADABLE[0], UNREADABLE[1], UNREADABLE[2], held],
-                listing.held_count,
-            ),
-            (
-                "one readable entry the resource is not in, beside two it cannot read",
-                vec![UNREADABLE[1], unheld, UNREADABLE[2]],
+                "a published status the resource is not in",
+                vec![unheld],
                 0,
             ),
             (
-                "two readable entries around one it cannot read",
-                vec![held, UNREADABLE[2], unheld],
-                listing.held_count,
-            ),
-            (
-                "every published status with one it cannot read, past the modelled maximum",
+                "every published status with one it cannot read, past the admitted count",
                 past_the_ceiling,
                 listing.held_count,
             ),
             (
-                "every published status twice over with two it cannot read",
-                listing
-                    .published
-                    .iter()
-                    .copied()
-                    .chain(listing.published.iter().copied())
-                    .chain([UNREADABLE[0], UNREADABLE[1]])
-                    .collect(),
+                "every published status with three it cannot read behind them",
+                well_past_the_ceiling,
+                listing.held_count,
+            ),
+            (
+                "the held status filling the admitted entries, with one it cannot read behind",
+                repeated_then_unreadable,
                 listing.held_count,
             ),
         ];
@@ -159,47 +229,6 @@ async fn one_readable_entry_is_enough_for_a_gateway_listing_to_serve_its_status_
                 expected,
                 "case {row:?}: expected the filter {statuses:?} to be served and to select \
                  {expected} resource(s)"
-            );
-        }
-
-        // And a filter the listing can read NO status of leaves it nothing to filter by, however
-        // many entries carry those values and wherever in the filter they sit: it is refused,
-        // naming the first entry the listing could not read.
-        let siblings_own: Vec<&str> = GATEWAY_STATUSES
-            .iter()
-            .chain(GATEWAY_ROUTE_STATUSES.iter())
-            .chain(ASSOCIATION_STATUSES.iter())
-            .copied()
-            .filter(|status| !listing.published.contains(status))
-            .collect();
-        let first_sibling = *siblings_own
-            .first()
-            .expect("every gateway listing's enum leaves a sibling status out");
-        let refused: [(&str, Vec<&str>, &str); 3] = [
-            ("one entry it cannot read", vec![UNREADABLE[0]], UNREADABLE[0]),
-            (
-                "three entries it cannot read",
-                vec![UNREADABLE[1], UNREADABLE[0], UNREADABLE[2]],
-                UNREADABLE[1],
-            ),
-            (
-                "every status of the SIBLING listings its own enum does not publish",
-                siblings_own,
-                first_sibling,
-            ),
-        ];
-
-        for (shape, statuses, named) in refused {
-            let row = format!("{}: {shape}", listing.operation);
-            let (code, message) = refusal(&router, listing.operation, filter(&statuses), &row).await;
-            assert_eq!(
-                (code.as_str(), message.as_str()),
-                (
-                    CLIENT_EXCEPTION,
-                    format!("Invalid status filter value: {named}").as_str()
-                ),
-                "case {row:?}: expected the filter {statuses:?} to be refused naming {named:?}, \
-                 got {code} with {message:?}"
             );
         }
     }

@@ -1395,6 +1395,22 @@ pub(super) fn publishes_exactly(published: &[&str], accepted: &[String]) -> bool
             .all(|value| accepted.iter().any(|named| named == value))
 }
 
+/// The spelling `declared` names among `published`, matched WITHOUT REGARD TO ASCII CASE and
+/// ignoring the space around it — or `None` when it names none of them, a value that spells
+/// nothing included.
+///
+/// The ONE such lookup the members a REGISTRATION resolves for itself are read through — a
+/// container's image resolution ([`crate::state::stored_version_consistency`]) and the members of
+/// a task definition's runtime platform — so two resolved members cannot come to read one value
+/// differently.
+pub fn published_spelling<'a>(declared: &str, published: &'a [&'a str]) -> Option<&'a str> {
+    let named = declared.trim();
+    published
+        .iter()
+        .copied()
+        .find(|value| value.eq_ignore_ascii_case(named))
+}
+
 /// The member a service's gateway connectors are submitted through
 /// (`CreateService$gatewayConnectors` and `UpdateService$gatewayConnectors`).
 const GATEWAY_CONNECTORS_MEMBER: &str = "gatewayConnectors";

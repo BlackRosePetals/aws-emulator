@@ -8,16 +8,16 @@
 //! listing's own status enum (`smithy_query(query="operation",operation="ListGateways,\
 //! ListGatewayRoutes,ListGatewayClusterAssociations")`):
 //!
-//! > **A `status` filter the listing can read no status of is refused BEFORE the listing
+//! > **A `status` filter carrying an entry the listing cannot read is refused BEFORE the listing
 //! > resolves a reference or assembles a page.** Which statuses the filter names is decided by
-//! > the request alone, so a filter naming only statuses the filtered resource is never in is
-//! > answered as the client action it is (`ClientException`, HTTP 400, `Invalid status filter
-//! > value: <the first such entry>`) whatever else the same request carries that only the store
-//! > could have refused — a `gateway` reference this account resolves no gateway of, or a
-//! > `nextToken` this listing never minted — and the store those other refusals would have come
-//! > from is left exactly as it was. Where a status the resource CAN be in travels beside that
-//! > entry the filter is readable, so the request carries only the fault the store finds and
-//! > that is the refusal it earns.
+//! > the request alone, so a filter naming a status the filtered resource is never in among the
+//! > entries its member admits is answered as the client action it is (`ClientException`, HTTP
+//! > 400, `Invalid status filter value: <the first such entry>`) whatever else the same request
+//! > carries that only the store could have refused — a `gateway` reference this account resolves
+//! > no gateway of, or a `nextToken` this listing never minted — and the store those other
+//! > refusals would have come from is left exactly as it was. Where that entry sits PAST the
+//! > entries the member admits it is not read at all, so the request carries only the fault the
+//! > store finds and that is the refusal it earns.
 //!
 //! Each of those other refusals is driven on its own first, so a row where the status entry wins
 //! is a row where the request really carried two faults and the one decided without the store
@@ -208,12 +208,20 @@ async fn a_status_entry_outside_the_enum_is_refused_before_the_store_is_read() {
                      store was read, got {code} with {message:?}"
                 );
 
-                // Behind a status its own enum DOES publish, the filter names a status to report
-                // and so is readable: the request's only fault is the one the store finds, and
-                // that is the refusal it earns.
-                let row = format!("{operation}: {fault}, with {shape} after a published status");
+                // PAST the entries the member admits — one per status the resource can be in —
+                // the entry is not read at all, so the filter is readable: the request's only
+                // fault is the one the store finds, and that is the refusal it earns.
+                let row = format!(
+                    "{operation}: {fault}, with {shape} past the entries the member admits"
+                );
                 let mut body = request.clone();
-                body["status"] = json!([listing.published[0].to_string(), token.clone()]);
+                let mut statuses: Vec<String> = listing
+                    .published
+                    .iter()
+                    .map(|status| (*status).to_string())
+                    .collect();
+                statuses.push(token.clone());
+                body["status"] = json!(statuses);
                 let (code, message) = refusal(&router, operation, body, &row).await;
                 assert_eq!(
                     (code.as_str(), message.as_str()),

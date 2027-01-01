@@ -948,6 +948,11 @@ pub use proxy_configuration::*;
 mod trusted_execution;
 pub use trusted_execution::*;
 
+/// The members a task definition is registered with whose value is a closed set, and the
+/// sentence Amazon ECS refuses a value outside one with.
+mod task_definition_value_sets;
+pub use task_definition_value_sets::*;
+
 /// The GATEWAYS this account holds: the record a create wrote, the configuration it
 /// resolved out of the request, and the one projection every gateway read reports.
 mod gateways;
