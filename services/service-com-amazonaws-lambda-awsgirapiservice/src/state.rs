@@ -2626,12 +2626,12 @@ pub const TOO_MANY_ADDITIONAL_VERSIONS_MESSAGE: &str =
 pub const WEIGHTED_ALIAS_ON_UNPUBLISHED_MESSAGE: &str =
     "$LATEST is not supported for an alias pointing to more than 1 version";
 
-/// What the two versions a weighted alias spans have to agree on, and the sentence refusing
-/// a pair that does not; see the module's own header.
+/// The routing configuration an alias splits its invocations by: the rules its own shape is
+/// read under, and what the two versions it spans have to agree on; see the module's header.
 pub mod weighted_alias_versions;
 pub use weighted_alias_versions::{
-    weighted_versions_refusal, WEIGHTED_ALIAS_DEAD_LETTER_MISMATCH_MESSAGE,
-    WEIGHTED_ALIAS_ROLE_MISMATCH_MESSAGE,
+    routing_configuration_refusal, weighted_versions_refusal,
+    WEIGHTED_ALIAS_DEAD_LETTER_MISMATCH_MESSAGE, WEIGHTED_ALIAS_ROLE_MISMATCH_MESSAGE,
 };
 
 /// The refusal a `RoutingConfig` whose `AdditionalVersionWeights` names the version the
