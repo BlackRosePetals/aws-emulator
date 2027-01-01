@@ -434,7 +434,7 @@ pub const NETWORK_MIGRATION_EXECUTION_QUOTA: usize = 1_000;
 /// account's own credentials, which this emulator has no way to present. So that account
 /// answers the modelled refusal however often the caller's own account is initialized, and
 /// that refusal is what a gated operation naming it reports — as does an account whose
-/// record was taken back out ([`Self::remove`]).
+/// record was taken back out ([`Self::remove`]), the served one included.
 ///
 /// A set of account ids and nothing more, with the four operations this crate makes of it:
 /// [`Self::contains`], [`Self::insert`], [`Self::remove`] and [`Self::len`]. It is not a
@@ -2651,7 +2651,8 @@ mod account_gate_tests {
                 );
             }
             // The record is a set membership, so recording it again changes nothing, and
-            // taking it back out leaves the account where it started.
+            // taking it back out leaves the account where an account nothing holds a record
+            // of stands.
             let recorded_count = store.initialized_accounts.len();
             assert!(
                 store.initialize_account(&recorded),

@@ -161,7 +161,9 @@ async fn the_bulk_surface_serves_the_account_this_emulator_serves() {
             if precondition != "a store nothing has been called on" {
                 emulator.initialize().await;
             }
-            if precondition == "the account's record taken back out" {
+            if !onboarded {
+                // A store comes up holding the served account's initialization, so a row about
+                // an account holding none takes that record back out.
                 emulator.withdraw_initialization();
             }
 
