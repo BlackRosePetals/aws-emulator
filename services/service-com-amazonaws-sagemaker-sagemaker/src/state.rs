@@ -413,6 +413,18 @@ pub use leaderboard::*;
 pub mod leaderboard_candidate;
 pub use leaderboard_candidate::*;
 
+/// The DIMENSIONS contract of a candidate's configuration: the keys it supports, what each
+/// one's value may be, which of them require one another, and the sentence each rule is
+/// refused with. Re-exported below for the same reason as the slice above.
+pub mod leaderboard_candidate_dimensions;
+pub use leaderboard_candidate_dimensions::*;
+
+/// The PAGE TOKEN of the candidate listing: the token bound to the leaderboard, the sort and
+/// the filters that issued it, and the two sentences a token it cannot resume from is refused
+/// with. Re-exported below for the same reason as the slice above.
+pub mod leaderboard_candidate_page;
+pub use leaderboard_candidate_page::*;
+
 /// The ARN service namespace (`arnNamespace` in the model's `aws.api#service` trait,
 /// also SageMaker's sigv4 signing name).
 pub const ARN_SERVICE: &str = "sagemaker";
@@ -4250,14 +4262,34 @@ pub fn mint_opaque_resource_id() -> String {
         .map(|since_epoch| since_epoch.as_nanos())
         .unwrap_or_default();
 
-    let mut digest = <::sha2::Sha256 as ::sha2::Digest>::new();
-    ::sha2::Digest::update(&mut digest, entropy.to_le_bytes());
-    ::sha2::Digest::update(&mut digest, counter.to_le_bytes());
-    ::sha2::Digest::update(&mut digest, nanos.to_le_bytes());
-    let hashed = ::sha2::Digest::finalize(digest);
-
     // 16 bytes of the digest, hex-rendered: the 32-digit form the real ARNs carry.
-    ::hex::encode(&hashed[..16])
+    truncated_digest(
+        &[
+            &entropy.to_le_bytes(),
+            &counter.to_le_bytes(),
+            &nanos.to_le_bytes(),
+        ],
+        OPAQUE_ID_DIGEST_BYTES,
+    )
+}
+
+/// How many bytes of a digest an opaque SageMaker id is read off: 16, which
+/// [`truncated_digest`] renders as the 32 hex digits the real ids carry.
+pub const OPAQUE_ID_DIGEST_BYTES: usize = 16;
+
+/// The leading `bytes_kept` bytes of the SHA-256 digest of `parts`, hex-rendered.
+///
+/// The ONE scheme this service reads an opaque value off a digest with, so the id it mints
+/// above, the candidate identity derived from a configuration
+/// ([`candidate_id_of_config`]) and the context a candidate page token is bound to all read
+/// their value the same way rather than each spelling the digest out.
+pub fn truncated_digest(parts: &[&[u8]], bytes_kept: usize) -> String {
+    let mut digest = <::sha2::Sha256 as ::sha2::Digest>::new();
+    for part in parts {
+        ::sha2::Digest::update(&mut digest, part);
+    }
+    let hashed = ::sha2::Digest::finalize(digest);
+    ::hex::encode(&hashed[..bytes_kept.min(hashed.len())])
 }
 
 /// The `ContainerMode` a model's container hosts its models in when the request named
