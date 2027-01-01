@@ -2502,6 +2502,42 @@ fn carried_attribute_name_refusal(
     value: &AttributeValue,
     name_rule: fn(&str) -> Option<String>,
 ) -> Option<String> {
+    carried_name_refusal_under(name, value, name_rule, attribute_name_refusal)
+}
+
+/// The sentence the SIZE of an attribute name one value a request BINDS carries earns — in the
+/// token it is bound to or in any MAP KEY it nests — or `None` when every one of them is inside
+/// the bound.
+///
+/// The one rule of a carried name that is a rule of the NAME itself: the model declares the
+/// bound on the shape every member carrying an attribute name targets
+/// (`smithy_query(query="shape", shape="com.amazonaws.dynamodb#AttributeName")` gives `@length`
+/// 0..65535), so a name past it is settled by reading the name and nothing else
+/// ([`compared_attribute_name_refusal`]). What a name of NO bytes cannot do is hold an attribute,
+/// which is a rule about the value standing at it rather than about the name, so it is NOT asked
+/// here — the surfaces that admit a value ask both rules where they read that value
+/// ([`carried_attribute_name_refusal`]). A surface that settles the request's own facts ahead of
+/// the resources it addresses asks THIS one there.
+pub fn carried_attribute_name_size_refusal(
+    name: &str,
+    value: &AttributeValue,
+) -> Option<String> {
+    carried_name_refusal_under(
+        name,
+        value,
+        compared_attribute_name_refusal,
+        compared_attribute_name_refusal,
+    )
+}
+
+/// That walk, over the rule the name the value is CARRIED UNDER is held to (`name_rule`) and
+/// the rule the names it NESTS are held to (`key_rule`).
+fn carried_name_refusal_under(
+    name: &str,
+    value: &AttributeValue,
+    name_rule: fn(&str) -> Option<String>,
+    key_rule: fn(&str) -> Option<String>,
+) -> Option<String> {
     if let Some(message) = name_rule(name) {
         return Some(message);
     }
@@ -2511,7 +2547,7 @@ fn carried_attribute_name_refusal(
             AttributeValue::L(values) => pending.extend(values.iter()),
             AttributeValue::M(entries) => {
                 for (key, held) in entries {
-                    if let Some(message) = attribute_name_refusal(key) {
+                    if let Some(message) = key_rule(key) {
                         return Some(message);
                     }
                     pending.push(held);
