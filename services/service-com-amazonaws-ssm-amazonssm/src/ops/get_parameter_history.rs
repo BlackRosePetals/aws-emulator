@@ -243,6 +243,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // variant for, so it travels on the validation channel.
         let name = trimmed_name(&input.name).map_err(crate::scaffolded::Scaffolded::validation)?;
 
+        // The reserved-prefix rule is read off the name on the same channel and before the
+        // store is consulted: nothing is published under the prefix a read is held to and no
+        // parameter of the account may carry it ([`crate::state::parameter_names`]), so such
+        // a name is refused as the unusable name it is rather than reported as a parameter
+        // that does not exist.
+        if let Some(why) = crate::state::read_reserved_name_refusal(name) {
+            return Err(crate::scaffolded::Scaffolded::validation(why));
+        }
+
         // `ParameterNotFound` carries NO message: its `message` member is optional and
         // Parameter Store words none for a name it holds no parameter for, so the error
         // code is the whole of what this refusal says.
