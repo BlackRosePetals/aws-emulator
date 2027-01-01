@@ -1839,12 +1839,11 @@ fn whole_number(value: i64) -> Number {
     }
 }
 
-/// A stored instant as the seconds since the epoch a row data document carries.
+/// A stored instant as the seconds since the epoch a row data document carries —
+/// at the resolution every instant this service reports is rendered at
+/// (`crate::state::epoch_seconds`).
 fn epoch_seconds(at: SystemTime) -> Document {
-    let since_epoch = at
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    Document::Number(Number::Float(since_epoch.as_secs_f64()))
+    Document::Number(Number::Float(crate::state::epoch_seconds(at)))
 }
 
 // ---------------------------------------------------------------------------

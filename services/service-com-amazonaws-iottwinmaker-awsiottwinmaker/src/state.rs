@@ -84,6 +84,9 @@ mod sitewise_sync;
 /// Which workspaces a metadata transfer job NAMES, and which jobs still have a
 /// transfer outstanding against one.
 mod transfer_references;
+/// The RESOLUTION every instant this service reports is rendered at, and the one
+/// conversion a stored instant becomes a reported one through.
+mod wire_timestamps;
 pub use data_connector::*;
 pub use identity::*;
 pub use metadata_transfer::*;
@@ -92,6 +95,7 @@ pub use property_projection::*;
 pub use requested_schema::*;
 pub use sitewise_sync::*;
 pub use transfer_references::*;
+pub use wire_timestamps::*;
 
 /// The `ParentEntityId` sentinel the service uses for an entity with no parent.
 /// Taken from the `ParentEntityId` pattern, which admits the literal `$ROOT`
@@ -4639,17 +4643,6 @@ impl RegionalState {
             ),
         }
     }
-}
-
-/// A stored instant as the modelled `Timestamp` the wire carries.
-pub fn timestamp(at: SystemTime) -> ::aws_smithy_types::DateTime {
-    let since_epoch = at
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    ::aws_smithy_types::DateTime::from_secs_and_nanos(
-        i64::try_from(since_epoch.as_secs()).unwrap_or(i64::MAX),
-        since_epoch.subsec_nanos(),
-    )
 }
 
 /// This service's store in the shared engine: call it with a handler's `&*self.engine`.
