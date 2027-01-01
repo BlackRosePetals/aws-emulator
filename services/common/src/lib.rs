@@ -1224,6 +1224,10 @@ pub mod query_boolean_values;
 /// reader resolves the modelled name alone and reads a collection the request did carry as
 /// empty.
 pub mod query_collection_element_names;
+/// The TEXT of an enumerated member of an `awsQuery` request read as the value of its set it
+/// names in any letter case — for the front door that admits it there — where the framework's
+/// own validator holds that text to the model's spelling and refuses every other.
+pub mod query_enum_member_case;
 pub mod query_error_envelope;
 /// The error DOCUMENT an api that migrated off the AWS Query protocol answers a refused call
 /// in the legacy query form with: that envelope's error half, carried as JSON — written once
