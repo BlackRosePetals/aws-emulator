@@ -1493,7 +1493,14 @@ pub async fn serve<Eng: Send + Sync + 'static>(
                 if let Some(traced) = traced.clone() {
                     super::request_tracing::stamp(&mut request.headers, traced);
                 }
-                break super::instance_target::served(engine, &forwarded, &request);
+                break super::instance_target::served(
+                    engine,
+                    ctx,
+                    &forwarded,
+                    &request,
+                    req.body().bytes(),
+                )
+                .await;
             }
             // The authorization answer the identity provider sent back to the load
             // balancer's own callback: the grant it carries is exchanged at the
@@ -2695,8 +2702,11 @@ fn forward(
     // NOTHING IS DIALLED HERE, and the registration's own id and port cannot make this
     // process reach outside itself: the hand-off carries them, and what answers is resolved
     // IN PROCESS ([`super::instance_target::serve`]) — the server another service of this
-    // emulator recorded at that address (`service_common::served_http_addresses`), else the
-    // guest Amazon EC2's own store holds for the instance the registration names. An address
+    // emulator recorded at that address (`service_common::served_http_addresses`), the
+    // guest Amazon EC2's own store holds for the instance the registration names, or the
+    // interface VPC ENDPOINT of this account whose own network interfaces hold that address,
+    // which the request is carried to over the in-process transport
+    // ([`super::endpoint_target`]). An address
     // this emulator stands no server behind — a link-local or metadata address, a host of
     // someone else's network, an instance this account does not hold — resolves to none of
     // them and is answered [`TARGET_UNREACHABLE_STATUS`], which is also what a load balancer

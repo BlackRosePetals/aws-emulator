@@ -1143,6 +1143,12 @@ fn claims<Eng: Send + Sync + 'static>(engine: &Eng, addressed: Addressed<'_>) ->
     let arrival =
         custom_domain_arrival::arrival_of(&state, addressed.host, addressed.path, addressed.headers);
     let addressed = addressed.arriving_on(arrival.as_ref());
+    // An address of THIS plane's own that names NO api: the own DNS name of an interface VPC
+    // endpoint to the service this plane serves, whose refusal of a request naming no api is the
+    // ENDPOINT's own answer ([`endpoint_space`], which states the claim and its lock order).
+    if endpoint_space::addresses_an_interface_endpoint_of_this_plane(engine, &addressed) {
+        return true;
+    }
     // The store is taken LAST, so it is released before `addressed` and the arrival it
     // borrows are dropped.
     let store = state.lock();
