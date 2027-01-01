@@ -476,7 +476,9 @@ const FAMILY_ROWS: &[FamilyRow] = &[
     FamilyRow {
         connection_type: "POSTGRESQL",
         required_properties: &["HOST", "PORT", "DATABASE"],
-        authentication_types: &["BASIC"],
+        // The engine runs a job's SQL as a database user of its own or as the identity the
+        // caller's credentials speak for, which is the pair its own row records.
+        authentication_types: &["BASIC", "IAM"],
         data_operations: &["READ", "WRITE"],
         compute_environments: &["SPARK", "ATHENA"],
         placement_required: false,

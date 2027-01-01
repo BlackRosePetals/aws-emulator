@@ -83,6 +83,16 @@ const DRIVER_SUPPLIED: &[&str] = &[
 const IAM_ONLY: &[&str] = &[AUTHENTICATION_TYPE_IAM];
 /// Amazon Redshift, which runs a view's SQL either as a database user or as the caller.
 const BASIC_OR_IAM: &[&str] = &[AUTHENTICATION_TYPE_BASIC, AUTHENTICATION_TYPE_IAM];
+/// A connector reached with the credentials the CONNECTOR itself defines the keys of first,
+/// then through the vendor's authorization server, then with an account of the source: the
+/// order the types are published in is the row's own ([`OAUTH2_OR_BASIC`] states the same of
+/// the pair), so a warehouse whose users authenticate by a KEY PAIR publishes that mechanism
+/// first ([`CONNECTOR_PROFILES`](super::CONNECTOR_PROFILES) records what that row names it).
+const KEY_PAIR_OAUTH2_OR_BASIC: &[&str] = &[
+    AUTHENTICATION_TYPE_CUSTOM,
+    AUTHENTICATION_TYPE_OAUTH2,
+    AUTHENTICATION_TYPE_BASIC,
+];
 /// A path into a VPC, which reaches no data source of its own and so takes no credentials.
 const NO_CREDENTIALS: &[&str] = &[];
 
@@ -1080,11 +1090,15 @@ const CATALOGUED_CONNECTORS: &[ConnectionTypeEntry] = &[
         SPARK,
     ),
     entry(
+        // Recorded: the engine runs a job's SQL either as a database user of its own — which is
+        // why a connection of it names that user ([`FEDERATED_WAREHOUSE_PROPERTIES`]) — or as
+        // the identity the caller's credentials speak for, the same pair the other engine whose
+        // connection carries a database user is published with.
         "POSTGRESQL",
         ConnectionFamily::Relational,
         CONNECTOR_VENDOR_SELF,
         DATABASE,
-        BASIC_ONLY,
+        BASIC_OR_IAM,
         READ_AND_WRITE,
         SPARK_AND_ATHENA,
     )
@@ -1255,15 +1269,16 @@ const CATALOGUED_CONNECTORS: &[ConnectionTypeEntry] = &[
         SPARK,
     ),
     entry(
-        // The warehouse is reached either with a database account of its own or through the
-        // vendor's authorization server, whichever the caller holds, and a FEDERATED CATALOG
-        // queries it too — by exporting a queried result set, which is what the federated
-        // engine's own environment is configured with ([`EXPORTING_WAREHOUSE_SF_ENVIRONMENTS`]).
+        // The warehouse is reached with the KEY PAIR of a warehouse user, through the vendor's
+        // authorization server, or with a database account of its own, whichever the caller
+        // holds, and a FEDERATED CATALOG queries it too — by exporting a queried result set,
+        // which is what the federated engine's own environment is configured with
+        // ([`EXPORTING_WAREHOUSE_SF_ENVIRONMENTS`]).
         "SNOWFLAKE",
         ConnectionFamily::Relational,
         CONNECTOR_VENDOR_SELF,
         DATABASE,
-        BASIC_OR_OAUTH2,
+        KEY_PAIR_OAUTH2_OR_BASIC,
         READ_AND_WRITE,
         SPARK_AND_ATHENA,
     )

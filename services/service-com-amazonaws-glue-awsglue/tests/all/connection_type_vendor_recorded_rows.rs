@@ -105,10 +105,10 @@ const AUTHENTICATION_ROWS: &[AuthenticationRow] = &[
         grant: None,
     },
     AuthenticationRow {
-        case: "a warehouse publishing the account's own credentials FIRST, the same pair in \
-               the other order",
+        case: "a warehouse publishing the KEY PAIR of one of its users FIRST, then its \
+               vendor's authorization server and an account of the warehouse itself",
         connection_type: "SNOWFLAKE",
-        authentication_types: &["BASIC", "OAUTH2"],
+        authentication_types: &["CUSTOM", "OAUTH2", "BASIC"],
         grant: Some("AUTHORIZATION_CODE"),
     },
     AuthenticationRow {

@@ -168,6 +168,18 @@ pub struct PropertySpec {
     /// ([`ConnectorProfile::grant`]), exactly as every member of the shared OAuth2
     /// configuration that one grant's leg calls for is.
     pub due_of_the_connectors_grant: bool,
+    /// The grants whose creates this value is due of, where the catalog records cases of its
+    /// own for the descriptor rather than the connector's own grant
+    /// ([`Self::due_of_the_connectors_grant`]): a connector admitting SEVERAL grants calls for
+    /// the parameters of each leg from the creates that state that leg's grant, so the key a
+    /// credential of one of them is stated under is due of those creates alone.
+    pub due_of_these_grants: &'static [&'static str],
+    /// Whether the catalog publishes NO form for this value where the shared descriptor of the
+    /// same member publishes one: a member the catalog matches against a pattern for one
+    /// connector is matched against none for another, and a descriptor recording no form of its
+    /// own would otherwise be published with the shared one
+    /// ([`ConnectorProfile::published_oauth2_properties`]).
+    pub publishes_no_form: bool,
 }
 
 /// The form a published property's value must take: the pattern the catalog publishes and
@@ -202,6 +214,8 @@ impl PropertySpec {
             reference: None,
             updatable: None,
             due_of_the_connectors_grant: false,
+            due_of_these_grants: &[],
+            publishes_no_form: false,
         }
     }
 
@@ -356,6 +370,28 @@ impl PropertySpec {
         self
     }
 
+    /// The same descriptor, of a value the leg of THESE grants calls for: due of a create that
+    /// states one of them and of no other, which is what a connector admitting several grants
+    /// records for a parameter only one of those legs is called with.
+    pub const fn due_of_the_grants(mut self, grants: &'static [&'static str]) -> Self {
+        self.due_of_these_grants = grants;
+        self
+    }
+
+    /// The same descriptor, whose value this connector's catalog matches against no pattern at
+    /// all, where the shared descriptor of the same member publishes one.
+    pub const fn publishing_no_form(mut self) -> Self {
+        self.publishes_no_form = true;
+        self
+    }
+
+    /// The same descriptor, of a value a later update MAY rewrite, where the catalog records
+    /// that of the value ([`Self::fixed_once_created`] records the other answer).
+    pub const fn updatable_after_creation(mut self) -> Self {
+        self.updatable = Some(true);
+        self
+    }
+
     /// This descriptor as the document reports it: the property every catalog descriptor is
     /// built by ([`property`]), carrying the values, default and scopes recorded for it.
     ///
@@ -468,6 +504,23 @@ pub struct ConnectorProfile {
     /// value no row names is published with the account every connection type carries for it
     /// ([`authentication_type_description`]).
     pub authentication_type_descriptions: &'static [(&'static str, &'static str)],
+    /// The label THIS connector's catalog publishes an admitted AUTHENTICATION TYPE under,
+    /// where its row records one apart from the value as written: a provider that authenticates
+    /// an account by a mechanism of its own — the key pair of a warehouse user, say — is
+    /// published under the name that provider gives the mechanism, while the value a create
+    /// states stays the modelled one. Keyed by the value of the modelled `AuthenticationType`
+    /// enum, exactly as the accounts above are; a value no row names is published under the
+    /// value as written ([`allowed_value`](super::allowed_value)).
+    pub authentication_type_labels: &'static [(&'static str, &'static str)],
+    /// What the client application the CALLER registered with the provider IS, as THIS
+    /// connector's catalog publishes the pair of accounts: the account of its id and the account
+    /// of its secret, in that order. Both spellings of each value are published from it — the
+    /// member of the OAuth2 configuration and the key a create states the value under — because
+    /// the two name ONE value. `None` where the catalog records no account of its own, which is
+    /// published with the account every connector authorized through a provider's authorization
+    /// server carries
+    /// ([`user_managed_client_id_description`](super::user_managed_client_id_description)).
+    pub client_application_descriptions: Option<(&'static str, &'static str)>,
     /// This connector's own descriptors for members of its OAuth2 configuration, under the
     /// same rule its create properties follow: a member the catalog records the connector's
     /// own descriptor of is published from that descriptor, over the one every connector
@@ -529,6 +582,8 @@ pub(super) const fn profile(connection_type: &'static str) -> ConnectorProfile {
         secret_display_name: None,
         secret_form: None,
         authentication_type_descriptions: &[],
+        authentication_type_labels: &[],
+        client_application_descriptions: None,
         oauth2_properties: &[],
         basic_authentication_properties: &[],
         replaced_family_properties: &[],
@@ -606,6 +661,53 @@ impl ConnectorProfile {
             .iter()
             .find(|(published, _)| *published == kind)
             .map(|(_, description)| *description)
+    }
+
+    /// The same profile, publishing these labels for the authentication types it admits.
+    const fn labelling_authentication(
+        mut self,
+        labels: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        self.authentication_type_labels = labels;
+        self
+    }
+
+    /// The label this connector's catalog publishes an admitted authentication type under, or
+    /// `None` where its row records none of its own for that type.
+    #[must_use]
+    pub fn authentication_type_label(&self, kind: &str) -> Option<&'static str> {
+        self.authentication_type_labels
+            .iter()
+            .find(|(published, _)| *published == kind)
+            .map(|(_, label)| *label)
+    }
+
+    /// The same profile, publishing these accounts of the client application the CALLER
+    /// registered with its provider: the account of the application's id and the account of its
+    /// secret.
+    const fn describing_the_client_application(
+        mut self,
+        client_id: &'static str,
+        client_secret: &'static str,
+    ) -> Self {
+        self.client_application_descriptions = Some((client_id, client_secret));
+        self
+    }
+
+    /// What this connector's catalog publishes the ID of that application as, or `None` where
+    /// its row records no account of its own.
+    #[must_use]
+    pub fn client_application_id_description(&self) -> Option<&'static str> {
+        self.client_application_descriptions
+            .map(|(client_id, _)| client_id)
+    }
+
+    /// What it publishes that application's SECRET as; see
+    /// [`Self::client_application_id_description`].
+    #[must_use]
+    pub fn client_application_secret_description(&self) -> Option<&'static str> {
+        self.client_application_descriptions
+            .map(|(_, client_secret)| client_secret)
     }
 
     /// The same profile, publishing these descriptors of its OAuth2 configuration.
@@ -842,12 +944,18 @@ impl ConnectorProfile {
                 // the caller's to match, so such a descriptor carries the form its own catalog
                 // records and no form inherited from the shared descriptor of a member another
                 // connector's caller writes.
-                if spec.validation.is_none() && spec.supplied_by != SuppliedBy::Service {
+                if spec.validation.is_none()
+                    && !spec.publishes_no_form
+                    && spec.supplied_by != SuppliedBy::Service
+                {
                     descriptor.validations = shared.validations.clone();
                 }
-                // The label the member is published under and where in the exchange its value
-                // travels are the catalog's own statements about the MEMBER rather than about
-                // this connector, so a descriptor recording neither keeps the shared ones.
+                // The LABEL a member is published under, the place in the exchange its value
+                // travels in and the PHASE the value is read at are the catalog's own statements
+                // about the MEMBER rather than about this connector: a row recording none of them
+                // leaves each as the configuration publishes it, so a member the catalog labels
+                // for what the value is keeps that label and an endpoint the exchange itself
+                // reads keeps that phase, whatever else the row states about it.
                 if spec.display_name.is_none() {
                     descriptor.display_name.clone_from(&shared.display_name);
                 }
@@ -855,18 +963,6 @@ impl ConnectorProfile {
                     descriptor
                         .property_location
                         .clone_from(&shared.property_location);
-                }
-                // The LABEL a member is published under, the place in the exchange its value
-                // travels in and the PHASE the value is read at are statements about the member
-                // itself, not about this connector: a row recording none of them leaves each as
-                // the configuration publishes it, so a member the catalog labels for what the
-                // value is keeps that label and an endpoint the exchange itself reads keeps that
-                // phase, whatever else the row states about it.
-                if spec.display_name.is_none() {
-                    descriptor.display_name = shared.display_name.clone();
-                }
-                if spec.property_location.is_none() {
-                    descriptor.property_location = shared.property_location.clone();
                 }
                 if spec.phase.is_none() {
                     descriptor.phase = shared.phase.clone();
@@ -877,6 +973,11 @@ impl ConnectorProfile {
             // the shared configuration that grant's leg calls for are.
             if spec.due_of_the_connectors_grant {
                 descriptor = required_for_grants(descriptor, &[self.obtained_by_the_grant()]);
+            }
+            // A value only ONE of several admitted grants' legs calls for is due of the creates
+            // that state that grant, which is the case this connector's own row records for it.
+            if !spec.due_of_these_grants.is_empty() {
+                descriptor = required_for_grants(descriptor, spec.due_of_these_grants);
             }
             published.insert(spec.name.to_string(), descriptor);
         }
@@ -1244,6 +1345,57 @@ const DATABRICKS_TOKEN_URL_PATTERN: &str = r"^https://[A-Za-z0-9-]+([.][A-Za-z0-
 /// What that form requires of the value.
 const DATABRICKS_TOKEN_URL_VALIDATION: &str =
     "Entry must be the /oidc/v1/token endpoint of a Databricks workspace.";
+
+/// What the token endpoint of a lakehouse WORKSPACE is, as that connector's row publishes the
+/// account: the identity endpoint of the SAME workspace the instance address names, with an
+/// address of one written out.
+///
+/// RECORDED catalog text, as every connector row is ([`CONNECTOR_PROFILES`]).
+const DATABRICKS_TOKEN_URL_DESCRIPTION: &str =
+    "The OIDC token endpoint of the same Databricks workspace as the instance URL, for example \
+     https://my-workspace.cloud.databricks.com/oidc/v1/token.";
+
+/// The form the token endpoint of the same vendor's TABLE CATALOG is written in, as that
+/// connector's own row records it: the identity endpoint of a workspace on the vendor's own
+/// cloud, whose trailing separator the form admits. RECORDED per row, which is why the lakehouse
+/// warehouse and the table catalog of one vendor publish forms of their own
+/// ([`DATABRICKS_TOKEN_URL_PATTERN`]).
+const DATABRICKS_REST_CATALOG_TOKEN_URL_PATTERN: &str =
+    r"^https://[a-zA-Z0-9-]+\.cloud\.databricks\.com/oidc/v1/token/?$";
+
+/// The descriptor a connector's row publishes for the SCOPES its token is asked for where the
+/// catalog publishes the access under the label it gives the OAuth scopes and as a value the
+/// CALLER states: the access such a row records is the value the property takes when a create
+/// states none, and the caller may ask for another.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the label and who
+/// supplies the value follow from neither the member's name nor the access the row publishes.
+const CALLER_STATED_OAUTH_SCOPES: PropertySpec =
+    PropertySpec::restating("Scope").labelled(OAUTH_SCOPES_DISPLAY_NAME);
+
+/// The label such a row publishes that member under: the scopes of an OAuth2 authorization,
+/// named as the catalog names them rather than as the member is spelled.
+const OAUTH_SCOPES_DISPLAY_NAME: &str = "OAuth Scopes";
+
+/// What an authentication with the credentials the CONNECTOR ITSELF defines the keys of is, as
+/// the rows of the table catalogs publish the account: authentication of the connector's own
+/// kind, named as those rows word it rather than as the modelled value is written
+/// ([`authentication_type_description`](super::authentication_type_description) composes the
+/// account of a mechanism no row words itself).
+const CONNECTOR_DEFINED_AUTHENTICATION_ACCOUNT: &str = "Custom Authentication";
+
+/// What an authentication with an ACCOUNT of the source is, as the rows of the engines reached
+/// by a JDBC driver publish the account, and the label they publish that mechanism under: the
+/// mechanism named as a sentence names it, where the value a create states stays the modelled
+/// one.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): two connectors
+/// reached with an account of their own are published with whatever each of their rows records,
+/// which is why neither the account nor the label follows the modelled value.
+const ACCOUNT_AUTHENTICATION_ACCOUNT: &str = "Basic Authentication";
+
+/// See [`ACCOUNT_AUTHENTICATION_ACCOUNT`].
+const ACCOUNT_AUTHENTICATION_LABEL: &str = "Basic";
 
 /// The create properties a LAKEHOUSE WAREHOUSE publishes: the path the workspace publishes the
 /// warehouse on and the identifier of the warehouse itself, the casing a federated catalog
@@ -2887,11 +3039,21 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(FEDERATED_WAREHOUSE_PROPERTIES)
         .replacing(&[ENFORCE_SSL_PROPERTY])
         .listening_on("5432")
+        // An account of the engine is named as the provider names it, which this row records
+        // apart from the value the modelled enum writes — and the secret its credentials may be
+        // held in is matched against the form of an identity resource's ARN, which is what this
+        // row records for that value ([`ConnectorProfile::secret_form`]).
+        .describing_authentication(&[(AUTHENTICATION_TYPE_BASIC, ACCOUNT_AUTHENTICATION_ACCOUNT)])
+        .labelling_authentication(&[(AUTHENTICATION_TYPE_BASIC, ACCOUNT_AUTHENTICATION_LABEL)])
+        .matching_the_secret(SECRET_ARN_PATTERN, ARN_VALIDATION_DESCRIPTION)
         .in_environments(FEDERATED_JDBC_ENVIRONMENTS),
     profile("ORACLE")
         .properties(FEDERATED_JDBC_PROPERTIES)
         .replacing(&[ENFORCE_SSL_PROPERTY])
         .listening_on("1521")
+        .describing_authentication(&[(AUTHENTICATION_TYPE_BASIC, ACCOUNT_AUTHENTICATION_ACCOUNT)])
+        .labelling_authentication(&[(AUTHENTICATION_TYPE_BASIC, ACCOUNT_AUTHENTICATION_LABEL)])
+        .matching_the_secret(SECRET_ARN_PATTERN, ARN_VALIDATION_DESCRIPTION)
         .in_environments(FEDERATED_JDBC_ENVIRONMENTS),
     profile("SQLSERVER").listening_on("1433"),
     profile("AZURESQL").listening_on("1433"),
@@ -3024,15 +3186,35 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .listening_on("443")
         .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
         .properties(LAKEHOUSE_WAREHOUSE_PROPERTIES)
-        .oauth2(&[PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
-            .required()
-            // The label this connector publishes its token endpoint under: the endpoint the
-            // authorization of a workspace is obtained at, named as the vendor names it.
-            .labelled("Authorization Token URL")
-            .matching(
-                DATABRICKS_TOKEN_URL_PATTERN,
-                DATABRICKS_TOKEN_URL_VALIDATION,
-            )])
+        // The client application this provider authorizes is a SERVICE PRINCIPAL of the
+        // workspace, which is what its row publishes the pair of the caller's own credentials
+        // as.
+        .describing_the_client_application(
+            "Enter the OAuth client ID (application ID) of your Databricks service principal.",
+            "Enter the OAuth secret of your Databricks service principal.",
+        )
+        .oauth2(&[
+            PropertySpec::new("TokenUrl", DATABRICKS_TOKEN_URL_DESCRIPTION)
+                .required()
+                // The label this connector publishes its token endpoint under: the endpoint the
+                // authorization of a workspace is obtained at, named as the vendor names it.
+                .labelled("Authorization Token URL")
+                .matching(
+                    DATABRICKS_TOKEN_URL_PATTERN,
+                    DATABRICKS_TOKEN_URL_VALIDATION,
+                ),
+            // The grant this provider's own flow obtains its token by, as its row publishes the
+            // admitted value: what the grant authorizes, which names the principal it is
+            // obtained for rather than the grant's own words.
+            PropertySpec::restating("OAuth2GrantType")
+                .required()
+                .admitting(&[described_value(
+                    OAUTH2_GRANT_CLIENT_CREDENTIALS,
+                    "Client Credentials (machine-to-machine, service principal)",
+                )
+                .named("Client Credentials")]),
+            CALLER_STATED_OAUTH_SCOPES,
+        ])
         .asking_for("all-apis"),
     // The table catalog of the same provider: authorized the same way, against the same
     // workspace token endpoint, with the scopes that provider's catalog asks for — which the
@@ -3042,12 +3224,19 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(ICEBERG_REST_CATALOG_PROPERTIES)
         .credentials(ICEBERG_REST_CATALOG_CREDENTIALS)
         .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
-        .oauth2(&[PropertySpec::new("TokenUrl", TOKEN_URL_DESCRIPTION)
-            .required()
-            .matching(
-                DATABRICKS_TOKEN_URL_PATTERN,
-                DATABRICKS_TOKEN_URL_VALIDATION,
-            )])
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            CONNECTOR_DEFINED_AUTHENTICATION_ACCOUNT,
+        )])
+        .oauth2(&[
+            PropertySpec::new("TokenUrl", "Databricks Iceberg REST Catalog token URL.")
+                .required()
+                .matching(
+                    DATABRICKS_REST_CATALOG_TOKEN_URL_PATTERN,
+                    PUBLISHED_FORM_VALIDATION,
+                ),
+            CALLER_STATED_OAUTH_SCOPES,
+        ])
         .asking_for("all-apis"),
     // The table catalog of the Apache protocol's own kind: reached either with the bearer token
     // the catalog issues or through a token endpoint the CALLER names, which the provider
@@ -3058,13 +3247,35 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(ICEBERG_REST_CATALOG_SERVER_PROPERTIES)
         .credentials(ICEBERG_REST_CATALOG_CREDENTIALS)
         .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
-        .oauth2(&[PropertySpec::restating("TokenUrl")
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            CONNECTOR_DEFINED_AUTHENTICATION_ACCOUNT,
+        )])
+        // The client application the caller registered is registered with the CATALOG, which is
+        // what this row publishes the pair of its credentials as.
+        .describing_the_client_application(
+            "Enter the clientId of your Iceberg REST catalog.",
+            "Enter the ClientSecret of your Iceberg REST catalog.",
+        )
+        .oauth2(&[
+            PropertySpec::new("TokenUrl", "Apache Iceberg REST Catalog token URL.")
+                .required()
+                .supplied_at_connection_creation()
+                .matching(
+                    ICEBERG_REST_TOKEN_URL_PATTERN,
+                    ICEBERG_REST_TOKEN_URL_VALIDATION,
+                ),
+            // What stating the grant does, as this row words it: asking the CATALOG for access
+            // to the tables it publishes, under the label it publishes the member by.
+            PropertySpec::new(
+                "OAuth2GrantType",
+                "The authorization grant type used when requesting access to your Iceberg REST \
+                 catalog.",
+            )
             .required()
-            .supplied_at_connection_creation()
-            .matching(
-                ICEBERG_REST_TOKEN_URL_PATTERN,
-                ICEBERG_REST_TOKEN_URL_VALIDATION,
-            )]),
+            .labelled("OAuth grant type"),
+            CALLER_STATED_OAUTH_SCOPES,
+        ]),
     // The table catalog of the warehouse vendor, served by a catalog server of the POLARIS kind:
     // the catalog's token exchange authorizes the client APPLICATION rather than sending a user
     // to an authorization server, so the client-credentials grant is the one every conditional
@@ -3078,16 +3289,24 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
         .properties(ICEBERG_REST_CATALOG_SERVER_PROPERTIES)
         .credentials(ICEBERG_REST_CATALOG_CREDENTIALS)
         .granting(OAUTH2_GRANT_CLIENT_CREDENTIALS)
-        .oauth2(&[PropertySpec::new(
-            "TokenUrl",
-            "Snowflake Iceberg REST Catalog token URL.",
-        )
-        .required()
-        .supplied_at_connection_creation()
-        .matching(
-            SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN,
-            PUBLISHED_FORM_VALIDATION,
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            CONNECTOR_DEFINED_AUTHENTICATION_ACCOUNT,
         )])
+        .describing_the_client_application(
+            "Enter the clientId of your Snowflake Iceberg REST catalog.",
+            "Enter the ClientSecret of your Iceberg REST catalog.",
+        )
+        .oauth2(&[
+            PropertySpec::new("TokenUrl", "Snowflake Iceberg REST Catalog token URL.")
+                .required()
+                .supplied_at_connection_creation()
+                .matching(
+                    SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN,
+                    PUBLISHED_FORM_VALIDATION,
+                ),
+            CALLER_STATED_OAUTH_SCOPES,
+        ])
         .asking_for(POLARIS_PRINCIPAL_ROLE_SCOPE),
     // The table catalog of the human-capital vendor, served by a catalog server of the Polaris
     // kind: its token exchange is called with the credential and the REALM of that catalog, each
@@ -3099,7 +3318,13 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("WORKDAYICEBERGRESTCATALOG")
         .properties(WORKDAY_REST_CATALOG_PROPERTIES)
         .granting(OAUTH2_GRANT_REFRESH_TOKEN)
-        .oauth2(POLARIS_CATALOG_OAUTH2_PROPERTIES)
+        .describing_the_client_application(
+            "OAuth2.0 client_id of your Workday Tenant, used with the refresh token to obtain \
+             an access token.",
+            "OAuth2.0 client_secret of your Workday Tenant, used with the refresh token to \
+             obtain an access token.",
+        )
+        .oauth2(WORKDAY_CATALOG_OAUTH2_PROPERTIES)
         .asking_for(POLARIS_PRINCIPAL_ROLE_SCOPE),
     // The warehouse reached by the connector that addresses it under its own `sf`-prefixed
     // keys: a connection names the schema a job reads, the warehouse a statement runs on and how
@@ -3113,6 +3338,16 @@ pub const CONNECTOR_PROFILES: &[ConnectorProfile] = &[
     profile("SNOWFLAKE")
         .listening_on("443")
         .properties(SNOWFLAKE_WAREHOUSE_PROPERTIES)
+        // The mechanism this provider authenticates a warehouse user by is the KEY PAIR of that
+        // user, which is what its row publishes the connector-defined credentials as: the
+        // account and the label are the provider's own name for the mechanism, while the value
+        // a create states stays the modelled one.
+        .describing_authentication(&[(
+            AUTHENTICATION_TYPE_CUSTOM,
+            "KEY_PAIR Authentication",
+        )])
+        .labelling_authentication(&[(AUTHENTICATION_TYPE_CUSTOM, "KEY_PAIR")])
+        .credentials(SNOWFLAKE_KEY_PAIR_CREDENTIALS)
         .options(&[PropertySpec::new(
             "TIMEZONE",
             "Select the time zone a job's timestamps are read and written in.",
@@ -3312,19 +3547,22 @@ const SNOWFLAKE_WAREHOUSE_PROPERTIES: &[PropertySpec] = &[
 /// principal roles are granted under, which is what such a catalog's token exchange asks for.
 const POLARIS_PRINCIPAL_ROLE_SCOPE: &str = "PRINCIPAL_ROLE:ALL";
 
-/// The descriptors the OAuth2 configuration of a catalog server of the POLARIS kind publishes
-/// over the shared ones: the two HEADERS its own token exchange is called with — the credential
-/// and the realm the exchange is addressed in, each a value the SERVICE fills in for that
-/// exchange and the caller only reads, so each is published with the stand-in the catalog
-/// records for it, at the phase the exchange happens in, and as a value no later update
-/// rewrites — the catalog ACCOUNT a statement runs as and the key pair it authenticates with,
-/// and the two credentials the CALLER fills in, presented as an ordered pair at the positions
-/// this row lists them at.
+/// The descriptors the OAuth2 configuration of the HUMAN-CAPITAL vendor's catalog server, served
+/// by a catalog server of the POLARIS kind, publishes over the shared ones: the two HEADERS its
+/// own token exchange is called with — the credential and the realm the exchange is addressed in,
+/// each a value the SERVICE fills in for that exchange and the caller only reads, so each is
+/// published with the stand-in the catalog records for it, at the phase the exchange happens in,
+/// and as a value no later update rewrites — the endpoint the exchange is served at, the grants it
+/// admits, the subject and the key a signed assertion is issued for and with, the two credentials
+/// the CALLER fills in, presented as an ordered pair at the positions this row lists them at, and
+/// the access its token is asked for.
 ///
-/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the stand-in
-/// value, the header prose, the label of the caller's own client secret and the positions of
-/// the pair follow from neither the member names nor the grant.
-const POLARIS_CATALOG_OAUTH2_PROPERTIES: &[PropertySpec] = &[
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): this is THIS
+/// connector's row and not every catalog of that kind — the stand-in value, the header prose, the
+/// account of the endpoint and of the assertion's subject, the grants, the label of the caller's
+/// own client secret and the positions of the pair follow from neither the member names nor the
+/// grant.
+const WORKDAY_CATALOG_OAUTH2_PROPERTIES: &[PropertySpec] = &[
     PropertySpec::new(
         "Authorization",
         "Authorization header for Polaris token endpoint",
@@ -3343,16 +3581,33 @@ const POLARIS_CATALOG_OAUTH2_PROPERTIES: &[PropertySpec] = &[
     .supplied_at_authentication()
     .defaulting_to(POLARIS_HEADER_PLACEHOLDER)
     .fixed_once_created(),
-    PropertySpec::new(
-        "USERNAME",
-        "Enter the catalog user a job's statements are run as.",
-    )
-    .required(),
+    // The endpoint that exchange is served at, which the caller writes: the catalog publishes
+    // what the address IS and matches it against NO pattern at all, which is why this row
+    // records that it publishes no form rather than leaving the shared one to stand
+    // ([`PropertySpec::publishing_no_form`]).
+    PropertySpec::new("TokenUrl", "Workday Data Connect token URL.")
+        .required()
+        .supplied_at_connection_creation()
+        .publishing_no_form(),
+    // The grants this catalog's token exchange admits: the refresh token the exchange presents,
+    // which is the grant the row records as its own, and the signed assertion it takes for the
+    // SUBJECT a statement is run as instead.
+    PropertySpec::restating("OAuth2GrantType")
+        .required()
+        .admitting(WORKDAY_CATALOG_GRANTS),
+    // The subject that assertion is issued for: the integration user of the tenant, which is a
+    // value only the assertion's own leg is called with and so is due of the creates that state
+    // that grant.
+    PropertySpec::new("USERNAME", "JWT subject (Workday Integration System User)")
+        .due_of_the_grants(&[OAUTH2_GRANT_JWT_BEARER]),
+    // The key that assertion is signed with, due of the same creates the subject is.
     PropertySpec::new(
         "PRIVATE_KEY_PEM",
-        "The PEM-encoded private key of that catalog user's key pair.",
+        "The PEM-encoded private key the JWT assertion is signed with.",
     )
-    .credential(),
+    .credential()
+    .labelled("Private Key PEM")
+    .due_of_the_grants(&[OAUTH2_GRANT_JWT_BEARER]),
     // The credential of the client application the caller registered with THIS provider,
     // restating the one account the configuration publishes of it
     // ([`PropertySpec::restating`]) under the label this row records for it and at the
@@ -3364,6 +3619,41 @@ const POLARIS_CATALOG_OAUTH2_PROPERTIES: &[PropertySpec] = &[
     PropertySpec::new("REFRESH_TOKEN", REFRESH_TOKEN_DESCRIPTION)
         .credential()
         .at_position(2),
+    CALLER_STATED_OAUTH_SCOPES,
+];
+
+/// The grants the token exchange of THAT catalog admits, in the order its row lists them: the
+/// refresh token it presents, and the signed assertion it takes for the subject a statement is
+/// run as. Each is published under the label of the grant, with that label as its account, as
+/// the catalog publishes an admitted value it names at all.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the grants are
+/// this connector's own, so another catalog served the same way publishes whatever its row
+/// records rather than this pair.
+const WORKDAY_CATALOG_GRANTS: &[PublishedValue] = &[
+    described_value(OAUTH2_GRANT_REFRESH_TOKEN, "Refresh Token").named("Refresh Token"),
+    described_value(OAUTH2_GRANT_JWT_BEARER, "JWT Bearer").named("JWT Bearer"),
+];
+
+/// The keys the connector of the warehouse addressed by its own `sf`-prefixed keys defines its
+/// credential map by: the warehouse USER a statement runs as and the PEM-encoded private key of
+/// that user's key pair, which is the mechanism that provider authenticates such a user by.
+///
+/// RECORDED catalog data, as every connector row is ([`CONNECTOR_PROFILES`]): the keys are the
+/// connector's own and follow from neither the family nor the product.
+const SNOWFLAKE_KEY_PAIR_CREDENTIALS: &[PropertySpec] = &[
+    PropertySpec::new(
+        "sfUser",
+        "Enter the warehouse user a job's statements are run as.",
+    )
+    .required()
+    .credential(),
+    PropertySpec::new(
+        "pem_private_key",
+        "The PEM-encoded private key of that warehouse user's key pair.",
+    )
+    .required()
+    .credential(),
 ];
 
 /// The value the catalog publishes for a header its own token exchange fills in: a STAND-IN,
@@ -3466,12 +3756,13 @@ const REST_CATALOG_CUSTOM_CERTIFICATE: PropertySpec = PropertySpec::new(
 const ICEBERG_REST_TOKEN_URL_PATTERN: &str = r"^https?://[a-zA-Z0-9_\-.]+(:\d+)?(\/[^\s]*)?$";
 
 /// The form the token endpoint of the WAREHOUSE VENDOR's own catalog server is written in, as
-/// that connector's row records it: an account's host under that vendor's domain, on the path a
-/// catalog server of the Polaris kind serves its token exchange at — so an address of any other
-/// host or path is rejected before a connection is created with it. See
+/// that connector's row records it: the account's host under that vendor's domain — a private
+/// link to it included, and in either of the regions the vendor serves an account in — on the
+/// path a catalog server of the Polaris kind serves its token exchange at, so an address of any
+/// other host or path is rejected before a connection is created with it. See
 /// [`PAYPAL_TOKEN_URL_PATTERN`](super::PAYPAL_TOKEN_URL_PATTERN) for the rule a connector's own
 /// published form follows.
-const SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN: &str = r"^https://[a-zA-Z0-9_\-.]+\.snowflakecomputing\.com/polaris/api/catalog/v1/oauth/tokens$";
+const SNOWFLAKE_POLARIS_TOKEN_URL_PATTERN: &str = r"^https:\/\/([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+(?:-[a-zA-Z0-9_-]+)*)*(?:\.privatelink)?)\.snowflakecomputing\.(com|cn)\/polaris\/api\/catalog\/v1\/oauth\/tokens$";
 
 /// What a form the catalog publishes as a PATTERN requires of the value, as the catalog words
 /// it for a connector whose row records a form of its own: the value matches the pattern

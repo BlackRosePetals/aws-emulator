@@ -128,6 +128,12 @@ pub const OAUTH2_GRANT_CLIENT_CREDENTIALS: &str = "CLIENT_CREDENTIALS";
 /// provider hands the caller such a token records as its own ([`ConnectorProfile::grant`]).
 pub const OAUTH2_GRANT_REFRESH_TOKEN: &str = "REFRESH_TOKEN";
 
+/// The OAuth2 grant that obtains an access token by presenting a signed assertion for the
+/// subject it authorizes, one of the modelled `OAuth2GrantType` values: the grant a connector
+/// whose provider takes such an assertion admits beside its own
+/// ([`PropertySpec::due_of_the_grants`] states which of its parameters that leg calls for).
+pub const OAUTH2_GRANT_JWT_BEARER: &str = "JWT_BEARER";
+
 /// The member of the OAuth2 configuration a conditional requirement is decided by, which is
 /// the key such a condition names the grant under: `OAuth2Properties$OAuth2GrantType`, "the
 /// OAuth2 grant type", so a client reading a condition addresses the same member a create
@@ -579,11 +585,21 @@ pub fn describe_connection_type(connection_type: &str) -> Option<ConnectionTypeD
     // provider's API, so the base address those calls go to is a property of every create of such
     // a connection, whether or not the connector's own row records that address
     // ([`with_rest_connector_base_address`]).
-    let connection_properties = if entry.rest_integration {
+    let mut connection_properties = if entry.rest_integration {
         with_rest_connector_base_address(connection_properties)
     } else {
         connection_properties
     };
+    // A connector a FEDERATED CATALOG queries reaches the source, and the secret holding its
+    // credentials, as a ROLE of the caller's account rather than as the caller — the federated
+    // query runs in the catalog's own engine and not in the caller's session — so a type
+    // published as federating names that role on its create, exactly as a connector reached by
+    // REST requests does ([`ConnectionFamily::connection_properties`] publishes it for those).
+    if capabilities.supports_catalog_federation == Some(true) {
+        connection_properties
+            .entry(ROLE_ARN_PROPERTY.to_string())
+            .or_insert_with(role_arn_property);
+    }
     let environment_properties = |environment: &str| {
         environment_connection_properties(
             &capabilities,
@@ -1035,8 +1051,18 @@ impl ConnectionFamily {
     pub fn listed_connection_options(self) -> Vec<Property> {
         let options = match self {
             Self::GenericJdbc | Self::Relational => vec![
+                // The TABLE a job reads or writes, addressed as the DRIVER addresses it: within
+                // a schema where the store has schemas, and in the store's own default schema
+                // where the value names none — which is what the template the catalog publishes
+                // for the value writes ([`JDBC_TABLE_OPTION_FORMAT`]).
                 scoped(
-                    optional_input("dbtable", "The table in the database to read or write."),
+                    written_as(
+                        labelled(
+                            required_input("dbtable", JDBC_TABLE_OPTION_DESCRIPTION),
+                            JDBC_TABLE_OPTION_DISPLAY_NAME,
+                        ),
+                        JDBC_TABLE_OPTION_FORMAT,
+                    ),
                     &[DATA_OPERATION_READ, DATA_OPERATION_WRITE],
                 ),
                 // RECORDED: the statement a READ of such a source runs is published as due of
@@ -1525,7 +1551,18 @@ pub fn authentication_configuration(
         authentication_types
             .iter()
             .map(|kind| {
-                allowed_value(kind, Some(authentication_type_description(kind, profile)))
+                let mut admitted =
+                    allowed_value(kind, Some(authentication_type_description(kind, profile)));
+                // The label an admitted mechanism is published under is the connector's own
+                // where its row records one ([`ConnectorProfile::authentication_type_label`]):
+                // a provider that authenticates an account by a mechanism of its own names
+                // that mechanism, while the value a create states stays the modelled one.
+                if let Some(published) =
+                    profile.and_then(|profile| profile.authentication_type_label(kind))
+                {
+                    admitted.display_name = Some(published.to_string());
+                }
+                admitted
             })
             .collect(),
     );
@@ -1739,8 +1776,12 @@ fn compute_environment_description(environment: &str) -> &'static str {
              from a Python script."
         }
         COMPUTE_ENVIRONMENT_ATHENA => {
-            "The Athena runtime, which queries this connection's data source through a federated \
-             catalog."
+            // RECORDED: the catalog publishes the federated catalog's own environment as the
+            // DATA INTERFACE it configures — the vocabulary the model itself names a compute
+            // environment in ("data interface types (compute environments)",
+            // `DescribeConnectionTypeResponse$Capabilities`) — rather than as a sentence about
+            // what that runtime does with the source.
+            "Athena data interface configuration"
         }
         // Every value here comes from a family's own list, so no other environment can
         // reach this; a value the model adds later is described as nothing in particular
@@ -1783,6 +1824,24 @@ fn oauth2_properties(
     let connector = profile
         .and_then(|profile| profile.provider)
         .unwrap_or(connector);
+    // What the client application the CALLER registered with that provider IS: the account THIS
+    // connector's catalog publishes of it where its row records one
+    // ([`ConnectorProfile::client_application_descriptions`]), and otherwise the account every
+    // connector authorized through a provider's authorization server publishes. ONE account per
+    // value, read here, so the member of the configuration and the key a create states the same
+    // value under cannot describe it differently.
+    let client_id_description = profile
+        .and_then(ConnectorProfile::client_application_id_description)
+        .map_or_else(
+            || user_managed_client_id_description(connector),
+            ToString::to_string,
+        );
+    let client_secret_description = profile
+        .and_then(ConnectorProfile::client_application_secret_description)
+        .map_or_else(
+            || user_managed_client_secret_description(connector),
+            ToString::to_string,
+        );
     // An address of the provider's own authorization server, as the connector publishes it.
     //
     // Where the connector's catalog publishes ONE address, the SERVICE is what supplies it: the
@@ -1956,7 +2015,7 @@ fn oauth2_properties(
             labelled(
                 required_input(
                     "UserManagedClientApplicationClientId",
-                    &user_managed_client_id_description(connector),
+                    &client_id_description,
                 ),
                 USER_MANAGED_CLIENT_ID_DISPLAY_NAME,
             ),
@@ -1965,7 +2024,7 @@ fn oauth2_properties(
         required_for_caller_managed_client_application(
             optional_secret(
                 "UserManagedClientApplicationClientSecret",
-                &user_managed_client_secret_description(connector),
+                &client_secret_description,
             ),
             connector_grants[0],
         ),
@@ -2023,7 +2082,7 @@ fn oauth2_properties(
             labelled(
                 secret_property(
                     "USER_MANAGED_CLIENT_APPLICATION_CLIENT_SECRET",
-                    &user_managed_client_secret_description(connector),
+                    &client_secret_description,
                 ),
                 USER_MANAGED_CLIENT_SECRET_DISPLAY_NAME,
             ),
@@ -2075,7 +2134,7 @@ fn oauth2_properties(
         ),
         required_for_grants(
             optional_secret("JWT_TOKEN", JWT_TOKEN_DESCRIPTION),
-            &["JWT_BEARER"],
+            &[OAUTH2_GRANT_JWT_BEARER],
         ),
     ]);
     // The connector's own descriptor of a member it records one for, over the shared one.
@@ -2449,6 +2508,32 @@ fn labelled(mut property: Property, label: &str) -> Property {
     property.display_name = Some(label.to_string());
     property
 }
+
+/// The same property, whose value is written in the TEMPLATE the catalog publishes for it: the
+/// parts the value is composed of, each named as the template names it, which is what a client
+/// composes the value from ([`PropertySpec::formatted_as`] records the same thing for a
+/// descriptor a connector's own row publishes).
+fn written_as(mut property: Property, format: &str) -> Property {
+    property.format = Some(format.to_string());
+    property
+}
+
+/// What the TABLE option of a source reached by a JDBC driver IS, as the catalog publishes the
+/// descriptor: the table a job reads or writes, addressed within a schema where the store
+/// supports schemas and in the default schema where the value names none.
+///
+/// RECORDED catalog text: the same sentence this service's own documentation states for the
+/// option, which is the one the catalog publishes for every store that driver reaches.
+const JDBC_TABLE_OPTION_DESCRIPTION: &str =
+    "For JDBC data stores that support schemas within a database, specify schema.table-name. \
+     If a schema is not provided, then the default schema is used.";
+
+/// The template that value is written in; see [`JDBC_TABLE_OPTION_DESCRIPTION`].
+const JDBC_TABLE_OPTION_FORMAT: &str = "${schema}.${table}";
+
+/// The label the catalog publishes that option under: the thing addressed, named as the
+/// catalog names it rather than as the words of the option's own key.
+const JDBC_TABLE_OPTION_DISPLAY_NAME: &str = "Table";
 
 /// The key a create names the role a connection reaches its source as under: the value of
 /// the modelled `ConnectionPropertyKey` enum for a role, which is the key every connection
