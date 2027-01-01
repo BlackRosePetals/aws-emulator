@@ -48,3 +48,40 @@ The stack/snapshot chain never converged, so StartExportTask was never reached a
    Actual: never reached — the check process was killed at its 60s budget.
 5. Repeat step 4 with the stack's real bucket.
    Expected: accepted, Status 'STARTING', never FAILED. Actual: never reached.
+
+## Resolution
+
+The reported cause does not reproduce against this code base, and this file is moved on the
+evidence of the emulator's own suites: the replay still grades nothing for the check — its process
+is killed at its 60 s budget with no call, no expected value and no actual value — so it carries no
+statement about any answer this emulator gave.
+
+What the suites show, each re-run and passing while resolving this file:
+
+* the estate — `AWS::S3::Bucket` + `AWS::IAM::Role` trusting `export.rds.amazonaws.com` +
+  `AWS::KMS::Key` + `AWS::RDS::DBInstance` — reaches `CREATE_COMPLETE`, publishes its outputs, and
+  its manual snapshot settles `available`, after which `StartExportTask` for a bucket the object
+  store holds nothing under is refused on the call with HTTP 400, `InvalidS3BucketFault` and "The
+  S3 bucket <name> isn't valid. Either it isn't located in the current AWS Region or it doesn't
+  exist.", recording no task, while the same export against the stack's own bucket is accepted and
+  does not end `FAILED`
+  (`services/service-com-amazonaws-cloudformation-cloudformation/tests/all/rds_s3_export_estate_stack.rs`,
+  5 cases, about 21 s);
+* the same deploy and the decision behind it over the binary a client STARTS, behind a front door
+  that verifies every signature
+  (`core/router/tests/all/cloudformation_rds_stack_settles_without_being_read.rs`, about 7 s).
+
+The spans that carry that chain are sub-second on both sides (CloudFormation's own status
+transition and Amazon RDS's), the deployment is carried by this service's own task, and each read
+materialises the stabilisation walk and any rollback already due — so a polling client reaches a
+terminal status whether or not a carrier is running.
+
+Added with this resolution:
+`services/service-com-amazonaws-rds-amazonrdsv19/tests/all/db_instance_endpoints_over_the_process_life.rs`,
+which pins
+the one way a LONG-RUNNING emulator could produce exactly this symptom and which no suite covered:
+a control plane that can provision a database only while its process is young would leave a
+declared `AWS::RDS::DBInstance` never reported ready and its stack never leaving
+`CREATE_IN_PROGRESS`. It holds the create, the published endpoint and the manual snapshot to the
+same answers after this process has opened and released three times the Region's whole allowance of
+instances, and after that allowance has been held at once and released.
