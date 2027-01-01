@@ -354,8 +354,9 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n
 #[tokio::test]
 async fn a_static_map_is_a_png_of_the_requested_size() {
     let emulator = Emulator::new();
-    // Rows: the two file names (so both pixel ratios), each framing form, and
-    // the smallest size the model admits.
+    // Rows: the two file names (so both pixel ratios), each framing form, the
+    // smallest size the model admits, and each style `StaticMapStyle` names —
+    // the encoding is the operation's in every row.
     let rows = [
         (
             "/v2/static/map?width=320&height=240&center=-122.335,47.608&zoom=12",
@@ -376,6 +377,21 @@ async fn a_static_map_is_a_png_of_the_requested_size() {
             "/v2/static/map?width=256&height=128&bounding-box=-123.17075,49.26959,-123.08125,49.31429",
             256,
             128,
+        ),
+        (
+            "/v2/static/map?width=320&height=240&center=-122.335,47.608&zoom=12&style=Standard",
+            320,
+            240,
+        ),
+        (
+            "/v2/static/map?width=320&height=240&center=-122.335,47.608&zoom=12&style=Satellite",
+            320,
+            240,
+        ),
+        (
+            "/v2/static/map@2x?width=320&height=240&center=-122.335,47.608&zoom=12&style=Satellite",
+            640,
+            480,
         ),
     ];
     for (path, width, height) in rows {

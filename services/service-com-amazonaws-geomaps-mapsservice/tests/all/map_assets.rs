@@ -16,9 +16,9 @@
 //!   caller sent;
 //! * every asset's `ETag` is a hash of the bytes returned, so a repeat request
 //!   is byte-identical and carries the same `ETag`;
-//! * every asset is delivered under the media type its source names — a stored
-//!   object of the asset bucket under that bucket's object media type, a
-//!   computed body under its own catalog record's type — and its `Cache-Control`
+//! * every asset is announced under the media type of the document its payload
+//!   carries — a stored object of the asset bucket as the format of its bytes, a
+//!   computed body as the format it was rendered in — and its `Cache-Control`
 //!   and `PricingBucket` come from the catalog in engine state, not from the
 //!   handler;
 //! * an address the catalog does not carry and a parameter outside a documented
@@ -1493,8 +1493,8 @@ async fn misaligned_glyph_ranges_are_refused() {
 // ---------------------------------------------------------------------------
 
 /// Every documented way of framing a static map renders an image of the
-/// requested size, in the catalog's media type, with the required pricing
-/// bucket, and a repeat of the same request is byte-identical.
+/// requested size, in the encoding the requested style is rendered in, with the
+/// required pricing bucket, and a repeat of the same request is byte-identical.
 #[tokio::test]
 async fn static_maps_render_every_documented_framing() {
     let emulator = Emulator::new();
@@ -2173,8 +2173,10 @@ async fn the_sprite_index_lists_the_published_iconography() {
         // The restriction signs are published at a rectangle of their own, so
         // this family's row carries the published figure rather than the square
         // an unpublished sign falls back to (that fallback is pinned over names
-        // no sheet carries, in `published_restriction_signs.rs`).
-        ("shield-hgv-length_restriction", 30, 34),
+        // no sheet carries, in `published_restriction_signs.rs`). This sign is
+        // the one both schemes publish alike; the one the dark sheet draws wider
+        // is pinned per scheme in `published_closing_run.rs`.
+        ("shield-hgv-axle_number_restriction", 30, 38),
     ];
 
     for style in MapStyleKind::ALL {
@@ -2567,8 +2569,8 @@ async fn the_packing_follows_the_published_listing_order() {
             let names: Vec<String> = index.keys().cloned().collect();
             // A family — every name one root name is a prefix of, such as the
             // four city dots or a shield and the plate that widens it — is
-            // listed together, widest plate first, so its members are not part
-            // of this walk by name.
+            // listed together, the drawings of a plate before the plate, so its
+            // members are not part of this walk by name.
             let mut listed: Vec<(String, u32, u32)> = index
                 .iter()
                 .filter(|(name, _)| !shares_a_family(name, &names))
@@ -2858,7 +2860,10 @@ async fn a_published_route_shield_keeps_its_own_plate() {
         ("shield-CN:expressway-long", 43, 28),
         ("shield-CR:CR", 23, 26),
         ("shield-CR:national", 23, 26),
-        ("shield-hgv-length_restriction", 30, 34),
+        // A restriction sign both schemes publish alike, at its own rectangle;
+        // the one sign of that family the dark sheet draws wider is pinned per
+        // scheme in `published_closing_run.rs`.
+        ("shield-hgv-axle_number_restriction_usa", 34, 40),
     ];
 
     for style in MapStyleKind::ALL {
@@ -2942,11 +2947,12 @@ async fn the_published_shield_offsets_follow_the_plates_before_them() {
     }
 }
 
-/// The index lists an icon's WIDTH VARIANTS together with it, widest plate
-/// first: a variant is the same plate drawn wider, named by appending a
-/// hyphen-delimited word to the plate's own name, which is why the open city
-/// ring is listed before the filled dot and a `-long` number plate before the
-/// plate it widens.
+/// The index lists an icon's WIDTH VARIANTS before the plate they widen, the
+/// variants among themselves in name order: a variant is the same plate drawn
+/// wider, named by appending a hyphen-delimited word to the plate's own name,
+/// which is why the open city ring is listed before the filled dot and a `-long`
+/// number plate before the plate it widens — and why a plate with two drawings
+/// has them in name order rather than widest first.
 ///
 /// An icon whose name merely EXTENDS another's without that hyphen is a
 /// different sign rather than a wider drawing of one (a regulatory sign's United
@@ -2954,7 +2960,7 @@ async fn the_published_shield_offsets_follow_the_plates_before_them() {
 /// place in name order — after the sign whose name it extends, however wide
 /// either of them is.
 #[tokio::test]
-async fn the_index_lists_a_familys_widest_plate_first() {
+async fn the_index_lists_a_plates_drawings_before_the_plate() {
     let emulator = Emulator::new();
     for style in MapStyleKind::ALL {
         for scheme in ColorSchemeKind::ALL {
@@ -2972,6 +2978,7 @@ async fn the_index_lists_a_familys_widest_plate_first() {
             // name followed by a hyphen and a width word.
             let mut variants = 0_usize;
             let mut extensions = 0_usize;
+            let mut siblings = 0_usize;
             for left in &boxes {
                 for right in &boxes {
                     if left.0 == right.0 || !right.0.starts_with(&left.0) {
@@ -2979,27 +2986,47 @@ async fn the_index_lists_a_familys_widest_plate_first() {
                     }
                     if right.0[left.0.len()..].starts_with('-') {
                         variants += 1;
-                        // The wider plate is listed first; where the two plates
-                        // are the same width the shorter name is.
-                        let (first, second) = if left.3 >= right.3 {
-                            (left, right)
-                        } else {
-                            (right, left)
-                        };
+                        // A drawing of a plate is listed before the plate
+                        // itself, whichever of the two is wider.
                         assert!(
-                            (first.1, first.2) < (second.1, second.2),
-                            "case {case:?}: {} is a {}px plate and {} a {}px one, so {} is listed \
-                             first, got {},{} then {},{}",
-                            first.0,
-                            first.3,
-                            second.0,
-                            second.3,
-                            first.0,
-                            first.2,
-                            first.1,
-                            second.2,
-                            second.1
+                            (right.1, right.2) < (left.1, left.2),
+                            "case {case:?}: {} ({}px) is a drawing of {} ({}px), so it is listed \
+                             before it, got {},{} then {},{}",
+                            right.0,
+                            right.3,
+                            left.0,
+                            left.3,
+                            left.2,
+                            left.1,
+                            right.2,
+                            right.1
                         );
+                        // Two drawings of ONE plate are listed in name order,
+                        // which is what tells the listing order apart from a
+                        // widest-first one: the wider of the two is not
+                        // necessarily first.
+                        for other in &boxes {
+                            if other.0 == right.0
+                                || !other.0.starts_with(&left.0)
+                                || !other.0[left.0.len()..].starts_with('-')
+                                || other.0 < right.0
+                            {
+                                continue;
+                            }
+                            siblings += 1;
+                            assert!(
+                                (right.1, right.2) < (other.1, other.2),
+                                "case {case:?}: {} and {} are both drawings of {}, so the index \
+                                 lists them in name order, got {},{} then {},{}",
+                                right.0,
+                                other.0,
+                                left.0,
+                                other.2,
+                                other.1,
+                                right.2,
+                                right.1
+                            );
+                        }
                     } else {
                         extensions += 1;
                         // Not a width variant: two signs of their own, listed in
@@ -3022,10 +3049,10 @@ async fn the_index_lists_a_familys_widest_plate_first() {
                 }
             }
             assert!(
-                variants > 10 && extensions > 10,
-                "case {case:?}: the sheet carries both width variants and names that extend \
-                 another sign's name, got {variants} variant pair(s) and {extensions} extension \
-                 pair(s)"
+                variants > 10 && extensions > 10 && siblings > 0,
+                "case {case:?}: the sheet carries width variants — including a plate with two \
+                 drawings — and names that extend another sign's name, got {variants} variant \
+                 pair(s), {siblings} sibling pair(s) and {extensions} extension pair(s)"
             );
         }
     }

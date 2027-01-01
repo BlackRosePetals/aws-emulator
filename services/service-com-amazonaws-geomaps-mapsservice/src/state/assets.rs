@@ -29,10 +29,10 @@ use super::style_layers::{
 use crate::service::validation;
 use super::{
     boundaries, labels, ColorSchemeKind, ComAmazonawsGeomapsMapsserviceState, FontRecord, Hsla,
-    IconShape, MapStyleKind, PaintValue, Palette, Rgba, SpriteSheetRecord, StyleRecord, TileFormat,
-    TilesetRecord, VariantKind, ADMIN_LAYER, BUILDING_LAYER, CONTOUR_LAYER, GROUND_LAYER,
-    HILLSHADE_LAYER, LOGISTICS_LAYER, POI_LAYER, ROAD_LAYER, TRAFFIC_FLOW_LAYER,
-    TRAFFIC_INCIDENT_LAYER, TRANSIT_LAYER, WATER_LAYER,
+    IconShape, MapStyleKind, PaintValue, Palette, Rgba, SpriteSheetRecord,
+    StyleRecord, TileFormat, TilesetRecord, VariantKind, ADMIN_LAYER, BUILDING_LAYER,
+    CONTOUR_LAYER, GROUND_LAYER, HILLSHADE_LAYER, LOGISTICS_LAYER, POI_LAYER, ROAD_LAYER,
+    TRAFFIC_FLOW_LAYER, TRAFFIC_INCIDENT_LAYER, TRANSIT_LAYER, WATER_LAYER,
 };
 
 /// Earth's equatorial circumference in metres, the constant that turns a

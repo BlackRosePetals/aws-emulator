@@ -38,7 +38,8 @@ const GLYPH_MEDIA_TYPE: &str = "application/protobuf";
 /// The media type of a PNG document.
 const PNG_MEDIA_TYPE: &str = "image/png";
 
-/// The media type of a JSON document: the style descriptor.
+/// The media type of a JSON document: the sprite index and the style
+/// descriptor.
 const JSON_MEDIA_TYPE: &str = "application/json";
 
 /// The media type of a Mapbox Vector Tile.
@@ -107,13 +108,17 @@ const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'
 const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
 
 /// Read `body` back as `format`, and fail the case when it is not that
-/// document. This is what keeps the bytes a real document of the format the
-/// operation serves, whatever header delivers them.
+/// document. This is what keeps the bytes the document the header announced.
 fn assert_body_is(case: &str, format: &str, body: &[u8]) {
     match format {
         VECTOR_TILE_MEDIA_TYPE => {
             Tile::decode(body).unwrap_or_else(|error| {
                 panic!("case {case:?}: body must decode as a vector tile: {error}")
+            });
+        }
+        GLYPH_MEDIA_TYPE => {
+            Glyphs::decode(body).unwrap_or_else(|error| {
+                panic!("case {case:?}: body must decode as a glyph range: {error}")
             });
         }
         PNG_MEDIA_TYPE => assert_eq!(
@@ -334,7 +339,13 @@ async fn a_sheets_two_paired_files_are_two_documents_announced_as_themselves() {
                         index_type, JSON_MEDIA_TYPE,
                         "case {index_path:?}: expected {JSON_MEDIA_TYPE}, got {index_type:?}"
                     );
-                    // They are two different documents in the body.
+                    assert_ne!(
+                        sheet_type, index_type,
+                        "case {sheet_path:?}: the sheet and its index are two documents, so they \
+                         are announced apart"
+                    );
+                    // They are two different documents in the body, each the one
+                    // its own header named.
                     assert_body_is(&sheet_path, PNG_MEDIA_TYPE, sheet.body());
                     assert_body_is(&index_path, JSON_MEDIA_TYPE, index.body());
                     assert_ne!(
@@ -361,23 +372,16 @@ async fn a_computed_body_is_announced_as_the_format_it_is() {
     let computed: Vec<(String, String, Option<TileFormat>)> = {
         let catalog = emulator.catalog();
         let catalog = catalog.lock();
-        let mut rows = vec![
-            (
-                "/v2/styles/Standard/descriptor".to_string(),
-                catalog
-                    .styles
-                    .get(&(MapStyleKind::Standard, ColorSchemeKind::Light))
-                    .expect("the catalog publishes the Standard Light style")
-                    .content_type
-                    .clone(),
-                None,
-            ),
-            (
-                "/v2/static/map?width=256&height=256&center=0,0&zoom=4".to_string(),
-                catalog.static_maps.content_type.clone(),
-                None,
-            ),
-        ];
+        let mut rows = vec![(
+            "/v2/styles/Standard/descriptor".to_string(),
+            catalog
+                .styles
+                .get(&(MapStyleKind::Standard, ColorSchemeKind::Light))
+                .expect("the catalog publishes the Standard Light style")
+                .content_type
+                .clone(),
+            None,
+        )];
         for (id, record) in &catalog.tilesets {
             rows.push((
                 format!("/v2/tiles/{id}/4/5/6"),
@@ -416,32 +420,27 @@ async fn a_computed_body_is_announced_as_the_format_it_is() {
 #[tokio::test]
 async fn every_static_map_is_the_png_raster_it_is_rendered_as() {
     let emulator = Emulator::new();
-    // Rows: each framing form the operation admits, both pixel ratios, both
-    // styles, both colour schemes and the smallest and largest sides the model
-    // allows — the dimensions the rule generalises over.
+    // Rows: each framing form the operation admits, both pixel ratios, the
+    // smallest and largest sides the model allows, both colour schemes, and
+    // every style `StaticMapStyle` names (`Satellite | Standard`, read with
+    // `smithy_query(query="shape", shape="StaticMapStyle")`) — the inputs the
+    // rule generalises over, none of which changes the encoding.
     let cases = [
         "/v2/static/map?width=256&height=256&center=0,0&zoom=4",
         "/v2/static/map@2x?width=64&height=64&center=-122.335,47.608&zoom=12",
         "/v2/static/map?width=1400&height=64&center=13.4,52.5&radius=1500",
         "/v2/static/map?width=256&height=128&bounding-box=-123.17075,49.26959,-123.08125,49.31429",
         "/v2/static/map?width=320&height=240&bounded-positions=97.17,78.03,99.04,27.17",
+        "/v2/static/map?width=256&height=256&center=0,0&zoom=4&style=Standard",
         "/v2/static/map?width=256&height=256&center=0,0&zoom=4&style=Satellite",
+        "/v2/static/map@2x?width=256&height=256&center=0,0&zoom=4&style=Satellite",
         "/v2/static/map?width=256&height=256&center=0,0&zoom=4&style=Standard&color-scheme=Dark",
+        "/v2/static/map?width=256&height=256&center=0,0&zoom=4&style=Satellite&color-scheme=Dark",
     ];
-    let stated = {
-        let catalog = emulator.catalog();
-        let media_type = catalog.lock().static_maps.content_type.clone();
-        media_type
-    };
     for path in cases {
         let response = emulator.get(path).await;
         assert_ok(path, &response);
         let actual = header(&response, "content-type");
-        assert_eq!(
-            actual, stated,
-            "case {path:?}: a static map is announced from the catalog, expected {stated}, \
-             got {actual:?}"
-        );
         assert_eq!(
             actual, PNG_MEDIA_TYPE,
             "case {path:?}: a static map is a {PNG_MEDIA_TYPE}, got {actual:?}"
