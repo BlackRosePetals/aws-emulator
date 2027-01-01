@@ -19,10 +19,14 @@
 //!   whose trust policy admits none of the service principals MWAA assumes it under
 //!   ([`EXECUTION_ROLE_SERVICE_PRINCIPALS`]) is one this service could never run the
 //!   environment as;
-//! * the DAG source bucket is resolved against Amazon S3 with `GetBucketLocation`, which
-//!   answers both halves of the question in one call: whether the store holds a bucket of
-//!   that name at all, and which Region it is in — "the bucket must be in the same Region as
-//!   the environment";
+//! * the DAG location — `SourceBucketArn` together with `DagS3Path` — is resolved as the
+//!   location the environment's execution role has to READ: Amazon S3 is asked with
+//!   `GetBucketLocation` which Region the bucket is in ("the bucket must be in the same
+//!   Region as the environment"), and the permissions in force on that role over that
+//!   location are asked of the services that hold them ([`service_common::s3_object_authorization`]).
+//!   A store that answers it holds no such bucket and documents that withhold the read are
+//!   the SAME fault to a caller — the location cannot be read as that role — so they are
+//!   worded alike ([`unreadable_dag_location_message`]);
 //! * the subnets are resolved against Amazon EC2 with `DescribeSubnets` and the security
 //!   groups with `DescribeSecurityGroups`, each selected by an id filter, so an identifier
 //!   the account has no resource for is an absent row rather than a failure of the whole
@@ -74,6 +78,11 @@ const NO_SUCH_BUCKET_CODE: &str = "NoSuchBucket";
 /// (`GetBucketLocationOutput$LocationConstraint`).
 const UNCONSTRAINED_BUCKET_REGION: &str = "us-east-1";
 
+/// The Amazon S3 action reading a DAG location performs: an environment loads "your DAG code
+/// and supporting files" out of the objects the location holds (`SourceBucketArn`), so the
+/// read asked about is the read of those objects.
+const DAG_READ_ACTION: &str = "s3:GetObject";
+
 /// The `DescribeSecurityGroups` filter that selects groups BY ID (`group-id`, listed by that
 /// operation's own `Filters` documentation).
 ///
@@ -104,8 +113,26 @@ pub struct RequestedDependencies<'a> {
     /// `NetworkConfiguration.SecurityGroupIds`, the EC2 security groups that guard the
     /// environment's network interfaces.
     pub security_group_ids: Option<&'a [String]>,
-    /// `SourceBucketArn`, the Amazon S3 bucket the environment loads its DAG code from.
-    pub source_bucket_arn: Option<&'a str>,
+    /// The Amazon S3 location the environment loads its DAG code from, when this request
+    /// points the environment at one.
+    pub dag_location: Option<DagLocation<'a>>,
+}
+
+/// The Amazon S3 location an environment loads its DAG code from, and the role that has to
+/// read it: `SourceBucketArn` and `DagS3Path`, as the request would leave them, read as the
+/// execution role the environment would then run as.
+///
+/// The three travel together because the question put to the owning services is one question:
+/// whether THAT role can read THAT location. `execution_role_arn` is `None` when the request
+/// establishes no role for it, which asks nothing of the role's permissions.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DagLocation<'a> {
+    /// `SourceBucketArn`, the bucket the location is in.
+    pub source_bucket_arn: &'a str,
+    /// `DagS3Path`, "the relative path to the DAGs folder on your Amazon S3 bucket".
+    pub dag_s3_path: &'a str,
+    /// `ExecutionRoleArn`, the role the location is read as.
+    pub execution_role_arn: Option<&'a str>,
 }
 
 /// The sentence the request is refused with when a reference it carries is one the owning
@@ -144,24 +171,31 @@ pub async fn unmet_dependency(
             return Some(absent_security_group_message(&absent));
         }
     }
-    if let Some(bucket_arn) = requested.source_bucket_arn {
-        if let Some(refusal) = source_bucket_refusal(ctx, region, bucket_arn).await {
+    if let Some(location) = requested.dag_location {
+        if let Some(refusal) = dag_location_refusal(ctx, region, location).await {
             return Some(refusal);
         }
     }
     None
 }
 
-/// What Amazon S3 answered about the bucket `bucket_arn` names, as the sentence this service
-/// refuses the request with — or `None` when the store holds that bucket in this Region, and
-/// whenever nothing was established about it.
-async fn source_bucket_refusal(
+/// What the services that own the DAG location answered about it, as the sentence this service
+/// refuses the request with — or `None` when the location resolves, and whenever nothing was
+/// established about it.
+///
+/// TWO answers refuse, and they are one fault to a caller: a store that holds no bucket of
+/// that name, and documents in force that withhold the read of the location from the
+/// environment's execution role. Neither can be read as that role, so both are worded as
+/// [`unreadable_dag_location_message`] words it; a bucket the store holds in ANOTHER Region is
+/// a different fault, and keeps its own sentence.
+async fn dag_location_refusal(
     ctx: &OperationContext<'_>,
     region: &str,
-    bucket_arn: &str,
+    location: DagLocation<'_>,
 ) -> Option<String> {
     use ::aws_smithy_types::error::metadata::ProvideErrorMetadata;
 
+    let bucket_arn = location.source_bucket_arn;
     // An `S3BucketArn` carries the bucket name as its whole resource field
     // (`^arn:aws(-[a-z]+)?:s3:::[a-z0-9.\-]+$`), read through the tree's one ARN parse. A
     // value that is no such ARN is the boundary validator's to refuse, not this reading's.
@@ -184,14 +218,24 @@ async fn source_bucket_refusal(
                 .map(|constraint| constraint.as_str())
                 .filter(|constraint| !constraint.is_empty())
                 .unwrap_or(UNCONSTRAINED_BUCKET_REGION);
-            (bucket_region != region)
-                .then(|| cross_region_source_bucket_message(bucket_arn, bucket_region, region))
+            if bucket_region != region {
+                return Some(cross_region_source_bucket_message(
+                    bucket_arn,
+                    bucket_region,
+                    region,
+                ));
+            }
+            // The store holds the bucket here, so what is left to settle is whether the
+            // environment's execution role may read the location in it.
+            withheld_dag_read(ctx, region, location, bucket)
+                .await
+                .then(|| unreadable_dag_location_message(bucket, location.dag_s3_path))
         }
-        // The store itself says it holds no such bucket: the refusal is grounded in its
-        // answer.
-        Err(error) if error.code() == Some(NO_SUCH_BUCKET_CODE) => {
-            Some(absent_source_bucket_message(bucket_arn))
-        }
+        // The store itself says it holds no such bucket, so there is no location for the
+        // role to read: the refusal is grounded in its answer.
+        Err(error) if error.code() == Some(NO_SUCH_BUCKET_CODE) => Some(
+            unreadable_dag_location_message(bucket, location.dag_s3_path),
+        ),
         // Anything else is this emulator failing to ASK rather than Amazon S3 reporting a
         // bucket it does not hold, so it grounds no refusal — and it is worth a warning,
         // because a deployment with no object store to ask is one where this gate does not
@@ -205,6 +249,73 @@ async fn source_bucket_refusal(
             );
             None
         }
+    }
+}
+
+/// Whether the permissions in force ANSWER that the environment's execution role cannot read
+/// the objects the DAG location holds.
+///
+/// Two documents are in force on that read — the role's own identity-based policies and the
+/// bucket's own policy — and within one account they are weighed TOGETHER, which is the
+/// reading this tree states once ([`service_common::s3_object_authorization::call_decision`]).
+/// A statement that says NO is an answer whoever carries it. A read no document allows is an
+/// answer about the ROLE only where that role states identity-based policies at all: a role
+/// carrying none is the routine state of one provisioned out of band, so its empty policy set
+/// is no evidence about what the environment may read
+/// ([`service_common::iam_role::role_states_permissions`]).
+///
+/// `false` — refuse nothing — for a location nothing answered about: a request that
+/// establishes no execution role for it, a role this account's IAM holds nothing under, an
+/// answer this emulator could not read, and a deployment with no IAM mounted to ask.
+async fn withheld_dag_read(
+    ctx: &OperationContext<'_>,
+    region: &str,
+    location: DagLocation<'_>,
+    bucket: &str,
+) -> bool {
+    let Some(role_arn) = location.execution_role_arn else {
+        return false;
+    };
+    let objects = dag_object_arn(location.source_bucket_arn, location.dag_s3_path);
+    let document = ::service_common::s3_object_authorization::bucket_policy_document(
+        ctx.callback(),
+        region,
+        bucket,
+    )
+    .await;
+    let decision = ::service_common::s3_object_authorization::call_decision(
+        ctx.callback(),
+        region,
+        role_arn,
+        // The call carries no further spelling of the principal: this resolution asks what
+        // the documents say about the role itself, and no session has been minted for it.
+        &[],
+        document.as_deref(),
+        DAG_READ_ACTION,
+        &objects,
+    )
+    .await;
+    match decision {
+        Some(::service_common::iam_authorization::Decision::Denied) => true,
+        Some(::service_common::iam_authorization::Decision::NotStated) => {
+            ::service_common::iam_role::role_states_permissions(ctx, region, role_arn).await
+        }
+        _ => false,
+    }
+}
+
+/// The ARN of the objects a DAG location holds: every object under the DAG folder, which is
+/// what loading an environment's DAG code reads.
+///
+/// Built from the bucket ARN the REQUEST carried, so the partition is the caller's own, and
+/// from `DagS3Path` as a folder prefix — a path that names no folder (the empty string its
+/// `@length(0, 1024)` admits) puts the DAG code at the root of the bucket.
+fn dag_object_arn(bucket_arn: &str, dag_s3_path: &str) -> String {
+    let folder = dag_s3_path.trim_matches('/');
+    if folder.is_empty() {
+        format!("{bucket_arn}/*")
+    } else {
+        format!("{bucket_arn}/{folder}/*")
     }
 }
 
@@ -245,7 +356,7 @@ async fn unverifiable_subnets(
                 .any(|subnet_id| !held.contains(&subnet_id.as_str()))
         }
         // No answer, so nothing about the account's subnets was established — see
-        // [`source_bucket_refusal`] for why that refuses nothing.
+        // [`dag_location_refusal`] for why that refuses nothing.
         Err(error) => {
             ::tracing::warn!(
                 error = %::aws_smithy_types::error::display::DisplayErrorContext(&error),
@@ -291,7 +402,7 @@ async fn absent_security_group(
                 .cloned()
         }
         // No answer, so nothing about the account's security groups was established — see
-        // [`source_bucket_refusal`] for why that refuses nothing.
+        // [`dag_location_refusal`] for why that refuses nothing.
         Err(error) => {
             ::tracing::warn!(
                 error = %::aws_smithy_types::error::display::DisplayErrorContext(&error),
@@ -332,11 +443,18 @@ pub fn unassumable_execution_role_message(role_arn: &str) -> String {
     format!("ExecutionRoleArn {role_arn} is not an IAM role Amazon MWAA can assume.")
 }
 
-/// How this service words a configuration naming a DAG source bucket Amazon S3 does not
-/// hold.
+/// How this service words a configuration whose DAG location cannot be read as the
+/// environment's execution role: the location itself, as `<bucket>/<DagS3Path>`.
+///
+/// The whole sentence but the location is fixed text, and it reports on the ROLE's access
+/// rather than on the bucket's existence, because that is the one question asked of the
+/// location — a bucket no store holds and a location no document opens to the role are both
+/// locations the environment could not load its DAG code from. `bucket` is the bucket NAME the
+/// request's `SourceBucketArn` carries and `dag_s3_path` its own `DagS3Path`, so the location
+/// is named the way an object store addresses it.
 #[must_use]
-pub fn absent_source_bucket_message(bucket_arn: &str) -> String {
-    format!("SourceBucketArn {bucket_arn} does not name an Amazon S3 bucket.")
+pub fn unreadable_dag_location_message(bucket: &str, dag_s3_path: &str) -> String {
+    format!("Provided role does not have sufficient permissions for s3 location {bucket}/{dag_s3_path}")
 }
 
 /// How this service words a configuration naming a DAG source bucket Amazon S3 holds in
@@ -380,7 +498,7 @@ mod tests {
     /// caller sees which reference of its configuration could not be resolved.
     ///
     /// The rows differ along which member is at fault and which form its value takes — a role
-    /// under a path, a bucket name with a dot, a group id, and a bucket in another Region.
+    /// under a path, a group id, and a bucket in another Region.
     #[test]
     fn every_refusal_names_the_member_at_fault_and_the_value_the_request_carried() {
         let rows: &[(&str, String, &str, &str)] = &[
@@ -397,12 +515,6 @@ mod tests {
                 ),
                 "ExecutionRoleArn",
                 "arn:aws:iam::000000000000:role/service-role/mwaa",
-            ),
-            (
-                "a bucket name carrying a dot",
-                absent_source_bucket_message("arn:aws:s3:::dags.example"),
-                "SourceBucketArn",
-                "arn:aws:s3:::dags.example",
             ),
             (
                 "a bucket in another Region",
@@ -429,6 +541,92 @@ mod tests {
             assert!(
                 message.contains(value),
                 "case {case:?}: expected the refusal to carry {value:?}, got {message:?}"
+            );
+        }
+    }
+
+    /// RULE: a DAG location the environment's execution role cannot read is refused with the
+    /// sentence that reports on the role's access, carrying the location as
+    /// `<bucket>/<DagS3Path>` — the bucket NAME the request's `SourceBucketArn` carries and
+    /// the request's own `DagS3Path`, with nothing else interpolated.
+    ///
+    /// The rows differ along the form the location takes: the usual folder, a nested folder,
+    /// a folder written with a trailing slash, a bucket name carrying a dot, and the empty
+    /// path `DagS3Path`'s `@length(0, 1024)` admits.
+    #[test]
+    fn an_unreadable_dag_location_is_refused_by_the_location_it_names() {
+        // (case, bucket, DagS3Path)
+        let rows = [
+            ("the usual DAGs folder", "mwaa-dags", "dags"),
+            ("a nested folder", "mwaa-dags", "airflow/dags"),
+            ("a folder written with a trailing slash", "mwaa-dags", "dags/"),
+            ("a bucket name carrying a dot", "dags.example", "dags"),
+            ("the empty path, which is the bucket root", "mwaa-dags", ""),
+        ];
+        for (case, bucket, path) in rows {
+            let message = unreadable_dag_location_message(bucket, path);
+            let expected = format!(
+                "Provided role does not have sufficient permissions for s3 location \
+                 {bucket}/{path}"
+            );
+            assert_eq!(
+                message, expected,
+                "case {case:?}: expected {expected:?}, got {message:?}"
+            );
+        }
+    }
+
+    /// RULE: the read asked of the permissions in force is the read of the objects the DAG
+    /// folder holds, addressed under the partition of the bucket ARN the REQUEST carried.
+    ///
+    /// The rows differ along the form the path takes (a folder, a nested folder, one written
+    /// with either slash, the empty path) and along the partition of the bucket ARN.
+    #[test]
+    fn the_read_asked_about_addresses_every_object_under_the_dag_folder() {
+        // (case, SourceBucketArn, DagS3Path, the ARN the read is asked about)
+        let rows = [
+            (
+                "a folder",
+                "arn:aws:s3:::mwaa-dags",
+                "dags",
+                "arn:aws:s3:::mwaa-dags/dags/*",
+            ),
+            (
+                "a nested folder",
+                "arn:aws:s3:::mwaa-dags",
+                "airflow/dags",
+                "arn:aws:s3:::mwaa-dags/airflow/dags/*",
+            ),
+            (
+                "a folder written with a trailing slash",
+                "arn:aws:s3:::mwaa-dags",
+                "dags/",
+                "arn:aws:s3:::mwaa-dags/dags/*",
+            ),
+            (
+                "a folder written with a leading slash",
+                "arn:aws:s3:::mwaa-dags",
+                "/dags",
+                "arn:aws:s3:::mwaa-dags/dags/*",
+            ),
+            (
+                "the empty path, which is the bucket root",
+                "arn:aws:s3:::mwaa-dags",
+                "",
+                "arn:aws:s3:::mwaa-dags/*",
+            ),
+            (
+                "another partition",
+                "arn:aws-cn:s3:::mwaa-dags",
+                "dags",
+                "arn:aws-cn:s3:::mwaa-dags/dags/*",
+            ),
+        ];
+        for (case, bucket_arn, path, expected) in rows {
+            let asked = dag_object_arn(bucket_arn, path);
+            assert_eq!(
+                asked, expected,
+                "case {case:?}: expected the read of {expected:?}, got {asked:?}"
             );
         }
     }

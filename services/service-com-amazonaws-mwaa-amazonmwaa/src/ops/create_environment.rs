@@ -455,7 +455,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 execution_role_arn: Some(spec.execution_role_arn.as_str()),
                 subnet_ids: Some(spec.network_configuration.subnet_ids.as_slice()),
                 security_group_ids: Some(spec.network_configuration.security_group_ids.as_slice()),
-                source_bucket_arn: Some(spec.source_bucket_arn.as_str()),
+                // The DAG location this create would have the environment load its code
+                // from, read as the execution role it would run as: the two members name
+                // ONE location, and whether it can be read is one question.
+                dag_location: Some(crate::state::configuration_dependencies::DagLocation {
+                    source_bucket_arn: spec.source_bucket_arn.as_str(),
+                    dag_s3_path: spec.dag_s3_path.as_str(),
+                    execution_role_arn: Some(spec.execution_role_arn.as_str()),
+                }),
             },
         )
         .await

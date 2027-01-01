@@ -67,6 +67,19 @@ const TRUST_ADMITTING_ANOTHER_SERVICE: &str = concat!(
     r#""Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}"#
 );
 
+/// The bucket no row of this suite creates, so Amazon S3 holds nothing under it.
+const ABSENT_BUCKET: &str = "mwaa-dags-never-created";
+
+/// The DAG folder every row's create names, as `create_body` states it.
+const DAG_FOLDER: &str = "dags";
+
+/// The sentence Amazon MWAA refuses a DAG location it cannot read as the environment's
+/// execution role with, quoted here as AWS words it so a reworded constant cannot keep this
+/// suite green: fixed text followed by the location, as `<bucket>/<DagS3Path>`.
+fn unreadable_dag_location(bucket: &str, dag_s3_path: &str) -> String {
+    format!("Provided role does not have sufficient permissions for s3 location {bucket}/{dag_s3_path}")
+}
+
 /// How long a poll waits for a status the clock owes before asking again, and the deadline it
 /// gives up at. The deadline is generous: it bounds a condition that has to HOLD, never how
 /// fast the host runs.
@@ -396,8 +409,8 @@ fn xml_elements(body: &str, name: &str) -> Vec<String> {
 enum Expected {
     /// Served: the patch is applied and reads back.
     Served,
-    /// Refused with a `ValidationException` naming this member.
-    Refused(&'static str),
+    /// Refused with a `ValidationException` carrying this text.
+    Refused(String),
 }
 
 /// One row of the resolution table: the case, the patch it sends, and what it expects.
@@ -476,7 +489,7 @@ async fn assert_updates(table: &str, peers: Peers, rows_of: fn(&Fixtures) -> Vec
         let before = harness.environment(case, &name).await;
 
         let answer = harness.update(&name, &row.patch).await;
-        match row.expected {
+        match &row.expected {
             Expected::Served => {
                 assert_eq!(
                     answer.status, 200,
@@ -499,7 +512,7 @@ async fn assert_updates(table: &str, peers: Peers, rows_of: fn(&Fixtures) -> Vec
                     tokio::time::sleep(POLL_INTERVAL).await;
                 }
             }
-            Expected::Refused(member) => {
+            Expected::Refused(stated) => {
                 assert_eq!(
                     answer.status, 400,
                     "case {case:?}: expected HTTP 400, got {} {}",
@@ -513,8 +526,8 @@ async fn assert_updates(table: &str, peers: Peers, rows_of: fn(&Fixtures) -> Vec
                 );
                 let message = answer.message();
                 assert!(
-                    message.contains(member),
-                    "case {case:?}: expected the refusal to name {member:?}, got {message:?}"
+                    message.contains(stated.as_str()),
+                    "case {case:?}: expected the refusal to carry {stated:?}, got {message:?}"
                 );
                 let after = references_of(&harness.environment(case, &name).await);
                 assert_eq!(
@@ -612,7 +625,7 @@ fn resolution_rows(fixtures: &Fixtures) -> Vec<(Row, Expected)> {
                        only"
                     .to_string(),
                 patch: json!({"ExecutionRoleArn": fixtures.untrusting_role_arn}),
-                expected: Expected::Refused("ExecutionRoleArn"),
+                expected: Expected::Refused("ExecutionRoleArn".to_string()),
             },
             Expected::Served,
         ),
@@ -639,9 +652,11 @@ fn resolution_rows(fixtures: &Fixtures) -> Vec<(Row, Expected)> {
         ),
         (
             Row {
+                // Amazon S3 holding no bucket of that name means there is no DAG location
+                // for the execution role to read, which is the fault AWS reports on.
                 case: "a source bucket Amazon S3 holds nothing under".to_string(),
-                patch: json!({"SourceBucketArn": "arn:aws:s3:::mwaa-dags-never-created"}),
-                expected: Expected::Refused("SourceBucketArn"),
+                patch: json!({"SourceBucketArn": format!("arn:aws:s3:::{ABSENT_BUCKET}")}),
+                expected: Expected::Refused(unreadable_dag_location(ABSENT_BUCKET, DAG_FOLDER)),
             },
             Expected::Served,
         ),
@@ -663,7 +678,7 @@ fn resolution_rows(fixtures: &Fixtures) -> Vec<(Row, Expected)> {
                 patch: json!({
                     "NetworkConfiguration": {"SecurityGroupIds": ["sg-never-created"]},
                 }),
-                expected: Expected::Refused("SecurityGroupIds"),
+                expected: Expected::Refused("SecurityGroupIds".to_string()),
             },
             Expected::Served,
         ),
@@ -675,7 +690,7 @@ fn resolution_rows(fixtures: &Fixtures) -> Vec<(Row, Expected)> {
                         "SecurityGroupIds": [fixtures.group_id, "sg-never-created"],
                     },
                 }),
-                expected: Expected::Refused("SecurityGroupIds"),
+                expected: Expected::Refused("SecurityGroupIds".to_string()),
             },
             Expected::Served,
         ),
@@ -731,17 +746,17 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
     // (case, the create body, the text a refusal must carry — `None` for a create that is
     // served). The rows differ along which reference is unresolvable and which service
     // answers for it.
-    let rows: Vec<(&str, Value, Option<&str>)> = vec![
+    let rows: Vec<(&str, Value, Option<String>)> = vec![
         ("every reference resolves", fixtures.create_body(), None),
         (
             "a source bucket Amazon S3 holds nothing under",
             create_body(
                 &fixtures.assumable_role_arn,
-                "arn:aws:s3:::mwaa-dags-never-created",
+                &format!("arn:aws:s3:::{ABSENT_BUCKET}"),
                 &fixtures.group_id,
                 &fixtures.subnet_ids,
             ),
-            Some("SourceBucketArn"),
+            Some(unreadable_dag_location(ABSENT_BUCKET, DAG_FOLDER)),
         ),
         (
             "an execution role IAM holds that admits another service only",
@@ -751,7 +766,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 &fixtures.group_id,
                 &fixtures.subnet_ids,
             ),
-            Some("ExecutionRoleArn"),
+            Some("ExecutionRoleArn".to_string()),
         ),
         (
             "a security group Amazon EC2 has none of",
@@ -761,7 +776,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 "sg-never-created",
                 &fixtures.subnet_ids,
             ),
-            Some("SecurityGroupIds"),
+            Some("SecurityGroupIds".to_string()),
         ),
         (
             "a subnet Amazon EC2 has none of",
@@ -774,7 +789,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                     "subnet-0aaaaaaaaaaaaaaa2".to_string(),
                 ],
             ),
-            Some(UNVERIFIABLE_SUBNET_IDS),
+            Some(UNVERIFIABLE_SUBNET_IDS.to_string()),
         ),
         (
             "a subnet Amazon EC2 holds beside one it has none of",
@@ -787,7 +802,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                     "subnet-0aaaaaaaaaaaaaaa1".to_string(),
                 ],
             ),
-            Some(UNVERIFIABLE_SUBNET_IDS),
+            Some(UNVERIFIABLE_SUBNET_IDS.to_string()),
         ),
     ];
 
@@ -823,7 +838,7 @@ async fn a_create_resolves_its_references_before_anything_is_stored() {
                 );
                 let message = answer.message();
                 assert!(
-                    message.contains(stated),
+                    message.contains(stated.as_str()),
                     "case {case:?}: expected the refusal to carry {stated:?}, got {message:?}"
                 );
                 let read = harness.get(&name).await;
@@ -908,5 +923,234 @@ async fn an_update_moves_the_apache_airflow_version_in_either_direction() {
             );
             tokio::time::sleep(POLL_INTERVAL).await;
         }
+    }
+}
+
+impl Harness {
+    /// A role of this account carrying ONE inline identity policy, created through IAM's own
+    /// `CreateRole` and `PutRolePolicy`: answers the ARN IAM reported for it. A `document` of
+    /// `None` attaches nothing, which is a role that states no permissions at all.
+    async fn role_stating(
+        &self,
+        case: &str,
+        role_name: &str,
+        document: Option<String>,
+    ) -> String {
+        let arn = self.role(case, role_name, TRUST_ADMITTING_MWAA).await;
+        if let Some(document) = document {
+            self.query_ok(
+                case,
+                "iam",
+                IAM_VERSION,
+                "PutRolePolicy",
+                &[
+                    ("RoleName", role_name.to_string()),
+                    ("PolicyName", format!("{role_name}-dag-read")),
+                    ("PolicyDocument", document),
+                ],
+            )
+            .await;
+        }
+        arn
+    }
+}
+
+/// One identity policy statement about reading Amazon S3 objects: the effect, and the objects
+/// it is about.
+fn dag_read_policy(effect: &str, resource: &str) -> String {
+    json!({
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": effect, "Action": "s3:GetObject", "Resource": resource}],
+    })
+    .to_string()
+}
+
+/// One row of the DAG-location table: the execution role's own policy, where the location is,
+/// and whether the create is served.
+struct LocationRow {
+    case: &'static str,
+    /// The inline identity policy the execution role carries, as `(effect, resource)`, or
+    /// `None` for a role that states no permissions at all.
+    policy: Option<(&'static str, String)>,
+    /// `SourceBucketArn`, and the bucket NAME a refusal names it by.
+    bucket: String,
+    bucket_name: String,
+    /// `DagS3Path`, exactly as the create carries it.
+    dag_s3_path: &'static str,
+    /// Whether the location is readable, so the create is served.
+    readable: bool,
+}
+
+/// RULE: a create points the environment at the Amazon S3 location `SourceBucketArn` and
+/// `DagS3Path` name, and that location has to be READABLE as the environment's execution
+/// role: where the services in force answer it cannot be read as that role — the object store
+/// holds no bucket of that name, or the documents in force withhold the read of the location's
+/// objects from a role that states permissions — the create is refused with HTTP 400
+/// `ValidationException` carrying the location as `<bucket>/<DagS3Path>`, and stores nothing.
+/// A location they answer is readable, and one nothing answered about (a role stating no
+/// permissions at all), is served and reads back.
+///
+/// The rows differ along what the rule generalises over: whether the object store holds the
+/// bucket, what the role's own documents say about the location (nothing at all, an allow over
+/// the whole bucket, an allow of the folder itself, an allow of another folder or another
+/// bucket, an explicit deny), and the form `DagS3Path` takes (a folder, a nested folder, the
+/// empty path its `@length(0, 1024)` admits).
+#[tokio::test]
+async fn a_dag_location_the_execution_role_cannot_read_is_refused_by_the_location_it_names() {
+    let harness = Harness::new(Peers::Mounted);
+    let fixtures = Fixtures::provision(&harness, "DagLoc", Peers::Mounted).await;
+    let held = fixtures.bucket_arn.clone();
+    let held_name = "mwaa-dags-first".to_string();
+    let absent = format!("arn:aws:s3:::{ABSENT_BUCKET}");
+    let rows: Vec<LocationRow> = vec![
+        LocationRow {
+            case: "a role that states no permissions at all, which answers nothing",
+            policy: None,
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: true,
+        },
+        LocationRow {
+            case: "a policy allowing the read of every object of the bucket",
+            policy: Some(("Allow", format!("{held}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: true,
+        },
+        LocationRow {
+            case: "a policy allowing the read of the DAG folder itself",
+            policy: Some(("Allow", format!("{held}/{DAG_FOLDER}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: true,
+        },
+        LocationRow {
+            case: "a policy allowing the read of another folder only",
+            policy: Some(("Allow", format!("{held}/plugins/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: false,
+        },
+        LocationRow {
+            case: "a policy allowing the read of another bucket only",
+            policy: Some(("Allow", format!("{}/*", fixtures.other_bucket_arn))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: false,
+        },
+        LocationRow {
+            case: "a policy denying the read of the bucket's objects",
+            policy: Some(("Deny", format!("{held}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: DAG_FOLDER,
+            readable: false,
+        },
+        LocationRow {
+            case: "a nested DAG folder the policy reaches",
+            policy: Some(("Allow", format!("{held}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: "airflow/dags",
+            readable: true,
+        },
+        LocationRow {
+            case: "a nested DAG folder the policy does not reach",
+            policy: Some(("Allow", format!("{held}/{DAG_FOLDER}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: "airflow/dags",
+            readable: false,
+        },
+        LocationRow {
+            case: "the empty path, which puts the DAG code at the root of the bucket",
+            policy: Some(("Allow", format!("{held}/*"))),
+            bucket: held.clone(),
+            bucket_name: held_name.clone(),
+            dag_s3_path: "",
+            readable: true,
+        },
+        LocationRow {
+            case: "a bucket the object store holds nothing under, however the role reads",
+            policy: Some(("Allow", format!("{absent}/*"))),
+            bucket: absent,
+            bucket_name: ABSENT_BUCKET.to_string(),
+            dag_s3_path: DAG_FOLDER,
+            readable: false,
+        },
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let case = row.case;
+        let name = env_name("DagLoc", index);
+        let role_arn = harness
+            .role_stating(
+                case,
+                &format!("DagLoc-{index}"),
+                row.policy
+                    .as_ref()
+                    .map(|(effect, resource)| dag_read_policy(effect, resource)),
+            )
+            .await;
+        let mut body = create_body(
+            &role_arn,
+            &row.bucket,
+            &fixtures.group_id,
+            &fixtures.subnet_ids,
+        );
+        body.as_object_mut()
+            .expect("an object body")
+            .insert("DagS3Path".to_string(), json!(row.dag_s3_path));
+
+        let answer = harness.create(&name, &body).await;
+        if row.readable {
+            assert_eq!(
+                answer.status, 200,
+                "case {case:?}: expected the create to be served, got {} {}",
+                answer.status, answer.body
+            );
+            let stored = harness.environment(case, &name).await;
+            assert_eq!(
+                stored.get("DagS3Path").and_then(Value::as_str),
+                Some(row.dag_s3_path),
+                "case {case:?}: expected the stored record to report the DAG path it was \
+                 created with, got {stored}"
+            );
+            assert_eq!(
+                stored.get("SourceBucketArn").and_then(Value::as_str),
+                Some(row.bucket.as_str()),
+                "case {case:?}: expected the stored record to report the source bucket it was \
+                 created with, got {stored}"
+            );
+            continue;
+        }
+        assert_eq!(
+            answer.status, 400,
+            "case {case:?}: expected HTTP 400, got {} {}",
+            answer.status, answer.body
+        );
+        assert_eq!(
+            answer.error_code(),
+            "ValidationException",
+            "case {case:?}: expected a ValidationException, got {}",
+            answer.body
+        );
+        let expected = unreadable_dag_location(&row.bucket_name, row.dag_s3_path);
+        let message = answer.message();
+        assert_eq!(
+            message, expected,
+            "case {case:?}: expected {expected:?}, got {message:?}"
+        );
+        let read = harness.get(&name).await;
+        assert_eq!(
+            read.status, 404,
+            "case {case:?}: a refused create must store nothing, GetEnvironment answered {} {}",
+            read.status, read.body
+        );
     }
 }
