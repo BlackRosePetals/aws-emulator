@@ -380,7 +380,7 @@ pub fn carried_catalog_document(sentence: Option<&str>) -> String {
 pub fn carried_catalog_answer(sentence: Option<&str>) -> String {
     match sentence {
         Some(sentence) => sentence.to_string(),
-        None => serde_json::json!({}).to_string(),
+        None => carried_catalog_document(None),
     }
 }
 
@@ -429,7 +429,7 @@ pub fn qualified_asset_type_id(name: &str) -> String {
 /// members, so the error CLASS is the whole refusal ([`carried_catalog_document`] and
 /// [`carried_catalog_answer`] hold that document;
 /// `crate::metadata_front_door_refusal_documents` pins that rule, and [`constraint_message`]
-/// and [`error_message`] read the two members a wording can arrive in).
+/// and [`stated_message`] read the two members a wording can arrive in).
 ///
 /// One copy, shared: the attachment delete answers a name the asset holds nothing under that
 /// way, and a suite that drives that refusal asserts the same thing.

@@ -187,7 +187,10 @@ fn stated_text(resp: &RtResponse) -> Option<String> {
         return None;
     }
     let document: ::serde_json::Value = ::serde_json::from_slice(resp.body().bytes()?).ok()?;
-    Some(document.get(MODELLED_DETAIL_MEMBER)?.as_str()?.to_string())
+    document
+        .get(MODELLED_DETAIL_MEMBER)
+        .and_then(::serde_json::Value::as_str)
+        .map(ToString::to_string)
 }
 
 #[cfg(test)]
@@ -325,8 +328,8 @@ mod tests {
     }
 
     /// RULE: a refusal whose class is the whole statement — one the catalog answered with no
-    /// sentence at all — is carried out as the document that states nothing, `{}`, rather than
-    /// as a stand-in for a sentence it does not have.
+    /// sentence at all — is carried out as the document that states nothing, `{}`, in both
+    /// members, rather than as a stand-in for a sentence it does not have.
     #[test]
     fn a_refusal_stating_no_sentence_is_carried_out_as_the_empty_document() {
         // (case, the body the renderer produced)

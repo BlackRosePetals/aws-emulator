@@ -77,7 +77,7 @@ pub fn form_type_not_found_message(identifier: &str) -> String {
 /// glossary under with: the value of that refusal's `EntityNotFoundException$Message`.
 ///
 /// Worded the way this surface words a miss, exactly as the form type one above does
-/// ([`form_type_not_found_message`]): the member carries the sentence itself, and the resource
+/// ([`form_type_not_found_message`]): the wording is the sentence itself, and the resource
 /// is named as the service names it, a business glossary.
 ///
 /// `identifier` is the text's one variable part and is taken from the request.
@@ -94,7 +94,7 @@ pub fn glossary_not_found_message(identifier: &str) -> String {
 /// under carries: the value of that refusal's `AlreadyExistsException$Message`.
 ///
 /// Worded the way this surface words every refusal about an entity
-/// ([`glossary_not_found_message`], [`form_type_not_found_message`]): the member carries the
+/// ([`glossary_not_found_message`], [`form_type_not_found_message`]): the wording is the
 /// sentence itself. It names the glossary the write asked for, in single quotes, which is its
 /// one variable part.
 ///

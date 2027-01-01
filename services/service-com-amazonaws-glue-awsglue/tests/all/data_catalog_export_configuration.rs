@@ -723,7 +723,7 @@ async fn a_write_disagreeing_with_the_existing_table_bucket_is_refused() {
             stated_message(&refused),
             BUCKET_ENCRYPTION_CONFLICT,
             "case {case}: expected the bucket conflict wording, got {}",
-            error_message(&refused)
+            stated_message(&refused)
         );
 
         // Refused, so nothing was stored: every export is still off.

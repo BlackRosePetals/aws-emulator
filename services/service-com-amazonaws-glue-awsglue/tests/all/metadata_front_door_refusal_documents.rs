@@ -8,11 +8,12 @@
 //! asserted is HTTP behaviour and not a direct call into a handler.
 //!
 //! RULE 1 — a refusal the CATALOG behind that front end answered reaches a client as the
-//! SENTENCE that catalog stated: the lowercase `message` the front end adds carries that
-//! sentence, and `{}` — the catalog's document stating nothing — for a refusal whose class is
-//! the whole statement and which states no
-//! sentence at all (the attachment delete that resolves to nothing)
-//! ([`crate::wire::carried_catalog_answer`] holds both forms). An SDK reads a JSON error's text
+//! SENTENCE that catalog stated, and reaches the WIRE as the catalog's own refusal DOCUMENT.
+//! The modelled `Message` reports that document — `{"Message":"<sentence>"}`, and `{}` for a
+//! refusal whose class is the whole statement and which states no sentence at all (the
+//! attachment delete that resolves to nothing) ([`crate::wire::carried_catalog_document`] holds
+//! both forms) — while the lowercase `message` the front end adds beside it carries the
+//! sentence itself ([`crate::wire::carried_catalog_answer`]). An SDK reads a JSON error's text
 //! out of the lowercase member first (botocore fills `Error.Message` from `body.get("message",
 //! body.get("Message", ""))`), so whatever that member holds is the message every client is
 //! told this refusal states — which is why it holds the sentence and not a document around it.
@@ -41,8 +42,7 @@ use serde_json::{json, Value};
 use smithy_server_runtime::MultiServiceRouter;
 
 use crate::wire::{
-    call, carried_catalog_answer, constraint_message, emulator,
-    error_code, error_message, ok,
+    call, carried_catalog_answer, constraint_message, emulator, error_code, error_message, ok,
 };
 
 /// The member the front end carries the sentence the catalog stated in.
