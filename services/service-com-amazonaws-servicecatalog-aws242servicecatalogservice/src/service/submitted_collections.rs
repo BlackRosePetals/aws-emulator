@@ -21,6 +21,11 @@
 //! behind a marker naming the byte count, which is likewise text no service emits: the whole
 //! submitted value is stated instead.
 //!
+//! A constraint one of a map's VALUES broke is reported by that walk per offending ENTRY, at
+//! `<member>.<the caller's key>`. Service Catalog states it at the MAP MEMBER instead — the map
+//! as the value and the value shape's whole declared constraint set as the requirement — so two
+//! offending entries of one map are one validation error about one member.
+//!
 //! # Why a per-operation layer
 //!
 //! [`Service::override_refusal`](smithy_server_runtime::Service::override_refusal) is handed
@@ -81,14 +86,18 @@ pub(super) fn quoting_submitted_collections<Eng: Send + Sync + 'static>(
         // The clause this service states for a COLLECTION member quotes the collection the
         // request carried, where the framework's own walk has only a summary of its size — and
         // every clause quotes the value the member held however long it was, because the
-        // walk's elision marker is text no service emits.
+        // walk's elision marker is text no service emits. A constraint one of a MAP's VALUES
+        // broke is stated at the MAP MEMBER, carrying the value shape's whole declared set,
+        // rather than per offending entry.
         StatedClause::under(VALIDATION_EXCEPTION)
+            .grouping_map_values(super::published_patterns::published_pattern)
             .restoring_elided_values()
             // ...and every clause is worded by the one wording this service's own refusal seam
             // words a clause with (`super::published_patterns`), so a `@pattern` requirement
             // quotes the expression this service publishes whichever layer answered: a request
             // refused for a malformed identifier beside an over-long value may not word that
-            // expression differently from one refused for the identifier alone.
+            // expression differently from one refused for the identifier alone. The set a
+            // grouped map clause NESTS is quoted through that same wording, for the same reason.
             .stating_clauses(super::published_patterns::constraint_clause),
     );
     quoting_operations!(
