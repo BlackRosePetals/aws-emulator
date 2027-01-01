@@ -74,18 +74,18 @@ use super::types::*;
 // `ListPlanExecutionEventsError` enum is never produced.
 smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregionswitch.json");
 
-// The operation's MODELED errors. `InternalServerException` and `IllegalArgumentException`
-// — shapes the SERVICE models, which this operation does not list — are widened in through
+// The operation's MODELED errors. `InternalServerException`
+// — a shape the SERVICE models, which this operation does not list — is widened in through
 // `extra_errors`, so an unreachable shared store has a modelled server failure to answer
-// with, and a refusal of an invalid argument has the shape this service models for one.
+// with. A `nextToken` this service never issued is refused through the shared page-marker
+// refusal, which is not one of this operation's modelled shapes.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlanExecutionEvents",
-    extra_errors = ["IllegalArgumentException", "InternalServerException"]
+    extra_errors = ["InternalServerException"]
 )]
 #[derive(Debug)]
 pub enum ListPlanExecutionEventsErrorModeled {
     AccessDeniedException(AccessDeniedException),
-    IllegalArgumentException(IllegalArgumentException),
     InternalServerException(InternalServerException),
     ResourceNotFoundException(ResourceNotFoundException),
 }

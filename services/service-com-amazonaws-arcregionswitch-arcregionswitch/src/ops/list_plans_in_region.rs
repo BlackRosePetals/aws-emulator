@@ -76,11 +76,11 @@ smithy_macros::smithy_model!("smithy-model/com-amazonaws-arcregionswitch-arcregi
 // here — hence the `ListPlansInRegionError` alias below. An operation that models no errors
 // generates an UNINHABITED enum here, which is correct and expected: there is nothing
 // to construct until the model says otherwise.
-// `InternalServerException` and `IllegalArgumentException` — shapes the SERVICE models,
-// which this operation does not list — is widened in through `extra_errors`, so an
-// unreachable shared store has a modelled server failure to answer with. A `nextToken` this
-// service never issued is refused through the shared page-marker refusal, which is not one
-// of this operation's modelled shapes.
+// `InternalServerException` — a shape the SERVICE models, which this operation does not
+// list — is widened in through `extra_errors`, so an unreachable shared store has a
+// modelled server failure to answer with. A `nextToken` this service never issued is
+// refused through the shared page-marker refusal, which is not one of this operation's
+// modelled shapes.
 #[smithy_macros::operation_error(
     "com.amazonaws.arcregionswitch#ListPlansInRegion",
     extra_errors = ["InternalServerException"]
