@@ -1143,6 +1143,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .map(|source| source.identifier.clone()),
             )
             .collect();
+        // Whether this group falls back to the account's DEFAULT service-linked role, read
+        // before the request is consumed: that role is an IAM resource, so a group that runs
+        // under it has it established in IAM once this store's lock is released
+        // (`crate::state::service_linked_role`).
+        let runs_under_the_default_role = input.service_linked_role_arn.is_none();
         let group = crate::state::StoredGroup {
             name: name.clone(),
             arn,
@@ -1291,6 +1296,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // that report them are published as they fall due, with no further call from
         // anybody. The store's lock is released first: the pump takes it itself.
         drop(state);
+        // "Amazon EC2 Auto Scaling uses a service-linked role named AWSServiceRoleForAutoScaling,
+        // which it creates if it does not exist"
+        // (`CreateAutoScalingGroupType$ServiceLinkedRoleARN`): the role a group runs under by
+        // default is established where IAM holds the account's roles, so the ARN this group
+        // reports is a role IAM answers a read of.
+        if runs_under_the_default_role {
+            crate::state::service_linked_role::ensure_default_role(&*self.engine);
+        }
         crate::state::record_zonal_shift_registration(&*self.engine, &registration);
         // Those instances are targets of the target groups the group was created attached
         // to: "instances are registered as targets in a target group, and traffic is routed
