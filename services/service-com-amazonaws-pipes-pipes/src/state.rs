@@ -357,8 +357,7 @@ fn one_validation_error(clause: String) -> String {
 /// MEMBER, not only the entry that broke the rule.
 ///
 /// Each KEY is elided to what a refusal may echo (a key arrives unbounded); each value is
-/// interpolated as given, being already within `TagValue`'s own bound — or, when it is
-/// what broke that bound, already rendered by the validator that refused it.
+/// interpolated as the caller sent it, whether or not it is the one that broke a bound.
 pub fn echoed_tags<'a>(tags: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let entries: Vec<String> = tags
         .into_iter()
