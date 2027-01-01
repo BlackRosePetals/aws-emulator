@@ -357,12 +357,33 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // waited on: a guard held across an await would make this handler's future
         // non-`Send`, and the broker's store is never held while a client is written to.
         let handed_to_the_client = {
+            // Whether the SESSION this client id holds was deleted, read off this plane's own
+            // store before the broker's is locked ([`crate::state::held_sessions`]).
+            let deleted_session = {
+                let store = crate::state::service_state(&*self.engine).ok_or_else(|| {
+                    SendDirectMessageErrorModeled::InternalFailureException(
+                        InternalFailureException::new("An unexpected error has occurred."),
+                    )
+                })?;
+                let held = store.lock();
+                held.deleted_sessions.of(&input.client_id).map(str::to_string)
+            };
             let mut guard = state.lock();
-            let session = guard.session(&input.client_id, now_millis).ok_or_else(|| {
-                SendDirectMessageErrorModeled::ResourceNotFoundException(
-                    ResourceNotFoundException::new(crate::state::CLIENT_NOT_FOUND),
-                )
-            })?;
+            // The delivery joins the SESSION the broker holds for the client id: its live
+            // connection, or the queue a persistent session keeps for an offline client. A
+            // client id whose session went with its connection holds neither, so there is
+            // nothing to deliver into and the call is this family's not-found condition — a
+            // 200 for a client nothing can be delivered to is undetected message loss.
+            let session = guard
+                .session(&input.client_id, now_millis)
+                .filter(|session| {
+                    crate::state::session_is_held(session, deleted_session.as_deref())
+                })
+                .ok_or_else(|| {
+                    SendDirectMessageErrorModeled::ResourceNotFoundException(
+                        ResourceNotFoundException::new(crate::state::CLIENT_NOT_FOUND),
+                    )
+                })?;
 
             let message = crate::state::DirectMessage {
                 topic: input.topic.clone(),

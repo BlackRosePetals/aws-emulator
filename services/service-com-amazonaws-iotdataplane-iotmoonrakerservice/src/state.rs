@@ -39,6 +39,23 @@ use sha2::{Digest, Sha256};
 
 pub mod shadow_topics;
 
+// The CONTINUATION VALUE every listing of this plane hands a caller — an opaque cursor this
+// store authenticates, so the only positions a listing continues from are the ones it issued
+// — lives in `state/page_cursors.rs`, beside the sentences each listing refuses a token it
+// did not issue in.
+pub mod page_cursors;
+pub use page_cursors::{
+    issued_page_position, issued_page_token, NAMED_SHADOW_LISTING, RETAINED_MESSAGE_LISTING,
+    SUBSCRIPTION_LISTING, WHOLE_COLLECTION,
+};
+
+// WHICH client ids this plane holds a SESSION for — as against the ones it only reports the
+// CONNECTION information of — and the sessions it has DELETED, live in
+// `state/held_sessions.rs`: the four connection operations read one rule there rather than a
+// copy each.
+pub mod held_sessions;
+pub use held_sessions::{session_is_held, DeletedSessions};
+
 // The ONE accepted shadow write — the merge, the version a shadow name consumes and the
 // two ceilings a stored shadow is held to — lives in `state/shadow_writes.rs`, so the
 // client's `UpdateThingShadow` and the write the service performs for a job's package
@@ -492,6 +509,18 @@ pub fn shadow_name_refusal(shadow_name: Option<&str>) -> Option<String> {
 /// service answers such a refusal.
 pub const BAD_REQUEST: &str = "Bad Request";
 
+/// The service's fixed refusal of a caller the emulator's AUTHENTICATION layer would not
+/// resolve: a credential it does not hold, a signature that does not verify under the one it
+/// does, and a security token that is not the one issued for the credential presenting it.
+///
+/// Entirely fixed text, with nothing of the request in it. The data plane answers such a
+/// caller in its own vocabulary — `ForbiddenException` under the status the model binds to
+/// that shape — rather than in the vocabulary of whatever resolved the credential: a client
+/// branches on the class THIS endpoint names, and an identity service's class reaches no
+/// handler of a caller of this one. See `crate::service::input_validation::stated_refusal`,
+/// the seam this service is asked for those words at.
+pub const FORBIDDEN: &str = "Forbidden";
+
 /// The shadow-name key of the unnamed ("classic") shadow — the shadow a request that
 /// carries no `name` query parameter addresses. The model constrains `shadowName` to
 /// 1..64 characters, so the empty string can never collide with a named shadow.
@@ -743,6 +772,14 @@ pub const INVALID_SUBSCRIPTION_MAX_RESULTS: &str = "Invalid maxResults value.";
 /// reflected back, so no refusal states a cursor's contents. The retained-message listing
 /// words the same condition in its own sentence ([`UNKNOWN_NEXT_TOKEN`]).
 pub const INVALID_NEXT_TOKEN: &str = "Invalid nextToken";
+
+/// The service's refusal of a page token the SUBSCRIPTION listing did not issue.
+///
+/// That listing's sentence for the condition is its own and is entirely fixed text: the token
+/// the caller sent is the caller's own opaque value and is not reflected back, so the refusal
+/// states nothing of the cursor. Its wording is not [`INVALID_NEXT_TOKEN`]'s, exactly as this
+/// listing's sentence for a page size it will not page by is not the other listings'.
+pub const INVALID_SUBSCRIPTION_NEXT_TOKEN: &str = "This nextToken isn't valid";
 
 /// The service's refusal of a page token the RETAINED-MESSAGE listing did not issue, which is
 /// the one word `unknown`.
@@ -1257,6 +1294,23 @@ pub struct ComAmazonawsIotdataplaneIotmoonrakerserviceState {
     /// Shadow slots keyed by `(thingName, shadowName)`; [`CLASSIC_SHADOW`] is the
     /// unnamed shadow's key.
     pub shadows: BTreeMap<(String, String), ShadowSlot>,
+    /// The secret this store's page tokens are authenticated under, drawn from the system's
+    /// randomness when the store is created and never reported
+    /// ([`::service_common::page_tokens::PageTokenKey`], whose own `Debug` renders nothing of
+    /// it).
+    ///
+    /// It is held HERE, on the one store this plane always has, because the listings that
+    /// issue a cursor read three different collections — this store's shadows and the
+    /// broker's sessions and retained messages — and one emulator mints its tokens under one
+    /// secret. Handed out by value ([`::service_common::page_tokens::PageTokenKey`] is
+    /// `Copy`), so a listing takes the key off the store and then goes on to read the
+    /// collection it is about to page.
+    pub page_token_key: ::service_common::page_tokens::PageTokenKey,
+    /// The SESSIONS this plane has DELETED, which is its own record of an act of its own: a
+    /// `DeleteConnection` that was asked to clean the session deletes all of that session's
+    /// information, so the broker reports the connection afterwards and holds no session under
+    /// the client id ([`held_sessions`]).
+    pub deleted_sessions: DeletedSessions,
 }
 
 impl ComAmazonawsIotdataplaneIotmoonrakerserviceState {

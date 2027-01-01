@@ -40,6 +40,12 @@
 //!   ([`crate::state::BAD_REQUEST`]) under the client-input error its model binds to every
 //!   operation, carrying nothing of the request — not the member, not the bound it crossed and
 //!   not the value the caller sent.
+//! * A caller the emulator's AUTHENTICATION layer would not resolve — a credential it does not
+//!   hold, a signature that does not verify, a security token that is not the one issued for
+//!   the credential presenting it — failed before any value of the request was read, and is
+//!   answered in THIS plane's vocabulary: `ForbiddenException` (HTTP 403) with this plane's
+//!   fixed sentence for that class ([`crate::state::FORBIDDEN`]), never in the vocabulary of
+//!   whatever resolved the credential.
 //! * EVERY refusal body this plane writes carries the `traceId` member beside `message`, the
 //!   per-request correlation id it mints for every envelope ([`crate::state::new_trace_id`]) —
 //!   a body a handler serialized already does ([`crate::ops::types`]), and one the framework
@@ -82,6 +88,12 @@ pub const INVALID_REQUEST_EXCEPTION: &str = "InvalidRequestException";
 /// The error code this plane reports a resource it cannot address with.
 const RESOURCE_NOT_FOUND_EXCEPTION: &str = "ResourceNotFoundException";
 
+/// The error code this plane names a caller it will not serve: the shape its model binds to
+/// the status an authentication refusal and an authorization denial both travel under
+/// ([`MODELLED_ERRORS`]), which is the class the gate in front of every operation answers with
+/// too (`crate::service::authorization`).
+const FORBIDDEN_EXCEPTION: &str = "ForbiddenException";
+
 /// Every error shape this service's model declares, with the status the model binds it to.
 ///
 /// Source: `smithy_query(query="digest")` for the shapes each operation declares plus the
@@ -92,7 +104,7 @@ const RESOURCE_NOT_FOUND_EXCEPTION: &str = "ResourceNotFoundException";
 /// it.
 const MODELLED_ERRORS: &[(&str, u16)] = &[
     ("ConflictException", 409),
-    ("ForbiddenException", 403),
+    (FORBIDDEN_EXCEPTION, 403),
     ("GatewayTimeoutException", 504),
     ("InternalFailureException", 500),
     (INVALID_REQUEST_EXCEPTION, 400),
@@ -314,13 +326,29 @@ pub static REFUSAL_ENVELOPE: RestatedRefusalOperation =
 ///
 /// A refusal about one member the ROUTE the request was sent to states for itself is stated in
 /// that member's own sentence ([`stated_member_refusal`]); every other one is the terse
-/// front-door sentence. A caller request authentication refused is not a refusal about the
-/// request's values at all and keeps the framework's own 403 code and wording: this service
-/// models `ForbiddenException` with that status for exactly that case.
+/// front-door sentence.
+///
+/// A caller the emulator's AUTHENTICATION layer would not resolve is a different class
+/// altogether — nothing about the request's values failed — and is stated in THIS plane's own
+/// vocabulary: `ForbiddenException`, the shape its model binds to the status an authentication
+/// refusal travels under, carrying this plane's fixed sentence for that class
+/// ([`crate::state::FORBIDDEN`]). The layer's verdict is the vocabulary of whatever resolved
+/// the credential — the identity services name an unknown one `InvalidClientTokenId` — and no
+/// caller of this endpoint is answered in it: a client branches on the code, and an error class
+/// this plane's model does not declare matches nothing it can dispatch on. Which credential
+/// failure it was the layer decided, and this seam is handed the structural refusal alone, so
+/// all of them are one answer here.
 #[must_use]
 pub fn stated_refusal(refusal: &Refusal) -> Option<Refused> {
-    let Refusal::Invalid(violations) = refusal else {
-        return None;
+    let violations = match refusal {
+        Refusal::Invalid(violations) => violations,
+        Refusal::Unauthenticated => {
+            return Some(Refused {
+                code: FORBIDDEN_EXCEPTION.to_string(),
+                message: crate::state::FORBIDDEN.to_string(),
+            })
+        }
+        _unstated => return None,
     };
     Some(
         stated_member_refusal(violations, served_operation().as_deref()).unwrap_or(Refused {
@@ -859,13 +887,29 @@ mod tests {
         }
     }
 
-    /// An authentication refusal is not about the request's values and keeps the framework's
-    /// own words.
+    /// RULE: a caller the authentication layer would not resolve is not a refusal about the
+    /// request's values, and is stated in THIS plane's own class for a caller it will not
+    /// serve — never in the vocabulary of whatever resolved the credential.
+    ///
+    /// The seam is handed the structural refusal alone, so this is the one answer every
+    /// credential failure the layer named gets: an unknown access key id, a signature that
+    /// does not verify, and a security token that is not the one issued for the credential
+    /// presenting it.
     #[test]
-    fn an_authentication_refusal_is_left_to_the_framework() {
-        assert!(
-            stated_refusal(&Refusal::Unauthenticated).is_none(),
-            "expected the framework's own 403 wording"
+    fn an_authentication_refusal_is_stated_in_this_planes_own_class() {
+        let stated = stated_refusal(&Refusal::Unauthenticated)
+            .unwrap_or_else(|| panic!("expected this plane to word the refused caller"));
+        assert_eq!(
+            (stated.code.as_str(), stated.message.as_str()),
+            (FORBIDDEN_EXCEPTION, crate::state::FORBIDDEN),
+            "expected this plane's own class and sentence, got {stated:?}"
+        );
+        // The status is the model's for that shape, which is the status such a refusal
+        // travels under.
+        assert_eq!(
+            modelled_status(FORBIDDEN_EXCEPTION),
+            Some(403),
+            "expected the status the model binds to {FORBIDDEN_EXCEPTION}"
         );
     }
 

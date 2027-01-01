@@ -911,7 +911,10 @@ async fn listing_named_shadows_pages_over_the_stored_names_and_never_the_classic
             }
             if let Some(token) = &token {
                 query.push_str(if query.is_empty() { "?" } else { "&" });
-                query.push_str(&format!("nextToken={token}"));
+                query.push_str(&format!(
+                    "nextToken={}",
+                    crate::publish_topic_and_payload_limits::encode_component(token)
+                ));
             }
             let answer = harness.list_named_shadows("listThing", &query).await;
             assert_eq!(

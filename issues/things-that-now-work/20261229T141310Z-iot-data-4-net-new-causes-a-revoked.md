@@ -15,6 +15,8 @@ Issue-Commit: 5d88a9efd25df46410906272f24209c8504087bd
 
 > _Note: this issue was identified against the code base at commit `5d88a9efd25df46410906272f24209c8504087bd`. If you are an issue fixer working on this, the code base you are currently working in can have drifted, so you might need to trace the issue back to the current code base._
 
+> _Resolution: causes 2, 3 and 4 are implemented and replay their recorded units green. CAUSE 1 IS NOT IMPLEMENTED and the broker's admission decision was left exactly as it was: the handshake cannot resolve the certificate a device presents, because the core terminates every TLS handshake with a server configuration built with no client authentication and never exposes a presented chain (`vendor/server/src/tls_certificate_authority.rs`, `vendor/server/src/listeners.rs`), which is the read-only vendor tree. That cause stays tracked by the two open records for the same blocker: `20261122T200530Z-iot-the-iot-data-ats-mqtt-broker-never.md` (certificate status and IoT policy evaluation at the broker) and `20261114T082236Z-iot-credential-provider-mtls-exchange-is-vendor-blocked.md` (the required core change, stated for a maintainer)._
+
 ## Operation
 ListSubscriptions / Publish / MQTT CONNECT on iot:Data-ATS
 

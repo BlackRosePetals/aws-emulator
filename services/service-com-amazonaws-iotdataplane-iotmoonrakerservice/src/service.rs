@@ -95,7 +95,9 @@
 //! because that seam is handed the violations alone. The names this plane addresses a
 //! resource by each have their own fixed sentence there, every value an operation weighs for
 //! itself is stated in that operation's own sentence, and every failure body it answers
-//! carries the `traceId` member beside `message`.
+//! carries the `traceId` member beside `message`. A CALLER the emulator's authentication layer
+//! would not resolve is worded at the same seam, in this plane's own class for a caller it
+//! will not serve rather than in the vocabulary of whatever resolved the credential.
 //!
 //! ## The page a listing is asked for
 //!
