@@ -450,6 +450,31 @@ impl Provisioner {
         {
             return super::provisioning::HANDLER_ERROR_INTERNAL_FAILURE;
         }
+        // Each of those three providers DOES map that service's name COLLISION, onto the
+        // plugin's already-exists class: a create is refused with a conflict status when the
+        // app environment it addresses already holds an entity of the declared name
+        // ([`AMPLIFYUIBUILDER_NAME_CONFLICT`]), and a client reading the class sees a name to
+        // change — renaming the declaration, or importing the entity that holds the name —
+        // rather than a declaration to repair or a condition that clears on its own. Recorded
+        // behaviour, read from the reason of the failed component of a stack moving one into an
+        // app that already holds a component of its name (in the behavioral corpus
+        // `simparity-behavioral-aws-v1`, check `amplifyuibuilder__cloudformation.deploy-\
+        // amplifyuibuilder-component-move-into-app-holding-its-name-rejected`, whose failure is
+        // reported with the error code `AlreadyExists` beside that service's own message and
+        // status), and decided — as everywhere here — by what that service ANSWERED rather than
+        // by its message, so every refusal it answers with that status is reported this way
+        // whichever call made it and whichever of the three entities it was about: the three
+        // are one provider family over one service's refusals, exactly as they are for the
+        // validation refusal above.
+        if matches!(
+            self,
+            Self::AmplifyUiBuilderComponent
+                | Self::AmplifyUiBuilderForm
+                | Self::AmplifyUiBuilderTheme
+        ) && code == AMPLIFYUIBUILDER_NAME_CONFLICT
+        {
+            return super::provisioning::HANDLER_ERROR_ALREADY_EXISTS;
+        }
         // The `AWS::RDS::EventSubscription` provider maps the exceptions the calls it makes on
         // the subscription it MANAGES answer — the missing subscription its own read and its own
         // delete are given — and NOT the one Amazon RDS answers only for a value the CREATE
