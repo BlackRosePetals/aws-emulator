@@ -92,7 +92,9 @@
 //! declines any refusal holding another class so no message is half in one voice and half
 //! in the other. A service that states them for EVERY class takes [`schema_finding`], the
 //! one dispatch from a violation class to the sentence that layer states about it, over
-//! [`bracketed_findings`].
+//! [`bracketed_findings`] — or, for the whole report in one call,
+//! [`schema_constraint_report`], which walks the violations and places the finding a
+//! property's unchecked `format` attribute owes ([`FormatPosition`]) beside each one.
 //!
 //! The other difference this module owns is the VALUE half of a clause: a COLLECTION
 //! (list or map) whose `@length` was broken is stated with no value at all —
@@ -2058,6 +2060,74 @@ pub fn schema_finding(
         // element that repeated.
         ViolationKind::UniqueItems => Some(array_contains_duplicates()),
         _ => None,
+    }
+}
+
+/// Where the finding about a property's unchecked `format` attribute
+/// ([`format_attribute_not_supported`]) sits among the findings about that property.
+///
+/// That finding is about the VALIDATOR rather than about a value, so it is stated beside the
+/// finding about the value the property carried; which side it falls on follows the order the
+/// published schema states that property's keywords in, which differs by declared type. The
+/// caller states it, because it is a property of the schema the caller's service publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatPosition {
+    /// Stated AHEAD of the finding about the value.
+    Leading,
+    /// Stated AFTER it.
+    Trailing,
+}
+
+/// The whole report a service states for a request whose values broke rules its request
+/// SCHEMA declares: that layer's bracketed list ([`bracketed_findings`]) holding the finding
+/// each violation's class is stated with ([`schema_finding`]), in the order the validating
+/// walk found the violations.
+///
+/// The envelope of that report, for the services whose recordings show it, so neither the
+/// list nor the walk over it is spelled per crate. Each finding states the value as the
+/// framework's own walk stored it ([`Violation::value`]), which is what a layer handed the
+/// violations ALONE — a refusal seam, rather than a front door that re-reads the request —
+/// holds of it.
+///
+/// `unchecked_format` answers the `format` attribute the schema of the member a violation is
+/// about declares and the validator implements no check for, and where that finding sits
+/// among the findings about that member; `None` for a member whose declared type carries
+/// none. WHICH attribute a member owes follows the MODEL, so it is the one thing the caller
+/// passes in — every sentence, and the dispatch from a class to the sentence stating it, stays
+/// here.
+///
+/// ALL OR NOTHING, for the reason [`pattern_constraint_report`] gives: `None` when the refusal
+/// carries no violation at all, and when [`schema_finding`] states no finding for one of them,
+/// so no message is half in this layer's voice and half in the framework's.
+#[must_use]
+pub fn schema_constraint_report(
+    violations: &[Violation],
+    unchecked_format: &dyn Fn(&Violation) -> Option<(&'static str, FormatPosition)>,
+) -> Option<String> {
+    if violations.is_empty() {
+        return None;
+    }
+    let mut findings: Vec<String> = Vec::with_capacity(violations.len());
+    for violation in violations {
+        let format = unchecked_format(violation);
+        if let Some((attribute, FormatPosition::Leading)) = format {
+            findings.push(format_attribute_not_supported(attribute));
+        }
+        findings.push(schema_finding(violation, &stored_echo(violation))?);
+        if let Some((attribute, FormatPosition::Trailing)) = format {
+            findings.push(format_attribute_not_supported(attribute));
+        }
+    }
+    Some(bracketed_findings(&findings))
+}
+
+/// How a finding can state the value `violation` is about, for a layer holding the violation
+/// alone: the rendering the framework's own walk stored for it, and nothing at all for a
+/// member that was absent.
+fn stored_echo(violation: &Violation) -> SubmittedEcho {
+    match violation.value.as_deref() {
+        Some(value) => SubmittedEcho::Rendered(value.to_string()),
+        None => SubmittedEcho::Absent,
     }
 }
 

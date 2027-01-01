@@ -2105,29 +2105,8 @@ pub fn duplicate_template_resource_message(resource_id: &str) -> String {
 /// `httpError` 400).
 pub const VALIDATION_EXCEPTION_CODE: &str = "ValidationException";
 
-/// This service's constraint report for a request whose values do not satisfy the
-/// `@pattern` of the members they were sent for: a BRACKETED LIST with one entry
-/// per violated member, `None` when the refusal is about something else.
-///
-/// The service reports a pattern violation as the regular-expression engine states
-/// it — the expression the value had to match, evaluated as an ECMA-262 one, and
-/// the value that did not match it — rather than in the common AWS framework form
-/// that counts the errors and names the member. Both come from this request: the
-/// expression from the model member the value was sent for, the value from the
-/// request itself (already elided by the framework before it reaches here).
-///
-/// The report itself is the shared one
-/// (`service_common::validation_message::pattern_constraint_report`), which the V2
-/// endpoint of this same service states too, so the two cannot drift; what stays here
-/// is WHICH class this service rewords.
-///
-/// Only the pattern class is reworded. A violation of any OTHER modelled
-/// constraint keeps the framework's own wording, which is also what this service's
-/// handler-side refusals of a modelled constraint state (see
-/// [`additional_info_violation`] and [`tag_key_violation`]), so a request that
-/// breaks a non-pattern rule reads the same whichever layer judged it.
-pub fn pattern_constraint_report(violations: &[::smithy_server_runtime::Violation]) -> Option<String> {
-    ::service_common::validation_message::pattern_constraint_report(violations)
-}
+// How a request value one of the rules this service's request schema declares refused is
+// stated lives beside the seam that answers it (`crate::service::schema_findings`): it is
+// about the wire, not about this service's state.
 
 
